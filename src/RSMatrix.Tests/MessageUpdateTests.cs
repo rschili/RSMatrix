@@ -124,6 +124,43 @@ public class MessageUpdateTests
     }
 
     [Test]
+    public async Task Replies_DropTheQuoteOlderClientsAdd()
+    {
+        using var context = new MatrixTestContext();
+        var reply = await ReceiveAsync(context, Event("$reply", "m.room.message", """
+            {"msgtype":"m.text","body":"> <@bob:example.org> original\n> second line\n\nmy answer",
+             "format":"org.matrix.custom.html",
+             "formatted_body":"<mx-reply><blockquote><a href=\"https://matrix.to/#/!room/$target\">In reply to</a> original</blockquote></mx-reply>my <b>answer</b>",
+             "m.relates_to":{"m.in_reply_to":{"event_id":"$target"}}}
+            """));
+        await Assert.That(reply.Body).IsEqualTo("my answer");
+        await Assert.That(reply.Html).IsEqualTo("my <b>answer</b>");
+
+        var notAReply = await ReceiveAsync(context, Event("$quote", "m.room.message", """
+            {"msgtype":"m.text","body":"> <@bob:example.org> said this\n\nand I agree"}
+            """));
+        await Assert.That(notAReply.Body).IsEqualTo("> <@bob:example.org> said this\n\nand I agree");
+    }
+
+    [Test]
+    [Arguments("> <@bob:example.org> hi\n\nanswer", "answer")]
+    [Arguments("> * <@bob:example.org> waves\n\nanswer", "answer")]
+    [Arguments("> <@bob:example.org> hi\nanswer", "answer")]
+    [Arguments("> <@bob:example.org> only a quote", "> <@bob:example.org> only a quote")]
+    [Arguments("> my own quote\n\nanswer", "> my own quote\n\nanswer")]
+    [Arguments("answer\n> <@bob:example.org> later", "answer\n> <@bob:example.org> later")]
+    public async Task ReplyFallback_StripFromBody(string body, string expected)
+        => await Assert.That(ReplyFallback.StripFromBody(body)).IsEqualTo(expected);
+
+    [Test]
+    [Arguments("<mx-reply>quote</mx-reply>answer", "answer")]
+    [Arguments("<mx-reply>outer <mx-reply>inner</mx-reply> rest</mx-reply>answer", "answer")]
+    [Arguments("answer<mx-reply>quote</mx-reply>", "answer<mx-reply>quote</mx-reply>")]
+    [Arguments("<mx-reply>never closed", "<mx-reply>never closed")]
+    public async Task ReplyFallback_StripFromHtml(string html, string expected)
+        => await Assert.That(ReplyFallback.StripFromHtml(html)).IsEqualTo(expected);
+
+    [Test]
     public async Task Edit_ComesOutWithTheEditedMessage()
     {
         using var context = new MatrixTestContext();

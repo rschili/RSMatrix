@@ -55,13 +55,13 @@ public sealed class Message
 
     /// <summary>
     /// The text of the message with the latest edit applied. For attachments, the caption, empty without one.
-    /// Empty once deleted.
+    /// Empty once deleted. The quote of the original message that older clients put into replies is removed.
     /// </summary>
     public string Body => _content.Body;
 
     /// <summary>
-    /// The HTML version of <see cref="Body"/>, if the sender provided one. It is passed through as the sender wrote it;
-    /// render only the tags the spec allows.
+    /// The HTML version of <see cref="Body"/>, if the sender provided one. It is passed through as the sender wrote it,
+    /// apart from the reply quote of older clients (mx-reply); render only the tags the spec allows.
     /// </summary>
     public string? Html => _content.Html;
 

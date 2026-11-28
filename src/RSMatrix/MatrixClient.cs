@@ -1888,6 +1888,11 @@ public sealed class MatrixClient : IAsyncDisposable
         var kind = ToMessageKind(content.MsgType);
         var body = content.Body;
         var html = content.Format == "org.matrix.custom.html" ? content.FormattedBody : null;
+        if (content is RoomMessageContent { RelatesTo.InReplyTo: not null })
+        {
+            body = ReplyFallback.StripFromBody(body);
+            html = html == null ? null : ReplyFallback.StripFromHtml(html);
+        }
         Attachment? attachment = null;
         if (kind is MessageKind.Image or MessageKind.File or MessageKind.Audio or MessageKind.Video)
         {
@@ -2030,7 +2035,7 @@ public sealed class MatrixClient : IAsyncDisposable
             {
                 return roomUser;
             }
-            roomUser = new RoomUser(user);
+            roomUser = new RoomUser(user, room);
             room.Users = room.Users.Add(user.UserId.Full, roomUser);
             return roomUser;
         }

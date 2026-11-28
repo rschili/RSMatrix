@@ -173,6 +173,43 @@ public class RoomChangeTests
     }
 
     [Test]
+    public async Task SharedMemberNames_GetTheUserId()
+    {
+        using var context = await SyncedAsync(Member("$b1", "@bob:example.org", "join", "Bob"), Member("$c", "@carol:example.org", "join", "Carol"));
+        var bob = context.Room().Users["@bob:example.org"];
+        await Assert.That(bob.DisplayName).IsEqualTo("Bob");
+
+        await context.Process(RoomSync(timeline: [Member("$b2", "@mallory:example.org", "join", "bob\u200B ")]));
+        var mallory = context.Room().Users["@mallory:example.org"];
+        await Assert.That(bob.DisplayName).IsEqualTo("Bob (@bob:example.org)");
+        await Assert.That(mallory.DisplayName).IsEqualTo("bob\u200B  (@mallory:example.org)");
+        await Assert.That(context.Room().Users["@carol:example.org"].DisplayName).IsEqualTo("Carol");
+
+        await context.Process(RoomSync(timeline: [Member("$b3", "@mallory:example.org", "leave", "bob")]));
+        await Assert.That(bob.DisplayName).IsEqualTo("Bob");
+        await Assert.That(mallory.DisplayName).IsEqualTo("bob (@mallory:example.org)");
+    }
+
+    [Test]
+    public async Task MemberWithoutName_SharesTheLocalpart()
+    {
+        using var context = await SyncedAsync(Member("$b1", "@bob:example.org", "join"), Member("$m", "@mallory:example.org", "join", "bob"));
+
+        await Assert.That(context.Room().Users["@bob:example.org"].DisplayName).IsEqualTo("bob (@bob:example.org)");
+        await Assert.That(context.Room().Users["@mallory:example.org"].DisplayName).IsEqualTo("bob (@mallory:example.org)");
+    }
+
+    [Test]
+    public async Task HeroesWithTheSameName_GetTheirUserIds()
+    {
+        using var context = new MatrixTestContext();
+        await context.Process(RoomSync(state: [Member("$a", "@a:example.org", "join", "Alex"), Member("$b", "@b:example.org", "join", "Alex")],
+            summary: """{"m.heroes":["@a:example.org","@b:example.org"],"m.joined_member_count":3,"m.invited_member_count":0}"""));
+
+        await Assert.That(context.Room().DisplayName).IsEqualTo("Alex (@a:example.org) and Alex (@b:example.org)");
+    }
+
+    [Test]
     public async Task GetMembersAsync_LoadsOnce_AndKeepsWhatTheSyncDelivered()
     {
         using var context = await SyncedAsync(Member("$m1", "@carol:example.org", "join", "Carol"));

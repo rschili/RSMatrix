@@ -1,4 +1,6 @@
 using System.Collections.Immutable;
+using System.Globalization;
+using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -743,6 +745,49 @@ public class Room
         return JoinNames(names, memberCount - 1 - names.Count);
     }
 
+    private int _memberNamesVersion;
+    private MemberNameCounts? _memberNameCounts;
+
+    private sealed record MemberNameCounts(int Version, Dictionary<string, int> Counts);
+
+    internal void InvalidateMemberNames() => Interlocked.Increment(ref _memberNamesVersion);
+
+    /// <summary>Whether another joined or invited member goes by the same name, ignoring case and invisible characters.</summary>
+    internal bool IsMemberNameShared(RoomUser member, string name)
+    {
+        var version = Volatile.Read(ref _memberNamesVersion);
+        var index = _memberNameCounts;
+        if (index == null || index.Version != version)
+        {
+            var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            foreach (var user in Users.Values)
+            {
+                if (user.Membership is Membership.Join or Membership.Invite)
+                {
+                    var key = ToComparableName(user.UndisambiguatedName);
+                    counts[key] = counts.GetValueOrDefault(key) + 1;
+                }
+            }
+            index = new MemberNameCounts(version, counts);
+            _memberNameCounts = index;
+        }
+        var others = index.Counts.GetValueOrDefault(ToComparableName(name));
+        if (member.Membership is Membership.Join or Membership.Invite)
+            others--;
+        return others > 0;
+    }
+
+    private static string ToComparableName(string name)
+    {
+        var visible = new StringBuilder(name.Length);
+        foreach (var c in name.Normalize(NormalizationForm.FormKC))
+        {
+            if (char.GetUnicodeCategory(c) != UnicodeCategory.Format)
+                visible.Append(c);
+        }
+        return visible.ToString().Trim();
+    }
+
     private static string JoinNames(List<string> names, int others)
     {
         if (others > 0)
@@ -755,21 +800,50 @@ public class Room
 
 public class RoomUser
 {
-    internal RoomUser(User user)
+    /// <param name="room">The room whose members are checked for the same name. Null for an inviter outside a joined room.</param>
+    internal RoomUser(User user, Room? room = null)
     {
         User = user;
+        _room = room;
     }
 
-    public User User { get; }
-    /// <summary>The name the user set for this room, or null.</summary>
-    public string? RoomName { get; internal set; }
+    private readonly Room? _room;
+    private string? _roomName;
+    private Membership? _membership;
 
-    /// <summary>The name to show: the name in this room, or else the user's <see cref="User.DisplayName"/>.</summary>
-    public string DisplayName => RoomName ?? User.DisplayName;
+    public User User { get; }
+
+    /// <summary>The name the user set for this room, or null.</summary>
+    public string? RoomName
+    {
+        get => _roomName;
+        internal set { _roomName = value; _room?.InvalidateMemberNames(); }
+    }
+
+    /// <summary>
+    /// The name to show: the name in this room, else the user ID without the server. When another joined or invited
+    /// member goes by the same name, the user ID follows in brackets, like "Bob (@bob:example.org)", so nobody can pose
+    /// as someone else.
+    /// </summary>
+    public string DisplayName
+    {
+        get
+        {
+            var name = UndisambiguatedName;
+            return _room != null && _room.IsMemberNameShared(this, name) ? $"{name} ({User.UserId.Full})" : name;
+        }
+    }
+
+    internal string UndisambiguatedName => string.IsNullOrWhiteSpace(_roomName) ? User.UserId.Localpart.ToString() : _roomName;
 
     /// <summary>The user's avatar in this room as an mxc:// URI.</summary>
     public string? AvatarUrl { get; internal set; }
-    public Membership? Membership { get; internal set; }
+
+    public Membership? Membership
+    {
+        get => _membership;
+        internal set { _membership = value; _room?.InvalidateMemberNames(); }
+    }
 
     public override string ToString() => DisplayName;
 }
