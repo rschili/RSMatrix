@@ -51,6 +51,21 @@ public sealed partial class ThreadViewModel : ConversationViewModel
 
     internal void RefreshTimes() => OnPropertyChanged(nameof(LastReplyText));
 
+    internal void RefreshTitle() => OnPropertyChanged(nameof(Title));
+
+    // The server counts unread messages per room only, so threads count what arrives while the app runs.
+    internal void CountUnread()
+    {
+        UnreadCount++;
+        HasUnread = true;
+    }
+
+    internal void ClearUnread()
+    {
+        UnreadCount = 0;
+        HasUnread = false;
+    }
+
     protected override void OnMessageAdded(ChatMessage message)
     {
         OnPropertyChanged(nameof(ReplyCount));

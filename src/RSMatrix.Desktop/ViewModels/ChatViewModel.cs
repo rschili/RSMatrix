@@ -40,6 +40,9 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
 
     internal IChatSession Session => _session;
 
+    /// <summary>Canceled when the chat closes.</summary>
+    internal CancellationToken Lifetime => _lifetime.Token;
+
     internal DateOnly GetToday() => DateOnly.FromDateTime(_getNow().LocalDateTime);
 
     public RecentReactions RecentReactions { get; } = new();
@@ -121,6 +124,45 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         _ => ConnectionDetail == null ? "Disconnected" : $"Disconnected: {ConnectionDetail}",
     };
 
+    /// <summary>The window has the keyboard focus. Set by the view.</summary>
+    [ObservableProperty]
+    public partial bool IsWindowActive { get; set; } = true;
+
+    partial void OnIsWindowActiveChanged(bool value)
+    {
+        UpdateSeenRoom();
+        MarkSelectedRoomAsReadIfSeen();
+    }
+
+    /// <summary>
+    /// Marks the selected room as read while the user can see its newest message: the room's main timeline is open,
+    /// scrolled to the bottom, and the window has focus.
+    /// </summary>
+    internal void MarkSelectedRoomAsReadIfSeen()
+    {
+        if (SelectedConversation is RoomViewModel { IsAtNewest: true } room && IsWindowActive)
+            _ = MarkAsReadAsync(room);
+    }
+
+    private async Task MarkAsReadAsync(RoomViewModel room)
+    {
+        try
+        {
+            await _session.MarkAsReadAsync(room.RoomId, _lifetime.Token);
+        }
+        catch (Exception)
+        {
+            // The next message or the next time the user looks at the room tries again; a banner each time would be noise.
+        }
+    }
+
+    private void UpdateSeenRoom()
+    {
+        foreach (var room in Rooms)
+            room.IsSeen = IsWindowActive && room == SelectedConversation;
+        RefreshSidebar();
+    }
+
     /// <summary>Shows the members of the selected room on the right.</summary>
     [ObservableProperty]
     public partial bool IsMemberListOpen { get; set; }
@@ -182,9 +224,9 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
                 AddRoom(joined.Room, joined.LatestMessage);
                 break;
             case RoomUpdated updated when _roomsById.TryGetValue(updated.Room.RoomId, out var room):
-                var wasDirect = room.IsDirect;
+                var (wasDirect, hadUnread) = (room.IsDirect, room.HasUnread);
                 GetOrAddRoom(updated.Room);
-                if (room.IsDirect != wasDirect)
+                if (room.IsDirect != wasDirect || room.HasUnread != hadUnread)
                     RefreshSidebar();
                 break;
             case RoomLeft left when _roomsById.TryGetValue(left.RoomId, out var room):
@@ -204,6 +246,13 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
                     _isInitialSyncDone = true;
                     SelectedConversation ??= Rooms.FirstOrDefault();
                 }
+                break;
+            case MessageUpdated { Message: { } message } updated when _roomsById.TryGetValue(updated.RoomId, out var room):
+                room.ApplyMessageUpdate(message);
+                break;
+            case MessageUpdated updated when _roomsById.TryGetValue(updated.RoomId, out var room) &&
+                                             room.Timeline.Messages.Contains(updated.EventId):
+                _ = ReloadMessageAsync(room, updated.EventId);
                 break;
             case ReactionReceived reaction when _roomsById.TryGetValue(reaction.RoomId, out var room):
                 room.Timeline.Messages.AddReaction(reaction.TargetEventId, reaction.Key, reaction.Sender);
@@ -235,9 +284,10 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
 
     partial void OnSelectedConversationChanged(ConversationViewModel? value)
     {
-        if (value != null)
-            value.UnreadCount = 0;
-        RefreshSidebar();
+        if (value is ThreadViewModel thread)
+            thread.ClearUnread();
+        UpdateSeenRoom();
+        MarkSelectedRoomAsReadIfSeen();
         if (IsMemberListOpen && value?.Room != _membersRoom)
             _ = LoadMembersAsync();
         if (value == null)
@@ -352,6 +402,22 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             _ = LoadMembersAsync();
     }
 
+    private async Task ReloadMessageAsync(RoomViewModel room, string eventId)
+    {
+        try
+        {
+            if (await _session.GetMessageAsync(room.RoomId, eventId, _lifetime.Token) is { } message)
+                room.ApplyMessageUpdate(message);
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            Issue = $"An edited message in {room.Name} could not be loaded: {ex.Message}";
+        }
+    }
+
     private async Task ReloadReactionsAsync(RoomViewModel room, string eventId)
     {
         try
@@ -458,10 +524,11 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         var room = GetOrAddRoom(info);
         if (!room.AddReceivedMessage(message))
             return;
-        ConversationViewModel conversation = message.ThreadRootId is { } rootId ? room.GetOrCreateThread(rootId) : room;
-        // Without read markers from RSMatrix, only messages that arrive after the initial sync count as unread.
-        if (_isInitialSyncDone && conversation != SelectedConversation && message.Sender.UserId != CurrentUser.UserId)
-            conversation.UnreadCount++;
+        if (message.ThreadRootId is { } rootId && room.GetOrCreateThread(rootId) is var thread &&
+            _isInitialSyncDone && thread != SelectedConversation && message.Sender.UserId != CurrentUser.UserId)
+            thread.CountUnread();
+        if (room == SelectedConversation)
+            MarkSelectedRoomAsReadIfSeen();
         MoveToSortedPosition(room);
         RefreshSidebar();
     }

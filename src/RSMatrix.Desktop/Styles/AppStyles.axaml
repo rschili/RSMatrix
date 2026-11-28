@@ -246,6 +246,9 @@
     <Setter Property="MinHeight" Value="18" />
     <Setter Property="Padding" Value="5,0" />
   </Style>
+  <Style Selector="Border.badge.mention">
+    <Setter Property="Background" Value="{DynamicResource MentionBadgeBrush}" />
+  </Style>
   <Style Selector="Border.badge.overlay">
     <Setter Property="MinWidth" Value="18" />
     <Setter Property="Padding" Value="4,0" />
@@ -477,6 +480,10 @@
     <Setter Property="Background" Value="{DynamicResource WindowBackgroundBrush}" />
     <Setter Property="CornerRadius" Value="10" />
     <Setter Property="Padding" Value="1.5" />
+  </Style>
+
+  <Style Selector="controls|MessageDocumentView.deleted">
+    <Setter Property="TextElement.Foreground" Value="{DynamicResource TextTertiaryBrush}" />
   </Style>
 
   <Style Selector="controls|MessageDocumentView.notice">

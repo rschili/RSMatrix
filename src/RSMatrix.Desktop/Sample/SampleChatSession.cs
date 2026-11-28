@@ -41,6 +41,7 @@ public sealed class SampleChatSession : IChatSession
     private readonly Dictionary<string, int> _historyPageByOldestEventId = [];
     private readonly ConcurrentDictionary<string, ChatPresence> _presenceByUserId;
     private readonly ConcurrentDictionary<string, byte[]> _uploadsByUri = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, bool> _unreadRoomIds = new(StringComparer.Ordinal);
 
     public SampleChatSession(DateTimeOffset? now = null)
     {
@@ -62,9 +63,14 @@ public sealed class SampleChatSession : IChatSession
         foreach (var chatEvent in CreateEvents())
             _events.Writer.TryWrite(chatEvent);
         _events.Writer.TryWrite(new ConnectionChanged(ConnectionState.Online, null));
-        // Arrives after the initial sync, so it counts as unread.
-        _events.Writer.TryWrite(new MessageReceived(Lounge, CreateMessage(Lounge, Carol, _now.AddMinutes(-1),
-            ChatMessageKind.Text, "Lunch at 12 tomorrow, then?")));
+        // Arrive after the initial sync, so they're unread.
+        _unreadRoomIds[Design.RoomId] = true;
+        _events.Writer.TryWrite(new MessageReceived(Design with { NotificationCount = 1, MentionCount = 1, HasUnread = true },
+            CreateMessage(Design, Carol, _now.AddMinutes(-3), ChatMessageKind.Text, "Rob, can you check the new icons?",
+                "<a href=\"https://matrix.to/#/@rob:sample.local\">Rob</a>, can you check the new icons?")));
+        _unreadRoomIds[Lounge.RoomId] = true;
+        _events.Writer.TryWrite(new MessageReceived(Lounge with { NotificationCount = 1, HasUnread = true },
+            CreateMessage(Lounge, Carol, _now.AddMinutes(-1), ChatMessageKind.Text, "Lunch at 12 tomorrow, then?")));
     }
 
     public ChatUser CurrentUser => Me;
@@ -148,6 +154,17 @@ public sealed class SampleChatSession : IChatSession
         _historyPageByOldestEventId[messages[0].EventId] = page;
         return new HistoryPage(messages, page < 2);
     }
+
+    public Task MarkAsReadAsync(string roomId, CancellationToken cancellationToken)
+    {
+        if (AllRooms.FirstOrDefault(r => r.RoomId == roomId) is { } room && _unreadRoomIds.TryRemove(roomId, out _))
+            _events.Writer.TryWrite(new RoomUpdated(room));
+        return Task.CompletedTask;
+    }
+
+    // Sample replies and threads only point at messages the timeline already has.
+    public Task<ChatMessage?> GetMessageAsync(string roomId, string eventId, CancellationToken cancellationToken)
+        => Task.FromResult<ChatMessage?>(null);
 
     // Sample events always carry their reactions.
     public Task<IReadOnlyList<ChatReaction>?> GetReactionsAsync(string roomId, string eventId, CancellationToken cancellationToken)
@@ -306,8 +323,11 @@ public sealed class SampleChatSession : IChatSession
         yield return InThread(lists, Me, today.AddMinutes(9), "Yes, have a look at the Builds room.");
         yield return Html(General, Alice, today.AddMinutes(6), "<script>alert('hi')</script> Unsafe tags are dropped",
             "<script>alert('hi')</script><p onclick=\"steal()\">Unsafe tags are dropped, and <a href=\"javascript:alert(1)\">this link</a> stays plain text. Remote images are not loaded: <img src=\"https://tracker.example/pixel.png\" alt=\"[tracking pixel]\"></p>");
-        yield return Text(General, Bob, today.AddMinutes(7),
+        var deleted = Text(General, Dave, today.AddMinutes(6.5), "");
+        yield return deleted with { Message = deleted.Message with { IsDeleted = true } };
+        var links = Text(General, Bob, today.AddMinutes(7),
             "Plain messages get their links detected: https://spec.matrix.org/v1.17/client-server-api/ and line breaks\nare\nkept.");
+        yield return links with { Message = links.Message with { IsEdited = true } };
         var longMessage = Text(General, Carol, today.AddMinutes(30),
             "Long messages wrap nicely. Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat. 🎉");
         yield return longMessage;

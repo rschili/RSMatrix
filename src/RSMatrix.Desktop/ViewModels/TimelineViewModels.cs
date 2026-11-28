@@ -41,9 +41,7 @@ public sealed partial class MessageViewModel : TimelineItemViewModel
         EventId = message.EventId;
         Sender = message.Sender;
         Timestamp = message.Timestamp;
-        Kind = message.Kind;
-        Body = message.Body;
-        Content = message.Kind == ChatMessageKind.Emote ? PrefixEmote(message.Sender, message.Content) : message.Content;
+        ApplyContent(message);
         IsEncrypted = message.IsEncrypted;
         ThreadRootId = message.ThreadRootId;
         ReplyToEventId = message.ReplyToEventId;
@@ -63,11 +61,25 @@ public sealed partial class MessageViewModel : TimelineItemViewModel
 
     public DateTimeOffset Timestamp { get; }
 
-    public ChatMessageKind Kind { get; }
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsNotice), nameof(IsEmote), nameof(PreviewText))]
+    public partial ChatMessageKind Kind { get; private set; }
 
-    public string Body { get; }
+    /// <summary>Plain text for copying and previews.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(PreviewText))]
+    public partial string Body { get; private set; } = "";
 
-    public MessageDocument Content { get; }
+    [ObservableProperty]
+    public partial MessageDocument Content { get; private set; } = MessageDocument.Empty;
+
+    [ObservableProperty]
+    public partial bool IsEdited { get; private set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(PreviewText))]
+    [NotifyCanExecuteChangedFor(nameof(ToggleReactionCommand))]
+    public partial bool IsDeleted { get; private set; }
 
     public bool IsEncrypted { get; }
 
@@ -97,7 +109,9 @@ public sealed partial class MessageViewModel : TimelineItemViewModel
 
     public string FullTimeText => Timestamp.ToLocalTime().ToString("f", CultureInfo.CurrentCulture);
 
-    public string PreviewText => Kind == ChatMessageKind.Image ? "Image" : PlainTextParser.ToPreview(Body);
+    public string PreviewText => IsDeleted ? DeletedText : Kind == ChatMessageKind.Image ? "Image" : PlainTextParser.ToPreview(Body);
+
+    private const string DeletedText = "Message deleted";
 
     /// <summary>First message of a run from the same sender. Only these show the sender's name and avatar.</summary>
     [ObservableProperty]
@@ -155,7 +169,22 @@ public sealed partial class MessageViewModel : TimelineItemViewModel
     private Task ToggleReactionAsync(string? key)
         => key == null || _toggleReaction == null ? Task.CompletedTask : _toggleReaction(this, key);
 
-    private bool CanToggleReaction() => _toggleReaction != null && IsSent;
+    private bool CanToggleReaction() => _toggleReaction != null && IsSent && !IsDeleted;
+
+    /// <summary>Shows the message's text after an edit or deletion.</summary>
+    internal void ApplyContent(ChatMessage message)
+    {
+        Kind = message.Kind;
+        Body = message.Body;
+        IsEdited = message.IsEdited && !message.IsDeleted;
+        IsDeleted = message.IsDeleted;
+        Content = message.IsDeleted ? new MessageDocument([new ParagraphBlock([new TextInline(DeletedText, InlineStyle.Italic)])])
+            : message.Kind == ChatMessageKind.Emote ? PrefixEmote(message.Sender, message.Content)
+            : message.Content;
+    }
+
+    /// <summary>The message this one replies to changed its text.</summary>
+    internal void RefreshReplyPreview() => OnPropertyChanged(nameof(ReplyToPreview));
 
     internal void AddReaction(string key, ChatUser sender, string currentUserId)
     {
@@ -275,10 +304,47 @@ public sealed class RoomMessages(string currentUserId)
     private readonly Dictionary<string, MessageViewModel> _messagesByEventId = new(StringComparer.Ordinal);
     private readonly Dictionary<string, List<MessageViewModel>> _waitingRepliesByEventId = new(StringComparer.Ordinal);
     private readonly Dictionary<string, (string EventId, ChatUser User)> _receiptsByUserId = new(StringComparer.Ordinal);
+    // Messages loaded on their own for reply previews and thread roots. They aren't in any timeline.
+    private readonly Dictionary<string, MessageViewModel> _loadedTargetsByEventId = new(StringComparer.Ordinal);
+
+    /// <summary>A reply points at a message that isn't loaded. Raised once per message.</summary>
+    public event Action<string>? ReplyTargetMissing;
 
     public bool Contains(string eventId) => _messagesByEventId.ContainsKey(eventId);
 
     public MessageViewModel? Find(string eventId) => _messagesByEventId.GetValueOrDefault(eventId);
+
+    /// <summary>Shows an edit or deletion on the message and on replies to it.</summary>
+    public void ApplyUpdate(ChatMessage message)
+    {
+        var updated = false;
+        if (_messagesByEventId.TryGetValue(message.EventId, out var shown))
+        {
+            shown.ApplyContent(message);
+            updated = true;
+        }
+        if (_loadedTargetsByEventId.TryGetValue(message.EventId, out var loaded))
+        {
+            loaded.ApplyContent(message);
+            updated = true;
+        }
+        if (!updated)
+            return;
+        foreach (var reply in _messagesByEventId.Values.Where(m => m.ReplyToEventId == message.EventId))
+            reply.RefreshReplyPreview();
+    }
+
+    /// <summary>Shows a message loaded on its own in the previews of the replies waiting for it.</summary>
+    internal void AddLoadedReplyTarget(MessageViewModel target)
+    {
+        _loadedTargetsByEventId[target.EventId] = target;
+        // The replies keep waiting, so the message from the timeline replaces this one once history reaches it.
+        if (_waitingRepliesByEventId.TryGetValue(target.EventId, out var replies))
+        {
+            foreach (var reply in replies)
+                reply.ReplyTo = target;
+        }
+    }
 
     public void AddReaction(string targetEventId, string key, ChatUser sender)
     {
@@ -321,8 +387,14 @@ public sealed class RoomMessages(string currentUserId)
             message.ReplyTo = target;
             return;
         }
+        if (_loadedTargetsByEventId.TryGetValue(targetId, out var loaded))
+            message.ReplyTo = loaded;
         if (!_waitingRepliesByEventId.TryGetValue(targetId, out var waiting))
+        {
             _waitingRepliesByEventId[targetId] = waiting = [];
+            if (loaded == null)
+                ReplyTargetMissing?.Invoke(targetId);
+        }
         waiting.Add(message);
     }
 

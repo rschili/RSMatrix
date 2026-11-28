@@ -42,6 +42,15 @@ public interface IChatSession : IAsyncDisposable
     /// <param name="beforeEventId">The oldest message loaded so far, or null to start at the newest message.</param>
     Task<HistoryPage> LoadHistoryAsync(string roomId, string? beforeEventId, int limit, CancellationToken cancellationToken);
 
+    /// <summary>One message, for reply previews and thread roots outside the loaded history. Null when it can't be loaded.</summary>
+    Task<ChatMessage?> GetMessageAsync(string roomId, string eventId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Marks the room as read up to its newest message. The new counts come back as <see cref="RoomUpdated"/>.
+    /// Calls while one is under way are combined.
+    /// </summary>
+    Task MarkAsReadAsync(string roomId, CancellationToken cancellationToken);
+
     /// <summary>All reactions to a message, or null when the message can't be loaded.</summary>
     Task<IReadOnlyList<ChatReaction>?> GetReactionsAsync(string roomId, string eventId, CancellationToken cancellationToken);
 
@@ -103,7 +112,11 @@ public sealed record ChatPresence(PresenceState State, string? StatusMessage = n
 public sealed record ChatReaction(string Key, IReadOnlyList<ChatUser> Users);
 
 /// <param name="AvatarUrl">The room's picture as an mxc:// URI, or null to show a letter.</param>
-public sealed record ChatRoomInfo(string RoomId, string Name, bool IsEncrypted, bool IsDirect, string? AvatarUrl = null);
+/// <param name="NotificationCount">Unread messages that notify the user, counted by the server.</param>
+/// <param name="MentionCount">Unread messages that mention the user, counted by the server.</param>
+/// <param name="HasUnread">Someone else wrote since the user read the room, also in rooms that don't notify.</param>
+public sealed record ChatRoomInfo(string RoomId, string Name, bool IsEncrypted, bool IsDirect, string? AvatarUrl = null,
+    int NotificationCount = 0, int MentionCount = 0, bool HasUnread = false);
 
 /// <param name="AvatarUrl">The space's picture as an mxc:// URI, or null to show a letter.</param>
 /// <param name="RoomIds">The joined rooms the space lists, in the space's order.</param>
@@ -122,6 +135,8 @@ public enum ChatMessageKind
 /// <param name="ReplyToEventId">The message this one replies to.</param>
 /// <param name="Source">The event as JSON, when the session has it.</param>
 /// <param name="Reactions">The reactions when the session delivered the message. Later ones come as events.</param>
+/// <param name="IsEdited">The text is from an edit.</param>
+/// <param name="IsDeleted">The sender or a moderator deleted the message; its text and content are empty.</param>
 public sealed record ChatMessage(
     string RoomId,
     string EventId,
@@ -134,7 +149,9 @@ public sealed record ChatMessage(
     string? ThreadRootId = null,
     string? ReplyToEventId = null,
     string? Source = null,
-    IReadOnlyList<ChatReaction>? Reactions = null);
+    IReadOnlyList<ChatReaction>? Reactions = null,
+    bool IsEdited = false,
+    bool IsDeleted = false);
 
 /// <param name="Messages">Oldest first.</param>
 /// <param name="HasMore">False when the page reached the start of the room.</param>
@@ -163,6 +180,10 @@ public sealed record RoomLeft(string RoomId) : ChatEvent;
 public sealed record SpacesChanged(IReadOnlyList<ChatSpaceInfo> Spaces) : ChatEvent;
 
 public sealed record MessageReceived(ChatRoomInfo Room, ChatMessage Message) : ChatEvent;
+
+/// <summary>A message was edited or deleted.</summary>
+/// <param name="Message">The message as it is now, or null when the session doesn't hold it.</param>
+public sealed record MessageUpdated(string RoomId, string EventId, ChatMessage? Message) : ChatEvent;
 
 /// <param name="Key">Usually an emoji. A user reacts at most once with the same key.</param>
 public sealed record ReactionReceived(string RoomId, string TargetEventId, string Key, ChatUser Sender) : ChatEvent;

@@ -36,11 +36,30 @@ public abstract partial class ConversationViewModel : ObservableObject
 
     public RecentReactions RecentReactions => Chat.RecentReactions;
 
+    /// <summary>The number on the badge.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasUnread))]
-    public partial int UnreadCount { get; set; }
+    [NotifyPropertyChangedFor(nameof(HasBadge))]
+    public partial int UnreadCount { get; protected set; }
 
-    public bool HasUnread => UnreadCount > 0;
+    public bool HasBadge => UnreadCount > 0;
+
+    /// <summary>Someone else wrote since the user read it. The name shows in bold.</summary>
+    [ObservableProperty]
+    public partial bool HasUnread { get; protected set; }
+
+    /// <summary>An unread message mentions the user. The badge stands out.</summary>
+    [ObservableProperty]
+    public partial bool HasMention { get; protected set; }
+
+    /// <summary>The user sees the newest message, as far as the timeline view can tell. Set by the view.</summary>
+    [ObservableProperty]
+    public partial bool IsAtNewest { get; set; } = true;
+
+    partial void OnIsAtNewestChanged(bool value)
+    {
+        if (value)
+            Chat.MarkSelectedRoomAsReadIfSeen();
+    }
 
     /// <summary>Text in the composer, kept while switching.</summary>
     [ObservableProperty]
@@ -143,7 +162,7 @@ public abstract partial class ConversationViewModel : ObservableObject
     [RelayCommand]
     private void StartReply(MessageViewModel? message)
     {
-        if (message is not { IsSent: true })
+        if (message is not { IsSent: true, IsDeleted: false })
             return;
         ReplyingTo = message;
         Chat.RequestComposerFocus();

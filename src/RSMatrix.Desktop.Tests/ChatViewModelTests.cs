@@ -27,6 +27,26 @@ public class ChatViewModelTests
     }
 
     [Test]
+    public async Task Edits_And_Deletions_Update_The_Room_Preview_And_The_Thread_Title()
+    {
+        await using var chat = CreateChat();
+        chat.Apply(new MessageReceived(Room, Message("$root", Noon, "Root")));
+        chat.Apply(new MessageReceived(Room, Message("$reply", Noon.AddMinutes(1), "Reply", threadRootId: "$root")));
+        var room = chat.Rooms.Single();
+        var thread = room.GetOrCreateThread("$root");
+
+        chat.Apply(new MessageUpdated(Room.RoomId, "$root", Message("$root", Noon, "Root, edited") with { IsEdited = true }));
+        await Assert.That(thread.Title).IsEqualTo("Root, edited");
+
+        chat.Apply(new MessageUpdated(Room.RoomId, "$reply", Message("$reply", Noon.AddMinutes(1), "", threadRootId: "$root") with { IsDeleted = true }));
+        await Assert.That(thread.Timeline.LastMessage!.IsDeleted).IsTrue();
+
+        chat.Apply(new MessageUpdated(Room.RoomId, "$root", Message("$root", Noon, "") with { IsDeleted = true }));
+        await Assert.That(room.LastMessagePreview).IsEqualTo("Alice: Message deleted");
+        await Assert.That(thread.Title).IsEqualTo("Message deleted");
+    }
+
+    [Test]
     public async Task The_Sidebar_Shows_Three_Recent_Threads_And_The_Selected_One()
     {
         await using var chat = CreateChat();
@@ -165,7 +185,8 @@ public class ChatViewModelTests
         await using var chat = CreateChatWithSpace();
         chat.Apply(new ConnectionChanged(ConnectionState.Online, null));
         chat.SelectedConversation = chat.Rooms.Single(r => r.Name == "Lounge");
-        chat.Apply(new MessageReceived(SpaceRoomA, Message("$new", Noon.AddMinutes(5), "New") with { RoomId = SpaceRoomA.RoomId }));
+        chat.Apply(new MessageReceived(SpaceRoomA with { NotificationCount = 1, HasUnread = true },
+            Message("$new", Noon.AddMinutes(5), "New") with { RoomId = SpaceRoomA.RoomId }));
 
         await Assert.That(Group(chat, "Space").HasUnread).IsTrue();
         await Assert.That(Group(chat, "Rooms").HasUnread).IsFalse();

@@ -194,8 +194,62 @@ public class RoomTimelineTests
         await Assert.That(reply.ReplyToName).IsEqualTo("Alice");
     }
 
+    [Test]
+    public async Task A_Missing_Reply_Target_Is_Requested_Once_And_Replaced_By_The_Timeline_Copy()
+    {
+        var timeline = CreateTimeline();
+        var missing = new List<string>();
+        timeline.Messages.ReplyTargetMissing += missing.Add;
+        var first = Message("$2", Bob, Noon, replyTo: "$1");
+        timeline.Append(first);
+        timeline.Append(Message("$3", Carol, Noon.AddMinutes(1), replyTo: "$1"));
+        await Assert.That(missing).IsEquivalentTo(["$1"]);
+
+        var loaded = Message("$1", Alice, Noon.AddMinutes(-60));
+        timeline.Messages.AddLoadedReplyTarget(loaded);
+        var later = Message("$4", Dave, Noon.AddMinutes(2), replyTo: "$1");
+        timeline.Append(later);
+        await Assert.That(first.ReplyTo).IsSameReferenceAs(loaded);
+        await Assert.That(later.ReplyTo).IsSameReferenceAs(loaded);
+        await Assert.That(missing.Count).IsEqualTo(1);
+
+        var fromHistory = Message("$1", Alice, Noon.AddMinutes(-60));
+        timeline.Prepend([fromHistory]);
+        await Assert.That(first.ReplyTo).IsSameReferenceAs(fromHistory);
+        await Assert.That(later.ReplyTo).IsSameReferenceAs(fromHistory);
+    }
+
+    [Test]
+    public async Task Edits_And_Deletions_Show_On_The_Message_And_In_Reply_Previews()
+    {
+        var timeline = CreateTimeline();
+        var target = Message("$1", Alice, Noon);
+        var reply = Message("$2", Bob, Noon.AddMinutes(1), replyTo: "$1");
+        timeline.Append(target);
+        timeline.Append(reply);
+        var previews = new List<string>();
+        reply.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(MessageViewModel.ReplyToPreview))
+                previews.Add(reply.ReplyToPreview);
+        };
+
+        timeline.Messages.ApplyUpdate(Chat("$1", Alice, Noon, "fixed") with { IsEdited = true });
+        await Assert.That(target.Body).IsEqualTo("fixed");
+        await Assert.That(target.IsEdited).IsTrue();
+
+        timeline.Messages.ApplyUpdate(Chat("$1", Alice, Noon, "") with { IsDeleted = true, IsEdited = true });
+        await Assert.That(target.IsDeleted).IsTrue();
+        await Assert.That(target.IsEdited).IsFalse();
+        await Assert.That(target.PreviewText).IsEqualTo("Message deleted");
+        await Assert.That(previews).IsEquivalentTo(["fixed", "Message deleted"]);
+    }
+
     private static RoomTimeline CreateTimeline()
         => new(new RoomMessages(Me.UserId), () => DateOnly.FromDateTime(Noon.LocalDateTime));
+
+    private static ChatMessage Chat(string eventId, ChatUser sender, DateTimeOffset timestamp, string body)
+        => new("!room:example.org", eventId, sender, timestamp, ChatMessageKind.Text, body, PlainTextParser.Parse(body), IsEncrypted: false);
 
     private static MessageViewModel Message(string eventId, ChatUser sender, DateTimeOffset timestamp, string? replyTo = null,
         IReadOnlyList<ChatReaction>? reactions = null)

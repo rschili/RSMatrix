@@ -138,7 +138,11 @@ public partial class ChatView : UserControl
     {
         base.OnAttachedToVisualTree(e);
         if (TopLevel.GetTopLevel(this) is Window window)
+        {
             window.Activated += OnWindowActivated;
+            window.Deactivated += OnWindowDeactivated;
+            _viewModel?.IsWindowActive = window.IsActive;
+        }
         _defaultRoomListWidthSubscription = this.GetResourceObservable("SidebarWidth").Subscribe(new AnonymousObserver<object?>(value =>
         {
             if (value is double width)
@@ -151,7 +155,10 @@ public partial class ChatView : UserControl
     {
         base.OnDetachedFromVisualTree(e);
         if (TopLevel.GetTopLevel(this) is Window window)
+        {
             window.Activated -= OnWindowActivated;
+            window.Deactivated -= OnWindowDeactivated;
+        }
         _defaultRoomListWidthSubscription?.Dispose();
         _defaultRoomListWidthSubscription = null;
     }
@@ -170,7 +177,13 @@ public partial class ChatView : UserControl
             _viewModel.RoomListWidth = Math.Round(RoomListColumn.ActualWidth);
     }
 
-    private void OnWindowActivated(object? sender, EventArgs e) => _viewModel?.Presence.ReportActivity();
+    private void OnWindowActivated(object? sender, EventArgs e)
+    {
+        _viewModel?.Presence.ReportActivity();
+        _viewModel?.IsWindowActive = true;
+    }
+
+    private void OnWindowDeactivated(object? sender, EventArgs e) => _viewModel?.IsWindowActive = false;
 
     private void OnActivity(object? sender, RoutedEventArgs e) => _viewModel?.Presence.ReportActivity();
 
@@ -193,6 +206,8 @@ public partial class ChatView : UserControl
         _viewModel = DataContext as ChatViewModel;
         if (_viewModel != null)
             _viewModel.ComposerFocusRequested += OnComposerFocusRequested;
+        if (TopLevel.GetTopLevel(this) is Window window)
+            _viewModel?.IsWindowActive = window.IsActive;
         ApplyRoomListWidth();
     }
 

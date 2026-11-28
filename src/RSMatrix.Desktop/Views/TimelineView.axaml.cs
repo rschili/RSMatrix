@@ -79,6 +79,7 @@ public partial class TimelineView : UserControl
             return;
         _conversation.Timeline.Items.CollectionChanged += OnItemsChanged;
         _isAtBottom = true;
+        _conversation.IsAtNewest = true;
         _anchor = null;
         ScrollToEndAfterLayout();
     }
@@ -143,6 +144,7 @@ public partial class TimelineView : UserControl
         }
 
         _isAtBottom = offset >= extent - viewport - BottomTolerance;
+        _conversation?.IsAtNewest = _isAtBottom;
         _anchor = FindFirstVisibleMessage();
 
         if (offset < LoadOlderThreshold && _conversation is { HasMoreHistory: true } conversation && conversation.LoadOlderMessagesCommand.CanExecute(null))

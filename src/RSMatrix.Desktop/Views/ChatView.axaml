@@ -130,7 +130,7 @@
                   <Panel Margin="0,0,10,0" VerticalAlignment="Center" IsVisible="{DynamicResource ShowRoomIcons}">
                     <controls:AvatarView Width="28" Height="28" IsSquare="{Binding !IsDirect}"
                                          DisplayName="{Binding Name}" ColorSeed="{Binding RoomId}" AvatarUrl="{Binding AvatarUrl}" />
-                    <Border Classes="badge overlay" IsVisible="{Binding HasUnread}">
+                    <Border Classes="badge overlay" Classes.mention="{Binding HasMention}" IsVisible="{Binding HasBadge}">
                       <TextBlock Text="{Binding UnreadCount}" />
                     </Border>
                   </Panel>
@@ -145,7 +145,7 @@
                                IsVisible="{DynamicResource ShowRoomPreviews}" />
                   </StackPanel>
                   <Panel Grid.Column="2" Margin="8,0,0,0" VerticalAlignment="Center" IsVisible="{DynamicResource ShowRoomBadgeBesideName}">
-                    <Border Classes="badge" IsVisible="{Binding HasUnread}">
+                    <Border Classes="badge" Classes.mention="{Binding HasMention}" IsVisible="{Binding HasBadge}">
                       <TextBlock Text="{Binding UnreadCount}" />
                     </Border>
                   </Panel>
@@ -156,7 +156,7 @@
                   <Path Classes="threadConnector" />
                   <TextBlock Grid.Column="1" Classes="caption threadTitle" Classes.unread="{Binding HasUnread}" Text="{Binding Title}"
                              TextTrimming="CharacterEllipsis" VerticalAlignment="Center" ToolTip.Tip="{Binding Title}" />
-                  <Border Grid.Column="2" Classes="badge" IsVisible="{Binding HasUnread}">
+                  <Border Grid.Column="2" Classes="badge" IsVisible="{Binding HasBadge}">
                     <TextBlock Text="{Binding UnreadCount}" />
                   </Border>
                 </Grid>

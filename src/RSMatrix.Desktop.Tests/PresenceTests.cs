@@ -146,6 +146,9 @@ public class PresenceTests
             => throw new NotSupportedException();
         public Task<HistoryPage> LoadHistoryAsync(string roomId, string? beforeEventId, int limit, CancellationToken cancellationToken)
             => throw new NotSupportedException();
+        public Task MarkAsReadAsync(string roomId, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<ChatMessage?> GetMessageAsync(string roomId, string eventId, CancellationToken cancellationToken)
+            => throw new NotSupportedException();
         public Task<IReadOnlyList<ChatReaction>?> GetReactionsAsync(string roomId, string eventId, CancellationToken cancellationToken)
             => throw new NotSupportedException();
         public Task<IReadOnlyList<ChatMember>> GetMembersAsync(string roomId, CancellationToken cancellationToken)

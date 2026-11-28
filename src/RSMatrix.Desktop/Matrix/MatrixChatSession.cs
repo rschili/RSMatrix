@@ -134,6 +134,14 @@ public sealed class MatrixChatSession : IChatSession
         _events.Writer.TryWrite(new ReactionRemoved(roomId, targetEventId, key, CurrentUser));
     }
 
+    public async Task<ChatMessage?> GetMessageAsync(string roomId, string eventId, CancellationToken cancellationToken)
+        => await GetRoom(roomId).GetMessageAsync(eventId, cancellationToken).ConfigureAwait(false) is { } message
+            ? ToChatMessage(message)
+            : null;
+
+    public Task MarkAsReadAsync(string roomId, CancellationToken cancellationToken)
+        => GetRoom(roomId).MarkAsReadAsync(cancellationToken);
+
     public async Task<IReadOnlyList<ChatReaction>?> GetReactionsAsync(string roomId, string eventId, CancellationToken cancellationToken)
     {
         var message = await GetRoom(roomId).GetMessageAsync(eventId, cancellationToken).ConfigureAwait(false);
@@ -224,8 +232,12 @@ public sealed class MatrixChatSession : IChatSession
                         _events.Writer.TryWrite(new ReactionsChanged(changed.Reference.Room.RoomId.Full, changed.Reference.Id,
                             changed.Message is { } current ? ToChatReactions(current.Reactions) : null));
                         break;
+                    case MessageChanged { Change: MessageChange.Edited or MessageChange.Deleted } changed:
+                        _events.Writer.TryWrite(new MessageUpdated(changed.Reference.Room.RoomId.Full, changed.Reference.Id,
+                            changed.Message is { } edited ? ToChatMessage(edited) : null));
+                        break;
                     case MessageChanged:
-                        // The app does not show edits, deletions or thread changes yet.
+                        // Thread summaries come from the thread replies themselves.
                         break;
                     case Models.PresenceChanged { User: var user } when ToChatPresence(user) is { } presence:
                         _events.Writer.TryWrite(new PresenceChanged(user.UserId.Full, presence));
@@ -273,7 +285,8 @@ public sealed class MatrixChatSession : IChatSession
             .ToList()));
 
     private ChatRoomInfo ToRoomInfo(Room room)
-        => new(room.RoomId.Full, room.DisplayName, room.IsEncrypted, room.IsDirect, GetRoomAvatarUrl(room));
+        => new(room.RoomId.Full, room.DisplayName, room.IsEncrypted, room.IsDirect, GetRoomAvatarUrl(room),
+            room.NotificationCount, room.MentionCount, room.HasUnread);
 
     /// <summary>Direct chats rarely have a picture of their own; like other clients, show the other person's instead.</summary>
     private string? GetRoomAvatarUrl(Room room)
@@ -289,10 +302,16 @@ public sealed class MatrixChatSession : IChatSession
     private ChatMessage ToChatMessage(Message message)
     {
         var sender = ToChatUser(message.Sender);
-        var chatMessage = new ChatMessage(message.Room.RoomId.Full, message.Id, sender, message.Timestamp,
-            message.Kind == MessageKind.Notice ? ChatMessageKind.Notice : ChatMessageKind.Text,
-            message.Body, PlainTextParser.Parse(message.Body), message.IsEncrypted, message.ThreadRootId, message.ReplyToId,
-            Reactions: ToChatReactions(message.Reactions));
+        var kind = message.Kind switch
+        {
+            MessageKind.Notice => ChatMessageKind.Notice,
+            MessageKind.Emote => ChatMessageKind.Emote,
+            _ => ChatMessageKind.Text,
+        };
+        var content = message.Html is { } html ? MatrixHtmlParser.Parse(html) : PlainTextParser.Parse(message.Body);
+        var chatMessage = new ChatMessage(message.Room.RoomId.Full, message.Id, sender, message.Timestamp, kind,
+            message.Body, content, message.IsEncrypted, message.ThreadRootId, message.ReplyToId,
+            Reactions: ToChatReactions(message.Reactions), IsEdited: message.EditedAt != null, IsDeleted: message.IsDeleted);
         if (message.Attachment is not { } attachment)
             return chatMessage;
         _attachmentsByUri[attachment.MxcUri] = attachment;
