@@ -35,7 +35,7 @@ public sealed class RoomInvite : IRequest
     private readonly MatrixClient _client;
 
     internal RoomInvite(MatrixClient client, MatrixId roomId, RoomUser from, string? roomName, string? topic, string? avatarUrl,
-        MatrixId? canonicalAlias, bool isDirect, bool isEncrypted)
+        MatrixId? canonicalAlias, bool isDirect, bool isEncrypted, bool isSpace = false)
     {
         _client = client;
         RoomId = roomId;
@@ -45,6 +45,7 @@ public sealed class RoomInvite : IRequest
         AvatarUrl = avatarUrl;
         IsDirect = isDirect;
         IsEncrypted = isEncrypted;
+        IsSpace = isSpace;
         DisplayName = roomName ?? canonicalAlias?.Full ?? from.DisplayName;
     }
 
@@ -61,6 +62,8 @@ public sealed class RoomInvite : IRequest
     /// <summary>Whether the inviter marked this as a direct chat.</summary>
     public bool IsDirect { get; }
     public bool IsEncrypted { get; }
+    /// <summary>Whether the invite is to a space. Accepting it joins the space, which then shows up in <see cref="MatrixClient.Spaces"/>.</summary>
+    public bool IsSpace { get; }
 
     /// <summary>Joins the room.</summary>
     public async Task AcceptAsync(CancellationToken cancellationToken = default)

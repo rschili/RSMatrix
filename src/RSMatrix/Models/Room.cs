@@ -131,6 +131,19 @@ public class Room
     /// </summary>
     public bool IsDirect { get; internal set; }
 
+    /// <summary>
+    /// The joined spaces that list this room, in the order of <see cref="MatrixClient.Spaces"/>. Empty for rooms in no space.
+    /// Only the space's own list counts; a room naming a parent space is not enough. Changes come as
+    /// <see cref="RoomChange.Spaces"/>.
+    /// </summary>
+    public IReadOnlyList<Space> Spaces { get; internal set; } = [];
+
+    /// <summary>Set when the room is a space. Spaces aren't listed in <see cref="MatrixClient.Rooms"/>.</summary>
+    internal Space? Space { get; set; }
+
+    /// <summary>Where the user sorted this space in their space list, from m.space_order room account data. Null if unset or invalid.</summary>
+    internal string? SpaceOrder { get; set; }
+
     /// <summary>Other members who are typing right now, as the server reported last. Empty without <see cref="OptionalUpdates.Typing"/>.</summary>
     public IReadOnlyList<RoomUser> TypingUsers { get; internal set; } = [];
 

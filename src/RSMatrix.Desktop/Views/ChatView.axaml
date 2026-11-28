@@ -9,21 +9,43 @@
              controls:MediaImageView.Loader="{Binding Media}">
   <UserControl.Styles>
     <!-- Narrow windows keep their width for the timeline: no member list, wherever it was left open. -->
-    <ContainerQuery Name="Chat" Query="max-width:959">
+    <ContainerQuery Name="Chat" Query="max-width:1027">
       <Style Selector="Panel.memberList, Button.memberListToggle">
         <Setter Property="IsVisible" Value="False" />
       </Style>
     </ContainerQuery>
   </UserControl.Styles>
 
-  <Grid ColumnDefinitions="Auto,*,Auto" Container.Name="Chat" Container.Sizing="Width">
+  <Grid ColumnDefinitions="Auto,Auto,*,Auto" Container.Name="Chat" Container.Sizing="Width">
+
+    <!-- Space bar -->
+    <Border Background="{DynamicResource SidebarBackgroundBrush}" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,1,0">
+      <ListBox Classes="spaceBar" ItemsSource="{Binding RoomGroups}" SelectedItem="{Binding SelectedRoomGroup}">
+        <ListBox.ItemTemplate>
+          <DataTemplate DataType="vm:RoomGroupViewModel">
+            <Panel Width="40" Height="40" Background="Transparent" ToolTip.Tip="{Binding Name}" ToolTip.Placement="Right">
+              <Border Classes="groupMarker" />
+              <controls:AvatarView IsSquare="True" IsVisible="{Binding IsSpace}"
+                                   DisplayName="{Binding Name}" ColorSeed="{Binding Id}" AvatarUrl="{Binding AvatarUrl}" />
+              <Border Classes="roomGroupIcon" IsVisible="{Binding !IsSpace}">
+                <Panel>
+                  <Path Classes="icon" Data="{StaticResource DirectMessagesIcon}" IsVisible="{Binding IsDirectMessages}" />
+                  <Path Classes="icon" Data="{StaticResource RoomsIcon}" IsVisible="{Binding IsRoomsWithoutSpace}" />
+                </Panel>
+              </Border>
+              <Ellipse Classes="unreadDot" IsVisible="{Binding HasUnread}" />
+            </Panel>
+          </DataTemplate>
+        </ListBox.ItemTemplate>
+      </ListBox>
+    </Border>
 
     <!-- Room list -->
-    <Border Width="{DynamicResource SidebarWidth}" Background="{DynamicResource SidebarBackgroundBrush}"
+    <Border Grid.Column="1" Width="{DynamicResource SidebarWidth}" Background="{DynamicResource SidebarBackgroundBrush}"
             BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,1,0">
       <DockPanel>
         <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="20,18,18,10">
-          <TextBlock Classes="title" Text="Rooms" />
+          <TextBlock Classes="title" Text="{Binding SelectedRoomGroup.Name, FallbackValue=Rooms}" TextTrimming="CharacterEllipsis" />
           <TextBlock Grid.Column="1" Classes="caption tertiary" Text="{Binding ServerName}" VerticalAlignment="Center" />
         </Grid>
 
@@ -93,7 +115,7 @@
         </Border>
 
         <Panel>
-          <ListBox Classes="sidebar" ItemsSource="{Binding SidebarEntries}" SelectedItem="{Binding SelectedConversation}">
+          <ListBox Classes="sidebar" ItemsSource="{Binding SidebarEntries}" SelectedItem="{Binding SelectedSidebarEntry}">
             <ListBox.DataTemplates>
               <DataTemplate DataType="vm:RoomViewModel">
                 <Grid ColumnDefinitions="Auto,*,Auto">
@@ -139,14 +161,14 @@
               </DataTemplate>
             </ListBox.DataTemplates>
           </ListBox>
-          <TextBlock Classes="secondary" Margin="24,8" TextWrapping="Wrap" IsVisible="{Binding !Rooms.Count}"
-                     Text="Rooms show up here once they have messages." />
+          <TextBlock Classes="secondary" Margin="24,8" TextWrapping="Wrap" IsVisible="{Binding !SidebarEntries.Count}"
+                     Text="{Binding SelectedRoomGroup.EmptyText, FallbackValue=''}" />
         </Panel>
       </DockPanel>
     </Border>
 
     <!-- Selected room -->
-    <Grid x:Name="ConversationArea" Grid.Column="1" RowDefinitions="Auto,Auto,*,Auto" DragDrop.AllowDrop="True">
+    <Grid x:Name="ConversationArea" Grid.Column="2" RowDefinitions="Auto,Auto,*,Auto" DragDrop.AllowDrop="True">
       <Border Height="56" Padding="24,0" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,0,1"
               IsVisible="{Binding SelectedConversation, Converter={x:Static ObjectConverters.IsNotNull}}">
         <Grid ColumnDefinitions="Auto,Auto,Auto,*,Auto" VerticalAlignment="Center">
@@ -222,7 +244,7 @@
     </Grid>
 
     <!-- Members of the selected room -->
-    <Panel Grid.Column="2" Classes="memberList">
+    <Panel Grid.Column="3" Classes="memberList">
       <Border Width="220" Background="{DynamicResource SidebarBackgroundBrush}"
               BorderBrush="{DynamicResource DividerBrush}" BorderThickness="1,0,0,0" IsVisible="{Binding IsMemberListOpen}">
         <DockPanel>
@@ -258,8 +280,8 @@
       </Border>
     </Panel>
 
-    <views:ImageViewer x:Name="Viewer" Grid.ColumnSpan="3" />
-    <Panel Grid.ColumnSpan="3" IsVisible="{Binding Upload, Converter={x:Static ObjectConverters.IsNotNull}}">
+    <views:ImageViewer x:Name="Viewer" Grid.ColumnSpan="4" />
+    <Panel Grid.ColumnSpan="4" IsVisible="{Binding Upload, Converter={x:Static ObjectConverters.IsNotNull}}">
       <views:UploadDialog DataContext="{Binding Upload}" />
     </Panel>
   </Grid>

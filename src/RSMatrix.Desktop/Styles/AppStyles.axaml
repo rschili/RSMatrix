@@ -103,6 +103,60 @@
     <Setter Property="Background" Value="{DynamicResource SidebarItemSelectedBrush}" />
   </Style>
 
+  <!-- Space bar left of the room list: direct messages, spaces, rooms in no space -->
+  <Style Selector="ListBox.spaceBar">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Padding" Value="0,10" />
+  </Style>
+  <!-- Items span the column, so the marker sits at its left edge. -->
+  <Style Selector="ListBox.spaceBar ListBoxItem">
+    <Setter Property="Padding" Value="12,0" />
+    <Setter Property="Margin" Value="0,4" />
+  </Style>
+  <Style Selector="ListBox.spaceBar ListBoxItem /template/ ContentPresenter#PART_ContentPresenter,
+                   ListBox.spaceBar ListBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter,
+                   ListBox.spaceBar ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter,
+                   ListBox.spaceBar ListBoxItem:selected:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+  </Style>
+  <!-- A bar at the left edge: short on hover, tall for the selected group. -->
+  <Style Selector="Border.groupMarker">
+    <Setter Property="Width" Value="4" />
+    <Setter Property="Height" Value="16" />
+    <Setter Property="Margin" Value="-12,0,0,0" />
+    <Setter Property="HorizontalAlignment" Value="Left" />
+    <Setter Property="CornerRadius" Value="0,2,2,0" />
+    <Setter Property="Background" Value="{DynamicResource TextPrimaryBrush}" />
+    <Setter Property="Opacity" Value="0" />
+  </Style>
+  <Style Selector="ListBox.spaceBar ListBoxItem:pointerover Border.groupMarker">
+    <Setter Property="Opacity" Value="1" />
+  </Style>
+  <Style Selector="ListBox.spaceBar ListBoxItem:selected Border.groupMarker">
+    <Setter Property="Opacity" Value="1" />
+    <Setter Property="Height" Value="32" />
+  </Style>
+  <Style Selector="Border.roomGroupIcon">
+    <Setter Property="Background" Value="{DynamicResource WindowBackgroundBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource DividerBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="11" />
+  </Style>
+  <Style Selector="Border.roomGroupIcon Path.icon">
+    <Setter Property="Width" Value="20" />
+    <Setter Property="Height" Value="20" />
+  </Style>
+  <Style Selector="Ellipse.unreadDot">
+    <Setter Property="Width" Value="12" />
+    <Setter Property="Height" Value="12" />
+    <Setter Property="Fill" Value="{DynamicResource UnreadBadgeBrush}" />
+    <Setter Property="StrokeThickness" Value="2" />
+    <Setter Property="Stroke" Value="{DynamicResource SidebarBackgroundBrush}" />
+    <Setter Property="HorizontalAlignment" Value="Right" />
+    <Setter Property="VerticalAlignment" Value="Top" />
+    <Setter Property="Margin" Value="0,-3,-3,0" />
+  </Style>
+
   <!-- Settings dialog -->
   <Style Selector="StackPanel.settingsPage">
     <Setter Property="Margin" Value="28,20,28,24" />

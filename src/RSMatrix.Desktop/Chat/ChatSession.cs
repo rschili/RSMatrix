@@ -105,6 +105,10 @@ public sealed record ChatReaction(string Key, IReadOnlyList<ChatUser> Users);
 /// <param name="AvatarUrl">The room's picture as an mxc:// URI, or null to show a letter.</param>
 public sealed record ChatRoomInfo(string RoomId, string Name, bool IsEncrypted, bool IsDirect, string? AvatarUrl = null);
 
+/// <param name="AvatarUrl">The space's picture as an mxc:// URI, or null to show a letter.</param>
+/// <param name="RoomIds">The joined rooms the space lists, in the space's order.</param>
+public sealed record ChatSpaceInfo(string SpaceId, string Name, string? AvatarUrl, IReadOnlyList<string> RoomIds);
+
 public enum ChatMessageKind
 {
     Text,
@@ -154,6 +158,9 @@ public sealed record RoomUpdated(ChatRoomInfo Room) : ChatEvent;
 
 /// <summary>The user left the room, or was kicked or banned.</summary>
 public sealed record RoomLeft(string RoomId) : ChatEvent;
+
+/// <summary>The user's spaces in their order. Comes at the start and after any change to a space or its rooms.</summary>
+public sealed record SpacesChanged(IReadOnlyList<ChatSpaceInfo> Spaces) : ChatEvent;
 
 public sealed record MessageReceived(ChatRoomInfo Room, ChatMessage Message) : ChatEvent;
 

@@ -16,6 +16,10 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     private readonly CancellationTokenSource _lifetime = new();
     private bool _isInitialSyncDone;
     private RoomViewModel? _membersRoom;
+    private readonly RoomGroupViewModel _directMessages = new(RoomGroupKind.DirectMessages, "direct-messages", "Direct messages");
+    private readonly RoomGroupViewModel _roomsWithoutSpace = new(RoomGroupKind.RoomsWithoutSpace, "rooms-without-space", "Rooms");
+    private List<RoomGroupViewModel> _spaces = [];
+    private HashSet<string> _roomIdsInSpaces = new(StringComparer.Ordinal);
 
     /// <param name="onSessionEnded">Called with an error message, or null when the user disconnected.</param>
     public ChatViewModel(IChatSession session, Action<string?> onSessionEnded, Action? onSettingsRequested = null,
@@ -54,16 +58,37 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     /// <summary>Most recent activity first.</summary>
     public ObservableCollection<RoomViewModel> Rooms { get; } = [];
 
+    /// <summary>The space bar: direct messages, the spaces, and rooms in no space when there are any.</summary>
+    public ObservableCollection<RoomGroupViewModel> RoomGroups { get; } = [];
+
+    /// <summary>The group whose rooms the room list shows. Follows the selected conversation.</summary>
+    [ObservableProperty]
+    public partial RoomGroupViewModel? SelectedRoomGroup { get; set; }
+
     /// <summary>
-    /// The rooms, each followed by its most recently active threads and, when there are more,
+    /// The rooms of the selected group, each followed by its most recently active threads and, when there are more,
     /// a <see cref="MoreThreadsViewModel"/>. The selected thread is always listed.
     /// </summary>
     public ObservableCollection<object> SidebarEntries { get; } = [];
 
     /// <summary>The room or thread shown on the right.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(WindowTitle))]
+    [NotifyPropertyChangedFor(nameof(WindowTitle), nameof(SelectedSidebarEntry))]
     public partial ConversationViewModel? SelectedConversation { get; set; }
+
+    /// <summary>
+    /// The room list's selection. Ignores the null the list sets when the selected entry leaves it, which happens while
+    /// the list switches to another group.
+    /// </summary>
+    public object? SelectedSidebarEntry
+    {
+        get => SelectedConversation;
+        set
+        {
+            if (value is ConversationViewModel conversation)
+                SelectedConversation = conversation;
+        }
+    }
 
     /// <summary>The selected room's name, or the server name when no room is selected.</summary>
     public string WindowTitle
@@ -158,6 +183,9 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             case RoomLeft left when _roomsById.TryGetValue(left.RoomId, out var room):
                 RemoveRoom(room);
                 break;
+            case SpacesChanged changed:
+                ApplySpaces(changed.Spaces);
+                break;
             case MessageReceived received:
                 AddMessage(received.Room, received.Message);
                 break;
@@ -200,22 +228,94 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
 
     partial void OnSelectedConversationChanged(ConversationViewModel? value)
     {
+        if (value != null)
+            value.UnreadCount = 0;
         RefreshSidebar();
         if (IsMemberListOpen && value?.Room != _membersRoom)
             _ = LoadMembersAsync();
         if (value == null)
             return;
-        value.UnreadCount = 0;
+        SelectedRoomGroup?.LastSelected = value;
         // Fill the view with some history if the sync delivered only a few messages.
         if (value.Timeline.MessageCount < 20 && value.HasMoreHistory && value.LoadOlderMessagesCommand.CanExecute(null))
             value.LoadOlderMessagesCommand.Execute(null);
         RequestComposerFocus();
     }
 
+    /// <summary>Shows the conversation the user had open in the group, else its first room.</summary>
+    partial void OnSelectedRoomGroupChanged(RoomGroupViewModel? value)
+    {
+        // The space bar clears its selection while its items change; RefreshSidebar picks a group again.
+        if (value == null)
+            return;
+        var rooms = RoomsOf(value).ToList();
+        // Before the initial sync, nothing is selected yet; the room with the newest message is selected after it.
+        if ((SelectedConversation == null && !_isInitialSyncDone) || (SelectedConversation != null && rooms.Contains(SelectedConversation.Room)))
+        {
+            RefreshSidebar();
+            return;
+        }
+        var target = value.LastSelected is { } last && rooms.Contains(last.Room) ? last : rooms.FirstOrDefault();
+        if (target != SelectedConversation)
+            SelectedConversation = target;
+        else
+            RefreshSidebar();
+    }
+
+    private void ApplySpaces(IReadOnlyList<ChatSpaceInfo> spaces)
+    {
+        var known = _spaces.ToDictionary(space => space.Id, StringComparer.Ordinal);
+        _spaces = spaces.Select(info =>
+        {
+            var space = known.GetValueOrDefault(info.SpaceId) ?? new RoomGroupViewModel(RoomGroupKind.Space, info.SpaceId, info.Name);
+            space.Update(info);
+            return space;
+        }).ToList();
+        _roomIdsInSpaces = new HashSet<string>(spaces.SelectMany(space => space.RoomIds), StringComparer.Ordinal);
+        RefreshSidebar();
+    }
+
+    /// <summary>Direct messages and rooms without a space by latest activity, a space's rooms in the space's order.</summary>
+    private IEnumerable<RoomViewModel> RoomsOf(RoomGroupViewModel group) => group.Kind switch
+    {
+        RoomGroupKind.DirectMessages => Rooms.Where(room => room.IsDirect),
+        RoomGroupKind.Space => group.RoomIds.Select(id => _roomsById.GetValueOrDefault(id)).OfType<RoomViewModel>(),
+        _ => Rooms.Where(room => !room.IsDirect && !_roomIdsInSpaces.Contains(room.RoomId)),
+    };
+
+    /// <summary>Where a room is shown when the user opens it from outside its group. A room can be in several spaces.</summary>
+    private RoomGroupViewModel GroupOf(RoomViewModel room)
+    {
+        if (room.IsDirect)
+            return _directMessages;
+        return _spaces.FirstOrDefault(space => space.RoomIds.Contains(room.RoomId)) ?? _roomsWithoutSpace;
+    }
+
     internal void RefreshSidebar()
     {
+        List<RoomGroupViewModel> groups = [_directMessages, .. _spaces];
+        if (RoomsOf(_roomsWithoutSpace).Any())
+            groups.Add(_roomsWithoutSpace);
+        CollectionSync.Apply(RoomGroups, groups);
+        foreach (var group in groups)
+            group.HasUnread = RoomsOf(group).Any(room => room.HasUnread || room.ActiveThreads.Any(thread => thread.HasUnread));
+
+        var selectedRoom = SelectedConversation?.Room;
+        if (SelectedRoomGroup is not { } selectedGroup || !groups.Contains(selectedGroup) ||
+            (selectedRoom != null && !RoomsOf(selectedGroup).Contains(selectedRoom)))
+        {
+            var wanted = selectedRoom != null ? GroupOf(selectedRoom) : groups.FirstOrDefault(g => RoomsOf(g).Any()) ?? _directMessages;
+            if (wanted != SelectedRoomGroup)
+            {
+                // Refreshes the room list through OnSelectedRoomGroupChanged.
+                SelectedRoomGroup = wanted;
+                return;
+            }
+            selectedGroup = wanted;
+        }
+
         var entries = new List<object>();
-        foreach (var room in Rooms)
+        foreach (var room in RoomsOf(selectedGroup))
         {
             entries.Add(room);
             var active = room.ActiveThreads.ToList();
@@ -342,7 +442,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         _roomsById.Remove(room.RoomId);
         Rooms.Remove(room);
         if (SelectedConversation?.Room == room)
-            SelectedConversation = Rooms.FirstOrDefault();
+            SelectedConversation = (SelectedRoomGroup is { } group ? RoomsOf(group).FirstOrDefault() : null) ?? Rooms.FirstOrDefault();
         RefreshSidebar();
     }
 

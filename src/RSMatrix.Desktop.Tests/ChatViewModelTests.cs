@@ -107,6 +107,75 @@ public class ChatViewModelTests
         await Assert.That(chat.SelectedConversation).IsEqualTo(chat.Rooms[0]);
     }
 
+    private static readonly ChatRoomInfo SpaceRoomA = Room with { RoomId = "!a:example.org", Name = "A" };
+    private static readonly ChatRoomInfo SpaceRoomB = Room with { RoomId = "!b:example.org", Name = "B" };
+    private static readonly ChatRoomInfo Lounge = Room with { RoomId = "!lounge:example.org", Name = "Lounge" };
+    private static readonly ChatRoomInfo AliceDirect = Room with { RoomId = "!alice:example.org", Name = "Alice", IsDirect = true };
+
+    /// <summary>A space with A and B, Lounge in no space, and a direct chat with Alice. B has the newest message.</summary>
+    private static ChatViewModel CreateChatWithSpace()
+    {
+        var chat = CreateChat();
+        chat.Apply(new RoomJoined(SpaceRoomA, Message("$a", Noon.AddMinutes(1), "In A") with { RoomId = SpaceRoomA.RoomId }));
+        chat.Apply(new RoomJoined(SpaceRoomB, Message("$b", Noon.AddMinutes(4), "In B") with { RoomId = SpaceRoomB.RoomId }));
+        chat.Apply(new RoomJoined(Lounge, Message("$l", Noon.AddMinutes(2), "In Lounge") with { RoomId = Lounge.RoomId }));
+        chat.Apply(new RoomJoined(AliceDirect, Message("$d", Noon.AddMinutes(3), "Hi") with { RoomId = AliceDirect.RoomId }));
+        chat.Apply(new SpacesChanged([new ChatSpaceInfo("!space:example.org", "Space", null, [SpaceRoomA.RoomId, SpaceRoomB.RoomId])]));
+        return chat;
+    }
+
+    private static RoomGroupViewModel Group(ChatViewModel chat, string name) => chat.RoomGroups.Single(g => g.Name == name);
+
+    [Test]
+    public async Task The_Space_Bar_Groups_Direct_Messages_Spaces_And_Rooms_Without_Space()
+    {
+        await using var chat = CreateChatWithSpace();
+
+        await Assert.That(string.Join(",", chat.RoomGroups.Select(g => g.Name))).IsEqualTo("Direct messages,Space,Rooms");
+        chat.SelectedRoomGroup = Group(chat, "Space");
+        await Assert.That(SidebarTitles(chat)).IsEqualTo("A | B");
+        chat.SelectedRoomGroup = Group(chat, "Direct messages");
+        await Assert.That(SidebarTitles(chat)).IsEqualTo("Alice");
+        chat.SelectedRoomGroup = Group(chat, "Rooms");
+        await Assert.That(SidebarTitles(chat)).IsEqualTo("Lounge");
+    }
+
+    [Test]
+    public async Task A_Group_Remembers_Its_Conversation_And_Opening_A_Room_Shows_Its_Group()
+    {
+        await using var chat = CreateChatWithSpace();
+        chat.Apply(new ConnectionChanged(ConnectionState.Online, null));
+        await Assert.That(chat.SelectedConversation!.Title).IsEqualTo("B");
+        await Assert.That(chat.SelectedRoomGroup!.Name).IsEqualTo("Space");
+
+        chat.SelectedConversation = chat.Rooms.Single(r => r.Name == "A");
+        chat.SelectedRoomGroup = Group(chat, "Rooms");
+        await Assert.That(chat.SelectedConversation!.Title).IsEqualTo("Lounge");
+
+        chat.SelectedRoomGroup = Group(chat, "Space");
+        await Assert.That(chat.SelectedConversation!.Title).IsEqualTo("A");
+
+        chat.SelectedConversation = chat.Rooms.Single(r => r.Name == "Alice");
+        await Assert.That(chat.SelectedRoomGroup!.Name).IsEqualTo("Direct messages");
+    }
+
+    [Test]
+    public async Task Groups_Show_Unread_And_Rooms_Without_Space_Go_Away_When_Empty()
+    {
+        await using var chat = CreateChatWithSpace();
+        chat.Apply(new ConnectionChanged(ConnectionState.Online, null));
+        chat.SelectedConversation = chat.Rooms.Single(r => r.Name == "Lounge");
+        chat.Apply(new MessageReceived(SpaceRoomA, Message("$new", Noon.AddMinutes(5), "New") with { RoomId = SpaceRoomA.RoomId }));
+
+        await Assert.That(Group(chat, "Space").HasUnread).IsTrue();
+        await Assert.That(Group(chat, "Rooms").HasUnread).IsFalse();
+
+        chat.Apply(new SpacesChanged([new ChatSpaceInfo("!space:example.org", "Space", null, [SpaceRoomA.RoomId, SpaceRoomB.RoomId, Lounge.RoomId])]));
+        await Assert.That(string.Join(",", chat.RoomGroups.Select(g => g.Name))).IsEqualTo("Direct messages,Space");
+        await Assert.That(chat.SelectedConversation!.Title).IsEqualTo("Lounge");
+        await Assert.That(chat.SelectedRoomGroup!.Name).IsEqualTo("Space");
+    }
+
     private static async Task WaitUntil(Func<bool> condition)
     {
         for (var i = 0; i < 100 && !condition(); i++)

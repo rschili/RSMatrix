@@ -1,7 +1,7 @@
 namespace RSMatrix.Models;
 
 /// <summary>Everything the client receives, as one of a few small records.</summary>
-public union Update(NewMessage, MessageChanged, RoomChanged, PresenceChanged, Request, ConnectionChanged, ClientIssue);
+public union Update(NewMessage, MessageChanged, RoomChanged, SpaceChanged, PresenceChanged, Request, ConnectionChanged, ClientIssue);
 
 public sealed record NewMessage(Message Message);
 
@@ -62,4 +62,28 @@ public enum RoomChange
     Unread,
     /// <summary><see cref="Room.TypingUsers"/> changed.</summary>
     Typing,
+    /// <summary><see cref="Room.Spaces"/> changed: a space added or removed the room, or the user joined or left a space that lists it.</summary>
+    Spaces,
+}
+
+/// <summary>
+/// Something changed on a space. <see cref="Space"/> already holds the new values. The first sync of a session fills in
+/// all spaces without reporting changes; <see cref="MatrixClient.Spaces"/> lists them.
+/// </summary>
+public sealed record SpaceChanged(Space Space, SpaceChange Change);
+
+public enum SpaceChange
+{
+    /// <summary>The result of <see cref="Space.DisplayName"/> changed.</summary>
+    Name,
+    Topic,
+    Avatar,
+    /// <summary>
+    /// Someone joined or left the space. Also comes when the current user joined or left it, see <see cref="Space.IsJoined"/>.
+    /// </summary>
+    Members,
+    /// <summary><see cref="Space.Rooms"/> changed: rooms were added, removed or reordered.</summary>
+    Rooms,
+    /// <summary>The user moved the space to another position in <see cref="MatrixClient.Spaces"/>, in another client.</summary>
+    Order,
 }

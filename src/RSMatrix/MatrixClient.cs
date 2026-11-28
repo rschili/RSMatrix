@@ -69,10 +69,16 @@ public sealed class MatrixClient : IAsyncDisposable
     private ConcurrentDictionary<string, User> _users = new(StringComparer.Ordinal);
 
     /// <summary>
-    /// The rooms the current user is in. Filled by the first sync before <see cref="LoginAsync"/> and
+    /// The rooms the current user is in, without spaces. Filled by the first sync before <see cref="LoginAsync"/> and
     /// <see cref="ResumeAsync"/> return; it loads no further data per room. Changes come as <see cref="RoomChanged"/>.
     /// </summary>
-    public IReadOnlyList<Room> Rooms => _rooms.Values.Where(room => room.IsJoined).ToList();
+    public IReadOnlyList<Room> Rooms => _rooms.Values.Where(room => room.IsJoined && room.Space == null).ToList();
+
+    /// <summary>
+    /// The spaces the current user is in, in the order the user set in another client, then by name. Subspaces are
+    /// listed like other spaces. Filled by the first sync like <see cref="Rooms"/>. Changes come as <see cref="SpaceChanged"/>.
+    /// </summary>
+    public IReadOnlyList<Space> Spaces => SortSpaces(_rooms.Values.Where(room => room.IsJoined).Select(room => room.Space).OfType<Space>());
 
     /// <summary>Whether the first sync of this session was handled. It fills in the rooms without reporting changes.</summary>
     private bool _hasSynced;
@@ -917,6 +923,7 @@ public sealed class MatrixClient : IAsyncDisposable
             await Encryption.HandleSyncAsync(response).ConfigureAwait(false);
 
         List<Update> updates = [];
+        HashSet<Room> joinedOrLeft = [];
         if (response.AccountData?.Events is { } accountData)
             HandleAccountDataReceived(null, accountData);
         if (response.Presence?.Events is { } presence)
@@ -962,6 +969,13 @@ public sealed class MatrixClient : IAsyncDisposable
                 {
                     lock (room)
                         room.IsJoined = true;
+                    joinedOrLeft.Add(room);
+                }
+                if (room.Space is { } space)
+                {
+                    // Spaces have no messages to report.
+                    AddSpaceChanges(space, before, membersChanged, newlyJoined, updates);
+                    continue;
                 }
                 // The first sync fills in every room, and a room we just joined is new as a whole. Reporting each
                 // detail of that as a change would only be noise.
@@ -983,10 +997,17 @@ public sealed class MatrixClient : IAsyncDisposable
                     continue;
                 lock (room)
                     room.IsJoined = false;
-                if (_hasSynced)
+                joinedOrLeft.Add(room);
+                if (!_hasSynced)
+                    continue;
+                if (room.Space is { } space)
+                    updates.Add(new SpaceChanged(space, SpaceChange.Members));
+                else
                     updates.Add(new RoomChanged(room, RoomChange.Members));
             }
         }
+
+        UpdateSpaceLinks(joinedOrLeft, updates);
 
         // Stripped invite state can already tell us that a room is encrypted, so a send right after joining stays encrypted.
         if (response.Rooms?.Invites is { } invites)
@@ -1051,10 +1072,121 @@ public sealed class MatrixClient : IAsyncDisposable
     }
 
     private sealed record RoomSnapshot(string DisplayName, string? Topic, string? AvatarUrl, bool IsEncrypted,
-        (int, int, bool) Unread, IReadOnlyList<RoomUser> TypingUsers)
+        (int, int, bool) Unread, IReadOnlyList<RoomUser> TypingUsers, string? SpaceOrder)
     {
         public static RoomSnapshot Of(Room room) => new(room.DisplayName, room.Topic, room.AvatarUrl, room.IsEncrypted,
-            (room.NotificationCount, room.MentionCount, room.HasUnread), room.TypingUsers);
+            (room.NotificationCount, room.MentionCount, room.HasUnread), room.TypingUsers, room.SpaceOrder);
+    }
+
+    private void AddSpaceChanges(Space space, RoomSnapshot before, bool membersChanged, bool newlyJoined, List<Update> updates)
+    {
+        if (!_hasSynced)
+            return;
+        if (newlyJoined)
+        {
+            updates.Add(new SpaceChanged(space, SpaceChange.Members));
+            return;
+        }
+        var after = RoomSnapshot.Of(space.Room);
+        if (after.DisplayName != before.DisplayName)
+            updates.Add(new SpaceChanged(space, SpaceChange.Name));
+        if (after.Topic != before.Topic)
+            updates.Add(new SpaceChanged(space, SpaceChange.Topic));
+        if (after.AvatarUrl != before.AvatarUrl)
+            updates.Add(new SpaceChanged(space, SpaceChange.Avatar));
+        if (membersChanged)
+            updates.Add(new SpaceChanged(space, SpaceChange.Members));
+        if (after.SpaceOrder != before.SpaceOrder)
+            updates.Add(new SpaceChanged(space, SpaceChange.Order));
+    }
+
+    /// <summary>
+    /// Recomputes <see cref="Space.Rooms"/> and <see cref="Room.Spaces"/> from the m.space.child events of the joined
+    /// spaces. Rooms and spaces joined or left in this sync already got their own update.
+    /// </summary>
+    private void UpdateSpaceLinks(HashSet<Room> joinedOrLeft, List<Update> updates)
+    {
+        var spaces = Spaces;
+        var spacesByRoom = new Dictionary<Room, List<Space>>();
+        foreach (var space in spaces)
+        {
+            var children = ReadSpaceChildren(space.Room);
+            foreach (var child in children)
+            {
+                if (!spacesByRoom.TryGetValue(child, out var parents))
+                    spacesByRoom[child] = parents = [];
+                parents.Add(space);
+            }
+            if (children.SequenceEqual(space.Rooms))
+                continue;
+            lock (space.Room)
+                space.Rooms = children;
+            if (_hasSynced && !joinedOrLeft.Contains(space.Room))
+                updates.Add(new SpaceChanged(space, SpaceChange.Rooms));
+        }
+
+        foreach (var room in _rooms.Values)
+        {
+            if (room.Space is { IsJoined: false, Rooms.Count: > 0 } leftSpace)
+            {
+                lock (room)
+                    leftSpace.Rooms = [];
+                continue;
+            }
+            IReadOnlyList<Space> parents = spacesByRoom.TryGetValue(room, out var found) ? found : [];
+            var previous = room.Spaces;
+            if (parents.SequenceEqual(previous))
+                continue;
+            lock (room)
+                room.Spaces = parents;
+            // A renamed space can reorder the list without changing it.
+            if (_hasSynced && room.IsJoined && !joinedOrLeft.Contains(room) && !parents.ToHashSet().SetEquals(previous))
+                updates.Add(new RoomChanged(room, RoomChange.Spaces));
+        }
+    }
+
+    /// <summary>
+    /// The joined rooms a space lists, sorted as the spec orders space children: by a valid order string, then by the
+    /// time the child was added, then by room ID. Children without servers to join through don't count.
+    /// </summary>
+    private List<Room> ReadSpaceChildren(Room space)
+    {
+        var children = new List<(Room Room, string? Order, long Timestamp)>();
+        foreach (var ((type, stateKey), childEvent) in space.StateEvents)
+        {
+            if (type != "m.space.child" || !HasVia(childEvent.Content))
+                continue;
+            if (!_rooms.TryGetValue(stateKey, out var room) || !room.IsJoined || room.Space != null)
+                continue;
+            var order = childEvent.Content.TryGetProperty("order", out var orderValue) ? ReadOrder(orderValue) : null;
+            children.Add((room, order, childEvent.OriginServerTs));
+        }
+        return children
+            .OrderBy(child => child.Order == null)
+            .ThenBy(child => child.Order, StringComparer.Ordinal)
+            .ThenBy(child => child.Timestamp)
+            .ThenBy(child => child.Room.RoomId.Full, StringComparer.Ordinal)
+            .Select(child => child.Room)
+            .ToList();
+
+        static bool HasVia(JsonElement content)
+            => content.TryGetProperty("via", out var via) && via.ValueKind == JsonValueKind.Array
+                && via.EnumerateArray().Any(server => server.ValueKind == JsonValueKind.String && server.GetString() != "");
+    }
+
+    private static List<Space> SortSpaces(IEnumerable<Space> spaces) => spaces
+        .OrderBy(space => space.Room.SpaceOrder == null)
+        .ThenBy(space => space.Room.SpaceOrder, StringComparer.Ordinal)
+        .ThenBy(space => space.DisplayName, StringComparer.CurrentCultureIgnoreCase)
+        .ThenBy(space => space.RoomId.Full, StringComparer.Ordinal)
+        .ToList();
+
+    /// <summary>Returns the order string of a space child or m.space_order, or null if it is invalid: at most 50 printable ASCII characters.</summary>
+    private static string? ReadOrder(JsonElement value)
+    {
+        if (value.ValueKind != JsonValueKind.String || value.GetString() is not { Length: <= 50 } order)
+            return null;
+        return order.All(c => c is >= '\x20' and <= '\x7E') ? order : null;
     }
 
     internal void ReportRoomChange(Room room, RoomChange change) => _updates.Writer.TryWrite(new RoomChanged(room, change));
@@ -1269,6 +1401,17 @@ public sealed class MatrixClient : IAsyncDisposable
                 if (e.StateKey == "")
                     HandleRoomEncryptionEvent(room, e.Content);
                 break;
+            case "m.room.create" when e.StateKey == "":
+                // The room type is set at creation and never changes.
+                if (IsSpaceType(e.Content!.Value) && room.Space == null)
+                {
+                    lock (room)
+                        room.Space = new Space(room);
+                }
+                break;
+            case "m.space.child":
+                // Read from Room.StateEvents after the sync, see UpdateSpaceLinks.
+                break;
             default:
                 // Room.StateEvents keeps the raw content of every state event.
                 Diagnostics.ReportUnhandled(Logger, UnhandledKind.StateEvent, e.Type, e);
@@ -1419,7 +1562,7 @@ public sealed class MatrixClient : IAsyncDisposable
 
         foreach (var e in events)
         {
-            if (e.Type is not ("m.room.member" or "m.room.encryption" or "m.room.name" or "m.room.topic" or "m.room.avatar" or "m.room.canonical_alias"))
+            if (e.Type is not ("m.room.member" or "m.room.encryption" or "m.room.name" or "m.room.topic" or "m.room.avatar" or "m.room.canonical_alias" or "m.room.create"))
                 Diagnostics.ReportUnhandled(Logger, UnhandledKind.InviteStateEvent, e.Type, e);
         }
 
@@ -1436,7 +1579,8 @@ public sealed class MatrixClient : IAsyncDisposable
             avatarUrl: string.IsNullOrWhiteSpace(avatarUrl) ? null : avatarUrl,
             canonicalAlias: alias,
             isDirect: Parse<RoomMemberContent>(ownMember)?.IsDirect == true,
-            isEncrypted: RoomState("m.room.encryption") != null);
+            isEncrypted: RoomState("m.room.encryption") != null,
+            isSpace: RoomState("m.room.create") is { } createEvent && IsSpaceType(createEvent.Content));
         Logger.LogInformation("Received {Invite}", invite);
         return invite;
     }
@@ -1896,10 +2040,25 @@ public sealed class MatrixClient : IAsyncDisposable
         var kind = roomId == null ? UnhandledKind.AccountData : UnhandledKind.RoomAccountData;
         foreach (var ev in accountData)
         {
-            if (ev != null)
-                Diagnostics.ReportUnhandled(Logger, kind, ev.Type, ev);
+            if (ev == null)
+                continue;
+            // Element writes the unstable name of MSC3230.
+            if (roomId != null && ev.Type is "m.space_order" or "org.matrix.msc3230.space_order")
+            {
+                var room = GetOrAddRoom(roomId);
+                var order = ev.Content is { ValueKind: JsonValueKind.Object } content && content.TryGetProperty("order", out var value)
+                    ? ReadOrder(value) : null;
+                lock (room)
+                    room.SpaceOrder = order;
+                continue;
+            }
+            Diagnostics.ReportUnhandled(Logger, kind, ev.Type, ev);
         }
     }
+
+    private static bool IsSpaceType(JsonElement createContent)
+        => createContent.ValueKind == JsonValueKind.Object && createContent.TryGetProperty("type", out var type)
+            && type.ValueKind == JsonValueKind.String && type.GetString() == "m.space";
 
     // Edits, reactions, threads and replies are handled; other relation types of messages are not.
     private void ReportUnhandledRelation(RelatesTo? relatesTo, RoomEvent? example)

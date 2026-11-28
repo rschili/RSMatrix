@@ -43,6 +43,7 @@ public sealed class MatrixChatSession : IChatSession
         _events.Writer.TryWrite(new ConnectionChanged(ConnectionState.Online, null));
         foreach (var room in client.Rooms)
             AddRoom(room);
+        WriteSpaces();
         _pumps = ForwardUpdatesAsync();
     }
 
@@ -236,6 +237,9 @@ public sealed class MatrixChatSession : IChatSession
                     case RoomChanged { Room: var room } when !_rooms.ContainsKey(room.RoomId.Full):
                         AddRoom(room);
                         break;
+                    case SpaceChanged or RoomChanged { Change: RoomChange.Spaces }:
+                        WriteSpaces();
+                        break;
                     case RoomChanged { Room: var room }:
                         _events.Writer.TryWrite(new RoomUpdated(ToRoomInfo(room)));
                         break;
@@ -261,6 +265,12 @@ public sealed class MatrixChatSession : IChatSession
         var latest = room.LatestMessage is { IsDeleted: false } message ? ToChatMessage(message) : null;
         _events.Writer.TryWrite(new RoomJoined(ToRoomInfo(room), latest));
     }
+
+    private void WriteSpaces()
+        => _events.Writer.TryWrite(new SpacesChanged(_client.Spaces
+            .Select(space => new ChatSpaceInfo(space.RoomId.Full, space.DisplayName, space.AvatarUrl,
+                space.Rooms.Select(room => room.RoomId.Full).ToList()))
+            .ToList()));
 
     private ChatRoomInfo ToRoomInfo(Room room)
         => new(room.RoomId.Full, room.DisplayName, room.IsEncrypted, room.IsDirect, GetRoomAvatarUrl(room));

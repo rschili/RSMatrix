@@ -55,6 +55,10 @@ public sealed class SampleChatSession : IChatSession
             [Erin.UserId] = new(PresenceState.Offline, "On vacation until Monday", _now.AddDays(-9)),
             [Builder.UserId] = new(PresenceState.Online, IsCurrentlyActive: true),
         }, StringComparer.Ordinal);
+        // Lounge is in no space, so the space bar shows all three kinds of groups.
+        _events.Writer.TryWrite(new SpacesChanged([
+            new ChatSpaceInfo("!rsmatrix:sample.local", "RSMatrix", null, [General.RoomId, Design.RoomId, Builds.RoomId]),
+        ]));
         foreach (var chatEvent in CreateEvents())
             _events.Writer.TryWrite(chatEvent);
         _events.Writer.TryWrite(new ConnectionChanged(ConnectionState.Online, null));
