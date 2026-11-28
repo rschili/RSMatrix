@@ -369,6 +369,18 @@ internal class PresenceResponse
     public string? StatusMessage { get; set; }
 }
 
+internal class UploadResponse
+{
+    [JsonPropertyName("content_uri")]
+    public string? ContentUri { get; set; }
+}
+
+internal class MediaConfigResponse
+{
+    [JsonPropertyName("m.upload.size")]
+    public long? UploadSize { get; set; }
+}
+
 internal class EventIdResponse
 {
     [JsonPropertyName("event_id")]

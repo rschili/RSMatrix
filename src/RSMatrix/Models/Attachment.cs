@@ -120,3 +120,9 @@ public sealed class Attachment
 /// <param name="ContentType">The MIME type the server gave.</param>
 /// <param name="FileName">The name the uploader gave, if any. It comes from another user: strip directories before using it as a path.</param>
 public sealed record MediaFile(byte[] Content, string? ContentType, string? FileName);
+
+/// <summary>A smaller version of an image to send along with it, made by the caller.</summary>
+/// <param name="MimeType">The thumbnail's type, like image/jpeg.</param>
+/// <param name="Width">The width in pixels.</param>
+/// <param name="Height">The height in pixels.</param>
+public sealed record ThumbnailUpload(byte[] Content, string MimeType, int Width, int Height);

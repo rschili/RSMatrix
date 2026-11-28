@@ -40,6 +40,7 @@ public sealed class SampleChatSession : IChatSession
     private int _nextEventNumber;
     private readonly Dictionary<string, int> _historyPageByOldestEventId = [];
     private readonly ConcurrentDictionary<string, ChatPresence> _presenceByUserId;
+    private readonly ConcurrentDictionary<string, byte[]> _uploadsByUri = new(StringComparer.Ordinal);
 
     public SampleChatSession(DateTimeOffset? now = null)
     {
@@ -80,6 +81,27 @@ public sealed class SampleChatSession : IChatSession
             threadRootId: threadRootId, replyToEventId: replyToEventId);
         _events.Writer.TryWrite(new MessageReceived(room, message));
         _ = ReadLaterAsync(room, message.EventId);
+        return message.EventId;
+    }
+
+    public long? MaxUploadSize => 10_000_000;
+
+    public async Task<string> SendFileAsync(string roomId, OutgoingFile file, string? replyToEventId, string? threadRootId,
+        CancellationToken cancellationToken)
+    {
+        using var memory = new MemoryStream();
+        await using (var content = file.OpenContent())
+            await content.CopyToAsync(memory, cancellationToken).ConfigureAwait(false);
+        await Task.Delay(TimeSpan.FromMilliseconds(500), cancellationToken).ConfigureAwait(false);
+        var uri = $"mxc://sample.local/upload-{Interlocked.Increment(ref _nextEventNumber)}";
+        _uploadsByUri[uri] = memory.ToArray();
+        var room = AllRooms.First(r => r.RoomId == roomId);
+        var message = file.Image is { } image
+            ? CreateMessage(room, Me, DateTimeOffset.Now, ChatMessageKind.Image, file.FileName, threadRootId: threadRootId,
+                replyToEventId: replyToEventId, image: new MediaReference(uri, file.FileName, image.Width, image.Height))
+            : CreateMessage(room, Me, DateTimeOffset.Now, ChatMessageKind.Text, file.FileName, threadRootId: threadRootId,
+                replyToEventId: replyToEventId, file: new FileBlock(uri, file.FileName, file.Size));
+        _events.Writer.TryWrite(new MessageReceived(room, message));
         return message.EventId;
     }
 
@@ -166,6 +188,8 @@ public sealed class SampleChatSession : IChatSession
 
     public async Task<byte[]?> DownloadMediaAsync(string mxcUri, CancellationToken cancellationToken)
     {
+        if (_uploadsByUri.TryGetValue(mxcUri, out var upload))
+            return upload;
         var name = mxcUri switch
         {
             LandscapeUri or LandscapeFileUri => "landscape.png",

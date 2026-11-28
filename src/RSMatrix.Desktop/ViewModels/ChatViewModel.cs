@@ -107,6 +107,25 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
 
     public int JoinedMemberCount => Members.Count(m => !m.IsInvited);
 
+    /// <summary>The open upload dialog, if any.</summary>
+    [ObservableProperty]
+    public partial UploadViewModel? Upload { get; private set; }
+
+    /// <summary>Opens the upload dialog for a file to send to the selected room or thread.</summary>
+    public void OpenUpload(UploadSource source)
+    {
+        if (SelectedConversation is not { } conversation)
+            return;
+        UploadViewModel? upload = null;
+        upload = new UploadViewModel(source, _session.MaxUploadSize, conversation.SendFileAsync, () =>
+        {
+            if (Upload == upload)
+                Upload = null;
+        });
+        Upload = upload;
+        _ = upload.LoadAsync();
+    }
+
     /// <summary>The latest problem reported by the session, until dismissed.</summary>
     [ObservableProperty]
     public partial string? Issue { get; private set; }

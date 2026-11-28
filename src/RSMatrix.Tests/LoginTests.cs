@@ -26,6 +26,7 @@ public class LoginTests
         await Assert.That(ephemeral).IsEqualTo(ephemeralNotTypes == null ? null : $$"""{"not_types":["{{ephemeralNotTypes}}"]}""");
         await Assert.That(filter.RootElement.TryGetProperty("presence", out _)).IsEqualTo(withoutPresence);
         await Assert.That(handler.PresenceCount).IsEqualTo(withoutPresence ? 0 : 1);
+        await Assert.That(client.MaxUploadSize).IsEqualTo(1000L);
     }
 
     [Test]
@@ -105,6 +106,8 @@ public class LoginTests
                     return Json("""{"errcode":"M_UNKNOWN","error":"Temporarily unavailable"}""", HttpStatusCode.ServiceUnavailable);
                 return Json("""{"capabilities":{}}""");
             }
+            if (path == "/_matrix/client/v1/media/config")
+                return Json("""{"m.upload.size":1000}""");
             if (path.EndsWith("/status", StringComparison.Ordinal))
             {
                 PresenceCount++;

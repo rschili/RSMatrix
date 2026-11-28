@@ -29,6 +29,12 @@ public sealed class MatrixClient : IAsyncDisposable
 
     internal Filter? Filter { get; private set; }
 
+    /// <summary>
+    /// The largest file in bytes the server accepts, read once at login and resume. Null when the server doesn't say.
+    /// Sending a larger file throws <see cref="MatrixResponseException"/> with M_TOO_LARGE.
+    /// </summary>
+    public long? MaxUploadSize { get; internal set; }
+
     /// <summary>Set when the client was logged in with a store directory.</summary>
     internal EncryptionEngine? Encryption { get; set; }
 
@@ -486,8 +492,10 @@ public sealed class MatrixClient : IAsyncDisposable
 
         var serverCapabilities = await MatrixRetry.ExecuteAsync(http, "Fetching capabilities",
             () => MatrixHelper.FetchCapabilitiesAsync(http)).ConfigureAwait(false);
+        var maxUploadSize = await FetchMaxUploadSizeAsync(http).ConfigureAwait(false);
         var client = new MatrixClient(http, userId, parsedVersions, serverCapabilities.Capabilities)
         {
+            MaxUploadSize = maxUploadSize,
             _password = password,
             _deviceId = deviceId,
             _sessionStore = sessionStore,
@@ -506,6 +514,20 @@ public sealed class MatrixClient : IAsyncDisposable
             ExceptionDispatchInfo.Throw(failure);
         }
         return client;
+    }
+
+    private static async Task<long?> FetchMaxUploadSizeAsync(HttpClientParameters http)
+    {
+        try
+        {
+            var config = await MatrixHelper.FetchMediaConfigAsync(http).ConfigureAwait(false);
+            return config.UploadSize is > 0 ? config.UploadSize : null;
+        }
+        catch (Exception ex) when (ex is MatrixResponseException or HttpRequestException or System.Text.Json.JsonException)
+        {
+            http.Logger.LogWarning(ex, "Couldn't fetch the server's upload limit; uploads go out without checking it.");
+            return null;
+        }
     }
 
     private static string ToBaseUri(Uri homeserver) => homeserver.AbsoluteUri.TrimEnd('/');

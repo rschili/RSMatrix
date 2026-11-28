@@ -106,7 +106,12 @@
                     </Border>
                   </Panel>
                   <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
-                    <TextBlock Classes="roomName" Classes.unread="{Binding HasUnread}" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                    <!-- Left aligned, so the shield follows the name and the name gets trimmed first. -->
+                    <Grid ColumnDefinitions="*,Auto" HorizontalAlignment="Left">
+                      <TextBlock Classes="roomName" Classes.unread="{Binding HasUnread}" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                      <Path Grid.Column="1" Classes="icon encrypted" Width="12" Height="12" Margin="5,0,0,0" VerticalAlignment="Center"
+                            Data="{StaticResource EncryptedIcon}" IsVisible="{Binding IsEncrypted}" ToolTip.Tip="End-to-end encrypted" />
+                    </Grid>
                     <TextBlock Classes="caption secondary" Text="{Binding LastMessagePreview}" TextTrimming="CharacterEllipsis" MaxLines="1"
                                IsVisible="{DynamicResource ShowRoomPreviews}" />
                   </StackPanel>
@@ -141,7 +146,7 @@
     </Border>
 
     <!-- Selected room -->
-    <Grid Grid.Column="1" RowDefinitions="Auto,Auto,*,Auto">
+    <Grid x:Name="ConversationArea" Grid.Column="1" RowDefinitions="Auto,Auto,*,Auto" DragDrop.AllowDrop="True">
       <Border Height="56" Padding="24,0" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,0,1"
               IsVisible="{Binding SelectedConversation, Converter={x:Static ObjectConverters.IsNotNull}}">
         <Grid ColumnDefinitions="Auto,Auto,Auto,*,Auto" VerticalAlignment="Center">
@@ -151,7 +156,7 @@
             <TextBlock Classes="title tertiary" Text="›" />
           </StackPanel>
           <TextBlock Grid.Column="1" Classes="title" Text="{Binding SelectedConversation.Title}" TextTrimming="CharacterEllipsis" MaxWidth="560" />
-          <Path Grid.Column="2" Classes="icon" Width="13" Height="13" Margin="8,0,0,0" Data="{StaticResource LockIcon}"
+          <Path Grid.Column="2" Classes="icon encrypted" Width="16" Height="16" Margin="8,0,0,0" Data="{StaticResource EncryptedIcon}"
                 IsVisible="{Binding SelectedConversation.Room.IsEncrypted}" ToolTip.Tip="End-to-end encrypted" VerticalAlignment="Center" />
           <Button Grid.Column="4" Classes="icon memberListToggle" Classes.active="{Binding IsMemberListOpen}" Margin="0,0,-12,0"
                   Command="{Binding ToggleMemberListCommand}" ToolTip.Tip="Members">
@@ -200,10 +205,14 @@
               <Path Classes="icon" Width="10" Height="10" Data="{StaticResource CloseIcon}" />
             </Button>
           </Grid>
-          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
-            <TextBox x:Name="Composer" Classes="composer" MaxHeight="220"
+          <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="2">
+            <TextBox x:Name="Composer" Classes="composer" MaxHeight="220" Margin="0,0,4,0"
                      Text="{Binding SelectedConversation.Draft}" PlaceholderText="{Binding SelectedConversation.ComposerPlaceholder}" />
-            <Button Grid.Column="1" Classes="icon" VerticalAlignment="Bottom" Command="{Binding SelectedConversation.SendCommand}"
+            <Button Grid.Column="1" Classes="icon" VerticalAlignment="Bottom" Click="OnAttachClick"
+                    ToolTip.Tip="Send a file. You can also paste or drop one here.">
+              <Path Classes="icon" Data="{StaticResource AttachIcon}" />
+            </Button>
+            <Button Grid.Column="2" Classes="icon" VerticalAlignment="Bottom" Command="{Binding SelectedConversation.SendCommand}"
                     ToolTip.Tip="Send (Enter). Shift+Enter starts a new line.">
               <Path Classes="icon" Data="{StaticResource SendIcon}" />
             </Button>
@@ -250,5 +259,8 @@
     </Panel>
 
     <views:ImageViewer x:Name="Viewer" Grid.ColumnSpan="3" />
+    <Panel Grid.ColumnSpan="3" IsVisible="{Binding Upload, Converter={x:Static ObjectConverters.IsNotNull}}">
+      <views:UploadDialog DataContext="{Binding Upload}" />
+    </Panel>
   </Grid>
 </UserControl>

@@ -91,6 +91,23 @@ public sealed class MatrixChatSession : IChatSession
         CancellationToken cancellationToken)
         => GetRoom(roomId).SendMessageAsync(text, replyToId: replyToEventId, threadRootId: threadRootId).WaitAsync(cancellationToken);
 
+    public long? MaxUploadSize => _client.MaxUploadSize;
+
+    public async Task<string> SendFileAsync(string roomId, OutgoingFile file, string? replyToEventId, string? threadRootId,
+        CancellationToken cancellationToken)
+    {
+        var room = GetRoom(roomId);
+        await using var content = file.OpenContent();
+        if (file.Image is not { } image)
+        {
+            return await room.SendFileAsync(content, file.MimeType, file.FileName, replyToId: replyToEventId, threadRootId: threadRootId,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+        }
+        var thumbnail = image.Thumbnail is { } t ? new ThumbnailUpload(t.Content, t.MimeType, t.Width, t.Height) : null;
+        return await room.SendImageAsync(content, file.MimeType, file.FileName, image.Width, image.Height, thumbnail,
+            replyToId: replyToEventId, threadRootId: threadRootId, cancellationToken: cancellationToken).ConfigureAwait(false);
+    }
+
     public async Task<HistoryPage> LoadHistoryAsync(string roomId, string? beforeEventId, int limit, CancellationToken cancellationToken)
     {
         var room = GetRoom(roomId);

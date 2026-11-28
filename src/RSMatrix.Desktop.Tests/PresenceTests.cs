@@ -137,6 +137,9 @@ public class PresenceTests
         public IAsyncEnumerable<ChatEvent> ReadEventsAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<string> SendTextAsync(string roomId, string text, string? replyToEventId, string? threadRootId,
             CancellationToken cancellationToken) => throw new NotSupportedException();
+        public long? MaxUploadSize => null;
+        public Task<string> SendFileAsync(string roomId, OutgoingFile file, string? replyToEventId, string? threadRootId,
+            CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task SendReactionAsync(string roomId, string targetEventId, string key, CancellationToken cancellationToken)
             => throw new NotSupportedException();
         public Task RemoveReactionAsync(string roomId, string targetEventId, string key, CancellationToken cancellationToken)

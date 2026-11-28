@@ -77,6 +77,9 @@ internal static class MatrixHelper
         return await HttpClientHelper.SendAsync<CapabilitiesResponse>(parameters, "/_matrix/client/v3/capabilities").ConfigureAwait(false);
     }
 
+    public static Task<MediaConfigResponse> FetchMediaConfigAsync(HttpClientParameters parameters)
+        => HttpClientHelper.SendAsync<MediaConfigResponse>(parameters, "/_matrix/client/v1/media/config");
+
     public static async Task<FilterResponse> PostFilterAsync(HttpClientParameters parameters, MatrixId user, Filter filter)
     {
         ArgumentNullException.ThrowIfNull(parameters);
@@ -172,7 +175,8 @@ internal static class MatrixHelper
         await HttpClientHelper.SendAsync(httpClientParameters, path, HttpMethod.Put, content, cancellationToken).ConfigureAwait(false);
     }
 
-    internal static async Task<EventIdResponse> PutRoomEventAsync(HttpClientParameters httpClientParameters, MatrixId roomId, string eventType, JsonObject content)
+    internal static async Task<EventIdResponse> PutRoomEventAsync(HttpClientParameters httpClientParameters, MatrixId roomId, string eventType, JsonObject content,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(httpClientParameters, nameof(httpClientParameters));
         ArgumentNullException.ThrowIfNull(roomId, nameof(roomId));
@@ -181,7 +185,8 @@ internal static class MatrixHelper
 
         var txnId = httpClientParameters.NextTransactionId();
         var path = $"/_matrix/client/v3/rooms/{Uri.EscapeDataString(roomId.Full)}/send/{Uri.EscapeDataString(eventType)}/{txnId}";
-        return await HttpClientHelper.SendAsync<EventIdResponse>(httpClientParameters, path, HttpMethod.Put, JsonContent.Create(content)).ConfigureAwait(false);
+        return await HttpClientHelper.SendAsync<EventIdResponse>(httpClientParameters, path, HttpMethod.Put, JsonContent.Create(content),
+            cancellationToken).ConfigureAwait(false);
     }
 
     internal static async Task<EventIdResponse> PutRedactionAsync(HttpClientParameters httpClientParameters, MatrixId roomId, string eventId, string? reason)

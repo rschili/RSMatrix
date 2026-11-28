@@ -30,7 +30,7 @@ The line below the user's name in the bottom left shows the presence and status 
 
 ## Looking at it without a display
 
-`make desktop-snapshots` renders the app headless with sample data and writes PNG files to `temp/snapshots`: the signed-out window and sign-in dialog, each sample room in light and dark, the message actions, a thread, scrolling back, the composer, a narrow window, the member list in a wide and a narrow window, the presence menu, the settings dialog, the classic message layout and a few appearance choices. With `--live USER_ID PASSWORD HOMESERVER` it signs in to a server instead and renders every room.
+`make desktop-snapshots` renders the app headless with sample data and writes PNG files to `temp/snapshots`: the signed-out window and sign-in dialog, each sample room in light and dark, the message actions, a thread, scrolling back, the composer, a narrow window, the member list in a wide and a narrow window, the presence menu, the upload dialog, the settings dialog, the classic message layout and a few appearance choices. With `--live USER_ID PASSWORD HOMESERVER` it signs in to a server instead and renders every room.
 
 ## How it is built
 
@@ -38,6 +38,7 @@ The line below the user's name in the bottom left shows the presence and status 
 - `Matrix/MatrixChatSession` implements it with `MatrixClient`. Workarounds for things RSMatrix lacks live in this one class.
 - `Sample/SampleChatSession` implements it with built-in data, including formatting and images that RSMatrix doesn't deliver yet.
 - `Content/` turns message bodies into a `MessageDocument`. The HTML parser interprets only the tags and attributes the spec suggests. Links must be absolute with an allowed scheme, and images load only from `mxc://` URIs. Nothing is rendered by a browser engine.
+- `Content/ImageShrinker` scales images down and turns them upright for the upload dialog, with the SkiaSharp that comes with Avalonia.
 - `Controls/` renders documents as native Avalonia controls: selectable text with clickable links and spoilers, code blocks, quotes, lists, tables and images.
 - `ViewModels/` uses CommunityToolkit.Mvvm. A room and each of its threads are a `ConversationViewModel` with their own `RoomTimeline`, which keeps day separators, sender grouping and duplicate handling out of the views. They share one `RoomMessages`, which attaches reactions, read receipts and reply targets to their message.
 - `Views/TimelineView` keeps the reader at the newest message, and keeps the visible messages in place while older ones load above. Mouse wheel steps glide instead of jumping, because Avalonia has no smooth wheel scrolling.
@@ -47,7 +48,6 @@ The line below the user's name in the bottom left shows the presence and status 
 The app works around these, and each would make it simpler or better:
 
 - **Formatted messages**: RSMatrix exposes `Message.Html`, but the app currently renders only the plain-text body.
-- **Images and other media**: image and other media messages arrive, but there is no media download.
 - **Sign out**: RSMatrix has `LogoutAsync`, but the app only disconnects, which leaves the device signed in.
 - **Read state**: RSMatrix offers the server's counts and `HasUnread`, but the app still counts unread messages itself, only from the start of the session, and doesn't mark rooms as read yet.
 - **Reactions and read receipts**: reactions arrive and are shown, but read receipts are not delivered. Only reactions sent in this session can be removed.

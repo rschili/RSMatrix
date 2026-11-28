@@ -123,6 +123,8 @@ void RenderSample()
 
     RenderPresence(chat);
     chat.ToggleMemberListCommand.Execute(null);
+    // After the Lounge snapshots above, which would show the sent image.
+    RenderUpload(chat);
 
     RenderSettings(chat);
 }
@@ -271,6 +273,53 @@ void RenderImageViewer(ChatViewModel chat)
     Pump(TimeSpan.FromMilliseconds(200));
     if (viewer.IsVisible)
         throw new InvalidOperationException("Esc should close the image viewer.");
+}
+
+// A large pasted picture, shrunk by default, then sent; and a file over the server's limit.
+void RenderUpload(ChatViewModel chat)
+{
+    chat.SelectedConversation = chat.Rooms.First(r => r.Name == "Lounge");
+    Pump(TimeSpan.FromMilliseconds(300));
+    var picture = LargePicture();
+    chat.OpenUpload(new UploadSource("image.png", picture.Length, () => new MemoryStream(picture)));
+    for (var i = 0; i < 300 && chat.Upload?.UploadCommand.CanExecute(null) != true; i++)
+        Pump(TimeSpan.FromMilliseconds(20));
+    Pump(TimeSpan.FromMilliseconds(300));
+    Save("upload-image");
+
+    chat.Upload!.UploadCommand.Execute(null);
+    Pump(TimeSpan.FromMilliseconds(1500));
+    if (chat.Upload != null)
+        throw new InvalidOperationException("Upload should close the dialog.");
+    Save("upload-sent");
+
+    var archive = new byte[12_000_000];
+    chat.OpenUpload(new UploadSource("backup.zip", archive.Length, () => new MemoryStream(archive)));
+    Pump(TimeSpan.FromMilliseconds(500));
+    Save("upload-file-too-large");
+    window.GetVisualDescendants().OfType<UploadDialog>().Single()
+        .RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Escape });
+    Pump(TimeSpan.FromMilliseconds(200));
+    if (chat.Upload != null)
+        throw new InvalidOperationException("Esc should close the upload dialog.");
+}
+
+// The sample landscape at the size of a phone photo, with grain like one, so it's a few megabytes.
+static byte[] LargePicture()
+{
+    using var resource = typeof(SampleChatSession).Assembly.GetManifestResourceStream("RSMatrix.Desktop.Sample.landscape.png")!;
+    using var landscape = SkiaSharp.SKBitmap.Decode(resource);
+    using var large = landscape.Resize(new SkiaSharp.SKImageInfo(4000, 2500, SkiaSharp.SKColorType.Rgba8888, SkiaSharp.SKAlphaType.Premul),
+        new SkiaSharp.SKSamplingOptions(SkiaSharp.SKCubicResampler.Mitchell));
+    var pixels = large.GetPixelSpan();
+    var grain = new Random(1);
+    for (var i = 0; i < pixels.Length; i++)
+    {
+        if (i % 4 != 3)
+            pixels[i] = (byte)Math.Clamp(pixels[i] + grain.Next(-6, 7), 0, 255);
+    }
+    using var data = large.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
+    return data.ToArray();
 }
 
 void RenderMessageActions(ChatViewModel chat)

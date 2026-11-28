@@ -50,6 +50,25 @@ internal static class HttpClientHelper
         using var linked = Link(parameters, cancellationToken);
         cancellationToken = linked?.Token ?? parameters.CancellationToken;
         using var response = await SendRequestAsync(parameters, path, method, content, cancellationToken).ConfigureAwait(false);
+        return await ReadJsonAsync<TResponse>(parameters, path, response, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Sends a body that is too large to hold in memory twice, like a file upload. <paramref name="createContent"/>
+    /// is called for each attempt, since a rate-limited request starts over.
+    /// </summary>
+    public static async Task<TResponse> SendStreamingAsync<TResponse>(HttpClientParameters parameters, string path, HttpMethod method,
+        Func<HttpContent> createContent, CancellationToken cancellationToken)
+    {
+        using var linked = Link(parameters, cancellationToken);
+        cancellationToken = linked?.Token ?? parameters.CancellationToken;
+        using var response = await SendRequestCoreAsync(parameters, path, method, createContent, cancellationToken, streamBody: false).ConfigureAwait(false);
+        return await ReadJsonAsync<TResponse>(parameters, path, response, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<TResponse> ReadJsonAsync<TResponse>(HttpClientParameters parameters, string path, HttpResponseMessage response,
+        CancellationToken cancellationToken)
+    {
         TResponse? result;
         var diagnostics = parameters.Diagnostics;
         if (diagnostics.Mode == DiagnosticsMode.Off)
@@ -106,9 +125,6 @@ internal static class HttpClientHelper
         ArgumentNullException.ThrowIfNull(parameters);
         ArgumentException.ThrowIfNullOrEmpty(relativePath);
         ObjectDisposedException.ThrowIf(parameters.IsDisposed, typeof(MatrixClient));
-        var fullPath = string.Concat(parameters.BaseUri, relativePath);
-        var requestMethod = method ?? HttpMethod.Get;
-        var debugPath = $"{requestMethod} {fullPath}";
 
         // Each retry needs a fresh HttpRequestMessage, but exactly the same payload and
         // URL (including txnId). Never reconstruct a message via PutMessageAsync here.
@@ -116,7 +132,24 @@ internal static class HttpClientHelper
         var body = content == null ? null : await content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
         var contentHeaders = content?.Headers.Select(h => KeyValuePair.Create(h.Key, h.Value.ToArray())).ToArray();
         if (body != null)
-            parameters.Diagnostics.LogBody(parameters.Logger, "Request", debugPath, body);
+            parameters.Diagnostics.LogBody(parameters.Logger, "Request", $"{method ?? HttpMethod.Get} {parameters.BaseUri}{relativePath}", body);
+        Func<HttpContent>? createContent = body == null ? null : () =>
+        {
+            var copy = new ByteArrayContent(body);
+            foreach (var header in contentHeaders!)
+                copy.Headers.TryAddWithoutValidation(header.Key, header.Value);
+            return copy;
+        };
+        return await SendRequestCoreAsync(parameters, relativePath, method, createContent, cancellationToken, streamBody).ConfigureAwait(false);
+    }
+
+    private static async Task<HttpResponseMessage> SendRequestCoreAsync(HttpClientParameters parameters, string relativePath, HttpMethod? method,
+        Func<HttpContent>? createContent, CancellationToken cancellationToken, bool streamBody)
+    {
+        ObjectDisposedException.ThrowIf(parameters.IsDisposed, typeof(MatrixClient));
+        var fullPath = string.Concat(parameters.BaseUri, relativePath);
+        var requestMethod = method ?? HttpMethod.Get;
+        var debugPath = $"{requestMethod} {fullPath}";
         var client = parameters.HttpClient;
         var rateLimitCount = 0;
 
@@ -129,12 +162,8 @@ internal static class HttpClientHelper
                 request.Headers.Accept.Add(new System.Net.Http.Headers.MediaTypeWithQualityHeaderValue(MediaTypeNames.Application.Json));
             if (!string.IsNullOrWhiteSpace(parameters.BearerToken))
                 request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", parameters.BearerToken);
-            if (body != null)
-            {
-                request.Content = new ByteArrayContent(body);
-                foreach (var header in contentHeaders!)
-                    request.Content.Headers.TryAddWithoutValidation(header.Key, header.Value);
-            }
+            if (createContent != null)
+                request.Content = createContent();
 
             parameters.Logger.LogInformation("Sending request {Path}", debugPath);
             var response = await client.SendAsync(request,

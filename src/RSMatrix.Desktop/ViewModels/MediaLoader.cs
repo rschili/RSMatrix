@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Avalonia.Media.Imaging;
 using RSMatrix.Desktop.Chat;
 using RSMatrix.Desktop.Content;
@@ -22,7 +23,20 @@ public sealed class MediaLoader(IChatSession session) : IDisposable
 
     private readonly Dictionary<string, Task<Bitmap?>> _images = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Task<Bitmap?>> _avatars = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, Func<Stream>> _localFiles = new(StringComparer.Ordinal);
     private readonly CancellationTokenSource _lifetime = new();
+    private int _nextLocalFile;
+
+    /// <summary>
+    /// Makes a file that is being sent available under a key that works like an mxc URI, so its message shows it
+    /// before the server has it.
+    /// </summary>
+    public string AddLocalFile(Func<Stream> openContent)
+    {
+        var key = $"local:{Interlocked.Increment(ref _nextLocalFile)}";
+        _localFiles[key] = openContent;
+        return key;
+    }
 
     /// <summary>An image in a message. Call on the UI thread. Returns null when the image is not available.</summary>
     public Task<Bitmap?> LoadImageAsync(MediaReference media)
@@ -40,7 +54,7 @@ public sealed class MediaLoader(IChatSession session) : IDisposable
     {
         try
         {
-            var content = await session.DownloadMediaAsync(mxcUri, _lifetime.Token).ConfigureAwait(false);
+            var content = await DownloadAsync(mxcUri, _lifetime.Token).ConfigureAwait(false);
             if (content == null)
                 return null;
             return (content, await Task.Run(() => Decode(content, MaxFullDecodeWidth)).ConfigureAwait(false));
@@ -58,7 +72,14 @@ public sealed class MediaLoader(IChatSession session) : IDisposable
     public async Task SaveAsync(string mxcUri, Stream destination, IProgress<long> progress, CancellationToken cancellationToken)
     {
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, cancellationToken);
-        await session.DownloadMediaAsync(mxcUri, new ProgressStream(destination, progress), linked.Token).ConfigureAwait(false);
+        var output = new ProgressStream(destination, progress);
+        if (_localFiles.TryGetValue(mxcUri, out var openContent))
+        {
+            await using var content = openContent();
+            await content.CopyToAsync(output, linked.Token).ConfigureAwait(false);
+            return;
+        }
+        await session.DownloadMediaAsync(mxcUri, output, linked.Token).ConfigureAwait(false);
     }
 
     private static Task<Bitmap?> GetOrLoad(Dictionary<string, Task<Bitmap?>> cache, string mxcUri, Func<string, Task<Bitmap?>> load)
@@ -73,8 +94,19 @@ public sealed class MediaLoader(IChatSession session) : IDisposable
 
     // An image without a thumbnail, like an encrypted one whose sender didn't attach one, loads whole.
     private Task<Bitmap?> LoadImageAsync(string mxcUri) => DecodeAsync(async token =>
-        await session.DownloadThumbnailAsync(mxcUri, ImageThumbnailWidth, ImageThumbnailHeight, crop: false, token).ConfigureAwait(false)
-        ?? await session.DownloadMediaAsync(mxcUri, token).ConfigureAwait(false));
+        _localFiles.ContainsKey(mxcUri) ? await DownloadAsync(mxcUri, token).ConfigureAwait(false)
+        : await session.DownloadThumbnailAsync(mxcUri, ImageThumbnailWidth, ImageThumbnailHeight, crop: false, token).ConfigureAwait(false)
+          ?? await session.DownloadMediaAsync(mxcUri, token).ConfigureAwait(false));
+
+    private async Task<byte[]?> DownloadAsync(string mxcUri, CancellationToken cancellationToken)
+    {
+        if (!_localFiles.TryGetValue(mxcUri, out var openContent))
+            return await session.DownloadMediaAsync(mxcUri, cancellationToken).ConfigureAwait(false);
+        await using var content = openContent();
+        using var memory = new MemoryStream();
+        await content.CopyToAsync(memory, cancellationToken).ConfigureAwait(false);
+        return memory.ToArray();
+    }
 
     private async Task<Bitmap?> DecodeAsync(Func<CancellationToken, Task<byte[]?>> download)
     {

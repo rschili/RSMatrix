@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - `Room.LatestMessage`: the newest message the client holds for a room, for room lists.
 - `MatrixClient.LoginAsync`, `GetStoredSession` and `ResumeAsync`. With a store directory, the client keeps its access token, sync position and encryption keys there, one session per user, and a restarted client resumes, including messages sent while it was offline. If the server rejects the stored sync position, the client syncs from scratch. With a store, the server can create the device ID. A new login replaces the stored session and logs out its device.
-- Experimental end-to-end encryption, with Olm and Megolm implemented in C#. It is on when the client has a store directory. Messages in encrypted rooms are then decrypted, and messages, replies, edits and reactions are encrypted automatically. Not supported: interactive device verification, key backup, key requests and encrypted attachments.
+- Experimental end-to-end encryption, with Olm and Megolm implemented in C#. It is on when the client has a store directory. Messages in encrypted rooms are then decrypted, and messages, replies, edits and reactions are encrypted automatically. Not supported: interactive device verification, key backup and key requests.
 - Cross-signing: a recovery key signs a new device, `MatrixClient.SetUpCrossSigningAsync` creates the account's identity, `MatrixClient.EncryptionState` shows where the client stands.
 - `ReceivedTextMessage.IsEncrypted`.
 - `MatrixClient.Issues`: a channel that reports problems the client keeps running through (`DecryptionFailed`, `RoomKeyNotShared`, `AutoJoinFailed`, `DeviceNotCrossSigned`, `IdentityChanged`). It keeps the latest 100 issues.
@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `ConnectionChanged` updates and `MatrixClient.IsOnline`, for when the sync fails and when it works again.
 - `OptionalUpdates` on `LoginAsync` and `ResumeAsync`: bots can leave receipts, typing and presence out of the sync.
 - `Room.TypingUsers`, reported as `RoomChange.Typing`.
+- Media: `Message.Attachment` for images, files, audio and video, with downloads and thumbnails; `MatrixClient.DownloadAsync` and `DownloadThumbnailAsync` for avatars and other mxc URIs. `Room.SendImageAsync` and `Room.SendFileAsync` upload and send, checked against `MatrixClient.MaxUploadSize`. Encrypted rooms encrypt and decrypt files automatically.
 - Presence: `PresenceChanged` updates, `User.StatusMessage`, `User.LastActiveAt`, and `MatrixClient.SetPresenceAsync` and `SetStatusMessageAsync`. The chosen presence goes with every sync, so it stays until changed, and a resumed session starts with it.
 - Read state: `Room.NotificationCount`, `Room.MentionCount` and `Room.HasUnread`, reported as `RoomChange.Unread`. `Room.MarkAsReadAsync()` marks the whole room as read.
 - After a soft logout, the client logs in again with the same device and keeps its sync position, while running and when resuming. Without a password it reports `PasswordRequiredException`.

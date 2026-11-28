@@ -96,6 +96,27 @@ public abstract partial class ConversationViewModel : ObservableObject
 
     private bool CanSend() => !string.IsNullOrWhiteSpace(Draft);
 
+    /// <summary>Sends a file or image. It shows in the timeline right away, from the local file.</summary>
+    internal async Task SendFileAsync(OutgoingFile file)
+    {
+        var replyTo = ReplyingTo?.EventId;
+        ReplyingTo = null;
+        var localUri = Chat.Media.AddLocalFile(file.OpenContent);
+        // Like received ones: images without a caption have an empty body, files show their name.
+        var message = file.Image is { } image
+            ? new ChatMessage(Room.RoomId, "", Chat.CurrentUser, DateTimeOffset.Now, ChatMessageKind.Image, "",
+                new MessageDocument([new ImageBlock(new MediaReference(localUri, file.FileName, image.Width, image.Height))]),
+                Room.IsEncrypted, ThreadRootId, replyTo)
+            : new ChatMessage(Room.RoomId, "", Chat.CurrentUser, DateTimeOffset.Now, ChatMessageKind.Text, file.FileName,
+                new MessageDocument([new FileBlock(localUri, file.FileName, file.Size)]), Room.IsEncrypted, ThreadRootId, replyTo);
+        var pending = CreateMessageViewModel(message);
+        pending.OutgoingFile = file;
+        pending.IsPending = true;
+        Timeline.Append(pending);
+        OnMessageAdded(message);
+        await DeliverAsync(pending);
+    }
+
     [RelayCommand]
     private Task RetryAsync(MessageViewModel? message)
         => message is { SendError: not null } ? DeliverAsync(message) : Task.CompletedTask;
@@ -106,8 +127,10 @@ public abstract partial class ConversationViewModel : ObservableObject
         pending.IsPending = true;
         try
         {
-            var eventId = await Chat.Session.SendTextAsync(Room.RoomId, pending.Body, pending.ReplyToEventId,
-                pending.ThreadRootId, CancellationToken.None);
+            var eventId = pending.OutgoingFile is { } file
+                ? await Chat.Session.SendFileAsync(Room.RoomId, file, pending.ReplyToEventId, pending.ThreadRootId, CancellationToken.None)
+                : await Chat.Session.SendTextAsync(Room.RoomId, pending.Body, pending.ReplyToEventId, pending.ThreadRootId,
+                    CancellationToken.None);
             Timeline.ConfirmSent(pending, eventId);
         }
         catch (Exception ex)

@@ -34,6 +34,12 @@
     <Setter Property="Height" Value="16" />
   </Style>
 
+  <!-- The shield on end-to-end encrypted rooms -->
+  <Style Selector="Path.icon.encrypted">
+    <Setter Property="Stroke" Value="{DynamicResource OnlineBrush}" />
+    <Setter Property="StrokeThickness" Value="2" />
+  </Style>
+
   <!-- Borderless buttons holding an icon -->
   <Style Selector="Button.icon">
     <Setter Property="Background" Value="Transparent" />

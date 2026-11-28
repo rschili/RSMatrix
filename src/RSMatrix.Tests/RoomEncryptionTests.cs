@@ -25,7 +25,9 @@ public class RoomEncryptionTests
             () => message.ReplyAsync("secret", "<b>secret</b>", notice: true, quote: false),
             () => message.EditAsync("secret", "<b>secret</b>"),
             () => room.SendReactionAsync("$original", "🤫"),
-            () => message.SendReactionAsync("🤫")
+            () => message.SendReactionAsync("🤫"),
+            () => room.SendImageAsync(new MemoryStream([1]), "image/png", "secret.png"),
+            () => room.SendFileAsync(new MemoryStream([1]), "text/plain", "secret.txt")
         ];
         foreach (var send in sends)
         {

@@ -2,7 +2,10 @@ using System.ComponentModel;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
+using Avalonia.Media.Imaging;
+using Avalonia.Platform.Storage;
 using RSMatrix.Desktop.Controls;
 using RSMatrix.Desktop.ViewModels;
 
@@ -24,6 +27,104 @@ public partial class ChatView : UserControl
         AddHandler(PointerWheelChangedEvent, OnActivity, RoutingStrategies.Tunnel, handledEventsToo: true);
         AddHandler(KeyDownEvent, OnActivity, RoutingStrategies.Tunnel, handledEventsToo: true);
         AddHandler(MediaImageView.ViewRequestedEvent, OnImageViewRequested);
+        Composer.AddHandler(TextBox.PastingFromClipboardEvent, OnComposerPasting);
+        ConversationArea.AddHandler(DragDrop.DragOverEvent, OnDragOver);
+        ConversationArea.AddHandler(DragDrop.DropEvent, OnDrop);
+    }
+
+    private bool _isPastingText;
+
+    /// <summary>Files and pictures on the clipboard open the upload dialog; text is pasted as usual.</summary>
+    private async void OnComposerPasting(object? sender, RoutedEventArgs e)
+    {
+        if (_isPastingText || _viewModel is not { } chat || TopLevel.GetTopLevel(this)?.Clipboard is not { } clipboard)
+            return;
+        // Reading the clipboard takes a moment; the text is pasted afterwards if there's no file.
+        e.Handled = true;
+        UploadSource? upload = null;
+        try
+        {
+            upload = await ReadUploadAsync(clipboard);
+        }
+        catch (Exception ex)
+        {
+            chat.ReportIssue($"Couldn't read the clipboard: {ex.Message}");
+            return;
+        }
+        if (upload != null)
+        {
+            chat.OpenUpload(upload);
+            return;
+        }
+        _isPastingText = true;
+        try
+        {
+            Composer.Paste();
+        }
+        finally
+        {
+            _isPastingText = false;
+        }
+    }
+
+    private static async Task<UploadSource?> ReadUploadAsync(IClipboard clipboard)
+    {
+        if (await clipboard.TryGetFilesAsync() is { } items && items.OfType<IStorageFile>().FirstOrDefault() is { } file)
+            return await ToUploadAsync(file);
+        // Some apps put a picture next to copied text; the text is what the user meant then.
+        if (!string.IsNullOrEmpty(await clipboard.TryGetTextAsync()))
+            return null;
+        using var bitmap = await clipboard.TryGetBitmapAsync();
+        if (bitmap == null)
+            return null;
+        using var png = new MemoryStream();
+        bitmap.Save(png, new PngBitmapEncoderOptions());
+        var content = png.ToArray();
+        return new UploadSource("image.png", content.Length, () => new MemoryStream(content, writable: false));
+    }
+
+    /// <summary>Reads from the file's path when it has one, which keeps large files out of memory.</summary>
+    private static async Task<UploadSource> ToUploadAsync(IStorageFile file)
+    {
+        if (file.TryGetLocalPath() is { } path)
+            return new UploadSource(file.Name, new FileInfo(path).Length, () => File.OpenRead(path));
+        await using var stream = await file.OpenReadAsync();
+        using var memory = new MemoryStream();
+        await stream.CopyToAsync(memory);
+        var content = memory.ToArray();
+        return new UploadSource(file.Name, content.Length, () => new MemoryStream(content, writable: false));
+    }
+
+    private async void OnAttachClick(object? sender, RoutedEventArgs e)
+    {
+        if (_viewModel is not { } chat || TopLevel.GetTopLevel(this) is not { } topLevel)
+            return;
+        var files = await topLevel.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions { Title = "Send a file" });
+        if (files.Count > 0)
+            await OpenUploadAsync(chat, files[0]);
+    }
+
+    private void OnDragOver(object? sender, DragEventArgs e)
+        => e.DragEffects = _viewModel?.SelectedConversation != null && e.DataTransfer.Contains(DataFormat.File)
+            ? DragDropEffects.Copy : DragDropEffects.None;
+
+    /// <summary>Only the first of several dropped files is sent.</summary>
+    private async void OnDrop(object? sender, DragEventArgs e)
+    {
+        if (_viewModel is { } chat && e.DataTransfer.TryGetFiles()?.OfType<IStorageFile>().FirstOrDefault() is { } file)
+            await OpenUploadAsync(chat, file);
+    }
+
+    private static async Task OpenUploadAsync(ChatViewModel chat, IStorageFile file)
+    {
+        try
+        {
+            chat.OpenUpload(await ToUploadAsync(file));
+        }
+        catch (Exception ex)
+        {
+            chat.ReportIssue($"Couldn't read {file.Name}: {ex.Message}");
+        }
     }
 
     private void OnImageViewRequested(object? sender, RoutedEventArgs e)

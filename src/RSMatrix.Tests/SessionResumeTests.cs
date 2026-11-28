@@ -623,6 +623,8 @@ public class SessionResumeTests
             }
             if (path == "/_matrix/client/v3/capabilities")
                 return Json("""{"capabilities":{}}""");
+            if (path == "/_matrix/client/v1/media/config")
+                return Json("""{"m.upload.size":1000}""");
             if (path == "/_matrix/client/v3/keys/upload")
             {
                 var body = JsonNode.Parse(await request.Content!.ReadAsStringAsync(cancellationToken))!;

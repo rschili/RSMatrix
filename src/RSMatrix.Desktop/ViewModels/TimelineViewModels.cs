@@ -115,6 +115,9 @@ public sealed partial class MessageViewModel : TimelineItemViewModel
 
     public IAsyncRelayCommand<MessageViewModel?>? RetryCommand { get; }
 
+    /// <summary>The file of a message this client sends, for sending it again after a failure.</summary>
+    internal OutgoingFile? OutgoingFile { get; set; }
+
     /// <summary>The message this one replies to, once it is loaded.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ReplyToName), nameof(ReplyToPreview))]

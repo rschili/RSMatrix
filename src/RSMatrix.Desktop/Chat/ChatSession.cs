@@ -24,6 +24,15 @@ public interface IChatSession : IAsyncDisposable
     Task<string> SendTextAsync(string roomId, string text, string? replyToEventId, string? threadRootId,
         CancellationToken cancellationToken);
 
+    /// <summary>The largest file in bytes the server accepts, or null when it doesn't say.</summary>
+    long? MaxUploadSize { get; }
+
+    /// <summary>Uploads a file or image and sends it. Returns the event ID of the sent message.</summary>
+    /// <param name="replyToEventId">The message this one replies to, or null.</param>
+    /// <param name="threadRootId">The thread to send to, or null for the room's main timeline.</param>
+    Task<string> SendFileAsync(string roomId, OutgoingFile file, string? replyToEventId, string? threadRootId,
+        CancellationToken cancellationToken);
+
     /// <summary>Reacts to a message. The reaction comes back as a <see cref="ReactionReceived"/> event.</summary>
     Task SendReactionAsync(string roomId, string targetEventId, string key, CancellationToken cancellationToken);
 
@@ -61,6 +70,14 @@ public interface IChatSession : IAsyncDisposable
     /// <summary>Sets the text others see with the current user's presence. Null clears it.</summary>
     Task SetStatusMessageAsync(string? statusMessage, CancellationToken cancellationToken);
 }
+
+/// <summary>A file to send.</summary>
+/// <param name="OpenContent">Opens the content for reading; called again when sending is retried.</param>
+/// <param name="Image">Set for images, which others see in the timeline.</param>
+public sealed record OutgoingFile(string FileName, string MimeType, long Size, Func<Stream> OpenContent, OutgoingImage? Image = null);
+
+/// <param name="Thumbnail">A smaller version for previews, or null when the image is small itself.</param>
+public sealed record OutgoingImage(int Width, int Height, EncodedImage? Thumbnail);
 
 /// <param name="AvatarUrl">The user's picture as an mxc:// URI, or null to show a letter.</param>
 public sealed record ChatUser(string UserId, string DisplayName, string? AvatarUrl = null);

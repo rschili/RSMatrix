@@ -155,21 +155,121 @@ public class Room
     /// <returns>The event ID of the sent message</returns>
     public Task<string> SendMessageAsync(string body, string? html = null, bool notice = false, string? replyToId = null,
         string? threadRootId = null, IList<MatrixId>? mentions = null)
-    {
-        // Clients without threads show a thread message as a reply to the thread's latest message.
-        string? threadFallbackId = null;
-        if (threadRootId != null)
-        {
-            lock (TimelineLock)
-                threadFallbackId = Cache.FindLatestInThread(threadRootId)?.EventId ?? threadRootId;
-        }
-        return SendMessageInternalAsync(notice ? "m.notice" : "m.text", body, html, replyToId, mentions, threadRootId, threadFallbackId);
-    }
+        => SendMessageInternalAsync(notice ? "m.notice" : "m.text", body, html, replyToId, mentions, threadRootId, FindThreadFallbackId(threadRootId));
 
     internal async Task<string> SendMessageInternalAsync(string msgType, string body, string? html,
         string? replyToId, IList<MatrixId>? mentions, string? threadRootId, string? threadFallbackId)
     {
         ArgumentException.ThrowIfNullOrEmpty(body);
+        var content = new RoomMessageContent
+        {
+            MsgType = msgType,
+            Body = body,
+            Mentions = ToMentions(mentions),
+            RelatesTo = CreateRelatesTo(replyToId, threadRootId, threadFallbackId),
+        };
+        if (html != null)
+        {
+            content.Format = HtmlFormat;
+            content.FormattedBody = html;
+        }
+        return await SendRoomEventAsync("m.room.message", content).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Uploads an image and sends it. The SDK doesn't change images: scale them down before, if needed.
+    /// In encrypted rooms, the image and its thumbnail are encrypted before they leave the client.
+    /// </summary>
+    /// <param name="content">The image, read from its current position. The stream stays open.</param>
+    /// <param name="mimeType">The image's type, like image/jpeg.</param>
+    /// <param name="fileName">The name others see and save it as.</param>
+    /// <param name="width">The width in pixels, so others can make room for the image before it loads.</param>
+    /// <param name="height">The height in pixels.</param>
+    /// <param name="thumbnail">
+    /// A smaller version, about 800×600. Servers make their own for unencrypted rooms; in encrypted rooms it's the only
+    /// preview others get.
+    /// </param>
+    /// <param name="caption">Plain text shown with the image.</param>
+    /// <param name="replyToId">The message this one replies to.</param>
+    /// <param name="threadRootId">The first message of the thread to send to, or null for the main timeline.</param>
+    /// <returns>The event ID of the sent message</returns>
+    /// <exception cref="MatrixResponseException">M_TOO_LARGE: the image is over <see cref="MatrixClient.MaxUploadSize"/>.</exception>
+    public Task<string> SendImageAsync(Stream content, string mimeType, string fileName, int? width = null, int? height = null,
+        ThumbnailUpload? thumbnail = null, string? caption = null, string? replyToId = null, string? threadRootId = null,
+        CancellationToken cancellationToken = default)
+        => SendAttachmentAsync("m.image", content, mimeType, fileName, width, height, thumbnail, caption, replyToId, threadRootId,
+            cancellationToken);
+
+    /// <summary>
+    /// Uploads a file and sends it. Use <see cref="SendImageAsync"/> for images, so others see them in the timeline.
+    /// In encrypted rooms, the file is encrypted before it leaves the client.
+    /// </summary>
+    /// <param name="content">The file, read from its current position. The stream stays open.</param>
+    /// <param name="mimeType">The file's type, like application/pdf, or application/octet-stream if unknown.</param>
+    /// <param name="fileName">The name others see and save it as.</param>
+    /// <param name="caption">Plain text shown with the file.</param>
+    /// <param name="replyToId">The message this one replies to.</param>
+    /// <param name="threadRootId">The first message of the thread to send to, or null for the main timeline.</param>
+    /// <returns>The event ID of the sent message</returns>
+    /// <exception cref="MatrixResponseException">M_TOO_LARGE: the file is over <see cref="MatrixClient.MaxUploadSize"/>.</exception>
+    public Task<string> SendFileAsync(Stream content, string mimeType, string fileName, string? caption = null,
+        string? replyToId = null, string? threadRootId = null, CancellationToken cancellationToken = default)
+        => SendAttachmentAsync("m.file", content, mimeType, fileName, null, null, null, caption, replyToId, threadRootId, cancellationToken);
+
+    private async Task<string> SendAttachmentAsync(string msgType, Stream content, string mimeType, string fileName, int? width, int? height,
+        ThumbnailUpload? thumbnail, string? caption, string? replyToId, string? threadRootId, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(content);
+        ArgumentException.ThrowIfNullOrEmpty(mimeType);
+        ArgumentException.ThrowIfNullOrEmpty(fileName);
+        var encrypt = FindRoomForEncryption() != null;
+        var http = Client.HttpClientParameters;
+        var (file, size) = await MediaHelper.UploadAsync(http, content, mimeType, fileName, encrypt, Client.MaxUploadSize, cancellationToken)
+            .ConfigureAwait(false);
+        var info = new MediaInfoContent { MimeType = mimeType, Size = size, Width = width, Height = height };
+        if (thumbnail != null)
+        {
+            using var thumbnailContent = new MemoryStream(thumbnail.Content, writable: false);
+            var (thumbnailFile, thumbnailSize) = await MediaHelper.UploadAsync(http, thumbnailContent, thumbnail.MimeType, null, encrypt,
+                Client.MaxUploadSize, cancellationToken).ConfigureAwait(false);
+            if (encrypt)
+                info.ThumbnailFile = thumbnailFile.ToEncryptedFileContent();
+            else
+                info.ThumbnailUrl = thumbnailFile.Uri.ToString();
+            info.ThumbnailInfo = new ThumbnailInfoContent
+            {
+                MimeType = thumbnail.MimeType, Size = thumbnailSize, Width = thumbnail.Width, Height = thumbnail.Height,
+            };
+        }
+
+        // The body is the caption; without one, it's the file name, which clients show as a message without a caption.
+        var messageContent = new RoomMessageContent
+        {
+            MsgType = msgType,
+            Body = string.IsNullOrEmpty(caption) ? fileName : caption,
+            FileName = fileName,
+            Info = info,
+            Mentions = ToMentions(null),
+            RelatesTo = CreateRelatesTo(replyToId, threadRootId, FindThreadFallbackId(threadRootId)),
+        };
+        if (encrypt)
+            messageContent.File = file.ToEncryptedFileContent();
+        else
+            messageContent.Url = file.Uri.ToString();
+        return await SendRoomEventAsync("m.room.message", messageContent, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Clients without threads show a thread message as a reply to the thread's latest message.</summary>
+    private string? FindThreadFallbackId(string? threadRootId)
+    {
+        if (threadRootId == null)
+            return null;
+        lock (TimelineLock)
+            return Cache.FindLatestInThread(threadRootId)?.EventId ?? threadRootId;
+    }
+
+    private static RelatesTo? CreateRelatesTo(string? replyToId, string? threadRootId, string? threadFallbackId)
+    {
         RelatesTo? relatesTo = null;
         if (threadRootId != null)
             relatesTo = new RelatesTo { RelType = "m.thread", EventId = threadRootId, IsFallingBack = replyToId == null };
@@ -180,14 +280,7 @@ public class Room
             relatesTo ??= new RelatesTo();
             relatesTo.InReplyTo = new InReplyTo { EventId = inReplyTo };
         }
-
-        var content = new RoomMessageContent { MsgType = msgType, Body = body, Mentions = ToMentions(mentions), RelatesTo = relatesTo };
-        if (html != null)
-        {
-            content.Format = HtmlFormat;
-            content.FormattedBody = html;
-        }
-        return await SendRoomEventAsync("m.room.message", content).ConfigureAwait(false);
+        return relatesTo;
     }
 
     /// <summary>
@@ -571,22 +664,31 @@ public class Room
 
     private static readonly JsonSerializerOptions SendOptions = new() { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
 
-    private async Task<string> SendRoomEventAsync(string eventType, object content)
+    private async Task<string> SendRoomEventAsync(string eventType, object content, CancellationToken cancellationToken = default)
     {
         var json = JsonSerializer.SerializeToNode(content, SendOptions)!.AsObject();
+        if (FindRoomForEncryption() is { } room)
+        {
+            json = await Client.Encryption!.EncryptRoomEventAsync(room, eventType, json).ConfigureAwait(false);
+            eventType = "m.room.encrypted";
+        }
+        var response = await MatrixHelper.PutRoomEventAsync(Client.HttpClientParameters, RoomId, eventType, json, cancellationToken).ConfigureAwait(false);
+        return response.EventId ?? "";
+    }
+
+    /// <summary>The room to encrypt for, or null if this room isn't encrypted.</summary>
+    /// <exception cref="NotSupportedException">The room is encrypted, but the client has no encryption.</exception>
+    private Room? FindRoomForEncryption()
+    {
         // A caller can construct another Room wrapper; use the client's canonical room
         // so that observed encryption state cannot be bypassed.
         var room = Client.IsRoomEncrypted(RoomId) ? Client.GetOrAddRoom(RoomId) : this;
-        if (IsEncrypted || room.IsEncrypted)
-        {
-            if (Client.Encryption == null)
-                throw new NotSupportedException($"Cannot send plaintext messages to encrypted room {RoomId.Full}: " +
-                    "log in with a store directory to enable end-to-end encryption.");
-            json = await Client.Encryption.EncryptRoomEventAsync(room, eventType, json).ConfigureAwait(false);
-            eventType = "m.room.encrypted";
-        }
-        var response = await MatrixHelper.PutRoomEventAsync(Client.HttpClientParameters, RoomId, eventType, json).ConfigureAwait(false);
-        return response.EventId ?? "";
+        if (!IsEncrypted && !room.IsEncrypted)
+            return null;
+        if (Client.Encryption == null)
+            throw new NotSupportedException($"Cannot send plaintext messages to encrypted room {RoomId.Full}: " +
+                "log in with a store directory to enable end-to-end encryption.");
+        return room;
     }
 
     /// <summary>
