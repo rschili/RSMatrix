@@ -75,6 +75,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         Chat = new ChatViewModel(session, OnSessionEnded, OpenSettings)
         {
             IsMemberListOpen = settings.IsMemberListOpen,
+            RoomListWidth = settings.RoomListWidth,
         };
         Chat.Presence.Start(settings.Presence);
         _ = Chat.RunAsync();
@@ -137,6 +138,12 @@ public sealed partial class MainWindowViewModel : ObservableObject
         {
             var settings = _localData.LoadSettings();
             settings.IsMemberListOpen = chat.IsMemberListOpen;
+            _localData.SaveSettings(settings);
+        }
+        else if (e.PropertyName == nameof(ChatViewModel.RoomListWidth) && sender is ChatViewModel resized)
+        {
+            var settings = _localData.LoadSettings();
+            settings.RoomListWidth = resized.RoomListWidth;
             _localData.SaveSettings(settings);
         }
     }

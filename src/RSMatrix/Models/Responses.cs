@@ -247,7 +247,7 @@ internal class StrippedStateEvent
     public required string Sender { get; set; }
 }
 
-internal class JoinRoomResponse
+internal class RoomIdResponse
 {
     [JsonPropertyName("room_id")]
     public required string RoomId { get; set; }

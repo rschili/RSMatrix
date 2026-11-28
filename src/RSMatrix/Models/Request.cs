@@ -65,16 +65,12 @@ public sealed class RoomInvite : IRequest
     /// <summary>Whether the invite is to a space. Accepting it joins the space, which then shows up in <see cref="MatrixClient.Spaces"/>.</summary>
     public bool IsSpace { get; }
 
-    /// <summary>Joins the room.</summary>
+    /// <summary>Joins the room. A direct chat is also recorded as one, see <see cref="Room.IsDirect"/>.</summary>
     public async Task AcceptAsync(CancellationToken cancellationToken = default)
     {
         await MatrixHelper.PostJoinRoomAsync(_client.HttpClientParameters, RoomId, cancellationToken: cancellationToken).ConfigureAwait(false);
         if (IsDirect)
-        {
-            var room = _client.GetOrAddRoom(RoomId);
-            lock (room)
-                room.IsDirect = true;
-        }
+            await _client.AddDirectRoomAsync(From.User.UserId, RoomId, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Rejects the invite. The reason is shown to the inviter.</summary>

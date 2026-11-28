@@ -205,14 +205,46 @@ internal static class MatrixHelper
         return await HttpClientHelper.SendAsync<EventIdResponse>(httpClientParameters, path, HttpMethod.Put, content).ConfigureAwait(false);
     }
 
-    internal static async Task<JoinRoomResponse> PostJoinRoomAsync(HttpClientParameters httpClientParameters, MatrixId roomId, string? reason = null,
+    /// <summary>
+    /// Creates a room. Only rate-limited requests are retried: after a lost response the room may exist already, and a
+    /// retry would create a second one.
+    /// </summary>
+    internal static Task<RoomIdResponse> PostCreateRoomAsync(HttpClientParameters httpClientParameters, JsonObject content,
+        CancellationToken cancellationToken)
+        => HttpClientHelper.SendAsync<RoomIdResponse>(httpClientParameters, "/_matrix/client/v3/createRoom", HttpMethod.Post,
+            JsonContent.Create(content), cancellationToken);
+
+    /// <summary>Reads the user's account data of a type, or null if there is none.</summary>
+    internal static async Task<JsonElement?> GetAccountDataAsync(HttpClientParameters httpClientParameters, MatrixId userId, string type,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await HttpClientHelper.SendAsync<JsonElement>(httpClientParameters, AccountDataPath(userId, type), HttpMethod.Get,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+        }
+        catch (MatrixResponseException ex) when (ex.ErrorCode == "M_NOT_FOUND")
+        {
+            return null;
+        }
+    }
+
+    internal static Task PutAccountDataAsync(HttpClientParameters httpClientParameters, MatrixId userId, string type, JsonObject content,
+        CancellationToken cancellationToken)
+        => HttpClientHelper.SendAsync(httpClientParameters, AccountDataPath(userId, type), HttpMethod.Put, JsonContent.Create(content),
+            cancellationToken);
+
+    private static string AccountDataPath(MatrixId userId, string type)
+        => $"/_matrix/client/v3/user/{Uri.EscapeDataString(userId.Full)}/account_data/{Uri.EscapeDataString(type)}";
+
+    internal static async Task<RoomIdResponse> PostJoinRoomAsync(HttpClientParameters httpClientParameters, MatrixId roomId, string? reason = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(httpClientParameters, nameof(httpClientParameters));
         ArgumentNullException.ThrowIfNull(roomId, nameof(roomId));
 
         var path = $"/_matrix/client/v3/rooms/{Uri.EscapeDataString(roomId.Full)}/join";
-        return await HttpClientHelper.SendAsync<JoinRoomResponse>(httpClientParameters, path, HttpMethod.Post, MembershipChangeContent(reason),
+        return await HttpClientHelper.SendAsync<RoomIdResponse>(httpClientParameters, path, HttpMethod.Post, MembershipChangeContent(reason),
             cancellationToken: cancellationToken).ConfigureAwait(false);
     }
 

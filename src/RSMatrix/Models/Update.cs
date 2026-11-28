@@ -64,6 +64,8 @@ public enum RoomChange
     Typing,
     /// <summary><see cref="Room.Spaces"/> changed: a space added or removed the room, or the user joined or left a space that lists it.</summary>
     Spaces,
+    /// <summary><see cref="Room.IsDirect"/> changed.</summary>
+    Direct,
 }
 
 /// <summary>

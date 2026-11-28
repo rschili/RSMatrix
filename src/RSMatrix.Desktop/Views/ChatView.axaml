@@ -16,7 +16,14 @@
     </ContainerQuery>
   </UserControl.Styles>
 
-  <Grid ColumnDefinitions="Auto,Auto,*,Auto" Container.Name="Chat" Container.Sizing="Width">
+  <!-- The room list's width comes from the code-behind: the user's choice or the appearance default. -->
+  <Grid x:Name="ChatLayout" Container.Name="Chat" Container.Sizing="Width">
+    <Grid.ColumnDefinitions>
+      <ColumnDefinition Width="Auto" />
+      <ColumnDefinition MinWidth="180" MaxWidth="500" />
+      <ColumnDefinition Width="*" />
+      <ColumnDefinition Width="Auto" />
+    </Grid.ColumnDefinitions>
 
     <!-- Space bar -->
     <Border Background="{DynamicResource SidebarBackgroundBrush}" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,1,0">
@@ -41,7 +48,7 @@
     </Border>
 
     <!-- Room list -->
-    <Border Grid.Column="1" Width="{DynamicResource SidebarWidth}" Background="{DynamicResource SidebarBackgroundBrush}"
+    <Border Grid.Column="1" Background="{DynamicResource SidebarBackgroundBrush}"
             BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,1,0">
       <DockPanel>
         <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="20,18,18,10">
@@ -242,6 +249,9 @@
         </StackPanel>
       </Border>
     </Grid>
+
+    <GridSplitter Grid.Column="2" HorizontalAlignment="Left" Width="6" Background="Transparent" ResizeDirection="Columns"
+                  DragCompleted="OnRoomListResized" />
 
     <!-- Members of the selected room -->
     <Panel Grid.Column="3" Classes="memberList">

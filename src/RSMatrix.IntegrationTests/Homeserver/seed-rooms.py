@@ -2,7 +2,8 @@
 """Fills a fresh local test server with rooms and messages for trying out clients.
 
 Run after `make matrix-up`. Uses the provisioned users alice, bob and carol. Only talks to
-loopback servers, and does nothing if alice already has rooms.
+loopback servers, and does nothing if it seeded the server before. Integration tests may have
+added rooms already; they don't get in the way.
 """
 import json
 import math
@@ -19,9 +20,11 @@ PORT = os.environ.get("MATRIX_PORT", "8008")
 BASE = f"http://127.0.0.1:{PORT}"
 PASSWORD = "rsmatrix-test-password"
 SERVER = "localhost"
+# Account data of alice that marks a seeded server.
+SEEDED_MARKER = "rsmatrix.seeded"
 
 
-def request(method, path, token=None, body=None, raw=None, content_type="application/json"):
+def request(method, path, token=None, body=None, raw=None, content_type="application/json", missing_ok=False):
     data = raw if raw is not None else (json.dumps(body).encode() if body is not None else None)
     req = urllib.request.Request(BASE + path, data=data, method=method)
     if data is not None:
@@ -34,6 +37,8 @@ def request(method, path, token=None, body=None, raw=None, content_type="applica
         with opener.open(req, timeout=30) as response:
             return json.load(response)
     except urllib.error.HTTPError as error:
+        if missing_ok and error.code == 404:
+            return None
         sys.exit(f"{method} {path} failed: {error.code} {error.read().decode(errors='replace')}")
 
 
@@ -51,6 +56,9 @@ class User:
 
     def call(self, method, path, body=None, **kwargs):
         return request(method, path, self.token, body, **kwargs)
+
+    def account_data_path(self, type):
+        return f"/_matrix/client/v3/user/{urllib.parse.quote(self.id)}/account_data/{type}"
 
     def create_room(self, invite, **options):
         room_id = self.call("POST", "/_matrix/client/v3/createRoom", {"invite": [u.id for u in invite], **options})["room_id"]
@@ -92,8 +100,8 @@ def landscape_png(width=480, height=300):
 def main():
     alice, bob, carol = User("alice"), User("bob"), User("carol")
     try:
-        if alice.call("GET", "/_matrix/client/v3/joined_rooms")["joined_rooms"]:
-            print("Alice already has rooms, so the server was seeded before. Recreate it with make matrix-down matrix-up.")
+        if alice.call("GET", alice.account_data_path(SEEDED_MARKER), missing_ok=True) is not None:
+            print("The server was seeded before. Recreate it with make matrix-down matrix-up.")
             return
 
         for user in (alice, bob, carol):
@@ -119,8 +127,7 @@ def main():
 
         direct = bob.create_room([alice], preset="trusted_private_chat", is_direct=True)
         for user, other in ((alice, bob), (bob, alice)):
-            user.call("PUT", f"/_matrix/client/v3/user/{urllib.parse.quote(user.id)}/account_data/m.direct",
-                      {other.id: [direct]})
+            user.call("PUT", user.account_data_path("m.direct"), {other.id: [direct]})
         bob.send(direct, "Hey Alice, got a minute?")
         alice.send(direct, "Sure, what's up?")
 
@@ -145,6 +152,8 @@ def main():
         history = bob.create_room([alice, carol], name="History", preset="private_chat")
         for number in range(1, 151):
             (bob if number % 3 else carol).send(history, f"Message {number} of 150")
+
+        alice.call("PUT", alice.account_data_path(SEEDED_MARKER), {})
     finally:
         for user in (alice, bob, carol):
             user.logout()

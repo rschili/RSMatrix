@@ -5,7 +5,9 @@ using Microsoft.Extensions.Logging.Abstractions;
 using RSMatrix.Models;
 using RSMatrix.Http;
 using System.Collections.Concurrent;
+using System.Collections.Immutable;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Threading.Channels;
 using RSMatrix.Crypto;
 
@@ -65,6 +67,10 @@ public sealed class MatrixClient : IAsyncDisposable
     }
 
     private ConcurrentDictionary<string, Room> _rooms = new(StringComparer.Ordinal);
+    /// <summary>The direct chats m.direct lists, room IDs by the user ID of the other person. See <see cref="Room.IsDirect"/>.</summary>
+    private ImmutableDictionary<string, ImmutableList<string>> _directRooms = ImmutableDictionary<string, ImmutableList<string>>.Empty;
+    /// <summary>Completed by the first sync after which their condition holds, see <see cref="WaitForSyncAsync"/>.</summary>
+    private readonly ConcurrentDictionary<TaskCompletionSource, Func<bool>> _syncWaiters = new();
 
     private ConcurrentDictionary<string, User> _users = new(StringComparer.Ordinal);
 
@@ -1008,6 +1014,7 @@ public sealed class MatrixClient : IAsyncDisposable
         }
 
         UpdateSpaceLinks(joinedOrLeft, updates);
+        UpdateDirectRooms(joinedOrLeft, updates);
 
         // Stripped invite state can already tell us that a room is encrypted, so a send right after joining stays encrypted.
         if (response.Rooms?.Invites is { } invites)
@@ -1025,6 +1032,7 @@ public sealed class MatrixClient : IAsyncDisposable
         foreach (var update in updates)
             await _updates.Writer.WriteAsync(update, cancellationToken).ConfigureAwait(false);
         _hasSynced = true;
+        CompleteSyncWaiters();
 
         if (response.Rooms?.Knocks is { Count: > 0 } knocks)
             Diagnostics.ReportUnhandled(Logger, UnhandledKind.SyncSection, "rooms.knock", knocks.First().Value);
@@ -1452,13 +1460,6 @@ public sealed class MatrixClient : IAsyncDisposable
             }
         }
 
-        if (roomMember.IsDirect == true)
-        {
-            lock (room)
-            {
-                room.IsDirect = true;
-            }
-        }
         return fromTimeline || (wasKnown && changed);
     }
 
@@ -2052,7 +2053,145 @@ public sealed class MatrixClient : IAsyncDisposable
                     room.SpaceOrder = order;
                 continue;
             }
+            if (roomId == null && ev.Type == "m.direct")
+            {
+                _directRooms = ReadDirectRooms(ev.Content);
+                continue;
+            }
             Diagnostics.ReportUnhandled(Logger, kind, ev.Type, ev);
+        }
+    }
+
+    /// <summary>Room IDs by user ID. Entries that aren't lists of strings are skipped.</summary>
+    private static ImmutableDictionary<string, ImmutableList<string>> ReadDirectRooms(JsonElement? content)
+    {
+        var directRooms = ImmutableDictionary.CreateBuilder<string, ImmutableList<string>>(StringComparer.Ordinal);
+        if (content is not { ValueKind: JsonValueKind.Object } users)
+            return directRooms.ToImmutable();
+        foreach (var user in users.EnumerateObject())
+        {
+            if (user.Value.ValueKind != JsonValueKind.Array)
+                continue;
+            directRooms[user.Name] = [.. user.Value.EnumerateArray()
+                .Where(roomId => roomId.ValueKind == JsonValueKind.String).Select(roomId => roomId.GetString()!)];
+        }
+        return directRooms.ToImmutable();
+    }
+
+    /// <summary>
+    /// Sets <see cref="Room.IsDirect"/> from m.direct. Rooms joined or left in this sync already got their own update.
+    /// </summary>
+    private void UpdateDirectRooms(HashSet<Room> joinedOrLeft, List<Update> updates)
+    {
+        var directRoomIds = _directRooms.Values.SelectMany(roomIds => roomIds).ToHashSet(StringComparer.Ordinal);
+        foreach (var room in _rooms.Values)
+        {
+            var isDirect = room.Space == null && directRoomIds.Contains(room.RoomId.Full);
+            if (isDirect == room.IsDirect)
+                continue;
+            lock (room)
+                room.IsDirect = isDirect;
+            if (_hasSynced && room.IsJoined && !joinedOrLeft.Contains(room))
+                updates.Add(new RoomChanged(room, RoomChange.Direct));
+        }
+    }
+
+    /// <summary>
+    /// Returns the direct chat with the user, or creates one and invites them. An existing chat is one m.direct lists for
+    /// the user, that the current user is in and the other user didn't leave; with several, the one with the newest message.
+    /// A new chat is unencrypted, recorded in m.direct, and returned once the sync joined it and marked it as direct, so it
+    /// is in <see cref="Rooms"/> by then.
+    /// </summary>
+    public async Task<Room> GetOrCreateDirectRoomAsync(MatrixId userId, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(userId);
+        if (FindDirectRoom(userId) is { } existing)
+            return existing;
+
+        var content = new JsonObject
+        {
+            ["preset"] = "trusted_private_chat",
+            ["is_direct"] = true,
+            ["invite"] = new JsonArray(userId.Full),
+        };
+        var created = await MatrixHelper.PostCreateRoomAsync(HttpClientParameters, content, cancellationToken).ConfigureAwait(false);
+        if (!RoomId.TryParse(created.RoomId, out var roomId) || roomId == null)
+            throw new InvalidOperationException($"The server created a room with an invalid ID: {created.RoomId}");
+        Logger.LogInformation("Created direct chat {RoomId} with {UserId}.", roomId.Full, userId.Full);
+        var isRecorded = await AddDirectRoomAsync(userId, roomId, cancellationToken).ConfigureAwait(false);
+        await WaitForSyncAsync(() => _rooms.TryGetValue(roomId.Full, out var room) && room.IsJoined && (room.IsDirect || !isRecorded),
+            cancellationToken).ConfigureAwait(false);
+        return _rooms[roomId.Full];
+    }
+
+    private Room? FindDirectRoom(MatrixId userId)
+    {
+        if (!_directRooms.TryGetValue(userId.Full, out var roomIds))
+            return null;
+        return roomIds
+            .Select(roomId => _rooms.GetValueOrDefault(roomId))
+            .OfType<Room>()
+            .Where(room => room.IsJoined && room.Space == null && !HasLeft(room, userId))
+            .OrderByDescending(room => room.LatestMessage?.Timestamp)
+            .FirstOrDefault();
+
+        static bool HasLeft(Room room, MatrixId userId)
+            => room.Users.TryGetValue(userId.Full, out var member) && member.Membership is Membership.Leave or Membership.Ban;
+    }
+
+    /// <summary>Returns once a sync has been handled after which the condition holds, or right away if it holds now.</summary>
+    private async Task WaitForSyncAsync(Func<bool> condition, CancellationToken cancellationToken)
+    {
+        var waiter = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _syncWaiters[waiter] = condition;
+        try
+        {
+            // Checked after adding the waiter, so a sync in between isn't missed.
+            if (condition())
+                return;
+            using var linked = HttpClientHelper.Link(HttpClientParameters, cancellationToken);
+            await waiter.Task.WaitAsync(linked?.Token ?? HttpClientParameters.CancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _syncWaiters.TryRemove(waiter, out _);
+        }
+    }
+
+    private void CompleteSyncWaiters()
+    {
+        foreach (var (waiter, condition) in _syncWaiters)
+        {
+            if (condition())
+                waiter.TrySetResult();
+        }
+    }
+
+    /// <summary>
+    /// Adds a room to m.direct as a direct chat with the user, keeping the other entries. The room exists already,
+    /// so a failure is only logged. Returns whether it worked.
+    /// </summary>
+    internal async Task<bool> AddDirectRoomAsync(MatrixId userId, MatrixId roomId, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var current = await MatrixHelper.GetAccountDataAsync(HttpClientParameters, CurrentUser.UserId, "m.direct", cancellationToken)
+                .ConfigureAwait(false);
+            var content = current is { ValueKind: JsonValueKind.Object } existing ? JsonObject.Create(existing)! : new JsonObject();
+            if (content[userId.Full] is not JsonArray rooms)
+                content[userId.Full] = rooms = [];
+            if (!rooms.Any(room => room is JsonValue value && value.TryGetValue<string>(out var id) && id == roomId.Full))
+                rooms.Add(roomId.Full);
+            await MatrixHelper.PutAccountDataAsync(HttpClientParameters, CurrentUser.UserId, "m.direct", content, cancellationToken)
+                .ConfigureAwait(false);
+            ImmutableInterlocked.Update(ref _directRooms, directRooms => directRooms.SetItem(userId.Full,
+                directRooms.GetValueOrDefault(userId.Full, []).Remove(roomId.Full).Add(roomId.Full)));
+            return true;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Logger.LogWarning(ex, "Couldn't record {RoomId} as a direct chat in m.direct.", roomId.Full);
+            return false;
         }
     }
 

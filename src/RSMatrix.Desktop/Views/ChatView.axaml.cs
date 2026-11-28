@@ -6,6 +6,7 @@ using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
+using Avalonia.Reactive;
 using RSMatrix.Desktop.Controls;
 using RSMatrix.Desktop.ViewModels;
 
@@ -138,6 +139,12 @@ public partial class ChatView : UserControl
         base.OnAttachedToVisualTree(e);
         if (TopLevel.GetTopLevel(this) is Window window)
             window.Activated += OnWindowActivated;
+        _defaultRoomListWidthSubscription = this.GetResourceObservable("SidebarWidth").Subscribe(new AnonymousObserver<object?>(value =>
+        {
+            if (value is double width)
+                _defaultRoomListWidth = width;
+            ApplyRoomListWidth();
+        }));
     }
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
@@ -145,6 +152,22 @@ public partial class ChatView : UserControl
         base.OnDetachedFromVisualTree(e);
         if (TopLevel.GetTopLevel(this) is Window window)
             window.Activated -= OnWindowActivated;
+        _defaultRoomListWidthSubscription?.Dispose();
+        _defaultRoomListWidthSubscription = null;
+    }
+
+    private double _defaultRoomListWidth = 250;
+    private IDisposable? _defaultRoomListWidthSubscription;
+
+    private ColumnDefinition RoomListColumn => ChatLayout.ColumnDefinitions[1];
+
+    private void ApplyRoomListWidth()
+        => RoomListColumn.Width = new GridLength(_viewModel?.RoomListWidth ?? _defaultRoomListWidth);
+
+    private void OnRoomListResized(object? sender, VectorEventArgs e)
+    {
+        if (_viewModel != null)
+            _viewModel.RoomListWidth = Math.Round(RoomListColumn.ActualWidth);
     }
 
     private void OnWindowActivated(object? sender, EventArgs e) => _viewModel?.Presence.ReportActivity();
@@ -170,6 +193,7 @@ public partial class ChatView : UserControl
         _viewModel = DataContext as ChatViewModel;
         if (_viewModel != null)
             _viewModel.ComposerFocusRequested += OnComposerFocusRequested;
+        ApplyRoomListWidth();
     }
 
     private void OnComposerFocusRequested() => Composer.Focus();

@@ -127,7 +127,8 @@ public class Room
     public bool IsEncrypted => HasEncryptionState || Encryption != null;
 
     /// <summary>
-    /// Whether this room is a direct message room, as indicated by is_direct on the m.room.member event.
+    /// Whether the current user's m.direct account data lists this room as a direct chat. Changes come as
+    /// <see cref="RoomChange.Direct"/>.
     /// </summary>
     public bool IsDirect { get; internal set; }
 

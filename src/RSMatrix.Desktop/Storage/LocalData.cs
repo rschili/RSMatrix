@@ -42,6 +42,8 @@ public sealed class LocalData
         settings ??= new();
         settings.Appearance = settings.Appearance?.Normalized() ?? new();
         settings.Presence = settings.Presence?.Normalized() ?? new();
+        if (settings.RoomListWidth is not (> 0 and < 10000))
+            settings.RoomListWidth = null;
         return settings;
     }
 
@@ -78,4 +80,7 @@ public sealed class AppSettings
     public PresenceSettings Presence { get; set; } = new();
 
     public bool IsMemberListOpen { get; set; }
+
+    /// <summary>The room list's width the user picked by dragging its edge. Null uses the default.</summary>
+    public double? RoomListWidth { get; set; }
 }

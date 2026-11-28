@@ -84,15 +84,6 @@ public class SyncHandlerTests
     }
 
     [Test]
-    public async Task DirectMessageRoom_SetsIsDirect()
-    {
-        await ProcessSyncAndCollectMessagesAsync("sync_direct_message_room.json");
-
-        var room = _client.GetOrAddRoom(ParseRoomId("!dm_room:example.org"));
-        await Assert.That(room.IsDirect).IsTrue();
-    }
-
-    [Test]
     public async Task MultipleRooms_AreAllProcessed()
     {
         var messages = await ProcessSyncAndCollectMessagesAsync("sync_multiple_rooms.json");

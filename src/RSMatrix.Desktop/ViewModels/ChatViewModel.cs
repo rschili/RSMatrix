@@ -125,6 +125,10 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     [ObservableProperty]
     public partial bool IsMemberListOpen { get; set; }
 
+    /// <summary>The room list's width after the user dragged its edge. Null uses the default of the appearance settings.</summary>
+    [ObservableProperty]
+    public partial double? RoomListWidth { get; set; }
+
     /// <summary>Members of the selected room while the member list is open: joined by name, then invited.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(JoinedMemberCount))]
@@ -177,8 +181,11 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             case RoomJoined joined:
                 AddRoom(joined.Room, joined.LatestMessage);
                 break;
-            case RoomUpdated updated when _roomsById.ContainsKey(updated.Room.RoomId):
+            case RoomUpdated updated when _roomsById.TryGetValue(updated.Room.RoomId, out var room):
+                var wasDirect = room.IsDirect;
                 GetOrAddRoom(updated.Room);
+                if (room.IsDirect != wasDirect)
+                    RefreshSidebar();
                 break;
             case RoomLeft left when _roomsById.TryGetValue(left.RoomId, out var room):
                 RemoveRoom(room);

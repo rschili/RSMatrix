@@ -176,6 +176,18 @@ public class ChatViewModelTests
         await Assert.That(chat.SelectedRoomGroup!.Name).IsEqualTo("Space");
     }
 
+    [Test]
+    public async Task A_Room_Marked_As_Direct_Moves_To_Direct_Messages()
+    {
+        await using var chat = CreateChatWithSpace();
+        chat.SelectedRoomGroup = Group(chat, "Direct messages");
+
+        chat.Apply(new RoomUpdated(Lounge with { IsDirect = true }));
+
+        await Assert.That(SidebarTitles(chat)).IsEqualTo("Alice | Lounge");
+        await Assert.That(string.Join(",", chat.RoomGroups.Select(g => g.Name))).IsEqualTo("Direct messages,Space");
+    }
+
     private static async Task WaitUntil(Func<bool> condition)
     {
         for (var i = 0; i < 100 && !condition(); i++)

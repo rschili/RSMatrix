@@ -79,7 +79,7 @@ public class RequestTests
     public async Task Accept_Joins_AndDecline_LeavesWithReason()
     {
         using var context = new MatrixTestContext();
-        await context.Process(InviteSync(OwnInvite(isDirect: true)));
+        await context.Process(InviteSync(OwnInvite()));
         var request = (Request)context.ReadUpdates().Single().Value!;
 
         await request.AcceptAsync();
@@ -91,7 +91,45 @@ public class RequestTests
         await Assert.That(context.Requests[0].Body).IsEqualTo("{}");
         await Assert.That(context.Requests[1].Body).IsEqualTo("""{"reason":"Not today"}""");
         await Assert.That(context.Requests[2].Body).IsEqualTo("{}");
+    }
+
+    [Test]
+    public async Task AcceptDirect_AddsTheRoomToMDirect_KeepingOtherEntries()
+    {
+        using var context = new MatrixTestContext();
+        context.Send = (request, _) => Task.FromResult(request.Method == HttpMethod.Get
+            ? MatrixTestContext.Json("""{"@alice:example.org":["!old:example.org"],"@carol:example.org":["!carol:example.org"]}""")
+            : MatrixTestContext.Json("""{"room_id":"!invite:example.org"}"""));
+        await context.Process(InviteSync(OwnInvite(isDirect: true)));
+        var request = (Request)context.ReadUpdates().Single().Value!;
+
+        await request.AcceptAsync();
+
+        await Assert.That(context.Requests.Select(r => Uri.UnescapeDataString(r.Path)).ToList()).IsEquivalentTo([
+            "/_matrix/client/v3/rooms/!invite:example.org/join",
+            "/_matrix/client/v3/user/@bot:example.org/account_data/m.direct",
+            "/_matrix/client/v3/user/@bot:example.org/account_data/m.direct",
+        ], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        await Assert.That(context.Requests[2].Body)
+            .IsEqualTo("""{"@alice:example.org":["!old:example.org","!invite:example.org"],"@carol:example.org":["!carol:example.org"]}""");
+
+        await context.Process("""{"next_batch":"next","rooms":{"join":{"!invite:example.org":{}}}}""");
         await Assert.That(context.Room(InviteRoom).IsDirect).IsTrue();
+    }
+
+    [Test]
+    public async Task AcceptDirect_WithoutMDirect_CreatesIt()
+    {
+        using var context = new MatrixTestContext();
+        context.Send = (request, _) => Task.FromResult(request.Method == HttpMethod.Get
+            ? MatrixTestContext.Json("""{"errcode":"M_NOT_FOUND","error":"Not found"}""", HttpStatusCode.NotFound)
+            : MatrixTestContext.Json("""{"room_id":"!invite:example.org"}"""));
+        await context.Process(InviteSync(OwnInvite(isDirect: true)));
+        var request = (Request)context.ReadUpdates().Single().Value!;
+
+        await request.AcceptAsync();
+
+        await Assert.That(context.Requests[^1].Body).IsEqualTo("""{"@alice:example.org":["!invite:example.org"]}""");
     }
 
     [Test]
