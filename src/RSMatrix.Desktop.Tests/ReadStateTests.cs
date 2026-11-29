@@ -180,6 +180,25 @@ public class ReadStateTests
         await Assert.That(LineAbove()).IsNull();
     }
 
+    [Test]
+    public async Task The_Title_Marks_Messages_From_Others_While_The_Window_Was_In_The_Background()
+    {
+        await using var chat = CreateChat(new ReadStateSession());
+        chat.Apply(new ConnectionChanged(ConnectionState.Online, null));
+        chat.SelectedConversation = chat.Rooms.Single(r => r.RoomId == Lounge.RoomId);
+
+        chat.Apply(new MessageReceived(Lounge, Message("$1", "seen")));
+        chat.IsWindowActive = false;
+        chat.Apply(new MessageReceived(Lounge, Message("$2", "mine") with { Sender = new ChatUser("@me:example.org", "Me") }));
+        await Assert.That(chat.WindowTitle).IsEqualTo("Lounge");
+
+        chat.Apply(new MessageReceived(Builds, Message("$3", "elsewhere") with { RoomId = Builds.RoomId }));
+        await Assert.That(chat.WindowTitle).IsEqualTo("* Lounge");
+
+        chat.IsWindowActive = true;
+        await Assert.That(chat.WindowTitle).IsEqualTo("Lounge");
+    }
+
     private static ChatViewModel CreateChat(ReadStateSession session)
     {
         var chat = new ChatViewModel(session, _ => { }, getNow: () => Noon);

@@ -174,7 +174,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         _localData.SaveSettings(settings);
     }
 
-    /// <param name="error">Why the session ended, or null when the user disconnected.</param>
+    /// <param name="error">Why the session ended, or null when the user signed out.</param>
     private void OnSessionEnded(string? error)
     {
         Chat = null;

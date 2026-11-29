@@ -21,7 +21,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     private List<RoomGroupViewModel> _spaces = [];
     private HashSet<string> _roomIdsInSpaces = new(StringComparer.Ordinal);
 
-    /// <param name="onSessionEnded">Called with an error message, or null when the user disconnected.</param>
+    /// <param name="onSessionEnded">Called with an error message, or null when the user signed out.</param>
     public ChatViewModel(IChatSession session, Action<string?> onSessionEnded, Action? onSettingsRequested = null,
         Func<DateTimeOffset>? getNow = null)
     {
@@ -147,16 +147,24 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         }
     }
 
-    /// <summary>The selected room's name, or the server name when no room is selected.</summary>
+    /// <summary>
+    /// The selected room's name, or the server name when no room is selected. Starts with "* " while there are
+    /// <see cref="HasMessagesWhileAway">messages from while the window was in the background</see>.
+    /// </summary>
     public string WindowTitle
     {
         get
         {
-            if (SelectedConversation?.Room.Name is { Length: > 0 } roomName)
-                return roomName;
-            return string.IsNullOrEmpty(ServerName) ? MainWindowViewModel.DefaultWindowTitle : ServerName;
+            var title = SelectedConversation?.Room.Name is { Length: > 0 } roomName ? roomName
+                : string.IsNullOrEmpty(ServerName) ? MainWindowViewModel.DefaultWindowTitle : ServerName;
+            return HasMessagesWhileAway ? $"* {title}" : title;
         }
     }
+
+    /// <summary>Someone else sent a message while the window was in the background. Cleared when it comes to the front.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(WindowTitle))]
+    public partial bool HasMessagesWhileAway { get; private set; }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ConnectionText), nameof(IsOnline), nameof(IsStopped))]
@@ -184,6 +192,8 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
 
     partial void OnIsWindowActiveChanged(bool value)
     {
+        if (value)
+            HasMessagesWhileAway = false;
         if (!value)
             (SelectedConversation as RoomViewModel)?.MarkSeenAsRead();
         else if (SelectedConversation is RoomViewModel room)
@@ -264,10 +274,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
 
     /// <summary>Members of the selected room while the member list is open: joined by name, then invited.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(JoinedMemberCount))]
     public partial IReadOnlyList<MemberViewModel> Members { get; private set; } = [];
-
-    public int JoinedMemberCount => Members.Count(m => !m.IsInvited);
 
     /// <summary>The open upload dialog, if any.</summary>
     [ObservableProperty]
@@ -457,14 +464,9 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         }
     }
 
-    [RelayCommand]
-    private void AskToLeaveRoom()
-    {
-        if (SelectedConversation?.Room is not { } room)
-            return;
-        Ask(new QuestionViewModel($"Leave {room.Name}?", "You can come back if the room is public or someone invites you again.",
+    internal void AskToLeave(RoomViewModel room)
+        => Ask(new QuestionViewModel($"Leave {room.Name}?", "You can come back if the room is public or someone invites you again.",
             [QuestionChoice.Cancel(), new("Leave", () => LeaveRoomAsync(room), IsAccent: true)]));
-    }
 
     private async Task LeaveRoomAsync(RoomViewModel room)
     {
@@ -478,10 +480,9 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         }
     }
 
-    [RelayCommand]
-    private void AskToInvite()
+    internal void AskToInvite(RoomViewModel room)
     {
-        if (SelectedConversation?.Room is not { Permissions.Invite: true } room)
+        if (!room.Permissions.Invite)
             return;
         QuestionViewModel? question = null;
         question = new QuestionViewModel($"Invite to {room.Name}", "Enter their Matrix ID.",
@@ -833,13 +834,6 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     private void OpenSettings() => _onSettingsRequested?.Invoke();
 
     [RelayCommand]
-    private async Task DisconnectAsync()
-    {
-        await DisposeAsync();
-        _onSessionEnded(null);
-    }
-
-    [RelayCommand]
     private async Task ReturnToLoginAsync()
     {
         await DisposeAsync();
@@ -898,6 +892,8 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             thread.CountUnread();
         if (room == SelectedConversation)
             MarkSelectedRoomAsReadIfSeen();
+        if (!IsWindowActive && _isInitialSyncDone && message.Sender.UserId != CurrentUser.UserId)
+            HasMessagesWhileAway = true;
         MoveToSortedPosition(room);
         RefreshSidebar();
     }

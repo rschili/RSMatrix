@@ -114,7 +114,6 @@ public class ChatViewModelTests
         await Assert.That(string.Join(",", chat.Members.Select(m => m.User.DisplayName)))
             .IsEqualTo("Alice,Bob,Carol,Dave,Erin,Rob,Frank");
         await Assert.That(chat.Members[^1].IsInvited).IsTrue();
-        await Assert.That(chat.JoinedMemberCount).IsEqualTo(6);
 
         chat.SelectedConversation = chat.Rooms.First(r => r.Name == "Builds");
         await WaitUntil(() => chat.Members.Count == 3);

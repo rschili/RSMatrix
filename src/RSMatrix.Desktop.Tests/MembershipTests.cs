@@ -110,17 +110,17 @@ public class MembershipTests
     }
 
     [Test]
-    public async Task Leaving_And_Inviting_Go_To_The_Selected_Room()
+    public async Task Leaving_And_Inviting_Go_To_Their_Room()
     {
         var session = new MembershipSession();
         await using var chat = new ChatViewModel(session, _ => { });
         chat.Apply(new RoomJoined(Lounge, null));
         chat.SelectedConversation = chat.Rooms.Single();
 
-        chat.AskToInviteCommand.Execute(null);
+        chat.Rooms.Single().AskToInviteCommand.Execute(null);
         chat.Question!.InputText = "@carol:example.org";
         await chat.AnswerCommand.ExecuteAsync(Choice(chat, "Invite"));
-        chat.AskToLeaveRoomCommand.Execute(null);
+        chat.Rooms.Single().AskToLeaveCommand.Execute(null);
         await Assert.That(chat.Question?.Title).IsEqualTo("Leave Lounge?");
         await chat.AnswerCommand.ExecuteAsync(Choice(chat, "Leave"));
 
@@ -135,7 +135,7 @@ public class MembershipTests
         chat.Apply(new RoomJoined(Lounge with { Permissions = ChatRoomPermissions.All with { Invite = false } }, null));
         chat.SelectedConversation = chat.Rooms.Single();
 
-        chat.AskToInviteCommand.Execute(null);
+        chat.Rooms.Single().AskToInviteCommand.Execute(null);
 
         await Assert.That(chat.Question).IsNull();
     }

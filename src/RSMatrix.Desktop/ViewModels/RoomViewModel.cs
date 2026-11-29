@@ -1,4 +1,5 @@
 using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
 using RSMatrix.Desktop.Chat;
 using RSMatrix.Desktop.Content;
 
@@ -71,6 +72,12 @@ public sealed partial class RoomViewModel : ConversationViewModel
             return InvitedMemberCount > 0 ? $"{joined}, {InvitedMemberCount} invited" : joined;
         }
     }
+
+    [RelayCommand]
+    private void AskToLeave() => Chat.AskToLeave(this);
+
+    [RelayCommand]
+    private void AskToInvite() => Chat.AskToInvite(this);
 
     /// <summary>The latest problem with this room, shown while it is open, until dismissed.</summary>
     public string? Issue { get; internal set; }
