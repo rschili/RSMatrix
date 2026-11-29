@@ -5,6 +5,7 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using Microsoft.Extensions.Logging;
 using RSMatrix.Http;
 
 namespace RSMatrix.Models;
@@ -146,6 +147,30 @@ public class Room
 
     /// <summary>Where the user sorted this space in their space list, from m.space_order room account data. Null if unset or invalid.</summary>
     internal string? SpaceOrder { get; set; }
+
+    /// <summary>
+    /// The room's power levels. Changes come as <see cref="RoomChange.PowerLevels"/>, also for <see cref="Permissions"/>
+    /// and <see cref="RoomUser.Role"/>.
+    /// </summary>
+    public RoomPowerLevels PowerLevels
+    {
+        get
+        {
+            var source = StateEvents.GetValueOrDefault(("m.room.power_levels", ""));
+            var create = StateEvents.GetValueOrDefault(("m.room.create", ""));
+            if (_powerLevels is { } cached && cached.Source == source && cached.Create == create)
+                return cached.Value;
+            var powerLevels = RoomPowerLevels.Read(source, create);
+            _powerLevels = new(source, create, powerLevels);
+            return powerLevels;
+        }
+    }
+
+    private PowerLevelsCache? _powerLevels;
+    private sealed record PowerLevelsCache(RoomStateEvent? Source, RoomStateEvent? Create, RoomPowerLevels Value);
+
+    /// <summary>What the current user may do in the room under its <see cref="PowerLevels"/>.</summary>
+    public RoomPermissions Permissions => PowerLevels.GetPermissions(Client.CurrentUser.UserId.Full, IsEncrypted);
 
     /// <summary>Other members who are typing right now, as the server reported last. Empty without <see cref="OptionalUpdates.Typing"/>.</summary>
     public IReadOnlyList<RoomUser> TypingUsers { get; internal set; } = [];
@@ -411,13 +436,35 @@ public class Room
     }
 
     /// <summary>
-    /// Leaves the room and returns once the sync has delivered the leave, so <see cref="IsJoined"/> is false by then. The
-    /// room comes as <see cref="RoomChanged"/> like any other leave.
+    /// Leaves and forgets the room, and returns once the sync has delivered the leave, so <see cref="IsJoined"/> is false
+    /// by then. The room comes as <see cref="RoomChanged"/> like any other leave. Forgetting lets the server delete the
+    /// room once every member forgot it; the user can't read its history any more, but can join again if allowed.
     /// </summary>
     public async Task LeaveAsync(CancellationToken cancellationToken = default)
     {
         await MatrixHelper.PostLeaveRoomAsync(Client.HttpClientParameters, RoomId, cancellationToken: cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await MatrixHelper.PostForgetRoomAsync(Client.HttpClientParameters, RoomId, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // The leave went through, which is what the caller asked for.
+            Client.Logger.LogWarning(ex, "Couldn't forget room {RoomId} after leaving it.", RoomId.Full);
+        }
         await Client.WaitForSyncAsync(() => !IsJoined, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Saves the room's power levels, usually an edited copy of <see cref="PowerLevels"/>. The server refuses changes the
+    /// user may not make with M_FORBIDDEN, see <see cref="RoomPermissions.ChangePowerLevels"/>. The new levels come as
+    /// <see cref="RoomChange.PowerLevels"/>.
+    /// </summary>
+    public Task SetPowerLevelsAsync(RoomPowerLevels powerLevels, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(powerLevels);
+        return MatrixHelper.PutStateEventAsync(Client.HttpClientParameters, RoomId, "m.room.power_levels", "", powerLevels.ToContent(),
+            cancellationToken);
     }
 
     /// <summary>
@@ -939,6 +986,9 @@ public class RoomUser
 
     /// <summary>The user's avatar in this room as an mxc:// URI.</summary>
     public string? AvatarUrl { get; internal set; }
+
+    /// <summary>The user's role under the room's <see cref="Room.PowerLevels"/>.</summary>
+    public RoomRole Role => _room?.PowerLevels.GetRole(User.UserId.Full) ?? RoomRole.User;
 
     public Membership? Membership
     {

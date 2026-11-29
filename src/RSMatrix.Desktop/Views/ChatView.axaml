@@ -54,8 +54,14 @@
         <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto,Auto" Margin="20,18,12,10">
           <TextBlock Classes="title" Text="{Binding SelectedRoomGroup.Name, FallbackValue=Rooms}" TextTrimming="CharacterEllipsis" />
           <TextBlock Grid.Column="1" Classes="caption tertiary" Text="{Binding ServerName}" VerticalAlignment="Center" />
-          <Button Grid.Column="2" Classes="icon" Padding="4" Margin="6,-4,0,-4" Command="{Binding AskToJoinRoomCommand}" ToolTip.Tip="Join a room">
+          <Button Grid.Column="2" Classes="icon" Padding="4" Margin="6,-4,0,-4" ToolTip.Tip="Create or join a room">
             <Path Classes="icon" Width="14" Height="14" Data="{StaticResource AddIcon}" />
+            <Button.Flyout>
+              <MenuFlyout Placement="BottomEdgeAlignedRight">
+                <MenuItem Header="Create room…" Command="{Binding AskToCreateRoomCommand}" />
+                <MenuItem Header="Join room…" Command="{Binding AskToJoinRoomCommand}" />
+              </MenuFlyout>
+            </Button.Flyout>
           </Button>
         </Grid>
 
@@ -196,7 +202,8 @@
             <Path Classes="icon" Data="{StaticResource MoreIcon}" />
             <Button.Flyout>
               <MenuFlyout Placement="BottomEdgeAlignedRight">
-                <MenuItem Header="Invite…" Command="{Binding AskToInviteCommand}" />
+                <MenuItem Header="Invite…" Command="{Binding AskToInviteCommand}"
+                          IsVisible="{Binding SelectedConversation.Room.Permissions.Invite, FallbackValue=False}" />
                 <MenuItem Header="Leave room…" Command="{Binding AskToLeaveRoomCommand}" />
               </MenuFlyout>
             </Button.Flyout>
@@ -242,40 +249,44 @@
                  Text="{Binding SelectedConversation.Room.TypingText}" />
       <Border Grid.Row="3" Classes="composer" Margin="20,6,20,18" Padding="14,3,5,3"
               IsVisible="{Binding SelectedConversation, Converter={x:Static ObjectConverters.IsNotNull}}">
-        <StackPanel>
-          <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8" Margin="0,4,0,2" IsVisible="{Binding SelectedConversation.IsEditing}">
-            <Path Classes="icon" Width="13" Height="13" Data="{StaticResource EditIcon}" VerticalAlignment="Center" />
-            <TextBlock Grid.Column="1" Classes="caption secondary" VerticalAlignment="Center" Text="Editing message" />
-            <Button Grid.Column="2" Classes="icon" Padding="4" Command="{Binding SelectedConversation.CancelEditCommand}"
-                    ToolTip.Tip="Cancel editing (Esc)">
-              <Path Classes="icon" Width="10" Height="10" Data="{StaticResource CloseIcon}" />
-            </Button>
-          </Grid>
-          <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8" Margin="0,4,0,2" IsVisible="{Binding SelectedConversation.IsReplying}">
-            <Path Classes="icon" Width="13" Height="13" Data="{StaticResource ReplyIcon}" VerticalAlignment="Center" />
-            <TextBlock Grid.Column="1" Classes="caption secondary" VerticalAlignment="Center" TextTrimming="CharacterEllipsis">
-              <Run Text="Replying to" />
-              <Run FontWeight="SemiBold" Text="{Binding SelectedConversation.ReplyingTo.Sender.DisplayName}" />
-              <Run Text="{Binding SelectedConversation.ReplyingTo.PreviewText}" />
-            </TextBlock>
-            <Button Grid.Column="2" Classes="icon" Padding="4" Command="{Binding SelectedConversation.CancelReplyCommand}"
-                    ToolTip.Tip="Cancel reply (Esc)">
-              <Path Classes="icon" Width="10" Height="10" Data="{StaticResource CloseIcon}" />
-            </Button>
-          </Grid>
-          <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="2">
-            <TextBox x:Name="Composer" Classes="composer" MaxHeight="220" Margin="0,0,4,0"
-                     Text="{Binding SelectedConversation.Draft}" PlaceholderText="{Binding SelectedConversation.ComposerPlaceholder}" />
-            <Button Grid.Column="1" Classes="icon" VerticalAlignment="Bottom" Click="OnAttachClick"
-                    ToolTip.Tip="Send a file. You can also paste or drop one here.">
-              <Path Classes="icon" Data="{StaticResource AttachIcon}" />
-            </Button>
-            <Button Grid.Column="2" Classes="icon" VerticalAlignment="Bottom" Command="{Binding SelectedConversation.SendCommand}"
-                    ToolTip.Tip="Send (Enter). Shift+Enter starts a new line.">
-              <Path Classes="icon" Data="{StaticResource SendIcon}" />
-            </Button>
-          </Grid>
-        </StackPanel>
+        <Panel>
+          <TextBlock Classes="secondary" Margin="0,8" Text="You can't send messages in this room."
+                     IsVisible="{Binding !SelectedConversation.Room.Permissions.SendMessages, FallbackValue=False}" />
+          <StackPanel IsVisible="{Binding SelectedConversation.Room.Permissions.SendMessages, FallbackValue=False}">
+            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8" Margin="0,4,0,2" IsVisible="{Binding SelectedConversation.IsEditing}">
+              <Path Classes="icon" Width="13" Height="13" Data="{StaticResource EditIcon}" VerticalAlignment="Center" />
+              <TextBlock Grid.Column="1" Classes="caption secondary" VerticalAlignment="Center" Text="Editing message" />
+              <Button Grid.Column="2" Classes="icon" Padding="4" Command="{Binding SelectedConversation.CancelEditCommand}"
+                      ToolTip.Tip="Cancel editing (Esc)">
+                <Path Classes="icon" Width="10" Height="10" Data="{StaticResource CloseIcon}" />
+              </Button>
+            </Grid>
+            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8" Margin="0,4,0,2" IsVisible="{Binding SelectedConversation.IsReplying}">
+              <Path Classes="icon" Width="13" Height="13" Data="{StaticResource ReplyIcon}" VerticalAlignment="Center" />
+              <TextBlock Grid.Column="1" Classes="caption secondary" VerticalAlignment="Center" TextTrimming="CharacterEllipsis">
+                <Run Text="Replying to" />
+                <Run FontWeight="SemiBold" Text="{Binding SelectedConversation.ReplyingTo.Sender.DisplayName}" />
+                <Run Text="{Binding SelectedConversation.ReplyingTo.PreviewText}" />
+              </TextBlock>
+              <Button Grid.Column="2" Classes="icon" Padding="4" Command="{Binding SelectedConversation.CancelReplyCommand}"
+                      ToolTip.Tip="Cancel reply (Esc)">
+                <Path Classes="icon" Width="10" Height="10" Data="{StaticResource CloseIcon}" />
+              </Button>
+            </Grid>
+            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="2">
+              <TextBox x:Name="Composer" Classes="composer" MaxHeight="220" Margin="0,0,4,0"
+                       Text="{Binding SelectedConversation.Draft}" PlaceholderText="{Binding SelectedConversation.ComposerPlaceholder}" />
+              <Button Grid.Column="1" Classes="icon" VerticalAlignment="Bottom" Click="OnAttachClick"
+                      ToolTip.Tip="Send a file. You can also paste or drop one here.">
+                <Path Classes="icon" Data="{StaticResource AttachIcon}" />
+              </Button>
+              <Button Grid.Column="2" Classes="icon" VerticalAlignment="Bottom" Command="{Binding SelectedConversation.SendCommand}"
+                      ToolTip.Tip="Send (Enter). Shift+Enter starts a new line.">
+                <Path Classes="icon" Data="{StaticResource SendIcon}" />
+              </Button>
+            </Grid>
+          </StackPanel>
+        </Panel>
       </Border>
     </Grid>
 
@@ -291,7 +302,8 @@
             <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8" VerticalAlignment="Center">
               <TextBlock Classes="title" Text="Members" />
               <TextBlock Grid.Column="1" Classes="caption tertiary" Text="{Binding JoinedMemberCount}" VerticalAlignment="Center" />
-              <Button Grid.Column="2" Classes="link" Content="Invite…" Command="{Binding AskToInviteCommand}" VerticalAlignment="Center" />
+              <Button Grid.Column="2" Classes="link" Content="Invite…" Command="{Binding AskToInviteCommand}" VerticalAlignment="Center"
+                      IsVisible="{Binding SelectedConversation.Room.Permissions.Invite, FallbackValue=False}" />
             </Grid>
           </Border>
           <ScrollViewer>
@@ -306,7 +318,11 @@
                                Classes.online="{Binding IsOnline}" Classes.away="{Binding IsAway}" />
                     </Panel>
                     <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                      <TextBlock Text="{Binding User.DisplayName}" TextTrimming="CharacterEllipsis" />
+                      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                        <TextBlock Text="{Binding User.DisplayName}" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Grid.Column="1" Classes="caption tertiary" Text="{Binding RoleText}" VerticalAlignment="Center"
+                                   IsVisible="{Binding RoleText, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                      </Grid>
                       <TextBlock Classes="caption tertiary" Text="Invited" IsVisible="{Binding IsInvited}" />
                       <TextBlock Classes="caption tertiary" Text="{Binding StatusMessage}" IsVisible="{Binding HasStatusMessage}"
                                  TextTrimming="CharacterEllipsis" />

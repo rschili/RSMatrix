@@ -70,31 +70,40 @@
     <DataTemplate x:Key="MessageActions" x:DataType="vm:MessageViewModel">
       <Border Classes="messageActions" Classes.sent="{Binding IsSent}">
         <StackPanel Orientation="Horizontal">
-          <ItemsControl ItemsSource="{Binding $parent[views:TimelineView].((vm:ConversationViewModel)DataContext).RecentReactions.Keys}">
-            <ItemsControl.ItemsPanel>
-              <ItemsPanelTemplate>
-                <StackPanel Orientation="Horizontal" />
-              </ItemsPanelTemplate>
-            </ItemsControl.ItemsPanel>
-            <ItemsControl.ItemTemplate>
-              <DataTemplate x:DataType="x:String">
-                <Button Classes="emoji" Content="{Binding}" CommandParameter="{Binding}" ToolTip.Tip="{Binding}"
-                        Command="{Binding $parent[ItemsControl].((vm:MessageViewModel)DataContext).ToggleReactionCommand}" />
-              </DataTemplate>
-            </ItemsControl.ItemTemplate>
-          </ItemsControl>
-          <Border Classes="separator" />
-          <Button Classes="icon" ToolTip.Tip="Add reaction" Click="OnAddReactionClick">
-            <Path Classes="icon" Data="{StaticResource AddReactionIcon}" />
-          </Button>
+          <StackPanel Orientation="Horizontal"
+                      IsVisible="{Binding $parent[views:TimelineView].((vm:ConversationViewModel)DataContext).Room.Permissions.SendReactions}">
+            <ItemsControl ItemsSource="{Binding $parent[views:TimelineView].((vm:ConversationViewModel)DataContext).RecentReactions.Keys}">
+              <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                  <StackPanel Orientation="Horizontal" />
+                </ItemsPanelTemplate>
+              </ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="x:String">
+                  <Button Classes="emoji" Content="{Binding}" CommandParameter="{Binding}" ToolTip.Tip="{Binding}"
+                          Command="{Binding $parent[ItemsControl].((vm:MessageViewModel)DataContext).ToggleReactionCommand}" />
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            <Border Classes="separator" />
+            <Button Classes="icon" ToolTip.Tip="Add reaction" Click="OnAddReactionClick">
+              <Path Classes="icon" Data="{StaticResource AddReactionIcon}" />
+            </Button>
+          </StackPanel>
           <Button Classes="icon" ToolTip.Tip="Reply" CommandParameter="{Binding}"
+                  IsVisible="{Binding $parent[views:TimelineView].((vm:ConversationViewModel)DataContext).Room.Permissions.SendMessages}"
                   Command="{Binding $parent[views:TimelineView].((vm:ConversationViewModel)DataContext).StartReplyCommand}">
             <Path Classes="icon" Data="{StaticResource ReplyIcon}" />
           </Button>
           <Button Classes="icon" ToolTip.Tip="Reply in thread" CommandParameter="{Binding}"
-                  IsVisible="{Binding !$parent[views:TimelineView].((vm:ConversationViewModel)DataContext).IsThread}"
                   Command="{Binding $parent[views:TimelineView].((vm:ConversationViewModel)DataContext).OpenThreadCommand}">
             <Path Classes="icon" Data="{StaticResource ThreadIcon}" />
+            <Button.IsVisible>
+              <MultiBinding Converter="{x:Static BoolConverters.And}">
+                <Binding Path="!$parent[views:TimelineView].((vm:ConversationViewModel)DataContext).IsThread" />
+                <Binding Path="$parent[views:TimelineView].((vm:ConversationViewModel)DataContext).Room.Permissions.SendMessages" />
+              </MultiBinding>
+            </Button.IsVisible>
           </Button>
           <Button Classes="icon" ToolTip.Tip="More" Click="OnMessageMenuClick">
             <Path Classes="icon" Data="{StaticResource MoreIcon}" />

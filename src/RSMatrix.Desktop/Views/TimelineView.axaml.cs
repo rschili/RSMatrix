@@ -250,7 +250,7 @@ public partial class TimelineView : UserControl
         if (sender is not Button { DataContext: MessageViewModel message } button)
             return;
         var menu = new MenuFlyout { Placement = PlacementMode.BottomEdgeAlignedRight };
-        if (DataContext is ConversationViewModel conversation && message.CanDelete)
+        if (DataContext is ConversationViewModel conversation && conversation.CanDelete(message))
         {
             if (message.CanEdit)
                 menu.Items.Add(CreateMenuItem("Edit", "EditIcon", () => conversation.StartEditCommand.Execute(message)));

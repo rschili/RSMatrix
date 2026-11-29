@@ -77,6 +77,21 @@ public class MembershipTests
     }
 
     [Test]
+    public async Task Creating_Asks_For_A_Name_And_Opens_The_Room()
+    {
+        var session = new MembershipSession();
+        await using var chat = new ChatViewModel(session, _ => { });
+
+        chat.AskToCreateRoomCommand.Execute(null);
+        chat.Question!.InputText = " Lounge ";
+        await chat.AnswerCommand.ExecuteAsync(Choice(chat, "Create"));
+        await Assert.That(session.Answers).IsEquivalentTo(["create Lounge"]);
+
+        chat.Apply(new RoomJoined(Lounge, null));
+        await Assert.That(chat.SelectedConversation?.Room.RoomId).IsEqualTo(Lounge.RoomId);
+    }
+
+    [Test]
     public async Task A_Room_Link_Opens_A_Joined_Room_And_Asks_For_Others()
     {
         var session = new MembershipSession();
@@ -113,6 +128,18 @@ public class MembershipTests
             TUnit.Assertions.Enums.CollectionOrdering.Matching);
     }
 
+    [Test]
+    public async Task Inviting_Needs_Permission()
+    {
+        await using var chat = new ChatViewModel(new MembershipSession(), _ => { });
+        chat.Apply(new RoomJoined(Lounge with { Permissions = ChatRoomPermissions.All with { Invite = false } }, null));
+        chat.SelectedConversation = chat.Rooms.Single();
+
+        chat.AskToInviteCommand.Execute(null);
+
+        await Assert.That(chat.Question).IsNull();
+    }
+
     private sealed class MembershipSession : IChatSession
     {
         public List<string> Answers { get; } = [];
@@ -131,6 +158,12 @@ public class MembershipTests
         {
             await Answer($"join {roomIdAliasOrLink}");
             return roomIdAliasOrLink.Contains("lounge", StringComparison.Ordinal) ? Lounge.RoomId : Design.RoomId;
+        }
+
+        public async Task<string> CreateRoomAsync(string name, CancellationToken cancellationToken)
+        {
+            await Answer($"create {name}");
+            return Lounge.RoomId;
         }
 
         public Task LeaveRoomAsync(string roomId, CancellationToken cancellationToken) => Answer($"leave {roomId}");

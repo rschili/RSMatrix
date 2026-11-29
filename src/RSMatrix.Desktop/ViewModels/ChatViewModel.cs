@@ -258,7 +258,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     /// <summary>Opens the upload dialog for a file to send to the selected room or thread.</summary>
     public void OpenUpload(UploadSource source)
     {
-        if (SelectedConversation is not { } conversation)
+        if (SelectedConversation is not { } conversation || !conversation.Room.Permissions.SendMessages)
             return;
         UploadViewModel? upload = null;
         upload = new UploadViewModel(source, _session.MaxUploadSize, conversation.SendFileAsync, () =>
@@ -386,6 +386,30 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         Ask(question);
     }
 
+    [RelayCommand]
+    private void AskToCreateRoom()
+    {
+        QuestionViewModel? question = null;
+        question = new QuestionViewModel("Create a room", "Only people you invite can join.",
+            [QuestionChoice.Cancel(), new("Create", () => CreateRoomAsync(question!.InputText), IsAccent: true)],
+            inputPlaceholder: "Name");
+        Ask(question);
+    }
+
+    private async Task CreateRoomAsync(string name)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+            return;
+        try
+        {
+            OpenWhenJoined(await _session.CreateRoomAsync(name.Trim(), _lifetime.Token));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            ReportIssue($"Creating the room failed: {ex.Message}");
+        }
+    }
+
     /// <summary>Opens the room a clicked link points at, or asks to join it. False when it isn't a link to a room.</summary>
     internal bool OpenRoomLink(string link)
     {
@@ -439,7 +463,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     [RelayCommand]
     private void AskToInvite()
     {
-        if (SelectedConversation?.Room is not { } room)
+        if (SelectedConversation?.Room is not { Permissions.Invite: true } room)
             return;
         QuestionViewModel? question = null;
         question = new QuestionViewModel($"Invite to {room.Name}", "Enter their Matrix ID.",
@@ -463,7 +487,8 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     }
 
     internal void AskToDelete(ConversationViewModel conversation, MessageViewModel message)
-        => Ask(new QuestionViewModel("Delete message?", "Others will see that a message was deleted here.",
+        => Ask(new QuestionViewModel(message.IsOwn ? "Delete message?" : $"Delete {message.Sender.DisplayName}'s message?",
+            "Others will see that a message was deleted here.",
             [QuestionChoice.Cancel(), new("Delete", () => conversation.DeleteAsync(message), IsAccent: true)],
             quote: message.PreviewText));
 

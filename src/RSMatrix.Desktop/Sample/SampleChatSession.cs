@@ -36,8 +36,12 @@ public sealed class SampleChatSession : IChatSession
         JoinedMemberCount: 4);
     private static readonly ChatRoomInfo AliceDirect = new("!alice:sample.local", "Alice", IsEncrypted: true, IsDirect: true,
         JoinedMemberCount: 2);
+    // Only the build bot posts here.
     private static readonly ChatRoomInfo Builds = new("!builds:sample.local", "Builds", IsEncrypted: false, IsDirect: false,
-        JoinedMemberCount: 3);
+        JoinedMemberCount: 3)
+    {
+        Permissions = new ChatRoomPermissions(SendMessages: false, SendReactions: true, Invite: false, DeleteOthersMessages: false),
+    };
     private static readonly ChatRoomInfo Lounge = new("!lounge:sample.local", "Lounge", IsEncrypted: false, IsDirect: false,
         JoinedMemberCount: 6);
 
@@ -202,7 +206,15 @@ public sealed class SampleChatSession : IChatSession
             _ => [Me, Alice, Bob, Carol, Dave, Erin],
         };
         var invited = roomId == General.RoomId ? new[] { Frank } : [];
-        return [.. joined.Select(u => new ChatMember(u, false, _presenceByUserId.GetValueOrDefault(u.UserId))),
+        ChatRole RoleOf(ChatUser user)
+        {
+            if (roomId == Builds.RoomId)
+                return user == Builder ? ChatRole.Admin : ChatRole.User;
+            if (user == Alice)
+                return ChatRole.Admin;
+            return roomId == General.RoomId && user == Bob ? ChatRole.Moderator : ChatRole.User;
+        }
+        return [.. joined.Select(u => new ChatMember(u, false, _presenceByUserId.GetValueOrDefault(u.UserId), RoleOf(u))),
             .. invited.Select(u => new ChatMember(u, true, _presenceByUserId.GetValueOrDefault(u.UserId)))];
     }
 

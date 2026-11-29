@@ -82,4 +82,25 @@ public class RoomTests
         await Assert.That(bob.Rooms.Select(r => r.RoomId.Full)).Contains(roomId);
         await Assert.That(bob.Updates.TryRead(out var extra) && extra.Value is RoomChanged).IsFalse();
     }
+
+    [Test]
+    public async Task Leaving_ForgetsTheRoom()
+    {
+        await using var server = new LocalHomeserver();
+        var aliceName = await server.RegisterUserAsync("alice");
+        var alice = await server.LoginClientAsync(aliceName);
+        var aliceRaw = await server.LoginAsync(aliceName);
+        var leftOnly = await alice.CreateRoomAsync("Left only", cancellationToken: server.CancellationToken);
+        var forgotten = await alice.CreateRoomAsync("Forgotten", cancellationToken: server.CancellationToken);
+
+        await LocalHomeserver.RequestAsync(aliceRaw, $"/_matrix/client/v3/rooms/{Uri.EscapeDataString(leftOnly.RoomId.Full)}/leave",
+            HttpMethod.Post, new { });
+        await forgotten.LeaveAsync(server.CancellationToken);
+        await Assert.That(forgotten.IsJoined).IsFalse();
+
+        var filter = Uri.EscapeDataString("""{"room":{"include_leave":true}}""");
+        var sync = await LocalHomeserver.RequestAsync(aliceRaw, $"/_matrix/client/v3/sync?filter={filter}", HttpMethod.Get);
+        var leftRoomIds = sync.GetProperty("rooms").GetProperty("leave").EnumerateObject().Select(room => room.Name).ToList();
+        await Assert.That(leftRoomIds).IsEquivalentTo([leftOnly.RoomId.Full]);
+    }
 }

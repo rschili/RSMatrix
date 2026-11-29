@@ -175,7 +175,13 @@ public sealed class MatrixChatSession : IChatSession
         var members = await GetRoom(roomId).GetMembersAsync(cancellationToken).ConfigureAwait(false);
         return members
             .Select(u => new ChatMember(ToChatUser(u), u.Membership == Membership.Invite,
-                ToChatPresence(u.User)))
+                ToChatPresence(u.User), u.Role switch
+                {
+                    RoomRole.Creator => ChatRole.Creator,
+                    RoomRole.Admin => ChatRole.Admin,
+                    RoomRole.Moderator => ChatRole.Moderator,
+                    _ => ChatRole.User,
+                }))
             .ToList();
     }
 
@@ -221,6 +227,9 @@ public sealed class MatrixChatSession : IChatSession
 
     public async Task<string> JoinRoomAsync(string roomIdAliasOrLink, CancellationToken cancellationToken)
         => (await _client.JoinRoomAsync(roomIdAliasOrLink, cancellationToken).ConfigureAwait(false)).RoomId.Full;
+
+    public async Task<string> CreateRoomAsync(string name, CancellationToken cancellationToken)
+        => (await _client.CreateRoomAsync(name, cancellationToken: cancellationToken).ConfigureAwait(false)).RoomId.Full;
 
     public Task LeaveRoomAsync(string roomId, CancellationToken cancellationToken) => GetRoom(roomId).LeaveAsync(cancellationToken);
 
@@ -412,8 +421,15 @@ public sealed class MatrixChatSession : IChatSession
             .ToList()));
 
     private ChatRoomInfo ToRoomInfo(Room room)
-        => new(room.RoomId.Full, room.DisplayName, room.IsEncrypted, room.IsDirect, GetRoomAvatarUrl(room),
-            room.NotificationCount, room.MentionCount, room.HasUnread, room.JoinedMemberCount, room.InvitedMemberCount);
+    {
+        var permissions = room.Permissions;
+        return new(room.RoomId.Full, room.DisplayName, room.IsEncrypted, room.IsDirect, GetRoomAvatarUrl(room),
+            room.NotificationCount, room.MentionCount, room.HasUnread, room.JoinedMemberCount, room.InvitedMemberCount)
+        {
+            Permissions = new ChatRoomPermissions(permissions.SendMessages, permissions.SendReactions, permissions.Invite,
+                permissions.DeleteOthersMessages),
+        };
+    }
 
     /// <summary>Direct chats rarely have a picture of their own; like other clients, show the other person's instead.</summary>
     private string? GetRoomAvatarUrl(Room room)

@@ -62,9 +62,8 @@ public class EditAndDeleteTests
         await using var chat = Chat(new EditSession());
         var room = chat.Rooms.Single();
         await Assert.That(Find(room, "$alice").CanEdit).IsFalse();
-        await Assert.That(Find(room, "$alice").CanDelete).IsFalse();
         await Assert.That(Find(room, "$file").CanEdit).IsFalse();
-        await Assert.That(Find(room, "$file").CanDelete).IsTrue();
+        await Assert.That(room.CanDelete(Find(room, "$file"))).IsTrue();
 
         // The newest own message is a file, so Up does nothing.
         room.EditLastMessage();
@@ -96,6 +95,25 @@ public class EditAndDeleteTests
         await Assert.That(mine.IsDeleted).IsTrue();
         await Assert.That(chat.Question).IsNull();
         await Assert.That(string.Join(",", session.Calls)).IsEqualTo("delete $mine");
+    }
+
+    [Test]
+    public async Task Messages_Of_Others_Can_Be_Deleted_Only_With_Permission()
+    {
+        var session = new EditSession();
+        await using var chat = Chat(session);
+        var room = chat.Rooms.Single();
+        var alices = Find(room, "$alice");
+
+        room.DeleteCommand.Execute(alices);
+        await Assert.That(chat.Question?.Title).IsEqualTo("Delete Alice's message?");
+        await chat.AnswerCommand.ExecuteAsync(chat.Question!.Choices[0]);
+
+        chat.Apply(new RoomUpdated(Room with { Permissions = ChatRoomPermissions.All with { DeleteOthersMessages = false } }));
+        await Assert.That(room.CanDelete(alices)).IsFalse();
+        await Assert.That(room.CanDelete(Find(room, "$mine"))).IsTrue();
+        room.DeleteCommand.Execute(alices);
+        await Assert.That(chat.Question).IsNull();
     }
 
     [Test]

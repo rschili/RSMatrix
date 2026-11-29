@@ -75,6 +75,8 @@ public enum RoomChange
     Spaces,
     /// <summary><see cref="Room.IsDirect"/> changed.</summary>
     Direct,
+    /// <summary><see cref="Room.PowerLevels"/> changed, and with them maybe <see cref="Room.Permissions"/> and the members' roles.</summary>
+    PowerLevels,
 }
 
 /// <summary>

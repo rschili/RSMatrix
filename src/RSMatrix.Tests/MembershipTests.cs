@@ -60,7 +60,7 @@ public class MembershipTests
     }
 
     [Test]
-    public async Task Invite_AndLeave_PostToTheRoom_AndLeaveWaitsForTheSync()
+    public async Task Invite_AndLeave_PostToTheRoom_AndLeaveForgetsAndWaitsForTheSync()
     {
         using var context = new MatrixTestContext();
         context.Send = (_, _) => Task.FromResult(MatrixTestContext.Json("{}"));
@@ -70,15 +70,44 @@ public class MembershipTests
 
         await room.InviteAsync(carol!, "Join us");
         var leaving = room.LeaveAsync();
-        await WaitUntil(() => context.Requests.Count == 2);
+        await WaitUntil(() => context.Requests.Count == 3);
         await Assert.That(leaving.IsCompleted).IsFalse();
         await context.Process("""{"next_batch":"next","rooms":{"leave":{"!room:example.org":{}}}}""");
         await leaving;
 
         await Assert.That(context.Requests.Select(r => Uri.UnescapeDataString(r.Path).Split('/')[^1]).ToList())
-            .IsEquivalentTo(["invite", "leave"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+            .IsEquivalentTo(["invite", "leave", "forget"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
         await Assert.That(context.Requests[0].Body).IsEqualTo("""{"user_id":"@carol:example.org","reason":"Join us"}""");
         await Assert.That(room.IsJoined).IsFalse();
+    }
+
+    [Test]
+    public async Task Create_PostsThePreset_AndReturnsTheRoomOnceTheSyncHasIt()
+    {
+        using var context = new MatrixTestContext();
+        context.Send = (_, _) => Task.FromResult(MatrixTestContext.Json("""{"room_id":"!new:example.org"}"""));
+        UserId.TryParse("@carol:example.org", out var carol);
+
+        var creating = context.Client.CreateRoomAsync("RSMatrix", topic: "The SDK", invite: [carol!], alias: "rsmatrix", isPublic: true);
+        await WaitUntil(() => context.Requests.Count == 1);
+        await Assert.That(creating.IsCompleted).IsFalse();
+        await context.Process(JoinedSync("!new:example.org"));
+        var room = await creating;
+
+        await Assert.That(context.Requests.Single().Path).IsEqualTo("/_matrix/client/v3/createRoom");
+        await Assert.That(context.Requests.Single().Body).IsEqualTo(
+            """{"preset":"public_chat","visibility":"private","name":"RSMatrix","topic":"The SDK","room_alias_name":"rsmatrix","invite":["@carol:example.org"]}""");
+        await Assert.That(context.Client.Rooms).Contains(room);
+    }
+
+    [Test]
+    public async Task Create_RejectsFullAddresses_AndEncryptionWithoutAStore()
+    {
+        using var context = new MatrixTestContext();
+
+        await Assert.ThrowsAsync<ArgumentException>(() => context.Client.CreateRoomAsync("RSMatrix", alias: "#rsmatrix:example.org"));
+        await Assert.ThrowsAsync<NotSupportedException>(() => context.Client.CreateRoomAsync("Secrets", encrypted: true));
+        await Assert.That(context.Requests).IsEmpty();
     }
 
     private static async Task WaitUntil(Func<bool> condition)

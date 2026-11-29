@@ -256,6 +256,15 @@ public sealed partial class MemberViewModel(ChatMember member, Func<DateTimeOffs
 
     public bool IsInvited => member.IsInvited;
 
+    /// <summary>"Admin" and the like, or null for ordinary members.</summary>
+    public string? RoleText => member.Role switch
+    {
+        ChatRole.Creator => "Creator",
+        ChatRole.Admin => "Admin",
+        ChatRole.Moderator => "Moderator",
+        _ => null,
+    };
+
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasPresence), nameof(IsOnline), nameof(IsAway), nameof(IsOffline))]
     [NotifyPropertyChangedFor(nameof(StatusMessage), nameof(HasStatusMessage), nameof(ToolTipText))]

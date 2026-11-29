@@ -190,6 +190,14 @@ internal static class MatrixHelper
             cancellationToken).ConfigureAwait(false);
     }
 
+    internal static Task<EventIdResponse> PutStateEventAsync(HttpClientParameters httpClientParameters, MatrixId roomId, string eventType,
+        string stateKey, JsonObject content, CancellationToken cancellationToken)
+    {
+        var path = $"/_matrix/client/v3/rooms/{Uri.EscapeDataString(roomId.Full)}/state/{Uri.EscapeDataString(eventType)}/{Uri.EscapeDataString(stateKey)}";
+        return HttpClientHelper.SendAsync<EventIdResponse>(httpClientParameters, path, HttpMethod.Put, JsonContent.Create(content),
+            cancellationToken);
+    }
+
     internal static async Task<EventIdResponse> PutRedactionAsync(HttpClientParameters httpClientParameters, MatrixId roomId, string eventId, string? reason)
     {
         ArgumentNullException.ThrowIfNull(httpClientParameters, nameof(httpClientParameters));
@@ -272,6 +280,11 @@ internal static class MatrixHelper
         await HttpClientHelper.SendAsync<JsonElement>(httpClientParameters, path, HttpMethod.Post, MembershipChangeContent(reason),
             cancellationToken: cancellationToken).ConfigureAwait(false);
     }
+
+    /// <summary>Forgets a room the user left, so the server can delete it once every member forgot it.</summary>
+    internal static Task PostForgetRoomAsync(HttpClientParameters httpClientParameters, MatrixId roomId, CancellationToken cancellationToken)
+        => HttpClientHelper.SendAsync(httpClientParameters, $"/_matrix/client/v3/rooms/{Uri.EscapeDataString(roomId.Full)}/forget",
+            HttpMethod.Post, JsonContent.Create(new JsonObject()), cancellationToken: cancellationToken);
 
     private static JsonContent MembershipChangeContent(string? reason) => JsonContent.Create(
         new MembershipChangeRequest { Reason = reason },

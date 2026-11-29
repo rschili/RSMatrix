@@ -59,6 +59,10 @@ public sealed partial class RoomViewModel : ConversationViewModel
 
     public bool HasMemberCount => JoinedMemberCount > 0;
 
+    /// <summary>What the current user may do here. Actions they may not take are hidden.</summary>
+    [ObservableProperty]
+    public partial ChatRoomPermissions Permissions { get; private set; } = ChatRoomPermissions.All;
+
     public string MemberCountToolTip
     {
         get
@@ -95,6 +99,7 @@ public sealed partial class RoomViewModel : ConversationViewModel
         AvatarUrl = info.AvatarUrl;
         JoinedMemberCount = info.JoinedMemberCount;
         InvitedMemberCount = info.InvitedMemberCount;
+        Permissions = info.Permissions;
         OnPropertyChanged(nameof(ComposerPlaceholder));
     }
 

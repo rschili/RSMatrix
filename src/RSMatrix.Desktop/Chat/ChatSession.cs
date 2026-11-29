@@ -124,6 +124,9 @@ public interface IChatSession : IAsyncDisposable
     /// </summary>
     Task<string> JoinRoomAsync(string roomIdAliasOrLink, CancellationToken cancellationToken) => throw new NotSupportedException();
 
+    /// <summary>Creates a private room and returns its ID. The room comes as <see cref="RoomJoined"/>.</summary>
+    Task<string> CreateRoomAsync(string name, CancellationToken cancellationToken) => throw new NotSupportedException();
+
     /// <summary>Leaves the room. It comes as <see cref="RoomLeft"/>.</summary>
     Task LeaveRoomAsync(string roomId, CancellationToken cancellationToken) => throw new NotSupportedException();
 
@@ -164,7 +167,25 @@ public sealed record OutgoingImage(int Width, int Height, EncodedImage? Thumbnai
 public sealed record ChatUser(string UserId, string DisplayName, string? AvatarUrl = null);
 
 /// <param name="Presence">Null while the server hasn't told.</param>
-public sealed record ChatMember(ChatUser User, bool IsInvited, ChatPresence? Presence = null);
+public sealed record ChatMember(ChatUser User, bool IsInvited, ChatPresence? Presence = null, ChatRole Role = ChatRole.User);
+
+/// <summary>A member's rank in a room.</summary>
+public enum ChatRole
+{
+    User,
+    /// <summary>May change room settings and usually delete messages of others.</summary>
+    Moderator,
+    /// <summary>May change who is a moderator or admin.</summary>
+    Admin,
+    /// <summary>Created the room. Ranks above admins and can't be demoted.</summary>
+    Creator,
+}
+
+/// <summary>What the current user may do in a room.</summary>
+public sealed record ChatRoomPermissions(bool SendMessages, bool SendReactions, bool Invite, bool DeleteOthersMessages)
+{
+    public static ChatRoomPermissions All { get; } = new(SendMessages: true, SendReactions: true, Invite: true, DeleteOthersMessages: true);
+}
 
 public enum PresenceState
 {
@@ -189,7 +210,10 @@ public sealed record ChatReaction(string Key, IReadOnlyList<ChatUser> Users);
 /// <param name="HasUnread">Someone else wrote since the user read the room, also in rooms that don't notify.</param>
 /// <param name="JoinedMemberCount">As the server counts them, including the current user. Zero when unknown.</param>
 public sealed record ChatRoomInfo(string RoomId, string Name, bool IsEncrypted, bool IsDirect, string? AvatarUrl = null,
-    int NotificationCount = 0, int MentionCount = 0, bool HasUnread = false, int JoinedMemberCount = 0, int InvitedMemberCount = 0);
+    int NotificationCount = 0, int MentionCount = 0, bool HasUnread = false, int JoinedMemberCount = 0, int InvitedMemberCount = 0)
+{
+    public ChatRoomPermissions Permissions { get; init; } = ChatRoomPermissions.All;
+}
 
 /// <summary>A link to a room.</summary>
 /// <param name="Name">The alias or room ID the link points at.</param>

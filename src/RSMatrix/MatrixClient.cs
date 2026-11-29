@@ -829,7 +829,7 @@ public sealed class MatrixClient : IAsyncDisposable
                 },
                 State = new()
                 {
-                    NotTypes = new() { "m.room.join_rules", "m.room.guest_access", "m.room.history_visibility", "m.room.power_levels", "im.vector.modular.widgets" },
+                    NotTypes = new() { "m.room.join_rules", "m.room.guest_access", "m.room.history_visibility", "im.vector.modular.widgets" },
                     LazyLoadMembers = true
                 },
                 AccountData = new()
@@ -1117,13 +1117,17 @@ public sealed class MatrixClient : IAsyncDisposable
             updates.Add(new RoomChanged(room, RoomChange.Typing));
         if (after.ReadReceipts != before.ReadReceipts)
             updates.Add(new RoomChanged(room, RoomChange.Receipts));
+        if (after.PowerLevelsEventId != before.PowerLevelsEventId)
+            updates.Add(new RoomChanged(room, RoomChange.PowerLevels));
     }
 
     private sealed record RoomSnapshot(string DisplayName, string? Topic, string? AvatarUrl, bool IsEncrypted,
-        (int, int, bool) Unread, IReadOnlyList<RoomUser> TypingUsers, IReadOnlyList<ReadReceipt> ReadReceipts, string? SpaceOrder)
+        (int, int, bool) Unread, IReadOnlyList<RoomUser> TypingUsers, IReadOnlyList<ReadReceipt> ReadReceipts, string? SpaceOrder,
+        string? PowerLevelsEventId)
     {
         public static RoomSnapshot Of(Room room) => new(room.DisplayName, room.Topic, room.AvatarUrl, room.IsEncrypted,
-            (room.NotificationCount, room.MentionCount, room.HasUnread), room.TypingUsers, room.ReadReceipts, room.SpaceOrder);
+            (room.NotificationCount, room.MentionCount, room.HasUnread), room.TypingUsers, room.ReadReceipts, room.SpaceOrder,
+            room.StateEvents.GetValueOrDefault(("m.room.power_levels", ""))?.EventId);
     }
 
     private void AddSpaceChanges(Space space, RoomSnapshot before, bool membersChanged, bool newlyJoined, List<Update> updates)
@@ -1487,6 +1491,9 @@ public sealed class MatrixClient : IAsyncDisposable
                 break;
             case "m.space.child":
                 // Read from Room.StateEvents after the sync, see UpdateSpaceLinks.
+                break;
+            case "m.room.power_levels":
+                // Room.PowerLevels reads it from Room.StateEvents.
                 break;
             default:
                 // Room.StateEvents keeps the raw content of every state event.
@@ -2189,14 +2196,67 @@ public sealed class MatrixClient : IAsyncDisposable
             ["is_direct"] = true,
             ["invite"] = new JsonArray(userId.Full),
         };
-        var created = await MatrixHelper.PostCreateRoomAsync(HttpClientParameters, content, cancellationToken).ConfigureAwait(false);
-        if (!RoomId.TryParse(created.RoomId, out var roomId) || roomId == null)
-            throw new InvalidOperationException($"The server created a room with an invalid ID: {created.RoomId}");
+        var roomId = await PostCreateRoomAsync(content, cancellationToken).ConfigureAwait(false);
         Logger.LogInformation("Created direct chat {RoomId} with {UserId}.", roomId.Full, userId.Full);
         var isRecorded = await AddDirectRoomAsync(userId, roomId, cancellationToken).ConfigureAwait(false);
         await WaitForSyncAsync(() => _rooms.TryGetValue(roomId.Full, out var room) && room.IsJoined && (room.IsDirect || !isRecorded),
             cancellationToken).ConfigureAwait(false);
         return _rooms[roomId.Full];
+    }
+
+    /// <summary>
+    /// Creates a room and returns it once the sync has delivered it, so it is in <see cref="Rooms"/> by then. A private
+    /// room is invite only; anyone can join a public one through its address. Public rooms aren't listed in the server's
+    /// room directory.
+    /// </summary>
+    /// <param name="alias">
+    /// The address without # and server, like "rsmatrix" for #rsmatrix:example.org. A taken address throws
+    /// <see cref="MatrixResponseException"/> with M_ROOM_IN_USE, and no room is created.
+    /// </param>
+    /// <param name="encrypted">Encrypts the room from the start. Encryption can't be turned off later.</param>
+    /// <exception cref="NotSupportedException"><paramref name="encrypted"/> is set and this client has encryption off.</exception>
+    public async Task<Room> CreateRoomAsync(string name, string? topic = null, IReadOnlyList<MatrixId>? invite = null,
+        string? alias = null, bool isPublic = false, bool encrypted = false, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        if (alias != null && (alias.Length == 0 || alias.IndexOfAny(['#', ':']) >= 0))
+            throw new ArgumentException("Pass the address without # and server, like \"rsmatrix\".", nameof(alias));
+        if (encrypted && Encryption == null)
+            throw new NotSupportedException("This client has encryption off, so it can't create encrypted rooms.");
+
+        var content = new JsonObject
+        {
+            ["preset"] = isPublic ? "public_chat" : "private_chat",
+            ["visibility"] = "private",
+            ["name"] = name,
+        };
+        if (!string.IsNullOrWhiteSpace(topic))
+            content["topic"] = topic;
+        if (alias != null)
+            content["room_alias_name"] = alias;
+        if (invite is { Count: > 0 })
+            content["invite"] = new JsonArray([.. invite.Select(userId => (JsonNode)userId.Full)]);
+        if (encrypted)
+        {
+            content["initial_state"] = new JsonArray(new JsonObject
+            {
+                ["type"] = "m.room.encryption",
+                ["state_key"] = "",
+                ["content"] = new JsonObject { ["algorithm"] = EncryptionEngine.MegolmAlgorithm },
+            });
+        }
+        var roomId = await PostCreateRoomAsync(content, cancellationToken).ConfigureAwait(false);
+        Logger.LogInformation("Created room {RoomId}.", roomId.Full);
+        await WaitForSyncAsync(() => _rooms.TryGetValue(roomId.Full, out var room) && room.IsJoined, cancellationToken).ConfigureAwait(false);
+        return _rooms[roomId.Full];
+    }
+
+    private async Task<MatrixId> PostCreateRoomAsync(JsonObject content, CancellationToken cancellationToken)
+    {
+        var created = await MatrixHelper.PostCreateRoomAsync(HttpClientParameters, content, cancellationToken).ConfigureAwait(false);
+        if (!RoomId.TryParse(created.RoomId, out var roomId) || roomId == null)
+            throw new InvalidOperationException($"The server created a room with an invalid ID: {created.RoomId}");
+        return roomId;
     }
 
     /// <summary>

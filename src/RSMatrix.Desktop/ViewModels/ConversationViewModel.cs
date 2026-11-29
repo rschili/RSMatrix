@@ -259,17 +259,21 @@ public abstract partial class ConversationViewModel : ObservableObject
         }
     }
 
+    /// <summary>Own messages, and those of others when the user may delete them.</summary>
+    internal bool CanDelete(MessageViewModel message)
+        => message.IsSent && !message.IsDeleted && (message.IsOwn || Room.Permissions.DeleteOthersMessages);
+
     [RelayCommand]
     private void Delete(MessageViewModel? message)
     {
-        if (message is { CanDelete: true })
+        if (message != null && CanDelete(message))
             Chat.AskToDelete(this, message);
     }
 
     /// <summary>Shows the message as deleted right away and brings it back when the server refuses.</summary>
     internal async Task DeleteAsync(MessageViewModel message)
     {
-        if (!message.CanDelete)
+        if (!CanDelete(message))
             return;
         if (Editing == message)
             CancelEdit();
@@ -337,6 +341,8 @@ public abstract partial class ConversationViewModel : ObservableObject
                 await Chat.Session.RemoveReactionAsync(Room.RoomId, message.EventId, key, CancellationToken.None);
                 return;
             }
+            if (!Room.Permissions.SendReactions)
+                return;
             Chat.RecentReactions.Use(key);
             await Chat.Session.SendReactionAsync(Room.RoomId, message.EventId, key, CancellationToken.None);
         }
