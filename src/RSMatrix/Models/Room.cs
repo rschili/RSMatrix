@@ -150,13 +150,35 @@ public class Room
     /// <summary>Other members who are typing right now, as the server reported last. Empty without <see cref="OptionalUpdates.Typing"/>.</summary>
     public IReadOnlyList<RoomUser> TypingUsers { get; internal set; } = [];
 
+    private static readonly TimeSpan TypingTimeout = TimeSpan.FromSeconds(4);
+    private static readonly TimeSpan TypingResendInterval = TimeSpan.FromSeconds(3);
+    private long? _typingSentAt;
+
+    internal TimeProvider Time { get; set; } = TimeProvider.System;
+
     /// <summary>
-    /// Tells the room whether the user is typing. Typing lasts 30 seconds unless it is sent again or stopped; stop it
+    /// Tells the room whether the user is typing. Call it on every change of the input: typing ends by itself four
+    /// seconds after the last call with true, and calls that change nothing for the server send no request. Stop it
     /// after sending the message or when the input is cleared.
     /// </summary>
     public Task SetTypingAsync(bool isTyping, CancellationToken cancellationToken = default)
     {
-        return MatrixHelper.PutTypingAsync(Client.HttpClientParameters, RoomId, Client.CurrentUser.UserId, isTyping, cancellationToken);
+        var now = Time.GetTimestamp();
+        var sentAt = _typingSentAt;
+        if (isTyping)
+        {
+            if (sentAt is { } started && Time.GetElapsedTime(started, now) < TypingResendInterval)
+                return Task.CompletedTask;
+            _typingSentAt = now;
+        }
+        else
+        {
+            _typingSentAt = null;
+            if (sentAt is not { } started || Time.GetElapsedTime(started, now) >= TypingTimeout)
+                return Task.CompletedTask;
+        }
+        return MatrixHelper.PutTypingAsync(Client.HttpClientParameters, RoomId, Client.CurrentUser.UserId, isTyping,
+            TypingTimeout, cancellationToken);
     }
 
     /// <summary>

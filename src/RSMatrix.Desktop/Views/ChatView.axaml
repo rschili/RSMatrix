@@ -188,8 +188,12 @@
           <Path Grid.Column="2" Classes="icon encrypted" Width="16" Height="16" Margin="8,0,0,0" Data="{StaticResource EncryptedIcon}"
                 IsVisible="{Binding SelectedConversation.Room.IsEncrypted}" ToolTip.Tip="End-to-end encrypted" VerticalAlignment="Center" />
           <Button Grid.Column="4" Classes="icon memberListToggle" Classes.active="{Binding IsMemberListOpen}" Margin="0,0,-12,0"
-                  Command="{Binding ToggleMemberListCommand}" ToolTip.Tip="Members">
-            <Path Classes="icon" Data="{StaticResource MembersIcon}" />
+                  Command="{Binding ToggleMemberListCommand}" ToolTip.Tip="{Binding SelectedConversation.Room.MemberCountToolTip}">
+            <StackPanel Orientation="Horizontal" Spacing="5">
+              <Path Classes="icon" Data="{StaticResource MembersIcon}" />
+              <TextBlock Classes="caption secondary" Text="{Binding SelectedConversation.Room.JoinedMemberCount}" VerticalAlignment="Center"
+                         IsVisible="{Binding SelectedConversation.Room.HasMemberCount}" />
+            </StackPanel>
           </Button>
         </Grid>
       </Border>
@@ -219,9 +223,20 @@
       <TextBlock Grid.Row="2" Classes="secondary" HorizontalAlignment="Center" VerticalAlignment="Center"
                  Text="Select a room" IsVisible="{Binding SelectedConversation, Converter={x:Static ObjectConverters.IsNull}}" />
 
+      <!-- In the composer's bottom margin, so the timeline doesn't move when it shows -->
+      <TextBlock Grid.Row="3" Classes="caption secondary" Margin="34,0,20,1" VerticalAlignment="Bottom" TextTrimming="CharacterEllipsis"
+                 Text="{Binding SelectedConversation.Room.TypingText}" />
       <Border Grid.Row="3" Classes="composer" Margin="20,6,20,18" Padding="14,3,5,3"
               IsVisible="{Binding SelectedConversation, Converter={x:Static ObjectConverters.IsNotNull}}">
         <StackPanel>
+          <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8" Margin="0,4,0,2" IsVisible="{Binding SelectedConversation.IsEditing}">
+            <Path Classes="icon" Width="13" Height="13" Data="{StaticResource EditIcon}" VerticalAlignment="Center" />
+            <TextBlock Grid.Column="1" Classes="caption secondary" VerticalAlignment="Center" Text="Editing message" />
+            <Button Grid.Column="2" Classes="icon" Padding="4" Command="{Binding SelectedConversation.CancelEditCommand}"
+                    ToolTip.Tip="Cancel editing (Esc)">
+              <Path Classes="icon" Width="10" Height="10" Data="{StaticResource CloseIcon}" />
+            </Button>
+          </Grid>
           <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8" Margin="0,4,0,2" IsVisible="{Binding SelectedConversation.IsReplying}">
             <Path Classes="icon" Width="13" Height="13" Data="{StaticResource ReplyIcon}" VerticalAlignment="Center" />
             <TextBlock Grid.Column="1" Classes="caption secondary" VerticalAlignment="Center" TextTrimming="CharacterEllipsis">
@@ -291,6 +306,9 @@
     </Panel>
 
     <views:ImageViewer x:Name="Viewer" Grid.ColumnSpan="4" />
+    <Panel Grid.ColumnSpan="4" IsVisible="{Binding MessageToDelete, Converter={x:Static ObjectConverters.IsNotNull}}">
+      <views:DeleteMessageDialog />
+    </Panel>
     <Panel Grid.ColumnSpan="4" IsVisible="{Binding Upload, Converter={x:Static ObjectConverters.IsNotNull}}">
       <views:UploadDialog DataContext="{Binding Upload}" />
     </Panel>

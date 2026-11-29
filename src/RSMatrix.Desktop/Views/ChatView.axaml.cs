@@ -216,10 +216,22 @@ public partial class ChatView : UserControl
     private void OnComposerKeyDown(object? sender, KeyEventArgs e)
     {
         var conversation = _viewModel?.SelectedConversation;
+        if (e.Key == Key.Escape && conversation is { IsEditing: true })
+        {
+            e.Handled = true;
+            conversation.CancelEditCommand.Execute(null);
+            return;
+        }
         if (e.Key == Key.Escape && conversation is { IsReplying: true })
         {
             e.Handled = true;
             conversation.CancelReplyCommand.Execute(null);
+            return;
+        }
+        if (e.Key == Key.Up && e.KeyModifiers == KeyModifiers.None && conversation is { IsEditing: false, Draft.Length: 0 })
+        {
+            e.Handled = true;
+            conversation.EditLastMessage();
             return;
         }
         if (e.Key != Key.Enter || e.KeyModifiers != KeyModifiers.None)

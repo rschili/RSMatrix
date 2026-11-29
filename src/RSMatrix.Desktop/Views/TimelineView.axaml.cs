@@ -1,4 +1,5 @@
 using System.Collections.Specialized;
+using System.Runtime.CompilerServices;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -16,7 +17,8 @@ namespace RSMatrix.Desktop.Views;
 
 /// <summary>
 /// Keeps the timeline at the newest message while the reader is there, keeps the visible messages in place
-/// when older ones are added above, and loads older messages when scrolling near the top.
+/// when older ones are added above, and loads older messages when scrolling near the top. A conversation the reader
+/// left scrolled up opens at the same place again.
 /// </summary>
 public partial class TimelineView : UserControl
 {
@@ -39,6 +41,10 @@ public partial class TimelineView : UserControl
     private double? _wheelTarget;
     private double _wheelOffset;
     private TimeSpan? _lastWheelFrame;
+    // Where the reader left each conversation that wasn't at the newest message.
+    private readonly ConditionalWeakTable<ConversationViewModel, ScrollPosition> _leftPositions = [];
+
+    private sealed record ScrollPosition(MessageViewModel Item, double Top);
 
     public TimelineView()
     {
@@ -73,11 +79,29 @@ public partial class TimelineView : UserControl
     {
         base.OnDataContextChanged(e);
         if (_conversation != null)
+        {
             _conversation.Timeline.Items.CollectionChanged -= OnItemsChanged;
+            _leftPositions.Remove(_conversation);
+            if (!_isAtBottom && _anchor is { } left)
+                _leftPositions.Add(_conversation, new ScrollPosition(left.Item, left.Top));
+        }
         _conversation = DataContext as ConversationViewModel;
+        _wheelTarget = null;
         if (_conversation == null)
             return;
         _conversation.Timeline.Items.CollectionChanged += OnItemsChanged;
+        if (_leftPositions.TryGetValue(_conversation, out var position) && _conversation.Timeline.Items.Contains(position.Item))
+        {
+            _isAtBottom = false;
+            _conversation.IsAtNewest = false;
+            _anchor = (position.Item, position.Top);
+            if (!_isRestorePending)
+            {
+                _isRestorePending = true;
+                Dispatcher.UIThread.Post(BringAnchorIntoView, DispatcherPriority.Loaded);
+            }
+            return;
+        }
         _isAtBottom = true;
         _conversation.IsAtNewest = true;
         _anchor = null;
@@ -90,8 +114,12 @@ public partial class TimelineView : UserControl
         var isAppend = e.Action == NotifyCollectionChangedAction.Add && e.NewStartingIndex >= count - e.NewItems!.Count;
         if (isAppend)
         {
-            if (_isAtBottom)
+            // Sending a message jumps to it, like in other chat apps.
+            if (_isAtBottom || e.NewItems!.OfType<MessageViewModel>().Any(m => m.IsPending))
+            {
+                _isAtBottom = true;
                 ScrollToEndAfterLayout();
+            }
             return;
         }
         _wheelTarget = null;
@@ -125,6 +153,13 @@ public partial class TimelineView : UserControl
         Scroller.Offset = new Vector(Scroller.Offset.X, Math.Max(0, Scroller.Offset.Y + position.Y - anchor.Top));
     }
 
+    private void OnJumpToNewestClick(object? sender, RoutedEventArgs e)
+    {
+        _wheelTarget = null;
+        _isAtBottom = true;
+        Scroller.ScrollToEnd();
+    }
+
     private void ScrollToEndAfterLayout() => Dispatcher.UIThread.Post(() => Scroller.ScrollToEnd(), DispatcherPriority.Loaded);
 
     private void OnScrollChanged(object? sender, ScrollChangedEventArgs e)
@@ -146,6 +181,8 @@ public partial class TimelineView : UserControl
         _isAtBottom = offset >= extent - viewport - BottomTolerance;
         _conversation?.IsAtNewest = _isAtBottom;
         _anchor = FindFirstVisibleMessage();
+        if (!_isAtBottom && FindLastSeenMessage() is { } lastSeen)
+            _conversation?.ReportSeen(lastSeen);
 
         if (offset < LoadOlderThreshold && _conversation is { HasMoreHistory: true } conversation && conversation.LoadOlderMessagesCommand.CanExecute(null))
             conversation.LoadOlderMessagesCommand.Execute(null);
@@ -213,6 +250,13 @@ public partial class TimelineView : UserControl
         if (sender is not Button { DataContext: MessageViewModel message } button)
             return;
         var menu = new MenuFlyout { Placement = PlacementMode.BottomEdgeAlignedRight };
+        if (DataContext is ConversationViewModel conversation && message.CanDelete)
+        {
+            if (message.CanEdit)
+                menu.Items.Add(CreateMenuItem("Edit", "EditIcon", () => conversation.StartEditCommand.Execute(message)));
+            menu.Items.Add(CreateMenuItem("Delete", "DeleteIcon", () => conversation.DeleteCommand.Execute(message)));
+            menu.Items.Add(new Separator());
+        }
         menu.Items.Add(CreateMenuItem("Copy text", "CopyIcon", () => CopyAsync(message.Body)));
         menu.Items.Add(CreateMenuItem("Copy message ID", "IdIcon", () => CopyAsync(message.EventId)));
         menu.Items.Add(new Separator());
@@ -264,6 +308,22 @@ public partial class TimelineView : UserControl
     }
 
     // Day separators make poor anchors, because loading history can remove them.
+    /// <summary>The lowest message whose end is on screen.</summary>
+    private MessageViewModel? FindLastSeenMessage()
+    {
+        (MessageViewModel Item, double Bottom)? last = null;
+        foreach (var container in Items.GetRealizedContainers())
+        {
+            if (container.DataContext is not MessageViewModel message ||
+                container.TranslatePoint(default, Scroller) is not { } position)
+                continue;
+            var bottom = position.Y + container.Bounds.Height;
+            if (bottom > 0 && bottom <= Scroller.Viewport.Height && (last == null || bottom > last.Value.Bottom))
+                last = (message, bottom);
+        }
+        return last?.Item;
+    }
+
     private (MessageViewModel Item, double Top)? FindFirstVisibleMessage()
     {
         (MessageViewModel Item, double Top)? first = null;

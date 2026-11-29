@@ -33,6 +33,12 @@ public interface IChatSession : IAsyncDisposable
     Task<string> SendFileAsync(string roomId, OutgoingFile file, string? replyToEventId, string? threadRootId,
         CancellationToken cancellationToken);
 
+    /// <summary>Replaces the text of the current user's message. The change comes back as <see cref="MessageUpdated"/>.</summary>
+    Task EditMessageAsync(string roomId, string eventId, string text, CancellationToken cancellationToken);
+
+    /// <summary>Deletes a message. Others see that a message was there. Comes back as <see cref="MessageUpdated"/>.</summary>
+    Task DeleteMessageAsync(string roomId, string eventId, CancellationToken cancellationToken);
+
     /// <summary>Reacts to a message. The reaction comes back as a <see cref="ReactionReceived"/> event.</summary>
     Task SendReactionAsync(string roomId, string targetEventId, string key, CancellationToken cancellationToken);
 
@@ -50,6 +56,12 @@ public interface IChatSession : IAsyncDisposable
     /// Calls while one is under way are combined.
     /// </summary>
     Task MarkAsReadAsync(string roomId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Marks the room as read up to a message, for a user who scrolled up. Never moves the read state backwards. The new
+    /// counts come back as <see cref="RoomUpdated"/>.
+    /// </summary>
+    Task MarkAsReadUpToAsync(string roomId, string eventId, CancellationToken cancellationToken);
 
     /// <summary>All reactions to a message, or null when the message can't be loaded.</summary>
     Task<IReadOnlyList<ChatReaction>?> GetReactionsAsync(string roomId, string eventId, CancellationToken cancellationToken);
@@ -78,6 +90,12 @@ public interface IChatSession : IAsyncDisposable
 
     /// <summary>Sets the text others see with the current user's presence. Null clears it.</summary>
     Task SetStatusMessageAsync(string? statusMessage, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Tells the room whether the user is typing. Call it on every change of the composer's text: typing ends by itself a
+    /// few seconds after the last call with true, and the session limits how often it tells the server.
+    /// </summary>
+    Task SetTypingAsync(string roomId, bool isTyping, CancellationToken cancellationToken) => Task.CompletedTask;
 
     /// <summary>Whether this login can take part in chats, or what the user has to do first. Changes come as <see cref="LoginSecurityChanged"/>.</summary>
     LoginSecurity Security => LoginSecurity.Confirmed;
@@ -142,8 +160,9 @@ public sealed record ChatReaction(string Key, IReadOnlyList<ChatUser> Users);
 /// <param name="NotificationCount">Unread messages that notify the user, counted by the server.</param>
 /// <param name="MentionCount">Unread messages that mention the user, counted by the server.</param>
 /// <param name="HasUnread">Someone else wrote since the user read the room, also in rooms that don't notify.</param>
+/// <param name="JoinedMemberCount">As the server counts them, including the current user. Zero when unknown.</param>
 public sealed record ChatRoomInfo(string RoomId, string Name, bool IsEncrypted, bool IsDirect, string? AvatarUrl = null,
-    int NotificationCount = 0, int MentionCount = 0, bool HasUnread = false);
+    int NotificationCount = 0, int MentionCount = 0, bool HasUnread = false, int JoinedMemberCount = 0, int InvitedMemberCount = 0);
 
 /// <param name="AvatarUrl">The space's picture as an mxc:// URI, or null to show a letter.</param>
 /// <param name="RoomIds">The joined rooms the space lists, in the space's order.</param>
@@ -220,6 +239,9 @@ public sealed record ReactionRemoved(string RoomId, string TargetEventId, string
 /// <summary>The reactions of a message changed.</summary>
 /// <param name="Reactions">All reactions the message has now, or null when the session doesn't hold the message.</param>
 public sealed record ReactionsChanged(string RoomId, string TargetEventId, IReadOnlyList<ChatReaction>? Reactions) : ChatEvent;
+
+/// <summary>Who is typing in the room right now, without the current user. Replaces the earlier list.</summary>
+public sealed record TypingChanged(string RoomId, IReadOnlyList<ChatUser> Users) : ChatEvent;
 
 /// <summary>The user has read the room up to this event. Replaces the user's earlier receipt in the room.</summary>
 public sealed record ReceiptReceived(string RoomId, string EventId, ChatUser User) : ChatEvent;

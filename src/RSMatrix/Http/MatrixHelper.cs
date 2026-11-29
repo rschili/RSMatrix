@@ -160,14 +160,15 @@ internal static class MatrixHelper
         return await HttpClientHelper.SendAsync<SyncResponse>(httpClientParameters, path, HttpMethod.Get).ConfigureAwait(false);
     }
 
+    /// <param name="timeout">How long the server shows the user as typing. Ignored when <paramref name="isTyping"/> is false.</param>
     internal static async Task PutTypingAsync(HttpClientParameters httpClientParameters, MatrixId roomId, MatrixId userId, bool isTyping,
-        CancellationToken cancellationToken)
+        TimeSpan timeout, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(httpClientParameters, nameof(httpClientParameters));
         ArgumentNullException.ThrowIfNull(roomId, nameof(roomId));
         ArgumentNullException.ThrowIfNull(userId, nameof(userId)); // UserId is provided here, but it only makes sense to provide the current user
 
-        var typingRequest = new TypingRequest { Typing = isTyping, Timeout = isTyping ? 30000 : null };
+        var typingRequest = new TypingRequest { Typing = isTyping, Timeout = isTyping ? (uint)timeout.TotalMilliseconds : null };
         var content = JsonContent.Create(
             typingRequest, options: new JsonSerializerOptions { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull });
 

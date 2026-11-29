@@ -454,6 +454,29 @@
   </Style>
 
   <!-- Hover actions of a message -->
+  <!-- Floats over the timeline while the reader is scrolled up -->
+  <Style Selector="Button.jumpToNewest">
+    <Setter Property="Width" Value="38" />
+    <Setter Property="Height" Value="38" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="CornerRadius" Value="19" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="Background" Value="{DynamicResource WindowBackgroundBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource DividerBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+  </Style>
+  <Style Selector="Button.jumpToNewest /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="BoxShadow" Value="0 2 6 0 #26000000" />
+  </Style>
+  <Style Selector="Button.jumpToNewest:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource SidebarItemHoverBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource DividerBrush}" />
+  </Style>
+  <Style Selector="Button.jumpToNewest:pointerover Path.icon">
+    <Setter Property="Stroke" Value="{DynamicResource TextPrimaryBrush}" />
+  </Style>
+
   <Style Selector="Border.messageActions">
     <Setter Property="IsVisible" Value="False" />
     <Setter Property="Background" Value="{DynamicResource WindowBackgroundBrush}" />

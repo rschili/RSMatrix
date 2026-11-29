@@ -57,8 +57,22 @@ public abstract partial class ConversationViewModel : ObservableObject
 
     partial void OnIsAtNewestChanged(bool value)
     {
-        if (value)
-            Chat.MarkSelectedRoomAsReadIfSeen();
+        if (!value)
+            return;
+        NewBelowCount = 0;
+        Chat.MarkSelectedRoomAsReadIfSeen();
+    }
+
+    /// <summary>Messages from others that arrived while the user was scrolled up.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasNewBelow))]
+    public partial int NewBelowCount { get; private set; }
+
+    public bool HasNewBelow => NewBelowCount > 0;
+
+    /// <summary>The lowest message the user sees while scrolled up. Set by the view.</summary>
+    internal virtual void ReportSeen(MessageViewModel message)
+    {
     }
 
     /// <summary>Text in the composer, kept while switching.</summary>
@@ -66,11 +80,27 @@ public abstract partial class ConversationViewModel : ObservableObject
     [NotifyCanExecuteChangedFor(nameof(SendCommand))]
     public partial string Draft { get; set; } = "";
 
+    partial void OnDraftChanged(string value)
+    {
+        if (Editing == null)
+            _ = Chat.SetTypingAsync(Room, !string.IsNullOrWhiteSpace(value));
+    }
+
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsReplying))]
     public partial MessageViewModel? ReplyingTo { get; set; }
 
     public bool IsReplying => ReplyingTo != null;
+
+    /// <summary>The message whose text is in the composer. Sending saves the new text.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsEditing))]
+    public partial MessageViewModel? Editing { get; private set; }
+
+    public bool IsEditing => Editing != null;
+
+    // The draft and reply the composer held before editing started; they come back afterwards.
+    private (string Draft, MessageViewModel? ReplyingTo) _beforeEditing;
 
     [ObservableProperty]
     public partial bool HasMoreHistory { get; protected set; }
@@ -101,6 +131,12 @@ public abstract partial class ConversationViewModel : ObservableObject
         var text = NormalizeOutgoingText(Draft);
         if (text.Length == 0)
             return;
+        if (Editing is { } edited)
+        {
+            CancelEdit();
+            await SaveEditAsync(edited, text);
+            return;
+        }
         Draft = "";
         var replyTo = ReplyingTo?.EventId;
         ReplyingTo = null;
@@ -164,12 +200,96 @@ public abstract partial class ConversationViewModel : ObservableObject
     {
         if (message is not { IsSent: true, IsDeleted: false })
             return;
+        CancelEdit();
         ReplyingTo = message;
         Chat.RequestComposerFocus();
     }
 
     [RelayCommand]
     private void CancelReply() => ReplyingTo = null;
+
+    [RelayCommand]
+    private void StartEdit(MessageViewModel? message)
+    {
+        if (message is not { CanEdit: true })
+            return;
+        if (Editing == null)
+            _beforeEditing = (Draft, ReplyingTo);
+        ReplyingTo = null;
+        Editing = message;
+        Draft = message.Body;
+        Chat.RequestComposerFocus();
+    }
+
+    /// <summary>Edits the user's newest message in this conversation, for the Up key in an empty composer.</summary>
+    internal void EditLastMessage()
+    {
+        if (Timeline.Items.OfType<MessageViewModel>().LastOrDefault(m => m.IsOwn && m.IsSent && !m.IsDeleted) is { CanEdit: true } last)
+            StartEdit(last);
+    }
+
+    [RelayCommand]
+    private void CancelEdit()
+    {
+        if (Editing == null)
+            return;
+        Editing = null;
+        (Draft, ReplyingTo) = _beforeEditing;
+        _beforeEditing = ("", null);
+    }
+
+    /// <summary>Shows the new text right away and puts the old one back when the server refuses it.</summary>
+    private async Task SaveEditAsync(MessageViewModel message, string text)
+    {
+        if (text == message.Body || !message.CanEdit)
+            return;
+        var original = message.Message;
+        Room.ApplyMessageUpdate(original with
+        {
+            EventId = message.EventId, Body = text, Content = PlainTextParser.Parse(text), IsEdited = true,
+        });
+        try
+        {
+            await Chat.Session.EditMessageAsync(Room.RoomId, message.EventId, text, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            Room.ApplyMessageUpdate(original with { EventId = message.EventId });
+            Chat.ReportIssue($"The message could not be edited: {ex.Message}");
+        }
+    }
+
+    [RelayCommand]
+    private void Delete(MessageViewModel? message)
+    {
+        if (message is { CanDelete: true })
+            Chat.AskToDelete(this, message);
+    }
+
+    /// <summary>Shows the message as deleted right away and brings it back when the server refuses.</summary>
+    internal async Task DeleteAsync(MessageViewModel message)
+    {
+        if (!message.CanDelete)
+            return;
+        if (Editing == message)
+            CancelEdit();
+        if (ReplyingTo == message)
+            ReplyingTo = null;
+        var original = message.Message;
+        Room.ApplyMessageUpdate(original with
+        {
+            EventId = message.EventId, Body = "", Content = MessageDocument.Empty, IsDeleted = true,
+        });
+        try
+        {
+            await Chat.Session.DeleteMessageAsync(Room.RoomId, message.EventId, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            Room.ApplyMessageUpdate(original with { EventId = message.EventId });
+            Chat.ReportIssue($"The message could not be deleted: {ex.Message}");
+        }
+    }
 
     [RelayCommand]
     private void OpenThread(MessageViewModel? message)
@@ -187,6 +307,8 @@ public abstract partial class ConversationViewModel : ObservableObject
         var viewModel = CreateMessageViewModel(message);
         if (!Timeline.Append(viewModel))
             return false;
+        if (!IsAtNewest && !viewModel.IsOwn)
+            NewBelowCount++;
         OnMessageAdded(message);
         OnMessageShown(viewModel);
         return true;

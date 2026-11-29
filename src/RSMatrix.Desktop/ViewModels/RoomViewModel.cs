@@ -12,6 +12,7 @@ public sealed partial class RoomViewModel : ConversationViewModel
     private string? _previewEventId;
     private ChatRoomInfo _info;
     private bool _isSeen;
+    private MessageViewModel? _newestSeenWhileScrolledUp;
 
     public RoomViewModel(ChatRoomInfo info, ChatViewModel chat)
         : base(chat, new RoomMessages(chat.CurrentUser.UserId))
@@ -49,6 +50,29 @@ public sealed partial class RoomViewModel : ConversationViewModel
     public partial string? AvatarUrl { get; private set; }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasMemberCount), nameof(MemberCountToolTip))]
+    public partial int JoinedMemberCount { get; private set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(MemberCountToolTip))]
+    public partial int InvitedMemberCount { get; private set; }
+
+    public bool HasMemberCount => JoinedMemberCount > 0;
+
+    public string MemberCountToolTip
+    {
+        get
+        {
+            var joined = JoinedMemberCount == 1 ? "1 member" : $"{JoinedMemberCount} members";
+            return InvitedMemberCount > 0 ? $"{joined}, {InvitedMemberCount} invited" : joined;
+        }
+    }
+
+    /// <summary>Who else is typing, like "Alice is typing…", or null.</summary>
+    [ObservableProperty]
+    public partial string? TypingText { get; internal set; }
+
+    [ObservableProperty]
     public partial string LastMessagePreview { get; private set; } = "";
 
     [ObservableProperty]
@@ -69,6 +93,8 @@ public sealed partial class RoomViewModel : ConversationViewModel
         IsEncrypted = info.IsEncrypted;
         IsDirect = info.IsDirect;
         AvatarUrl = info.AvatarUrl;
+        JoinedMemberCount = info.JoinedMemberCount;
+        InvitedMemberCount = info.InvitedMemberCount;
         OnPropertyChanged(nameof(ComposerPlaceholder));
     }
 
@@ -84,6 +110,26 @@ public sealed partial class RoomViewModel : ConversationViewModel
             _isSeen = value;
             ApplyReadState();
         }
+    }
+
+    internal override void ReportSeen(MessageViewModel message)
+    {
+        if (!message.IsSent || !_isSeen)
+            return;
+        if (_newestSeenWhileScrolledUp is not { } newest || Timeline.Items.IndexOf(message) > Timeline.Items.IndexOf(newest))
+            _newestSeenWhileScrolledUp = message;
+    }
+
+    /// <summary>
+    /// Marks the room as read up to the newest message the user saw while scrolled up, when they leave the room or the
+    /// window. At the bottom, the whole room is marked as read already.
+    /// </summary>
+    internal void MarkSeenAsRead()
+    {
+        var newest = _newestSeenWhileScrolledUp;
+        _newestSeenWhileScrolledUp = null;
+        if (newest != null && !IsAtNewest)
+            _ = Chat.MarkAsReadUpToAsync(this, newest.EventId);
     }
 
     private void ApplyReadState()

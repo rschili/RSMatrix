@@ -16,13 +16,6 @@ public class HistoryTests
 
     private static string[] Texts(int from, int count) => Enumerable.Range(from, count).Select(i => Text($"$m{i}", $"m{i}")).ToArray();
 
-    private sealed class ManualTime : TimeProvider
-    {
-        public DateTimeOffset Now { get; set; } = DateTimeOffset.UnixEpoch;
-        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
-        public override long GetTimestamp() => Now.Ticks;
-    }
-
     /// <summary>A /messages response, newest event first. Without <paramref name="end"/>, it reaches the start of the room.</summary>
     private static string Page(string? end, params string[] events)
         => $$"""{"start":"s",{{(end == null ? "" : $"\"end\":\"{end}\",")}}"chunk":[""" + string.Join(",", events) + "]}";

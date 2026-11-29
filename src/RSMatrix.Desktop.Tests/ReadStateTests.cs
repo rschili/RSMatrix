@@ -85,6 +85,66 @@ public class ReadStateTests
         await Assert.That((thread.UnreadCount, thread.HasUnread)).IsEqualTo((0, false));
     }
 
+    [Test]
+    public async Task Leaving_A_Room_Scrolled_Up_Marks_It_As_Read_Up_To_The_Newest_Message_Seen()
+    {
+        var session = new ReadStateSession();
+        await using var chat = CreateChat(session);
+        var lounge = chat.Rooms.Single(r => r.RoomId == Lounge.RoomId);
+        var builds = chat.Rooms.Single(r => r.RoomId == Builds.RoomId);
+        foreach (var id in new[] { "$1", "$2", "$3" })
+            chat.Apply(new MessageReceived(Lounge, Message(id, id)));
+        MessageViewModel Find(string eventId) => lounge.Timeline.Messages.Find(eventId)!;
+
+        chat.SelectedConversation = lounge;
+        lounge.IsAtNewest = false;
+        session.MarkedAsRead.Clear();
+        lounge.ReportSeen(Find("$2"));
+        lounge.ReportSeen(Find("$1"));
+        chat.SelectedConversation = builds;
+        await Assert.That(session.MarkedAsRead).IsEquivalentTo([$"{Lounge.RoomId} up to $2", Builds.RoomId]);
+
+        // Seen while the window was in the background doesn't count.
+        chat.SelectedConversation = lounge;
+        lounge.IsAtNewest = false;
+        session.MarkedAsRead.Clear();
+        chat.IsWindowActive = false;
+        lounge.ReportSeen(Find("$3"));
+        chat.IsWindowActive = true;
+        lounge.IsAtNewest = false;
+        session.MarkedAsRead.Clear();
+        chat.SelectedConversation = builds;
+        await Assert.That(session.MarkedAsRead).IsEquivalentTo([Builds.RoomId]);
+
+        // Leaving the window counts as leaving; back at the bottom, the whole room is read already.
+        chat.SelectedConversation = lounge;
+        lounge.IsAtNewest = false;
+        lounge.ReportSeen(Find("$3"));
+        session.MarkedAsRead.Clear();
+        chat.IsWindowActive = false;
+        await Assert.That(session.MarkedAsRead).IsEquivalentTo([$"{Lounge.RoomId} up to $3"]);
+    }
+
+    [Test]
+    public async Task Messages_From_Others_Below_Are_Counted_Until_The_Reader_Is_Back_At_The_Newest()
+    {
+        await using var chat = CreateChat(new ReadStateSession());
+        var lounge = chat.Rooms.Single(r => r.RoomId == Lounge.RoomId);
+        chat.SelectedConversation = lounge;
+
+        chat.Apply(new MessageReceived(Lounge, Message("$1", "seen right away")));
+        await Assert.That(lounge.NewBelowCount).IsEqualTo(0);
+
+        lounge.IsAtNewest = false;
+        chat.Apply(new MessageReceived(Lounge, Message("$2", "two")));
+        chat.Apply(new MessageReceived(Lounge, Message("$3", "three")));
+        chat.Apply(new MessageReceived(Lounge, Message("$4", "mine") with { Sender = chat.CurrentUser }));
+        await Assert.That(lounge.NewBelowCount).IsEqualTo(2);
+
+        lounge.IsAtNewest = true;
+        await Assert.That(lounge.HasNewBelow).IsFalse();
+    }
+
     private static ChatViewModel CreateChat(ReadStateSession session)
     {
         var chat = new ChatViewModel(session, _ => { }, getNow: () => Noon);
@@ -111,6 +171,12 @@ public class ReadStateTests
             return Task.CompletedTask;
         }
 
+        public Task MarkAsReadUpToAsync(string roomId, string eventId, CancellationToken cancellationToken)
+        {
+            MarkedAsRead.Add($"{roomId} up to {eventId}");
+            return Task.CompletedTask;
+        }
+
         public Task<HistoryPage> LoadHistoryAsync(string roomId, string? beforeEventId, int limit, CancellationToken cancellationToken)
             => Task.FromResult(new HistoryPage([], false));
         public Task<ChatMessage?> GetMessageAsync(string roomId, string eventId, CancellationToken cancellationToken)
@@ -121,6 +187,10 @@ public class ReadStateTests
             CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<string> SendFileAsync(string roomId, OutgoingFile file, string? replyToEventId, string? threadRootId,
             CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task EditMessageAsync(string roomId, string eventId, string text, CancellationToken cancellationToken)
+            => throw new NotSupportedException();
+        public Task DeleteMessageAsync(string roomId, string eventId, CancellationToken cancellationToken)
+            => throw new NotSupportedException();
         public Task SendReactionAsync(string roomId, string targetEventId, string key, CancellationToken cancellationToken)
             => throw new NotSupportedException();
         public Task RemoveReactionAsync(string roomId, string targetEventId, string key, CancellationToken cancellationToken)

@@ -29,11 +29,17 @@ public sealed class SampleChatSession : IChatSession
     private static readonly ChatUser Frank = new("@frank:sample.local", "Frank");
     private static readonly ChatUser Builder = new("@ci:sample.local", "Build Bot");
 
-    private static readonly ChatRoomInfo General = new("!general:sample.local", "General", IsEncrypted: false, IsDirect: false);
-    private static readonly ChatRoomInfo Design = new("!design:sample.local", "Design", IsEncrypted: true, IsDirect: false);
-    private static readonly ChatRoomInfo AliceDirect = new("!alice:sample.local", "Alice", IsEncrypted: true, IsDirect: true);
-    private static readonly ChatRoomInfo Builds = new("!builds:sample.local", "Builds", IsEncrypted: false, IsDirect: false);
-    private static readonly ChatRoomInfo Lounge = new("!lounge:sample.local", "Lounge", IsEncrypted: false, IsDirect: false);
+    // The member counts match GetMembersAsync.
+    private static readonly ChatRoomInfo General = new("!general:sample.local", "General", IsEncrypted: false, IsDirect: false,
+        JoinedMemberCount: 6, InvitedMemberCount: 1);
+    private static readonly ChatRoomInfo Design = new("!design:sample.local", "Design", IsEncrypted: true, IsDirect: false,
+        JoinedMemberCount: 4);
+    private static readonly ChatRoomInfo AliceDirect = new("!alice:sample.local", "Alice", IsEncrypted: true, IsDirect: true,
+        JoinedMemberCount: 2);
+    private static readonly ChatRoomInfo Builds = new("!builds:sample.local", "Builds", IsEncrypted: false, IsDirect: false,
+        JoinedMemberCount: 3);
+    private static readonly ChatRoomInfo Lounge = new("!lounge:sample.local", "Lounge", IsEncrypted: false, IsDirect: false,
+        JoinedMemberCount: 6);
 
     private readonly Channel<ChatEvent> _events = Channel.CreateUnbounded<ChatEvent>();
     private readonly DateTimeOffset _now;
@@ -71,6 +77,7 @@ public sealed class SampleChatSession : IChatSession
         _unreadRoomIds[Lounge.RoomId] = true;
         _events.Writer.TryWrite(new MessageReceived(Lounge with { NotificationCount = 1, HasUnread = true },
             CreateMessage(Lounge, Carol, _now.AddMinutes(-1), ChatMessageKind.Text, "Lunch at 12 tomorrow, then?")));
+        _events.Writer.TryWrite(new TypingChanged(Lounge.RoomId, [Alice]));
     }
 
     public ChatUser CurrentUser => Me;
@@ -114,6 +121,13 @@ public sealed class SampleChatSession : IChatSession
         _events.Writer.TryWrite(new MessageReceived(room, message));
         return message.EventId;
     }
+
+    // The app shows edits and deletions right away; the sample has nothing to send back.
+    public Task EditMessageAsync(string roomId, string eventId, string text, CancellationToken cancellationToken)
+        => Task.Delay(TimeSpan.FromMilliseconds(150), cancellationToken);
+
+    public Task DeleteMessageAsync(string roomId, string eventId, CancellationToken cancellationToken)
+        => Task.Delay(TimeSpan.FromMilliseconds(150), cancellationToken);
 
     public async Task SendReactionAsync(string roomId, string targetEventId, string key, CancellationToken cancellationToken)
     {
@@ -161,6 +175,9 @@ public sealed class SampleChatSession : IChatSession
             _events.Writer.TryWrite(new RoomUpdated(room));
         return Task.CompletedTask;
     }
+
+    // The sample's unread rooms have only one unread message, so reading part of them changes nothing.
+    public Task MarkAsReadUpToAsync(string roomId, string eventId, CancellationToken cancellationToken) => Task.CompletedTask;
 
     // Sample replies and threads only point at messages the timeline already has.
     public Task<ChatMessage?> GetMessageAsync(string roomId, string eventId, CancellationToken cancellationToken)

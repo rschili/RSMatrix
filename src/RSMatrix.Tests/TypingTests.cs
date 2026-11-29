@@ -30,7 +30,7 @@ public class TypingTests
     }
 
     [Test]
-    public async Task SetTyping_SendsStartWithTimeout_AndStopWithout()
+    public async Task SetTyping_SendsStartWithShortTimeout_AndStopWithout()
     {
         using var context = new MatrixTestContext();
         await context.Room().SetTypingAsync(true);
@@ -39,7 +39,48 @@ public class TypingTests
         await Assert.That(context.Requests.Select(r => r.Path)).IsEquivalentTo([
             "/_matrix/client/v3/rooms/%21room%3Aexample.org/typing/%40bot%3Aexample.org",
             "/_matrix/client/v3/rooms/%21room%3Aexample.org/typing/%40bot%3Aexample.org"]);
-        await Assert.That(context.Requests[0].Body).IsEqualTo("""{"typing":true,"timeout":30000}""");
+        await Assert.That(context.Requests[0].Body).IsEqualTo("""{"typing":true,"timeout":4000}""");
         await Assert.That(context.Requests[1].Body).IsEqualTo("""{"typing":false}""");
+    }
+
+    [Test]
+    public async Task SetTyping_SendsStartAtMostEveryThreeSeconds()
+    {
+        using var context = new MatrixTestContext();
+        var time = new ManualTime();
+        var room = context.Room();
+        room.Time = time;
+
+        await room.SetTypingAsync(true);
+        time.Now += TimeSpan.FromSeconds(2);
+        await room.SetTypingAsync(true);
+        await Assert.That(context.Requests.Count).IsEqualTo(1);
+
+        time.Now += TimeSpan.FromSeconds(1);
+        await room.SetTypingAsync(true);
+        await Assert.That(context.Requests.Count).IsEqualTo(2);
+    }
+
+    [Test]
+    public async Task SetTyping_SendsStopOnlyWhileTypingIsShown()
+    {
+        using var context = new MatrixTestContext();
+        var time = new ManualTime();
+        var room = context.Room();
+        room.Time = time;
+
+        await room.SetTypingAsync(false);
+        await Assert.That(context.Requests).IsEmpty();
+
+        await room.SetTypingAsync(true);
+        time.Now += TimeSpan.FromSeconds(4);
+        await room.SetTypingAsync(false);
+        await Assert.That(context.Requests.Count).IsEqualTo(1);
+
+        await room.SetTypingAsync(true);
+        await room.SetTypingAsync(false);
+        await room.SetTypingAsync(false);
+        await Assert.That(context.Requests.Select(r => r.Body)).IsEquivalentTo([
+            """{"typing":true,"timeout":4000}""", """{"typing":true,"timeout":4000}""", """{"typing":false}"""]);
     }
 }

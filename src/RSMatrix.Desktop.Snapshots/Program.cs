@@ -97,6 +97,28 @@ void RenderSample()
     Pump(TimeSpan.FromSeconds(3));
     Save("room-lounge-history");
 
+    // Coming back to a room shows the place the reader left it.
+    var loungeScroller = window.GetVisualDescendants().OfType<TimelineView>().First().GetVisualDescendants().OfType<ScrollViewer>().First();
+    loungeScroller.Offset = new Vector(0, loungeScroller.Offset.Y - 400);
+    Pump(TimeSpan.FromMilliseconds(300));
+    Save("room-lounge-scrolled");
+    chat.SelectedConversation = chat.Rooms.First(r => r.Name == "General");
+    Pump(TimeSpan.FromMilliseconds(500));
+    chat.SelectedConversation = lounge;
+    Pump(TimeSpan.FromMilliseconds(500));
+    Save("room-lounge-returned");
+    var loungeInfo = new ChatRoomInfo(lounge.RoomId, lounge.Name, IsEncrypted: false, IsDirect: false, JoinedMemberCount: 6);
+    foreach (var (id, text) in new[] { ("$new1", "Same place as last time?"), ("$new2", "I'll book a table.") })
+    {
+        chat.Apply(new MessageReceived(loungeInfo, new ChatMessage(lounge.RoomId, id, new ChatUser("@alice:sample.local", "Alice"),
+            DateTimeOffset.Now, ChatMessageKind.Text, text, RSMatrix.Desktop.Content.PlainTextParser.Parse(text), IsEncrypted: false)));
+    }
+    Pump(TimeSpan.FromMilliseconds(300));
+    Save("room-lounge-new-below");
+    Click(window.GetVisualDescendants().OfType<Button>().First(b => b.Classes.Contains("jumpToNewest")));
+    Pump(TimeSpan.FromMilliseconds(300));
+    Console.WriteLine($"After jumping to newest: at newest {lounge.IsAtNewest}, new below {lounge.NewBelowCount}");
+
     lounge.Draft = "A draft that grows.\nSecond line\nThird line\nand a fourth one, which is long enough to wrap around at the end of the composer box when the window is not too wide.";
     Pump(TimeSpan.FromMilliseconds(400));
     Save("composer-multiline");
@@ -421,6 +443,16 @@ void RenderMessageActions(ChatViewModel chat)
     Pump(TimeSpan.FromMilliseconds(300));
     Save("actions-reply");
     chat.SelectedConversation!.CancelReplyCommand.Execute(null);
+
+    var general = chat.SelectedConversation!;
+    general.StartEditCommand.Execute(viewModel);
+    Pump(TimeSpan.FromMilliseconds(300));
+    Save("actions-edit");
+    general.CancelEditCommand.Execute(null);
+    general.DeleteCommand.Execute(viewModel);
+    Pump(TimeSpan.FromMilliseconds(300));
+    Save("actions-delete");
+    chat.CancelDeleteCommand.Execute(null);
 
     window.MouseMove(new Point(1, 1));
     var summary = window.GetVisualDescendants().OfType<Button>()

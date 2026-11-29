@@ -220,5 +220,14 @@
     </ScrollViewer>
     <ProgressBar VerticalAlignment="Top" IsIndeterminate="True" MinHeight="2" Height="2"
                  IsVisible="{Binding LoadOlderMessagesCommand.IsRunning}" />
+    <Panel HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,28,10" IsVisible="{Binding !IsAtNewest}">
+      <Button Classes="jumpToNewest" Click="OnJumpToNewestClick" ToolTip.Tip="Jump to newest">
+        <Path Classes="icon" Data="{StaticResource JumpToNewestIcon}" />
+      </Button>
+      <Border Classes="badge" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-6,-6,0" IsHitTestVisible="False"
+              IsVisible="{Binding HasNewBelow}">
+        <TextBlock Text="{Binding NewBelowCount}" />
+      </Border>
+    </Panel>
   </Panel>
 </UserControl>

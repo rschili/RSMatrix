@@ -166,6 +166,8 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
 
     partial void OnIsWindowActiveChanged(bool value)
     {
+        if (!value)
+            (SelectedConversation as RoomViewModel)?.MarkSeenAsRead();
         UpdateSeenRoom();
         MarkSelectedRoomAsReadIfSeen();
     }
@@ -191,6 +193,39 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             // The next message or the next time the user looks at the room tries again; a banner each time would be noise.
         }
     }
+
+    internal async Task MarkAsReadUpToAsync(RoomViewModel room, string eventId)
+    {
+        try
+        {
+            await _session.MarkAsReadUpToAsync(room.RoomId, eventId, _lifetime.Token);
+        }
+        catch (Exception)
+        {
+            // Like above: the room stays unread until the user reads it again.
+        }
+    }
+
+    internal async Task SetTypingAsync(RoomViewModel room, bool isTyping)
+    {
+        try
+        {
+            await _session.SetTypingAsync(room.RoomId, isTyping, _lifetime.Token);
+        }
+        catch (Exception)
+        {
+            // Others miss a typing line at worst; the next keystroke tries again.
+        }
+    }
+
+    internal static string? FormatTyping(IReadOnlyList<ChatUser> users) => users.Count switch
+    {
+        0 => null,
+        1 => $"{users[0].DisplayName} is typing…",
+        2 => $"{users[0].DisplayName} and {users[1].DisplayName} are typing…",
+        3 => $"{users[0].DisplayName}, {users[1].DisplayName} and {users[2].DisplayName} are typing…",
+        _ => "Several people are typing…",
+    };
 
     private void UpdateSeenRoom()
     {
@@ -231,6 +266,35 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         });
         Upload = upload;
         _ = upload.LoadAsync();
+    }
+
+    /// <summary>The message the user is asked to confirm deleting, if any.</summary>
+    [ObservableProperty]
+    public partial MessageViewModel? MessageToDelete { get; private set; }
+
+    private ConversationViewModel? _deleteFrom;
+
+    internal void AskToDelete(ConversationViewModel conversation, MessageViewModel message)
+    {
+        _deleteFrom = conversation;
+        MessageToDelete = message;
+    }
+
+    [RelayCommand]
+    private async Task ConfirmDeleteAsync()
+    {
+        if (MessageToDelete is not { } message || _deleteFrom is not { } conversation)
+            return;
+        CancelDelete();
+        await conversation.DeleteAsync(message);
+    }
+
+    [RelayCommand]
+    private void CancelDelete()
+    {
+        MessageToDelete = null;
+        _deleteFrom = null;
+        RequestComposerFocus();
     }
 
     /// <summary>The latest problem reported by the session, until dismissed.</summary>
@@ -303,6 +367,9 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
                                                 room.Timeline.Messages.Contains(changed.TargetEventId):
                 _ = ReloadReactionsAsync(room, changed.TargetEventId);
                 break;
+            case TypingChanged typing when _roomsById.TryGetValue(typing.RoomId, out var room):
+                room.TypingText = FormatTyping(typing.Users);
+                break;
             case ReceiptReceived receipt when _roomsById.TryGetValue(receipt.RoomId, out var room):
                 room.Timeline.Messages.ApplyReceipt(receipt.EventId, receipt.User);
                 break;
@@ -323,6 +390,12 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
                     member.Presence = changed.Presence;
                 break;
         }
+    }
+
+    partial void OnSelectedConversationChanged(ConversationViewModel? oldValue, ConversationViewModel? newValue)
+    {
+        if (oldValue is RoomViewModel left && IsWindowActive)
+            left.MarkSeenAsRead();
     }
 
     partial void OnSelectedConversationChanged(ConversationViewModel? value)

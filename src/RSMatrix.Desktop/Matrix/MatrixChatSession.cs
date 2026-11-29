@@ -122,6 +122,12 @@ public sealed class MatrixChatSession : IChatSession
         return new HistoryPage(messages.Select(ToChatMessage).ToList(), messages.Count == limit);
     }
 
+    public Task EditMessageAsync(string roomId, string eventId, string text, CancellationToken cancellationToken)
+        => GetRoom(roomId).EditMessageAsync(eventId, text).WaitAsync(cancellationToken);
+
+    public Task DeleteMessageAsync(string roomId, string eventId, CancellationToken cancellationToken)
+        => GetRoom(roomId).RedactEventAsync(eventId).WaitAsync(cancellationToken);
+
     public async Task SendReactionAsync(string roomId, string targetEventId, string key, CancellationToken cancellationToken)
     {
         var reactionId = await GetRoom(roomId).SendReactionAsync(targetEventId, key).WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -146,6 +152,12 @@ public sealed class MatrixChatSession : IChatSession
     public Task MarkAsReadAsync(string roomId, CancellationToken cancellationToken)
         => GetRoom(roomId).MarkAsReadAsync(cancellationToken);
 
+    public async Task MarkAsReadUpToAsync(string roomId, string eventId, CancellationToken cancellationToken)
+    {
+        if (await GetRoom(roomId).GetMessageAsync(eventId, cancellationToken).ConfigureAwait(false) is { } message)
+            await message.MarkAsReadAsync(cancellationToken).ConfigureAwait(false);
+    }
+
     public async Task<IReadOnlyList<ChatReaction>?> GetReactionsAsync(string roomId, string eventId, CancellationToken cancellationToken)
     {
         var message = await GetRoom(roomId).GetMessageAsync(eventId, cancellationToken).ConfigureAwait(false);
@@ -160,6 +172,9 @@ public sealed class MatrixChatSession : IChatSession
                 ToChatPresence(u.User)))
             .ToList();
     }
+
+    public Task SetTypingAsync(string roomId, bool isTyping, CancellationToken cancellationToken)
+        => GetRoom(roomId).SetTypingAsync(isTyping, cancellationToken);
 
     public Task SetPresenceAsync(PresenceState state, CancellationToken cancellationToken)
         => _client.SetPresenceAsync(state switch
@@ -285,6 +300,9 @@ public sealed class MatrixChatSession : IChatSession
                     case RoomChanged { Room: var room } when !_rooms.ContainsKey(room.RoomId.Full):
                         AddRoom(room);
                         break;
+                    case RoomChanged { Room: var room, Change: RoomChange.Typing }:
+                        _events.Writer.TryWrite(new TypingChanged(room.RoomId.Full, room.TypingUsers.Select(ToChatUser).ToList()));
+                        break;
                     case SpaceChanged or RoomChanged { Change: RoomChange.Spaces }:
                         WriteSpaces();
                         break;
@@ -322,7 +340,7 @@ public sealed class MatrixChatSession : IChatSession
 
     private ChatRoomInfo ToRoomInfo(Room room)
         => new(room.RoomId.Full, room.DisplayName, room.IsEncrypted, room.IsDirect, GetRoomAvatarUrl(room),
-            room.NotificationCount, room.MentionCount, room.HasUnread);
+            room.NotificationCount, room.MentionCount, room.HasUnread, room.JoinedMemberCount, room.InvitedMemberCount);
 
     /// <summary>Direct chats rarely have a picture of their own; like other clients, show the other person's instead.</summary>
     private string? GetRoomAvatarUrl(Room room)

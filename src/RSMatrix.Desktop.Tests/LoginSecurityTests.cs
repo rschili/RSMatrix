@@ -170,6 +170,12 @@ public class LoginSecurityTests
             CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<string> SendFileAsync(string roomId, OutgoingFile file, string? replyToEventId, string? threadRootId,
             CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task MarkAsReadUpToAsync(string roomId, string eventId, CancellationToken cancellationToken)
+            => throw new NotSupportedException();
+        public Task EditMessageAsync(string roomId, string eventId, string text, CancellationToken cancellationToken)
+            => throw new NotSupportedException();
+        public Task DeleteMessageAsync(string roomId, string eventId, CancellationToken cancellationToken)
+            => throw new NotSupportedException();
         public Task SendReactionAsync(string roomId, string targetEventId, string key, CancellationToken cancellationToken)
             => throw new NotSupportedException();
         public Task RemoveReactionAsync(string roomId, string targetEventId, string key, CancellationToken cancellationToken)
