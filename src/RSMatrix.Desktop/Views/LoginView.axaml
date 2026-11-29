@@ -1,0 +1,45 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:RSMatrix.Desktop.ViewModels"
+             x:Class="RSMatrix.Desktop.Views.LoginView"
+             x:DataType="vm:LoginViewModel">
+  <ScrollViewer>
+    <StackPanel Classes="screen">
+      <TextBlock Classes="title" Text="Sign in" />
+      <TextBlock Classes="secondary" Text="Sign in with your Matrix account." />
+
+      <StackPanel Spacing="6">
+        <TextBlock Classes="caption secondary" Text="User ID" />
+        <TextBox x:Name="UserIdBox" Text="{Binding UserId}" PlaceholderText="@alice:example.org" />
+      </StackPanel>
+
+      <StackPanel Spacing="6">
+        <TextBlock Classes="caption secondary" Text="Password" />
+        <TextBox x:Name="PasswordBox" Text="{Binding Password}" PasswordChar="•" RevealPassword="False" />
+      </StackPanel>
+
+      <StackPanel Spacing="6">
+        <TextBlock Classes="caption secondary" Text="Homeserver (optional)" />
+        <TextBox Text="{Binding Homeserver}" PlaceholderText="Found through the user ID's domain" />
+      </StackPanel>
+
+      <ProgressBar IsIndeterminate="True" MinHeight="3" Height="3" IsVisible="{Binding IsConnecting}" />
+
+      <TextBlock Text="{Binding ErrorMessage}" IsVisible="{Binding ErrorMessage, Converter={x:Static ObjectConverters.IsNotNull}}"
+                 Foreground="{DynamicResource ErrorBrush}" TextWrapping="Wrap" />
+
+      <Grid ColumnDefinitions="*,Auto" Margin="0,6,0,0">
+        <StackPanel Orientation="Horizontal" Spacing="18" VerticalAlignment="Center">
+          <Button Classes="link" Content="Look around with sample data" Command="{Binding OpenSampleCommand}" />
+          <Button Classes="link" Content="Settings" Command="{Binding OpenSettingsCommand}" />
+        </StackPanel>
+        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+          <Button MinWidth="88" HorizontalContentAlignment="Center" Content="Cancel" Command="{Binding CancelCommand}"
+                  IsVisible="{Binding IsConnecting}" />
+          <Button MinWidth="88" HorizontalContentAlignment="Center" Classes="accent" Content="Sign in"
+                  Command="{Binding SignInCommand}" ToolTip.Tip="Enter" />
+        </StackPanel>
+      </Grid>
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

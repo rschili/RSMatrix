@@ -72,6 +72,9 @@ public sealed partial class RoomViewModel : ConversationViewModel
         }
     }
 
+    /// <summary>The latest problem with this room, shown while it is open, until dismissed.</summary>
+    public string? Issue { get; internal set; }
+
     /// <summary>Who else is typing, like "Alice is typing…", or null.</summary>
     [ObservableProperty]
     public partial string? TypingText { get; internal set; }

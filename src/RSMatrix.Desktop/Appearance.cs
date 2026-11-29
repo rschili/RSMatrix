@@ -12,6 +12,7 @@ namespace RSMatrix.Desktop;
 internal static class Appearance
 {
     private const string BundledInter = "fonts:Inter#Inter";
+    public const string BundledEmoji = "avares://RSMatrix.Desktop/Assets/Fonts#Noto Color Emoji";
 
     /// <summary>Font sizes at the default size of 14, scaled with the chosen size.</summary>
     private static readonly (string Key, double Size)[] FontSizes =
@@ -35,6 +36,9 @@ internal static class Appearance
 
         var resources = application.Resources;
         resources["ContentControlThemeFontFamily"] = ToFontFamily(appearance.FontFamily);
+        // For lone emoji like reactions. Text fonts may have their own black ❤ or ☺, and Avalonia picks those even when
+        // the emoji asks to be shown in color, so the emoji font comes first here.
+        resources["EmojiFontFamily"] = new FontFamily($"{BundledEmoji}, {ToFontSource(appearance.FontFamily)}");
         var scale = appearance.FontSize / AppearanceSettings.DefaultFontSize;
         foreach (var (key, size) in FontSizes)
             resources[key] = Math.Round(size * scale, 1);
@@ -49,8 +53,9 @@ internal static class Appearance
         resources["SidebarWidth"] = appearance.ShowRoomPreviews ? 250.0 : 210.0;
     }
 
-    public static FontFamily ToFontFamily(string name)
-        => new(name == AppearanceSettings.DefaultFontFamily ? BundledInter : name);
+    public static FontFamily ToFontFamily(string name) => new(ToFontSource(name));
+
+    private static string ToFontSource(string name) => name == AppearanceSettings.DefaultFontFamily ? BundledInter : name;
 
     /// <summary>Installed font families, with the bundled default first.</summary>
     public static IReadOnlyList<string> GetFontFamilies()

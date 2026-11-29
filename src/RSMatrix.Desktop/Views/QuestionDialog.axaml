@@ -3,9 +3,8 @@
              xmlns:vm="using:RSMatrix.Desktop.ViewModels"
              x:Class="RSMatrix.Desktop.Views.QuestionDialog"
              x:DataType="vm:ChatViewModel" Focusable="True">
-  <Panel Background="#80000000">
-    <Border Width="420" HorizontalAlignment="Center" VerticalAlignment="Center" CornerRadius="10" ClipToBounds="True"
-            Background="{DynamicResource WindowBackgroundBrush}" BoxShadow="0 8 32 0 #40000000">
+  <Panel Classes="dialogBackdrop">
+    <Border Classes="dialog" Width="420">
       <DockPanel DataContext="{Binding Question}" x:DataType="vm:QuestionViewModel">
         <Border DockPanel.Dock="Bottom" Classes="dialogButtons">
           <ItemsControl ItemsSource="{Binding Choices}" HorizontalAlignment="Right">

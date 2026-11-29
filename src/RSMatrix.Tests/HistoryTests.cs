@@ -104,6 +104,20 @@ public class HistoryTests
     }
 
     [Test]
+    public async Task EmptyPages_WithAToken_KeepRequesting()
+    {
+        using var context = new MatrixTestContext();
+        Serve(context,
+            ("from=e1", Page(null, Text("$1", "one"))),
+            ("/messages", Page("e1")));
+
+        var history = await context.Room().GetMessagesAsync(limit: 2);
+
+        await Assert.That(Ids(history)).IsEqualTo("$1");
+        await Assert.That(context.Requests.Count).IsEqualTo(2);
+    }
+
+    [Test]
     public async Task LiveReaction_ToAMessageNotLoaded_IsThereWhenItLoads_UnlessRedacted()
     {
         using var context = new MatrixTestContext();

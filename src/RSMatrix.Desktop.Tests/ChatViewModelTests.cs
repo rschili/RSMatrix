@@ -80,6 +80,26 @@ public class ChatViewModelTests
     }
 
     [Test]
+    public async Task A_Room_Issue_Shows_Only_In_Its_Room()
+    {
+        await using var chat = CreateChat();
+        var general = Room with { RoomId = "!general:sample.local", Name = "General" };
+        chat.Apply(new MessageReceived(general, Message("$1", Noon, "Hi")));
+        chat.Apply(new MessageReceived(Room, Message("$2", Noon, "Hello")));
+        var room = chat.Rooms.First(r => r.RoomId == Room.RoomId);
+        chat.SelectedConversation = chat.Rooms.First(r => r.Name == "General");
+
+        chat.Apply(new IssueReported("Could not decrypt", Room.RoomId));
+        chat.Apply(new IssueReported("Offline", null));
+        await Assert.That(chat.Issue).IsEqualTo("Offline");
+
+        chat.SelectedConversation = room;
+        await Assert.That(chat.Issue).IsEqualTo("Could not decrypt");
+        chat.DismissIssueCommand.Execute(null);
+        await Assert.That(chat.Issue).IsEqualTo("Offline");
+    }
+
+    [Test]
     public async Task The_Member_List_Follows_The_Selected_Room()
     {
         await using var chat = CreateChat();
@@ -133,9 +153,9 @@ public class ChatViewModelTests
     private static readonly ChatRoomInfo AliceDirect = Room with { RoomId = "!alice:example.org", Name = "Alice", IsDirect = true };
 
     /// <summary>A space with A and B, Lounge in no space, and a direct chat with Alice. B has the newest message.</summary>
-    private static ChatViewModel CreateChatWithSpace()
+    private static ChatViewModel CreateChatWithSpace(string? roomIdToOpenAtStart = null)
     {
-        var chat = CreateChat();
+        var chat = CreateChat(roomIdToOpenAtStart);
         chat.Apply(new RoomJoined(SpaceRoomA, Message("$a", Noon.AddMinutes(1), "In A") with { RoomId = SpaceRoomA.RoomId }));
         chat.Apply(new RoomJoined(SpaceRoomB, Message("$b", Noon.AddMinutes(4), "In B") with { RoomId = SpaceRoomB.RoomId }));
         chat.Apply(new RoomJoined(Lounge, Message("$l", Noon.AddMinutes(2), "In Lounge") with { RoomId = Lounge.RoomId }));
@@ -177,6 +197,19 @@ public class ChatViewModelTests
 
         chat.SelectedConversation = chat.Rooms.Single(r => r.Name == "Alice");
         await Assert.That(chat.SelectedRoomGroup!.Name).IsEqualTo("Direct messages");
+    }
+
+    [Test]
+    public async Task The_Room_Opened_Last_Opens_Again_At_Start_If_The_User_Is_Still_In_It()
+    {
+        await using var chat = CreateChatWithSpace(Lounge.RoomId);
+        chat.Apply(new ConnectionChanged(ConnectionState.Online, null));
+        await Assert.That(chat.SelectedConversation!.Title).IsEqualTo("Lounge");
+        await Assert.That(chat.SelectedRoomGroup!.Name).IsEqualTo("Rooms");
+
+        await using var left = CreateChatWithSpace("!gone:example.org");
+        left.Apply(new ConnectionChanged(ConnectionState.Online, null));
+        await Assert.That(left.SelectedConversation!.Title).IsEqualTo("B");
     }
 
     [Test]
@@ -238,7 +271,8 @@ public class ChatViewModelTests
         await Assert.That(string.Join(",", recent.Keys)).IsEqualTo("🚀,❤️,🍪");
     }
 
-    private static ChatViewModel CreateChat() => new(new SampleChatSession(Noon), _ => { }, getNow: () => Noon);
+    private static ChatViewModel CreateChat(string? roomIdToOpenAtStart = null)
+        => new(new SampleChatSession(Noon), _ => { }, getNow: () => Noon) { RoomIdToOpenAtStart = roomIdToOpenAtStart };
 
     private static ChatMessage Message(string eventId, DateTimeOffset timestamp, string body, string? threadRootId = null)
         => new(Room.RoomId, eventId, Alice, timestamp, ChatMessageKind.Text, body, PlainTextParser.Parse(body),

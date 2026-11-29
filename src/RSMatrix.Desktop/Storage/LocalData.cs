@@ -61,6 +61,9 @@ public sealed class AppSettings
 
     public string? LastHomeserver { get; set; }
 
+    /// <summary>The room the user had open last, opened again at the next start.</summary>
+    public string? LastRoomId { get; set; }
+
     public AppearanceSettings Appearance { get; set; } = new();
 
     public PresenceSettings Presence { get; set; } = new();

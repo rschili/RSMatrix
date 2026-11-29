@@ -59,9 +59,10 @@ return 0;
 
 void RenderSample()
 {
+    // Without a stored session, the app starts at the sign-in screen.
+    main.Start(StartupOptions.Parse([]));
     Pump(TimeSpan.FromMilliseconds(300));
-    Save("signed-out");
-    SaveDialog("login");
+    Save("login");
 
     main.OpenSession(new SampleChatSession());
     var chat = main.Chat!;
@@ -225,13 +226,13 @@ void RenderSettings(ChatViewModel chat)
     chat.SelectedConversation = chat.Rooms.First(r => r.Name == "General");
     main.OpenSettingsCommand.Execute(null);
     Pump(TimeSpan.FromMilliseconds(400));
-    SaveDialog("settings");
-    var categories = window.OwnedWindows.Last().GetVisualDescendants().OfType<ListBox>().First(l => l.Name == "Categories");
+    Save("settings");
+    var categories = window.GetVisualDescendants().OfType<ListBox>().First(l => l.Name == "Categories");
     foreach (var (index, name) in new[] { (1, "text"), (2, "room-list"), (3, "presence") })
     {
         categories.SelectedIndex = index;
         Pump(TimeSpan.FromMilliseconds(200));
-        SaveDialog($"settings-{name}");
+        Save($"settings-{name}");
     }
     categories.SelectedIndex = 0;
 
@@ -248,7 +249,7 @@ void RenderSettings(ChatViewModel chat)
     settings.FontSize = 16;
     settings.Theme = settings.Themes.First(t => t.Value == ThemePreference.Dark);
     Pump(TimeSpan.FromMilliseconds(300));
-    SaveDialog("settings-changed");
+    Save("settings-changed");
     settings.SaveCommand.Execute(null);
     Pump(TimeSpan.FromMilliseconds(500));
     Save("appearance-mono-large-dark");
@@ -533,8 +534,6 @@ void Pump(TimeSpan duration)
 }
 
 // Dialogs are their own windows, owned by the main window.
-void SaveDialog(string name) => Save(name, window.OwnedWindows.Last());
-
 void Save(string name, TopLevel? target = null)
 {
     Dispatcher.UIThread.RunJobs();

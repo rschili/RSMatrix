@@ -30,7 +30,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         _onSettingsRequested = onSettingsRequested;
         _getNow = getNow ?? (() => DateTimeOffset.Now);
         Media = new MediaLoader(session);
-        Presence = new OwnPresenceViewModel(session, _getNow, ReportIssue, _lifetime.Token);
+        Presence = new OwnPresenceViewModel(session, _getNow, message => ReportIssue(message), _lifetime.Token);
         _security = session.Security;
         ShowSecurityScreen(null);
     }
@@ -95,7 +95,15 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
 
     internal void RequestComposerFocus() => ComposerFocusRequested?.Invoke();
 
-    internal void ReportIssue(string message) => Issue = message;
+    /// <summary>Shows a problem. One that concerns a room shows only while that room is open.</summary>
+    internal void ReportIssue(string message, RoomViewModel? room = null)
+    {
+        if (room != null)
+            room.Issue = message;
+        else
+            _generalIssue = message;
+        OnPropertyChanged(nameof(Issue));
+    }
 
     public string ServerName => _session.ServerName;
 
@@ -117,9 +125,12 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     /// </summary>
     public ObservableCollection<object> SidebarEntries { get; } = [];
 
+    /// <summary>Opened once the first sync is done, if the user is still in it. Otherwise the room with the newest message is.</summary>
+    public string? RoomIdToOpenAtStart { get; init; }
+
     /// <summary>The room or thread shown on the right.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(WindowTitle), nameof(SelectedSidebarEntry))]
+    [NotifyPropertyChangedFor(nameof(WindowTitle), nameof(SelectedSidebarEntry), nameof(Issue))]
     public partial ConversationViewModel? SelectedConversation { get; set; }
 
     /// <summary>
@@ -489,7 +500,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            ReportIssue($"Inviting {userId.Trim()} failed: {ex.Message}");
+            ReportIssue($"Inviting {userId.Trim()} failed: {ex.Message}", room);
         }
     }
 
@@ -517,9 +528,10 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         }
     }
 
-    /// <summary>The latest problem reported by the session, until dismissed.</summary>
-    [ObservableProperty]
-    public partial string? Issue { get; private set; }
+    private string? _generalIssue;
+
+    /// <summary>The latest problem of the open room, or else the latest one that concerns no room, until dismissed.</summary>
+    public string? Issue => SelectedConversation?.Room.Issue ?? _generalIssue;
 
     /// <summary>Reads session events until the session ends. Runs on the UI thread.</summary>
     public async Task RunAsync()
@@ -571,7 +583,8 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
                 if (changed.State == ConnectionState.Online && !_isInitialSyncDone)
                 {
                     _isInitialSyncDone = true;
-                    SelectedConversation ??= Rooms.FirstOrDefault();
+                    SelectedConversation ??= (RoomIdToOpenAtStart is { } roomId ? _roomsById.GetValueOrDefault(roomId) : null)
+                        ?? Rooms.FirstOrDefault();
                 }
                 break;
             case MessageUpdated { Message: { } message } updated when _roomsById.TryGetValue(updated.RoomId, out var room):
@@ -601,7 +614,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
                 room.Timeline.Messages.ApplyReceipt(receipt.EventId, receipt.User);
                 break;
             case IssueReported issue:
-                Issue = issue.Message;
+                ReportIssue(issue.Message, issue.RoomId is { } issueRoomId ? _roomsById.GetValueOrDefault(issueRoomId) : null);
                 break;
             case LoginSecurityChanged changed:
                 var notice = _security == LoginSecurity.EncryptionNotSetUp
@@ -651,7 +664,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         if (value == null)
             return;
         var rooms = RoomsOf(value).ToList();
-        // Before the initial sync, nothing is selected yet; the room with the newest message is selected after it.
+        // Before the initial sync, nothing is selected yet; a room is selected after it.
         if ((SelectedConversation == null && !_isInitialSyncDone) || (SelectedConversation != null && rooms.Contains(SelectedConversation.Room)))
         {
             RefreshSidebar();
@@ -733,7 +746,14 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     }
 
     [RelayCommand]
-    private void DismissIssue() => Issue = null;
+    private void DismissIssue()
+    {
+        if (SelectedConversation?.Room is { Issue: not null } room)
+            room.Issue = null;
+        else
+            _generalIssue = null;
+        OnPropertyChanged(nameof(Issue));
+    }
 
     [RelayCommand]
     private void ToggleMemberList() => IsMemberListOpen = !IsMemberListOpen;
@@ -759,7 +779,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         }
         catch (Exception ex)
         {
-            Issue = $"An edited message in {room.Name} could not be loaded: {ex.Message}";
+            ReportIssue($"An edited message could not be loaded: {ex.Message}", room);
         }
     }
 
@@ -775,7 +795,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         }
         catch (Exception ex)
         {
-            Issue = $"The reactions of a message in {room.Name} could not be loaded: {ex.Message}";
+            ReportIssue($"The reactions of a message could not be loaded: {ex.Message}", room);
         }
     }
 
@@ -805,7 +825,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         }
         catch (Exception ex)
         {
-            Issue = $"The members of {room.Name} could not be loaded: {ex.Message}";
+            ReportIssue($"The members of this room could not be loaded: {ex.Message}", room);
         }
     }
 

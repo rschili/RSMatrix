@@ -162,6 +162,26 @@
     <Setter Property="Margin" Value="28,20,28,24" />
     <Setter Property="Spacing" Value="20" />
   </Style>
+  <!-- Fills the window while there is no chat to show, like sign in -->
+  <Style Selector="StackPanel.screen">
+    <Setter Property="Width" Value="460" />
+    <Setter Property="Margin" Value="24" />
+    <Setter Property="Spacing" Value="14" />
+    <Setter Property="HorizontalAlignment" Value="Center" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+  <!-- A dialog inside the window: a card on a dimmed backdrop -->
+  <Style Selector="Panel.dialogBackdrop">
+    <Setter Property="Background" Value="#80000000" />
+  </Style>
+  <Style Selector="Border.dialog">
+    <Setter Property="HorizontalAlignment" Value="Center" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+    <Setter Property="CornerRadius" Value="10" />
+    <Setter Property="ClipToBounds" Value="True" />
+    <Setter Property="Background" Value="{DynamicResource WindowBackgroundBrush}" />
+    <Setter Property="BoxShadow" Value="0 8 32 0 #40000000" />
+  </Style>
   <Style Selector="Border.dialogButtons">
     <Setter Property="BorderBrush" Value="{DynamicResource DividerBrush}" />
     <Setter Property="BorderThickness" Value="0,1,0,0" />
@@ -440,8 +460,12 @@
     <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
   </Style>
 
-  <!-- Buttons showing a single emoji -->
+  <!-- Lone emoji, see EmojiFontFamily in Appearance -->
+  <Style Selector="TextBlock.emoji">
+    <Setter Property="FontFamily" Value="{DynamicResource EmojiFontFamily}" />
+  </Style>
   <Style Selector="Button.emoji">
+    <Setter Property="FontFamily" Value="{DynamicResource EmojiFontFamily}" />
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="BorderThickness" Value="0" />
     <Setter Property="Padding" Value="5,2" />

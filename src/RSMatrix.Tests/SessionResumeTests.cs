@@ -74,6 +74,8 @@ public class SessionResumeTests
             await Assert.That(second.SyncQueries[0]).Contains("since=batch-1");
             await Assert.That(second.SyncQueries[0]).Contains("full_state=true");
             await Assert.That(second.SyncQueries[1]).DoesNotContain("full_state");
+            await Assert.That(first.RoomSummarySyncs).IsEqualTo(0);
+            await Assert.That(second.RoomSummarySyncs).IsEqualTo(1);
         }
         finally
         {
@@ -576,6 +578,7 @@ public class SessionResumeTests
         public int WhoAmICount { get; private set; }
         public List<string?> Tokens { get; } = [];
         public List<string> SyncQueries { get; } = [];
+        public int RoomSummarySyncs { get; private set; }
         private int _acceptedSyncs;
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
@@ -646,6 +649,12 @@ public class SessionResumeTests
                 return Json("""{"filter_id":"filter1"}""");
             if (path.EndsWith("/filter/filter1", StringComparison.Ordinal))
                 return Json("{}");
+            // A resumed session's sync for room summaries has an inline filter and no position.
+            if (path == "/_matrix/client/v3/sync" && request.RequestUri.Query.Contains("filter=%7B"))
+            {
+                RoomSummarySyncs++;
+                return Json("""{"next_batch":"summaries"}""");
+            }
             if (path == "/_matrix/client/v3/sync")
             {
                 SyncQueries.Add(request.RequestUri.Query);

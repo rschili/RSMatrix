@@ -15,7 +15,7 @@ make desktop-real                   # your own account, kept in ~/.local/share/r
 
 `make matrix-seed` creates rooms for alice, bob and carol, with formatted messages, a direct chat, an encrypted room, an image and a room with 150 messages for scrolling back. All users have the password `rsmatrix-test-password`.
 
-`make desktop` starts with fresh local data each time, because a recreated server no longer knows the old device. Run the project without arguments to use the normal data directory and the sign-in dialog.
+`make desktop` starts with fresh local data each time, because a recreated server no longer knows the old device. Run the project without arguments to use the normal data directory and the sign-in screen.
 
 Command line options: `--sample`, `--data-dir DIR`, `--user ID`, `--password PW`, `--homeserver URL`, `--recovery-key-file PATH`, `--verbose`. The recovery key file is for development: the app confirms a new login with the key in it and writes the key there after setting up or resetting encryption. `make desktop` keeps it next to the data directory, so fresh starts don't ask for it. With a password, the app signs in right away. Without one, it resumes the stored session of the last account and only asks for the password if the server ended the session. Logs go to the console.
 
@@ -27,6 +27,8 @@ A login can only use the app once it's confirmed. Right after signing in, a scre
 
 The `⋯` menu next to the user opens the settings, with a page per category: appearance (theme and message layout), text (font and size) and the room list (icons and the latest message). They are saved in `settings.json` in the data directory and apply after "Save changes". `Appearance` puts them into the application resources, where the views read them through `DynamicResource`. Font sizes in the views use the resource keys `FontSizeTitle`, `FontSizeCompact`, `FontSizeCaption`, `FontSizeSmall` and `FontSizeEmoji`, which scale with the chosen size.
 
+The app bundles Inter and Noto Color Emoji. Emoji in text come from the emoji font, because the text font lacks them. Lone emoji like reactions use the class `emoji`, which puts the emoji font first: some text fonts, Inter too, have their own black ❤, and Avalonia would pick it even for ❤️.
+
 The message layouts are "Comfortable", with avatars and grouped messages, and "Classic", with time, name and text in columns. The dialog shows a small picture of each, in `Assets/LayoutPreviews`. `make desktop-layout-previews` renders them again from the sample data; run it after changing how messages look.
 
 ## Presence
@@ -35,7 +37,7 @@ The line below the user's name in the bottom left shows the presence and status 
 
 ## Looking at it without a display
 
-`make desktop-snapshots` renders the app headless with sample data and writes PNG files to `temp/snapshots`: the signed-out window and sign-in dialog, each sample room in light and dark, the message actions, a thread, scrolling back, the composer, a narrow window, the member list in a wide and a narrow window, the presence menu, the upload dialog, the settings dialog, the classic message layout, a few appearance choices, and the screens that confirm a login (`security-*`). With `--live USER_ID PASSWORD HOMESERVER` it signs in to a server instead and renders every room.
+`make desktop-snapshots` renders the app headless with sample data and writes PNG files to `temp/snapshots`: the sign-in screen, each sample room in light and dark, the message actions, a thread, scrolling back, the composer, a narrow window, the member list in a wide and a narrow window, the presence menu, the upload dialog, the settings dialog, the classic message layout, a few appearance choices, and the screens that confirm a login (`security-*`). With `--live USER_ID PASSWORD HOMESERVER` it signs in to a server instead and renders every room.
 
 ## How it is built
 

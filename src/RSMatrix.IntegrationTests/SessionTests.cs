@@ -82,6 +82,37 @@ public class SessionTests
     }
 
     [Test]
+    public async Task Restart_KeepsTheNameOfAnUnnamedRoom()
+    {
+        await using var server = new LocalHomeserver();
+        var store = NewDirectory();
+        try
+        {
+            var aliceName = await server.RegisterUserAsync("alice");
+            var bobName = await server.RegisterUserAsync("bob");
+            var alice = await server.LoginAsync(aliceName);
+            var created = await LocalHomeserver.RequestAsync(alice, "/_matrix/client/v3/createRoom", HttpMethod.Post,
+                new { preset = "private_chat", invite = new[] { $"@{bobName}:localhost" } });
+            var roomId = created.GetProperty("room_id").GetString()!;
+            var bobRaw = await server.LoginAsync(bobName);
+            await LocalHomeserver.RequestAsync(bobRaw, $"/_matrix/client/v3/rooms/{Uri.EscapeDataString(roomId)}/join", HttpMethod.Post, new { });
+
+            var first = await server.LoginClientAsync(bobName, store, crossSign: false);
+            await Assert.That(first.Rooms.Single().DisplayName).IsEqualTo(aliceName);
+            await first.DisposeAsync();
+
+            var restarted = await server.ResumeClientAsync(bobName, store, crossSign: false);
+            var room = restarted.Rooms.Single();
+            await Assert.That(room.JoinedMemberCount).IsEqualTo(2);
+            await Assert.That(room.DisplayName).IsEqualTo(aliceName);
+        }
+        finally
+        {
+            DeleteDirectory(store);
+        }
+    }
+
+    [Test]
     public async Task Logout_EndsSessionOnServer_AndDeletesStore()
     {
         await using var server = new LocalHomeserver();

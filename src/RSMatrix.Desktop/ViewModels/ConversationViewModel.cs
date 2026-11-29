@@ -255,7 +255,7 @@ public abstract partial class ConversationViewModel : ObservableObject
         catch (Exception ex)
         {
             Room.ApplyMessageUpdate(original with { EventId = message.EventId });
-            Chat.ReportIssue($"The message could not be edited: {ex.Message}");
+            Chat.ReportIssue($"The message could not be edited: {ex.Message}", Room);
         }
     }
 
@@ -291,7 +291,7 @@ public abstract partial class ConversationViewModel : ObservableObject
         catch (Exception ex)
         {
             Room.ApplyMessageUpdate(original with { EventId = message.EventId });
-            Chat.ReportIssue($"The message could not be deleted: {ex.Message}");
+            Chat.ReportIssue($"The message could not be deleted: {ex.Message}", Room);
         }
     }
 
@@ -348,7 +348,7 @@ public abstract partial class ConversationViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            Chat.ReportIssue(ex.Message);
+            Chat.ReportIssue(ex.Message, Room);
         }
     }
 

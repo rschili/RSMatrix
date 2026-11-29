@@ -8,18 +8,20 @@
         Width="1180" Height="760"
         MinWidth="720" MinHeight="460"
         WindowStartupLocation="CenterScreen">
+  <!-- No chat yet: a screen fills the window. Over the chat or a screen: a dialog inside the window. -->
   <Panel>
     <!-- Until this login is confirmed, the security screen covers the chats. -->
     <ContentControl Content="{Binding Chat}"
                     IsVisible="{Binding Chat.SecurityScreen, Converter={x:Static ObjectConverters.IsNull}, FallbackValue=True}" />
     <ContentControl Content="{Binding Chat.SecurityScreen, FallbackValue={x:Null}}" />
-    <StackPanel IsVisible="{Binding IsSignedOut}" Spacing="14" HorizontalAlignment="Center" VerticalAlignment="Center">
-      <TextBlock Classes="secondary" HorizontalAlignment="Center" Text="Not signed in" />
-      <Button Classes="accent" HorizontalAlignment="Center" Padding="24,8" Content="Sign in…" Command="{Binding SignInCommand}" />
-      <StackPanel Orientation="Horizontal" Spacing="18" HorizontalAlignment="Center">
-        <Button Classes="link" Content="Look around with sample data" Command="{Binding OpenSampleCommand}" />
-        <Button Classes="link" Content="Settings" Command="{Binding OpenSettingsCommand}" />
-      </StackPanel>
+    <StackPanel IsVisible="{Binding ResumingLogin, Converter={x:Static ObjectConverters.IsNotNull}}" Spacing="14" Width="280"
+                HorizontalAlignment="Center" VerticalAlignment="Center">
+      <TextBlock Classes="secondary" HorizontalAlignment="Center" TextTrimming="CharacterEllipsis"
+                 Text="{Binding ResumingLogin.UserId, StringFormat='Connecting as {0}…', FallbackValue={x:Null}}" />
+      <ProgressBar IsIndeterminate="True" MinHeight="3" Height="3" />
+      <Button Classes="link" HorizontalAlignment="Center" Content="Cancel" Command="{Binding ResumingLogin.CancelCommand, FallbackValue={x:Null}}" />
     </StackPanel>
+    <ContentControl Content="{Binding Login}" />
+    <ContentControl Content="{Binding Settings}" />
   </Panel>
 </Window>

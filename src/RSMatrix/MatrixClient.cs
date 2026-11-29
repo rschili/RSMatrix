@@ -128,10 +128,13 @@ public sealed class MatrixClient : IAsyncDisposable
     private ConcurrentDictionary<string, User> _users = new(StringComparer.Ordinal);
 
     /// <summary>
-    /// The rooms the current user is in, without spaces. Filled by the first sync before <see cref="LoginAsync"/> and
+    /// The rooms the current user is in, without spaces and without upgraded rooms whose new room the user joined (see
+    /// <see cref="Room.IsReplaced"/>). Filled by the first sync before <see cref="LoginAsync"/> and
     /// <see cref="ResumeAsync"/> return; it loads no further data per room. Changes come as <see cref="RoomChanged"/>.
     /// </summary>
-    public IReadOnlyList<Room> Rooms => _rooms.Values.Where(room => room.IsJoined && room.Space == null).ToList();
+    public IReadOnlyList<Room> Rooms => _rooms.Values.Where(IsListed).ToList();
+
+    private static bool IsListed(Room room) => room.IsJoined && room.Space == null && !room.IsReplaced;
 
     /// <summary>
     /// The spaces the current user is in, in the order the user set in another client, then by name. Subspaces are
@@ -906,10 +909,13 @@ public sealed class MatrixClient : IAsyncDisposable
                     continue;
                 }
                 loggedInSinceLastSync = false;
+                var loadRoomSummaries = isFirstResumedSync;
                 isFirstResumedSync = false;
                 _reportMessages = request.Since != null;
                 await HandleSyncResponseAsync(response).ConfigureAwait(false);
                 _reportMessages = true;
+                if (loadRoomSummaries)
+                    await LoadRoomSummariesAsync().ConfigureAwait(false);
                 request.Since = response.NextBatch;
                 request.FullState = false;
                 SaveSession(request.Since);
@@ -934,6 +940,44 @@ public sealed class MatrixClient : IAsyncDisposable
             _firstSyncHandled.TrySetResult(failure ?? new OperationCanceledException(HttpClientParameters.CancellationToken));
             if (!_updates.Writer.TryComplete(failure))
                 Logger.LogError("Sync ended, but failed to complete the update channel.");
+        }
+    }
+
+    // Only the room summaries and the members they name; the main sync brings everything else.
+    private const string RoomSummaryFilter = """
+        {"presence":{"not_types":["*"]},"account_data":{"not_types":["*"]},
+         "room":{"timeline":{"limit":0},"state":{"types":["m.room.member"],"lazy_load_members":true},
+                 "ephemeral":{"not_types":["*"]},"account_data":{"not_types":["*"]}}}
+        """;
+
+    /// <summary>
+    /// A resumed sync brings only the summary fields that changed since the stored position, and our room cache starts
+    /// empty, so rooms without a name would have no members to be named after. A sync without a position brings every
+    /// room's summary and the member events of its heroes. Runs before the first sync counts as handled, so callers
+    /// see the names right away.
+    /// </summary>
+    private async Task LoadRoomSummariesAsync()
+    {
+        SyncResponse response;
+        try
+        {
+            response = await MatrixHelper.GetSyncAsync(HttpClientParameters,
+                new SyncParameters { Filter = RoomSummaryFilter, SetPresence = _requestedPresence }).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (!HttpClientParameters.CancellationToken.IsCancellationRequested)
+        {
+            Logger.LogWarning(ex, "Couldn't load the room summaries. Rooms without a name may show as empty.");
+            return;
+        }
+        foreach (var (key, roomEvents) in response.Rooms?.Joined ?? [])
+        {
+            if (!RoomId.TryParse(key, out var roomId) || roomId == null || roomEvents == null)
+                continue;
+            var room = GetOrAddRoom(roomId);
+            if (roomEvents.Summary != null)
+                HandleRoomSummaryReceived(room, roomEvents.Summary);
+            if (roomEvents.State?.Events is { } state)
+                HandleStateReceived(roomId, state, fromTimeline: false);
         }
     }
 
@@ -1067,6 +1111,7 @@ public sealed class MatrixClient : IAsyncDisposable
             }
         }
 
+        UpdateReplacedRooms(joinedOrLeft, updates);
         UpdateSpaceLinks(joinedOrLeft, updates);
         UpdateDirectRooms(joinedOrLeft, updates);
 
@@ -1169,6 +1214,40 @@ public sealed class MatrixClient : IAsyncDisposable
     }
 
     /// <summary>
+    /// Sets <see cref="Room.IsReplaced"/>: the room's m.room.tombstone names a joined room, and that room's m.room.create
+    /// names this one as its predecessor. Checking both ends keeps a tombstone from hiding a room behind an unrelated one.
+    /// Rooms joined or left in this sync already got their own update.
+    /// </summary>
+    private void UpdateReplacedRooms(HashSet<Room> joinedOrLeft, List<Update> updates)
+    {
+        foreach (var room in _rooms.Values)
+        {
+            var isReplaced = room.Space == null && FindReplacementRoomId(room) is { } replacementId &&
+                _rooms.TryGetValue(replacementId, out var replacement) && replacement.IsJoined &&
+                ReadPredecessorRoomId(replacement) == room.RoomId.Full;
+            if (isReplaced == room.IsReplaced)
+                continue;
+            lock (room)
+                room.IsReplaced = isReplaced;
+            if (_hasSynced && room.IsJoined && !joinedOrLeft.Contains(room))
+                updates.Add(new RoomChanged(room, RoomChange.Replaced));
+        }
+
+        static string? FindReplacementRoomId(Room room)
+            => room.StateEvents.GetValueOrDefault(("m.room.tombstone", "")) is { } tombstone &&
+                tombstone.Content.TryGetProperty("replacement_room", out var id) && id.ValueKind == JsonValueKind.String
+                ? id.GetString()
+                : null;
+
+        static string? ReadPredecessorRoomId(Room room)
+            => room.StateEvents.GetValueOrDefault(("m.room.create", "")) is { } create &&
+                create.Content.TryGetProperty("predecessor", out var predecessor) && predecessor.ValueKind == JsonValueKind.Object &&
+                predecessor.TryGetProperty("room_id", out var id) && id.ValueKind == JsonValueKind.String
+                ? id.GetString()
+                : null;
+    }
+
+    /// <summary>
     /// Recomputes <see cref="Space.Rooms"/> and <see cref="Room.Spaces"/> from the m.space.child events of the joined
     /// spaces. Rooms and spaces joined or left in this sync already got their own update.
     /// </summary>
@@ -1208,7 +1287,7 @@ public sealed class MatrixClient : IAsyncDisposable
             lock (room)
                 room.Spaces = parents;
             // A renamed space can reorder the list without changing it.
-            if (_hasSynced && room.IsJoined && !joinedOrLeft.Contains(room) && !parents.ToHashSet().SetEquals(previous))
+            if (_hasSynced && IsListed(room) && !joinedOrLeft.Contains(room) && !parents.ToHashSet().SetEquals(previous))
                 updates.Add(new RoomChanged(room, RoomChange.Spaces));
         }
     }
@@ -1224,7 +1303,7 @@ public sealed class MatrixClient : IAsyncDisposable
         {
             if (type != "m.space.child" || !HasVia(childEvent.Content))
                 continue;
-            if (!_rooms.TryGetValue(stateKey, out var room) || !room.IsJoined || room.Space != null)
+            if (!_rooms.TryGetValue(stateKey, out var room) || !IsListed(room))
                 continue;
             var order = childEvent.Content.TryGetProperty("order", out var orderValue) ? ReadOrder(orderValue) : null;
             children.Add((room, order, childEvent.OriginServerTs));
@@ -1510,6 +1589,9 @@ public sealed class MatrixClient : IAsyncDisposable
                 break;
             case "m.room.power_levels":
                 // Room.PowerLevels reads it from Room.StateEvents.
+                break;
+            case "m.room.tombstone":
+                // Read from Room.StateEvents after the sync, see UpdateReplacedRooms.
                 break;
             default:
                 // Room.StateEvents keeps the raw content of every state event.
@@ -2301,7 +2383,7 @@ public sealed class MatrixClient : IAsyncDisposable
         return roomIds
             .Select(roomId => _rooms.GetValueOrDefault(roomId))
             .OfType<Room>()
-            .Where(room => room.IsJoined && room.Space == null && !HasLeft(room, userId))
+            .Where(room => IsListed(room) && !HasLeft(room, userId))
             .OrderByDescending(room => room.LatestMessage?.Timestamp)
             .FirstOrDefault();
 

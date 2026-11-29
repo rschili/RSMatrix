@@ -9,7 +9,7 @@ using RSMatrix.Desktop.Storage;
 
 namespace RSMatrix.Desktop.ViewModels;
 
-/// <summary>Holds the connected session and the open dialogs. The window shows a dialog while its view model is set.</summary>
+/// <summary>Holds the connected session, or the sign-in screen while there is none, and the settings dialog.</summary>
 public sealed partial class MainWindowViewModel : ObservableObject
 {
     public const string DefaultWindowTitle = "Matrix";
@@ -21,18 +21,20 @@ public sealed partial class MainWindowViewModel : ObservableObject
     {
         _localData = localData;
         _loggerFactory = loggerFactory;
-        Login = CreateLogin();
     }
 
     /// <summary>The connected session, or null while signed out.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(WindowTitle), nameof(IsSignedOut))]
+    [NotifyPropertyChangedFor(nameof(WindowTitle))]
     public partial ChatViewModel? Chat { get; private set; }
 
-    public bool IsSignedOut => Chat == null;
+    /// <summary>Resumes the stored session while the window shows that it's connecting. Null otherwise.</summary>
+    [ObservableProperty]
+    public partial LoginViewModel? ResumingLogin { get; private set; }
 
     public string WindowTitle => Chat?.WindowTitle ?? DefaultWindowTitle;
 
+    /// <summary>The sign-in screen, set while there is no session and none is being resumed.</summary>
     [ObservableProperty]
     public partial LoginViewModel? Login { get; private set; }
 
@@ -41,7 +43,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     /// <summary>
     /// Applies command line options: sample mode, or a prefilled login that signs in right away. Otherwise resumes the
-    /// stored session of the last user.
+    /// stored session of the last user, and asks to sign in when there is none.
     /// </summary>
     public void Start(StartupOptions options)
     {
@@ -50,8 +52,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             OpenSession(new SampleChatSession());
             return;
         }
-        if (Login is not { } login)
-            return;
+        var login = CreateLogin();
         if (options.UserId != null)
             login.UserId = options.UserId;
         if (options.Homeserver != null)
@@ -60,12 +61,26 @@ public sealed partial class MainWindowViewModel : ObservableObject
         if (options.Password != null)
         {
             login.Password = options.Password;
+            Login = login;
             login.SignInCommand.Execute(null);
+        }
+        else if (login.HasStoredSession())
+        {
+            _ = ResumeAsync(login);
         }
         else
         {
-            login.ResumeStoredSession();
+            Login = login;
         }
+    }
+
+    private async Task ResumeAsync(LoginViewModel login)
+    {
+        ResumingLogin = login;
+        await login.ResumeCommand.ExecuteAsync(null);
+        ResumingLogin = null;
+        if (Chat == null)
+            Login = login;
     }
 
     public void OpenSession(IChatSession session)
@@ -76,6 +91,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         {
             IsMemberListOpen = settings.IsMemberListOpen,
             RoomListWidth = settings.RoomListWidth,
+            RoomIdToOpenAtStart = settings.LastRoomId,
         };
         Chat.Presence.Start(settings.Presence);
         _ = Chat.RunAsync();
@@ -86,12 +102,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
         if (Chat != null)
             await Chat.DisposeAsync();
     }
-
-    [RelayCommand]
-    private void SignIn() => Login ??= CreateLogin();
-
-    [RelayCommand]
-    private void OpenSample() => OpenSession(new SampleChatSession());
 
     [RelayCommand]
     private void OpenSettings()
@@ -140,6 +150,13 @@ public sealed partial class MainWindowViewModel : ObservableObject
             settings.IsMemberListOpen = chat.IsMemberListOpen;
             _localData.SaveSettings(settings);
         }
+        else if (e.PropertyName == nameof(ChatViewModel.SelectedConversation) &&
+                 sender is ChatViewModel { SelectedConversation.Room.RoomId: { } roomId })
+        {
+            var settings = _localData.LoadSettings();
+            settings.LastRoomId = roomId;
+            _localData.SaveSettings(settings);
+        }
         else if (e.PropertyName == nameof(ChatViewModel.RoomListWidth) && sender is ChatViewModel resized)
         {
             var settings = _localData.LoadSettings();
@@ -161,11 +178,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private void OnSessionEnded(string? error)
     {
         Chat = null;
-        if (error == null)
-            return;
         Login = CreateLogin();
-        Login.ShowError(error);
+        if (error != null)
+            Login.ShowError(error);
     }
 
-    private LoginViewModel CreateLogin() => new(_localData, _loggerFactory, OpenSession, () => Login = null);
+    private LoginViewModel CreateLogin() => new(_localData, _loggerFactory, OpenSession, OpenSettings);
 }

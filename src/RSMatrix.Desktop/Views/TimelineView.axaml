@@ -13,7 +13,7 @@
               Command="{Binding $parent[ItemsControl].((vm:MessageViewModel)DataContext).ToggleReactionCommand}"
               CommandParameter="{Binding Key}">
         <StackPanel Orientation="Horizontal" Spacing="5">
-          <TextBlock Text="{Binding Key}" FontSize="{DynamicResource ControlContentThemeFontSize}" />
+          <TextBlock Classes="emoji" Text="{Binding Key}" FontSize="{DynamicResource ControlContentThemeFontSize}" />
           <TextBlock Classes="count" Text="{Binding Count}" VerticalAlignment="Center" />
         </StackPanel>
       </Button>

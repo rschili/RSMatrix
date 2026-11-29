@@ -77,6 +77,11 @@ public enum RoomChange
     Direct,
     /// <summary><see cref="Room.PowerLevels"/> changed, and with them maybe <see cref="Room.Permissions"/> and the members' roles.</summary>
     PowerLevels,
+    /// <summary>
+    /// <see cref="Room.IsReplaced"/> changed: the user joined the room that replaces this one, or left it again. The room
+    /// left or rejoined <see cref="MatrixClient.Rooms"/>.
+    /// </summary>
+    Replaced,
 }
 
 /// <summary>

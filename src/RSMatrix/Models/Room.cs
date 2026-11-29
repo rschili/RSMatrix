@@ -60,6 +60,12 @@ public class Room
     public bool IsJoined { get; internal set; }
 
     /// <summary>
+    /// Whether the room was upgraded and the user joined the new room. <see cref="MatrixClient.Rooms"/> leaves such rooms
+    /// out. Changes come as <see cref="RoomChange.Replaced"/>.
+    /// </summary>
+    public bool IsReplaced { get; internal set; }
+
+    /// <summary>
     /// The room's newest message the client holds, for room lists. Thread replies count, deleted messages too
     /// (<see cref="Message.IsDeleted"/>). Null if the sync brought no message for the room yet. Doesn't ask the server.
     /// </summary>
@@ -550,7 +556,8 @@ public class Room
         {
             var response = await MatrixHelper.GetMessagesAsync(Client.HttpClientParameters, RoomId,
                 new MessagesParameters { Dir = "b", From = token, Limit = limit - messages.Count }, cancellationToken).ConfigureAwait(false);
-            var reachedStart = response.End == null || response.Chunk.Count == 0;
+            // An empty page doesn't mean the start: the server may have hidden events and still gives a token to go on.
+            var reachedStart = response.End == null || response.End == token;
             lock (TimelineLock)
             {
                 // The sync may have cut the room's cache meanwhile, or another walk extended it.

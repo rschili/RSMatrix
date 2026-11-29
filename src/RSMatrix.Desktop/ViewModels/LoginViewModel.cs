@@ -8,20 +8,20 @@ using RSMatrix.Desktop.Storage;
 
 namespace RSMatrix.Desktop.ViewModels;
 
-/// <summary>The sign-in dialog. It closes once a session is connected, or when the user cancels.</summary>
+/// <summary>The sign-in screen. It goes away once a session is connected.</summary>
 public sealed partial class LoginViewModel : ObservableObject
 {
     private readonly LocalData _localData;
     private readonly ILoggerFactory _loggerFactory;
     private readonly Action<IChatSession> _onConnected;
-    private readonly Action _onCancelled;
+    private readonly Action _onSettingsRequested;
 
-    public LoginViewModel(LocalData localData, ILoggerFactory loggerFactory, Action<IChatSession> onConnected, Action onCancelled)
+    public LoginViewModel(LocalData localData, ILoggerFactory loggerFactory, Action<IChatSession> onConnected, Action onSettingsRequested)
     {
         _localData = localData;
         _loggerFactory = loggerFactory;
         _onConnected = onConnected;
-        _onCancelled = onCancelled;
+        _onSettingsRequested = onSettingsRequested;
         var settings = localData.LoadSettings();
         UserId = settings.LastUserId ?? "";
         Homeserver = settings.LastHomeserver ?? "";
@@ -78,18 +78,21 @@ public sealed partial class LoginViewModel : ObservableObject
         await ConnectAsync(new MatrixLogin(userId, Password, homeserver, RecoveryKeyFile), cancellationToken);
     }
 
-    /// <summary>Continues the stored session of the user in the form, if there is one, without asking for the password.</summary>
-    public void ResumeStoredSession()
+    /// <summary>
+    /// Whether the user in the form has a stored session that <see cref="ResumeCommand"/> can continue without the
+    /// password. Shows the error when the store can't be read.
+    /// </summary>
+    public bool HasStoredSession()
     {
         try
         {
             var userId = UserId.Trim();
-            if (userId.Length > 0 && MatrixClient.GetStoredSession(_localData.StoreDirectory, userId) != null)
-                ResumeCommand.Execute(null);
+            return userId.Length > 0 && MatrixClient.GetStoredSession(_localData.StoreDirectory, userId) != null;
         }
         catch (Exception ex)
         {
             ErrorMessage = ex.Message;
+            return false;
         }
     }
 
@@ -130,7 +133,10 @@ public sealed partial class LoginViewModel : ObservableObject
     [RelayCommand]
     private void OpenSample() => _onConnected(new SampleChatSession());
 
-    /// <summary>Stops a running sign-in and closes the dialog.</summary>
+    [RelayCommand]
+    private void OpenSettings() => _onSettingsRequested();
+
+    /// <summary>Stops a running sign-in or resume.</summary>
     [RelayCommand]
     private void Cancel()
     {
@@ -138,7 +144,6 @@ public sealed partial class LoginViewModel : ObservableObject
             SignInCommand.Cancel();
         if (ResumeCommand.IsRunning)
             ResumeCommand.Cancel();
-        _onCancelled();
     }
 
     /// <summary>Shows why the previous session ended.</summary>

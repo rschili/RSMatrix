@@ -382,7 +382,7 @@ public sealed class MatrixChatSession : IChatSession
             {
                 switch (update.Value)
                 {
-                    case NewMessage { Message: var message }:
+                    case NewMessage { Message: var message } when !message.Room.IsReplaced:
                         _events.Writer.TryWrite(new MessageReceived(ToRoomInfo(message.Room), ToChatMessage(message)));
                         break;
                     case Request request:
@@ -390,7 +390,10 @@ public sealed class MatrixChatSession : IChatSession
                         break;
                     case ClientIssue issue:
                         _logger.LogWarning("{Issue}", issue);
-                        _events.Writer.TryWrite(new IssueReported(issue.Message, issue.Room?.RoomId.Full));
+                        var issueText = issue.Kind == ClientIssueKind.DecryptionFailed
+                            ? "Some messages couldn't be decrypted, so they aren't shown."
+                            : issue.Message;
+                        _events.Writer.TryWrite(new IssueReported(issueText, issue.Room?.RoomId.Full));
                         break;
                     case EncryptionChanged changed:
                         _events.Writer.TryWrite(new LoginSecurityChanged(ToLoginSecurity(changed.State)));
@@ -413,7 +416,7 @@ public sealed class MatrixChatSession : IChatSession
                     case Models.PresenceChanged { User: var user } when ToChatPresence(user) is { } presence:
                         _events.Writer.TryWrite(new PresenceChanged(user.UserId.Full, presence));
                         break;
-                    case RoomChanged { Room: var room } when !room.IsJoined:
+                    case RoomChanged { Room: var room } when !room.IsJoined || room.IsReplaced:
                         _forwardedReceipts.Remove(room.RoomId.Full);
                         if (_rooms.TryRemove(room.RoomId.Full, out _))
                             _events.Writer.TryWrite(new RoomLeft(room.RoomId.Full));

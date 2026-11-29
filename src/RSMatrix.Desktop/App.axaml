@@ -13,6 +13,12 @@
     <DataTemplate DataType="vm:LoginSecurityViewModel">
       <views:LoginSecurityView />
     </DataTemplate>
+    <DataTemplate DataType="vm:LoginViewModel">
+      <views:LoginView />
+    </DataTemplate>
+    <DataTemplate DataType="vm:SettingsViewModel">
+      <views:SettingsDialog />
+    </DataTemplate>
   </Application.DataTemplates>
 
   <Application.Resources>
