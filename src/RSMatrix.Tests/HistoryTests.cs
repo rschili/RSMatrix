@@ -33,6 +33,21 @@ public class HistoryTests
     private static string Ids(IEnumerable<Message> messages) => string.Join(",", messages.Select(m => m.Id));
 
     [Test]
+    public async Task Page_FillsInTheSendersNamesAndPictures_ButNotTheirMembership()
+    {
+        using var context = new MatrixTestContext();
+        const string BobThen = """{"type":"m.room.member","event_id":"$mb","state_key":"@bob:example.org","sender":"@bob:example.org","origin_server_ts":1700000000000,"content":{"membership":"join","displayname":"Bob","avatar_url":"mxc://example.org/bob"}}""";
+        Serve(context, ("/messages", Page(null, Text("$1", "hi", sender: "@bob:example.org")).Replace("\"chunk\"", $"\"state\":[{BobThen}],\"chunk\"")));
+
+        var history = await context.Room().GetMessagesAsync(limit: 1);
+
+        await Assert.That(context.Requests.Single().Path).Contains("filter=%7B%22lazy_load_members%22%3Atrue%7D");
+        await Assert.That(history.Single().Sender.DisplayName).IsEqualTo("Bob");
+        await Assert.That(history.Single().Sender.AvatarUrl).IsEqualTo("mxc://example.org/bob");
+        await Assert.That(context.Room().Users["@bob:example.org"].Membership).IsNull();
+    }
+
+    [Test]
     public async Task EmptyCache_LoadsTheNewestPage_WithEditsReactionsAndTombstones()
     {
         using var context = new MatrixTestContext();

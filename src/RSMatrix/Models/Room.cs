@@ -486,6 +486,9 @@ public class Room
         return response.EventId ?? "";
     }
 
+    // Brings the member events of the page's senders, so their names and pictures are known.
+    private const string HistoryFilter = """{"lazy_load_members":true}""";
+
     /// <summary>
     /// Returns messages of the room, oldest first. Without <paramref name="before"/>, the newest ones; to continue,
     /// pass the first message of the previous result. Fewer than <paramref name="limit"/> messages means the start
@@ -555,7 +558,8 @@ public class Room
         while (messages.Count < limit)
         {
             var response = await MatrixHelper.GetMessagesAsync(Client.HttpClientParameters, RoomId,
-                new MessagesParameters { Dir = "b", From = token, Limit = limit - messages.Count }, cancellationToken).ConfigureAwait(false);
+                new MessagesParameters { Dir = "b", From = token, Limit = limit - messages.Count, Filter = HistoryFilter }, cancellationToken).ConfigureAwait(false);
+            Client.AddLoadedMembers(this, response.State ?? [], isCurrentState: false);
             // An empty page doesn't mean the start: the server may have hidden events and still gives a token to go on.
             var reachedStart = response.End == null || response.End == token;
             lock (TimelineLock)
@@ -746,7 +750,8 @@ public class Room
         while (token != null)
         {
             var response = await MatrixHelper.GetMessagesAsync(Client.HttpClientParameters, RoomId,
-                new MessagesParameters { Dir = "f", From = token, Limit = 50 }, cancellationToken).ConfigureAwait(false);
+                new MessagesParameters { Dir = "f", From = token, Limit = 50, Filter = HistoryFilter }, cancellationToken).ConfigureAwait(false);
+            Client.AddLoadedMembers(this, response.State ?? [], isCurrentState: false);
             if (response.Chunk.Count == 0)
                 return null;
             lock (TimelineLock)

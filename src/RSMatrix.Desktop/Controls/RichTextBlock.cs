@@ -46,7 +46,8 @@ public sealed class RichTextBlock : SelectableTextBlock
             switch (item)
             {
                 case TextInline text:
-                    inlines.Add(CreateRun(text));
+                    foreach (var (piece, isEmoji) in EmojiPresentation.Split(text.Text))
+                        inlines.Add(CreateRun(text, piece, isEmoji));
                     if (text.Link != null || IsHiddenSpoiler(text))
                         _clickableRanges.Add((position, position + text.Text.Length, text));
                     position += text.Text.Length;
@@ -69,9 +70,9 @@ public sealed class RichTextBlock : SelectableTextBlock
     private bool IsHiddenSpoiler(TextInline text)
         => text.Style.HasFlag(InlineStyle.Spoiler) && !_revealedSpoilers.Contains(text);
 
-    private Run CreateRun(TextInline text)
+    private Run CreateRun(TextInline text, string piece, bool isEmoji)
     {
-        var run = new Run(text.Text);
+        var run = new Run(piece);
         var style = text.Style;
         if (style.HasFlag(InlineStyle.Bold) || style.HasFlag(InlineStyle.Mention))
             run.FontWeight = FontWeight.SemiBold;
@@ -92,6 +93,8 @@ public sealed class RichTextBlock : SelectableTextBlock
             run.Bind(Run.BackgroundProperty, this.GetResourceObservable("CodeBackgroundBrush"));
             run.FontSize = FontSize * 0.92;
         }
+        if (isEmoji)
+            run.Bind(Run.FontFamilyProperty, this.GetResourceObservable("EmojiFontFamily"));
         if (style.HasFlag(InlineStyle.Superscript) || style.HasFlag(InlineStyle.Subscript))
         {
             run.BaselineAlignment = style.HasFlag(InlineStyle.Superscript) ? BaselineAlignment.Superscript : BaselineAlignment.Subscript;

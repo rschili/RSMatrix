@@ -332,6 +332,7 @@ public sealed class SampleChatSession : IChatSession
         ReceiptReceived Read(MessageReceived target, ChatUser user)
             => new(target.Room.RoomId, target.Message.EventId, user);
 
+        yield return Text(Lounge, Dave, yesterday.AddHours(-4), "Wordle 4/6\n\n⬜⬜🟨⬜⬜\n🟨⬜⬜🟩⬜\n⬜🟩⬜🟩🟩\n🟩🟩🟩🟩🟩");
         yield return Text(Lounge, Carol, yesterday.AddHours(-3), "Anyone up for lunch tomorrow?");
         var usualPlace = Text(Lounge, Bob, yesterday.AddHours(-2.9), "Sure, the usual place?");
         yield return usualPlace;

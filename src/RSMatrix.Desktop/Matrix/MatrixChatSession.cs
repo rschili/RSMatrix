@@ -49,10 +49,10 @@ public sealed class MatrixChatSession : IChatSession
         _recoveryKeyFile = recoveryKeyFile;
         CurrentUser = new ChatUser(client.CurrentUser.UserId.Full, client.CurrentUser.UserId.Localpart.ToString());
         ServerName = client.CurrentUser.UserId.Domain.ToString();
-        _events.Writer.TryWrite(new ConnectionChanged(ConnectionState.Online, null));
         foreach (var room in client.Rooms)
             AddRoom(room);
         WriteSpaces();
+        _events.Writer.TryWrite(new ConnectionChanged(ConnectionState.Online, null));
         _pumps = ForwardUpdatesAsync();
     }
 

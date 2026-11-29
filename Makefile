@@ -52,6 +52,8 @@ desktop-bob:
 # A real account: signs in through the dialog once, then resumes the stored session.
 desktop-real:
 	dotnet run --project $(DESKTOP_PROJECT) -- --data-dir $(DESKTOP_REAL_DATA) 2>&1 | tee temp/desktop-real.log
+desktop-real-release:
+	dotnet run --configuration Release --project $(DESKTOP_PROJECT) -- --data-dir $(DESKTOP_REAL_DATA) 2>&1 | tee temp/desktop-real.log
 
 desktop-sample:
 	dotnet run --project $(DESKTOP_PROJECT) -- --sample

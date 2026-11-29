@@ -1637,10 +1637,12 @@ public sealed class MatrixClient : IAsyncDisposable
     }
 
     /// <summary>
-    /// Adds members loaded with <see cref="Room.GetMembersAsync"/>. Members the client already knows stay as they are:
-    /// the sync keeps them current, and the loaded list may be older.
+    /// Adds members loaded with <see cref="Room.GetMembersAsync"/> or with a history page. Members the client already
+    /// knows stay as they are: the sync keeps them current, and the loaded list may be older. A history page shows the
+    /// members as they were back then, so it only fills in names and pictures; their membership stays unknown until the
+    /// sync or the full member list brings it.
     /// </summary>
-    internal void AddLoadedMembers(Room room, List<RoomEvent> events)
+    internal void AddLoadedMembers(Room room, List<RoomEvent> events, bool isCurrentState = true)
     {
         foreach (var e in events)
         {
@@ -1666,7 +1668,8 @@ public sealed class MatrixClient : IAsyncDisposable
             {
                 roomUser.RoomName = member.DisplayName;
                 roomUser.AvatarUrl = member.AvatarUrl;
-                roomUser.Membership = member.Membership;
+                if (isCurrentState)
+                    roomUser.Membership = member.Membership;
             }
         }
     }
