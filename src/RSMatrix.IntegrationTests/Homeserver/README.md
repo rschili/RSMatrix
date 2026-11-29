@@ -13,3 +13,4 @@ Requires Linux/rootless Podman, Bash, curl, and the .NET SDK.
   no Podman or server).
 - Encryption tests register new users through the registration shared secret, so cross-signing identities from earlier runs don't get in the way. `LocalHomeserver` keeps the recovery key a user's first encrypted client created and gives it to the user's later devices.
 - Set `RSMATRIX_TEST_LOG` to a log level like `Warning` or `Debug` to see the clients' logs.
+- The interop tests with matrix-rust-sdk run `RustPeer` through `RSMATRIX_RUST_PEER`. `make test-integration` builds it with cargo, which fetches matrix-sdk 0.18 from crates.io into `~/.cargo` on the first build.

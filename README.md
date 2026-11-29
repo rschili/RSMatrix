@@ -133,13 +133,7 @@ When another client sets up or resets the account's encryption, `client.Updates`
 
 `make test` runs the server-free unit tests used by CI.
 
-For opt-in tests against a disposable local Synapse homeserver (requires Podman):
-
-```sh
-make test-integration-disposable  # start, test, and remove automatically
-```
-
-Or keep the server running while developing:
+For opt-in tests against a local Synapse homeserver (requires Podman):
 
 ```sh
 make matrix-up
@@ -151,3 +145,5 @@ See [local homeserver notes](src/RSMatrix.IntegrationTests/Homeserver/README.md)
 for prerequisites and lifecycle caveats. The integration project is built with
 the solution, but CI still runs only the unit-test project. Live tests skip when
 `RSMATRIX_INTEGRATION_URL` is unset; the Make targets above set it automatically.
+
+Some encryption tests talk to a small peer app built on [matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk), the SDK behind Element X, in `src/RSMatrix.IntegrationTests/RustPeer`. With Rust installed, the Make targets build it through cargo and run these tests too; without it they are skipped.

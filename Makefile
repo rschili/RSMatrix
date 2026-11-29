@@ -1,10 +1,12 @@
-.PHONY: default build test ide clean-release publish matrix-up matrix-down matrix-logs matrix-status matrix-seed test-integration test-integration-disposable test-matrix-scripts desktop desktop-bob desktop-real desktop-sample desktop-snapshots desktop-layout-previews test-desktop
+.PHONY: default build test ide clean-release publish matrix-up matrix-down matrix-logs matrix-status matrix-seed test-integration rust-peer test-matrix-scripts desktop desktop-bob desktop-real desktop-sample desktop-snapshots desktop-layout-previews test-desktop
 
 MATRIX_PORT ?= 8008
 export MATRIX_PORT
 
 INTEGRATION_PROJECT := src/RSMatrix.IntegrationTests/RSMatrix.IntegrationTests.csproj
 HOMESERVER_DIR := src/RSMatrix.IntegrationTests/Homeserver
+RUST_PEER_DIR := src/RSMatrix.IntegrationTests/RustPeer
+RUST_PEER := $(RUST_PEER_DIR)/target/release/rust-peer
 DESKTOP_PROJECT := src/RSMatrix.Desktop/RSMatrix.Desktop.csproj
 DESKTOP_USER ?= alice
 DESKTOP_DATA := temp/desktop-data/$(DESKTOP_USER)
@@ -68,11 +70,14 @@ desktop-layout-previews:
 test-desktop:
 	dotnet run --project src/RSMatrix.Desktop.Tests
 
-test-integration:
-	RSMATRIX_INTEGRATION_URL="http://127.0.0.1:$(MATRIX_PORT)" dotnet run --configuration Release --project $(INTEGRATION_PROJECT) -- --report-trx
+# The interop tests against matrix-rust-sdk run when the peer is built; without cargo they are skipped.
+rust-peer:
+	@if command -v cargo >/dev/null; then cargo build --release --manifest-path $(RUST_PEER_DIR)/Cargo.toml; \
+	else echo "cargo not found: the matrix-rust-sdk interop tests will be skipped"; fi
 
-test-integration-disposable:
-	bash $(HOMESERVER_DIR)/matrix-test-server.sh test
+test-integration: rust-peer
+	RSMATRIX_INTEGRATION_URL="http://127.0.0.1:$(MATRIX_PORT)" RSMATRIX_RUST_PEER="$$(test -x $(RUST_PEER) && realpath $(RUST_PEER))" \
+		dotnet run --configuration Release --project $(INTEGRATION_PROJECT) -- --report-trx
 
 test-matrix-scripts:
 	bash $(HOMESERVER_DIR)/test-lifecycle.sh

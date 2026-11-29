@@ -24,7 +24,7 @@ port = "18008"
 image = "example.invalid/synapse:offline-test"
 
 # Every external service command is intercepted. Unknown commands fail closed;
-# the shim never delegates to a real Podman, curl, or dotnet executable.
+# the shim never delegates to a real Podman or curl executable.
 shim = bin_dir / "shim"
 shim.write_text("#!" + sys.executable + "\n" + r'''
 import json
@@ -39,8 +39,6 @@ with open(os.environ["MOCK_LOG"], "a") as stream:
                              "url": os.environ.get("RSMATRIX_INTEGRATION_URL")}) + "\n")
 if tool == "curl":
     sys.exit(int(os.environ.get("MOCK_CURL_STATUS", "0")))
-if tool == "dotnet":
-    sys.exit(int(os.environ.get("MOCK_DOTNET_STATUS", "0")))
 if tool == "podman":
     if args[:2] == ["container", "exists"]:
         sys.exit(int(os.environ.get("MOCK_EXISTS_STATUS", "1")))
@@ -68,7 +66,7 @@ print("Unexpected mock command: " + repr([tool] + args), file=sys.stderr)
 sys.exit(99)
 ''')
 shim.chmod(0o755)
-for tool in ("podman", "curl", "dotnet"):
+for tool in ("podman", "curl"):
     (bin_dir / tool).symlink_to(shim)
 
 base_env = {key: value for key, value in os.environ.items()
@@ -152,22 +150,9 @@ def assert_up(calls):
     ]
 
 
-def assert_dotnet(calls):
-    assert commands(calls, "dotnet") == [[
-        "run", "--configuration", "Release", "--project",
-        str(homeserver.parent / "RSMatrix.IntegrationTests.csproj"),
-        "--", "--report-trx",
-    ]]
-    dotnet_index = next(i for i, call in enumerate(calls) if call["tool"] == "dotnet")
-    assert calls[dotnet_index]["url"] == f"http://127.0.0.1:{port}"
-    assert calls[dotnet_index - 1]["args"][0] == "exec"
-    assert calls[dotnet_index + 1]["args"][0] in ("logs", "rm")
-
-
 calls, _ = run("up")
 assert_up(calls)
 assert not selected(calls, "rm")
-assert not commands(calls, "dotnet")
 print("PASS: up provisions two non-admins with loopback publishing and tmpfs only")
 
 calls, result = run("up", expected=1, MOCK_EXISTS_STATUS="0")
@@ -226,13 +211,6 @@ calls, _ = run("up", expected=23, MOCK_FAIL_USER="carol")
 assert_up(calls)
 assert_cleanup(calls, failed=True)
 print("PASS: failed provisioning removes the created container by ID")
-
-for status in (37, 0):
-    calls, _ = run("test", expected=status, MOCK_DOTNET_STATUS=str(status))
-    assert_up(calls)
-    assert_dotnet(calls)
-    assert_cleanup(calls, failed=status != 0)
-    print(f"PASS: one-shot test preserves dotnet exit {status} and cleans up")
 
 for invalid_port in ("0", "65536", "abc", "-1", "08008"):
     calls, result = run("up", expected=1, MATRIX_PORT=invalid_port)

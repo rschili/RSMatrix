@@ -5,6 +5,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
+    <!-- The Rust interop peer builds with cargo; its target folder holds gigabytes. -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);RustPeer/**</DefaultItemExcludes>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="TUnit" Version="1.87.12" />
