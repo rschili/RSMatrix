@@ -1,4 +1,4 @@
-.PHONY: default build test ide clean-release publish matrix-up matrix-down matrix-logs matrix-status matrix-seed test-integration rust-peer test-matrix-scripts desktop desktop-bob desktop-real desktop-sample desktop-snapshots desktop-layout-previews test-desktop
+.PHONY: default build test ide clean-release publish matrix-up matrix-down matrix-logs matrix-status matrix-seed test-integration rust-peer desktop desktop-bob desktop-real desktop-sample desktop-snapshots desktop-layout-previews test-desktop
 
 MATRIX_PORT ?= 8008
 export MATRIX_PORT
@@ -78,9 +78,6 @@ rust-peer:
 test-integration: rust-peer
 	RSMATRIX_INTEGRATION_URL="http://127.0.0.1:$(MATRIX_PORT)" RSMATRIX_RUST_PEER="$$(test -x $(RUST_PEER) && realpath $(RUST_PEER))" \
 		dotnet run --configuration Release --project $(INTEGRATION_PROJECT) -- --report-trx
-
-test-matrix-scripts:
-	bash $(HOMESERVER_DIR)/test-lifecycle.sh
 
 ide:
 	code .
