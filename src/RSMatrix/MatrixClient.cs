@@ -1115,13 +1115,15 @@ public sealed class MatrixClient : IAsyncDisposable
             updates.Add(new RoomChanged(room, RoomChange.Unread));
         if (!after.TypingUsers.SequenceEqual(before.TypingUsers))
             updates.Add(new RoomChanged(room, RoomChange.Typing));
+        if (after.ReadReceipts != before.ReadReceipts)
+            updates.Add(new RoomChanged(room, RoomChange.Receipts));
     }
 
     private sealed record RoomSnapshot(string DisplayName, string? Topic, string? AvatarUrl, bool IsEncrypted,
-        (int, int, bool) Unread, IReadOnlyList<RoomUser> TypingUsers, string? SpaceOrder)
+        (int, int, bool) Unread, IReadOnlyList<RoomUser> TypingUsers, IReadOnlyList<ReadReceipt> ReadReceipts, string? SpaceOrder)
     {
         public static RoomSnapshot Of(Room room) => new(room.DisplayName, room.Topic, room.AvatarUrl, room.IsEncrypted,
-            (room.NotificationCount, room.MentionCount, room.HasUnread), room.TypingUsers, room.SpaceOrder);
+            (room.NotificationCount, room.MentionCount, room.HasUnread), room.TypingUsers, room.ReadReceipts, room.SpaceOrder);
     }
 
     private void AddSpaceChanges(Space space, RoomSnapshot before, bool membersChanged, bool newlyJoined, List<Update> updates)
@@ -1338,31 +1340,59 @@ public sealed class MatrixClient : IAsyncDisposable
         room.TypingUsers = users;
     }
 
-    /// <summary>Takes the current user's receipts that cover the whole room. Other users' receipts aren't used yet.</summary>
+    /// <summary>
+    /// Takes the receipts that cover the main timeline: the current user's for <see cref="Room.HasUnread"/>, other users'
+    /// public ones for <see cref="Room.ReadReceipts"/>.
+    /// </summary>
     private void HandleReceiptsReceived(Room room, JsonElement? content)
     {
         if (content is not { ValueKind: JsonValueKind.Object } receipts)
             return;
+        Dictionary<string, ReadReceipt>? othersByUserId = null;
+        var othersChanged = false;
         foreach (var target in receipts.EnumerateObject())
         {
             if (target.Value.ValueKind != JsonValueKind.Object)
                 continue;
             foreach (var type in target.Value.EnumerateObject())
             {
-                if (type.Name is not ("m.read" or "m.read.private") || type.Value.ValueKind != JsonValueKind.Object
-                    || !type.Value.TryGetProperty(CurrentUser.UserId.Full, out var receipt))
+                if (type.Name is not ("m.read" or "m.read.private") || type.Value.ValueKind != JsonValueKind.Object)
                     continue;
-                // Receipts for a single thread don't mark the rest of the room as read.
-                if (receipt.ValueKind == JsonValueKind.Object && receipt.TryGetProperty("thread_id", out var thread)
-                    && thread.ValueKind == JsonValueKind.String && thread.GetString() != "main")
-                    continue;
-                lock (room.TimelineLock)
-                    room.ReadState.SetReceipt(target.Name);
+                foreach (var user in type.Value.EnumerateObject())
+                {
+                    var (userIdText, receipt) = (user.Name, user.Value);
+                    // Receipts for a single thread don't cover the main timeline.
+                    if (receipt.ValueKind == JsonValueKind.Object && receipt.TryGetProperty("thread_id", out var thread)
+                        && thread.ValueKind == JsonValueKind.String && thread.GetString() != "main")
+                        continue;
+                    if (userIdText == CurrentUser.UserId.Full)
+                    {
+                        lock (room.TimelineLock)
+                            room.ReadState.SetReceipt(target.Name);
+                        continue;
+                    }
+                    if (type.Name != "m.read" || !UserId.TryParse(userIdText, out var userId) || userId == null)
+                        continue;
+                    var timestamp = receipt.ValueKind == JsonValueKind.Object && receipt.TryGetProperty("ts", out var ts)
+                        && ts.TryGetInt64(out var milliseconds) ? DateTimeOffset.FromUnixTimeMilliseconds(milliseconds) : default;
+                    othersByUserId ??= room.ReadReceipts.ToDictionary(r => r.User.User.UserId.Full, StringComparer.Ordinal);
+                    // A user can have an unthreaded and a main timeline receipt; the newer one counts.
+                    if (othersByUserId.TryGetValue(userIdText, out var existing) && existing.Timestamp > timestamp)
+                        continue;
+                    string messageId;
+                    lock (room.TimelineLock)
+                        messageId = room.ReadState.MessageAtOrBefore(target.Name) ?? target.Name;
+                    if (existing?.MessageId == messageId)
+                        continue;
+                    othersByUserId[userIdText] = new ReadReceipt(GetOrAddUser(GetOrAddUser(userId), room), messageId, timestamp);
+                    othersChanged = true;
+                }
             }
         }
+        if (othersChanged)
+            room.ReadReceipts = othersByUserId!.Values.ToList();
     }
 
-    
     /// <summary>Returns whether the room's members changed.</summary>
     /// <param name="fromTimeline">
     /// Whether the events come from the timeline, where each one is a change. The state section also brings members
@@ -1650,7 +1680,8 @@ public sealed class MatrixClient : IAsyncDisposable
                     continue;
                 }
                 var isOwn = e.Sender == CurrentUser.UserId.Full;
-                var makesUnread = false;
+                var isMessage = false;
+                var isThreadReply = false;
                 try
                 {
                     // The presence of state_key (including "") identifies state, not
@@ -1660,14 +1691,15 @@ public sealed class MatrixClient : IAsyncDisposable
                     else if (!cache.Contains(e.EventId) && ReadEntry(room, e, live: true) is { } entry)
                     {
                         AddLiveEntry(room, entry, updates);
-                        makesUnread = !isOwn && entry is MessageEntry { IsDeleted: false };
+                        isMessage = entry is MessageEntry { IsDeleted: false };
+                        isThreadReply = entry is MessageEntry { ThreadRootId: not null };
                     }
                 }
                 catch (Exception ex) when (ex is JsonException or ArgumentOutOfRangeException)
                 {
                     Logger.LogWarning(ex, "Could not interpret timeline event {Type} in room {RoomId}.", e.Type, roomId.Full);
                 }
-                room.ReadState.Add(e.EventId, isOwn, makesUnread);
+                room.ReadState.Add(e.EventId, isOwn, isMessage, isThreadReply);
             }
             // History walks continue from the first events the sync delivers for a room.
             if (wasEmpty)

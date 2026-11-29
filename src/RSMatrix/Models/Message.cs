@@ -24,6 +24,13 @@ public sealed record Reaction(string Key, IReadOnlyList<RoomUser> Users);
 /// <param name="CurrentUserParticipated">The logged-in user started the thread or replied to it.</param>
 public sealed record ThreadSummary(int ReplyCount, Message? LatestReply, bool CurrentUserParticipated);
 
+/// <summary>Where a member has read the room up to.</summary>
+/// <param name="MessageId">
+/// The newest message at or before the event the receipt points at, since receipts often sit on reactions or joins. The
+/// event itself when the client doesn't know what comes before it.
+/// </param>
+public sealed record ReadReceipt(RoomUser User, string MessageId, DateTimeOffset Timestamp);
+
 /// <summary>
 /// A message in a room as it was when the client built this object: edits applied, deletion, reactions and thread.
 /// It doesn't change afterwards. Later changes come out on <see cref="MatrixClient.Updates"/>, each with a new

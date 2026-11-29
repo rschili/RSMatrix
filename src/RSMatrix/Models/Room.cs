@@ -150,6 +150,12 @@ public class Room
     /// <summary>Other members who are typing right now, as the server reported last. Empty without <see cref="OptionalUpdates.Typing"/>.</summary>
     public IReadOnlyList<RoomUser> TypingUsers { get; internal set; } = [];
 
+    /// <summary>
+    /// Other members' read receipts in the main timeline, the newest one per user. Empty without
+    /// <see cref="OptionalUpdates.Receipts"/>.
+    /// </summary>
+    public IReadOnlyList<ReadReceipt> ReadReceipts { get; internal set; } = [];
+
     private static readonly TimeSpan TypingTimeout = TimeSpan.FromSeconds(4);
     private static readonly TimeSpan TypingResendInterval = TimeSpan.FromSeconds(3);
     private long? _typingSentAt;
@@ -637,6 +643,61 @@ public class Room
     {
         newestFirst.Reverse();
         return newestFirst;
+    }
+
+    /// <summary>
+    /// Returns the first message from someone else in the main timeline after the user's read position: the later of
+    /// their read receipt and their own newest event. Null when nothing is unread. Apps draw a "New" line above it.
+    /// Usually answered from memory; when the receipt is further back than the recent events the client keeps, the
+    /// client asks the server. A message from the server may miss reactions, see <see cref="Message.HasAllReactions"/>.
+    /// </summary>
+    public async Task<Message?> GetFirstUnreadMessageAsync(CancellationToken cancellationToken = default)
+    {
+        bool isKnown;
+        string? firstUnreadId;
+        string? receiptId;
+        lock (TimelineLock)
+        {
+            isKnown = ReadState.TryFindFirstUnread(out firstUnreadId);
+            receiptId = ReadState.ReceiptEventId;
+        }
+        if (!isKnown)
+            return await FindFirstUnreadAfterAsync(receiptId!, cancellationToken).ConfigureAwait(false);
+        return firstUnreadId == null ? null : await GetMessageAsync(firstUnreadId, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Walks forward from the receipt to the first message from someone else in the main timeline.</summary>
+    private async Task<Message?> FindFirstUnreadAfterAsync(string receiptId, CancellationToken cancellationToken)
+    {
+        var context = await MatrixHelper.GetEventContextAsync(Client.HttpClientParameters, RoomId, receiptId, limit: 0, cancellationToken).ConfigureAwait(false);
+        var token = context.End;
+        while (token != null)
+        {
+            var response = await MatrixHelper.GetMessagesAsync(Client.HttpClientParameters, RoomId,
+                new MessagesParameters { Dir = "f", From = token, Limit = 50 }, cancellationToken).ConfigureAwait(false);
+            if (response.Chunk.Count == 0)
+                return null;
+            lock (TimelineLock)
+            {
+                // Our own events count as read up to there. Only those on the same page are seen, which covers the usual case.
+                MessageEntry? firstUnread = null;
+                foreach (var e in response.Chunk)
+                {
+                    if (e.Sender == Client.CurrentUser.UserId.Full)
+                        firstUnread = null;
+                    else if (firstUnread == null && Client.ReadHistoryEntries(this, [e]) is [MessageEntry { IsDeleted: false, ThreadRootId: null } entry])
+                        firstUnread = entry;
+                }
+                if (firstUnread != null)
+                {
+                    var cache = new TimelineCache(this, holdsNewest: false);
+                    cache.Prepend([firstUnread], null, false);
+                    return cache.Build(firstUnread);
+                }
+            }
+            token = response.End;
+        }
+        return null;
     }
 
     private readonly SemaphoreSlim _readMarkerRequest = new(1, 1);

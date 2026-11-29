@@ -115,6 +115,7 @@
                 <MenuFlyout Placement="TopEdgeAlignedRight">
                   <MenuItem Header="Settings…" Command="{Binding OpenSettingsCommand}" />
                   <MenuItem Header="Disconnect" Command="{Binding DisconnectCommand}" />
+                  <MenuItem Header="Sign out…" Command="{Binding AskToSignOutCommand}" />
                 </MenuFlyout>
               </Button.Flyout>
             </Button>
@@ -306,8 +307,8 @@
     </Panel>
 
     <views:ImageViewer x:Name="Viewer" Grid.ColumnSpan="4" />
-    <Panel Grid.ColumnSpan="4" IsVisible="{Binding MessageToDelete, Converter={x:Static ObjectConverters.IsNotNull}}">
-      <views:DeleteMessageDialog />
+    <Panel Grid.ColumnSpan="4" IsVisible="{Binding Question, Converter={x:Static ObjectConverters.IsNotNull}}">
+      <views:QuestionDialog />
     </Panel>
     <Panel Grid.ColumnSpan="4" IsVisible="{Binding Upload, Converter={x:Static ObjectConverters.IsNotNull}}">
       <views:UploadDialog DataContext="{Binding Upload}" />

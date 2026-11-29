@@ -119,6 +119,23 @@ public class LoginSecurityTests
         await Assert.That(error).IsNull();
     }
 
+    [Test]
+    public async Task Sign_Out_From_The_Menu_Asks_First()
+    {
+        var session = new SecuritySession(LoginSecurity.Confirmed);
+        var ended = false;
+        await using var chat = new ChatViewModel(session, _ => ended = true);
+
+        chat.AskToSignOutCommand.Execute(null);
+        await chat.AnswerCommand.ExecuteAsync(chat.Question!.Choices[0]);
+        await Assert.That(session.SignedOut).IsFalse();
+
+        chat.AskToSignOutCommand.Execute(null);
+        await chat.AnswerCommand.ExecuteAsync(chat.Question!.Choices.Single(c => c.IsAccent));
+        await Assert.That(session.SignedOut).IsTrue();
+        await Assert.That(ended).IsTrue();
+    }
+
     private sealed class SecuritySession(LoginSecurity security) : IChatSession
     {
         public LoginSecurity Security { get; } = security;

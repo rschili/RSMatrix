@@ -168,6 +168,8 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     {
         if (!value)
             (SelectedConversation as RoomViewModel)?.MarkSeenAsRead();
+        else if (SelectedConversation is RoomViewModel room)
+            _ = room.ShowUnreadLineAsync(keepLine: true);
         UpdateSeenRoom();
         MarkSelectedRoomAsReadIfSeen();
     }
@@ -268,33 +270,124 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         _ = upload.LoadAsync();
     }
 
-    /// <summary>The message the user is asked to confirm deleting, if any.</summary>
+    /// <summary>The question shown over the chat, if any. Further questions wait until it is answered.</summary>
     [ObservableProperty]
-    public partial MessageViewModel? MessageToDelete { get; private set; }
+    public partial QuestionViewModel? Question { get; private set; }
 
-    private ConversationViewModel? _deleteFrom;
+    private readonly Queue<QuestionViewModel> _waitingQuestions = new();
+
+    internal void Ask(QuestionViewModel question)
+    {
+        if (Question == null)
+            Question = question;
+        else
+            _waitingQuestions.Enqueue(question);
+    }
+
+    [RelayCommand]
+    private async Task AnswerAsync(QuestionChoice? choice)
+    {
+        if (choice == null || Question?.Choices.Contains(choice) != true)
+            return;
+        Question = _waitingQuestions.TryDequeue(out var next) ? next : null;
+        if (Question == null)
+            RequestComposerFocus();
+        await choice.Pick();
+    }
+
+    /// <summary>Withdraws a question that is shown or waiting.</summary>
+    private void Withdraw(QuestionViewModel question)
+    {
+        if (Question == question)
+        {
+            Question = _waitingQuestions.TryDequeue(out var next) ? next : null;
+            if (Question == null)
+                RequestComposerFocus();
+            return;
+        }
+        var waiting = _waitingQuestions.Where(q => q != question).ToList();
+        _waitingQuestions.Clear();
+        foreach (var q in waiting)
+            _waitingQuestions.Enqueue(q);
+    }
+
+    // Open invite questions by room ID. One answered in another app goes away when the room is joined.
+    private readonly Dictionary<string, QuestionViewModel> _inviteQuestions = new(StringComparer.Ordinal);
+    // The room of an invite the user accepted here, opened once it is joined.
+    private string? _roomToOpenOnJoin;
+
+    private void AskAboutInvite(InviteReceived invite)
+    {
+        if (_inviteQuestions.ContainsKey(invite.RoomId) || _roomsById.ContainsKey(invite.RoomId))
+            return;
+        var from = invite.From.DisplayName;
+        var title = invite.IsDirect ? $"{from} wants to chat with you"
+            : invite.IsSpace ? $"{from} invited you to the space {invite.Name}"
+            : $"{from} invited you to {invite.Name}";
+        var question = new QuestionViewModel(title, $"Sent by {invite.From.UserId}", [
+            new("Later", () => AnswerInviteAsync(invite, null)),
+            new("Decline", () => AnswerInviteAsync(invite, accept: false)),
+            new("Accept", () => AnswerInviteAsync(invite, accept: true), IsAccent: true),
+        ], Quote: invite.Topic);
+        _inviteQuestions[invite.RoomId] = question;
+        Ask(question);
+    }
+
+    /// <param name="accept">Null to answer later; the invite comes again in the next session.</param>
+    private async Task AnswerInviteAsync(InviteReceived invite, bool? accept)
+    {
+        _inviteQuestions.Remove(invite.RoomId);
+        if (accept == null)
+            return;
+        if (accept == true && !invite.IsSpace)
+            _roomToOpenOnJoin = invite.RoomId;
+        try
+        {
+            if (accept == true)
+                await _session.AcceptInviteAsync(invite.RoomId, _lifetime.Token);
+            else
+                await _session.DeclineInviteAsync(invite.RoomId, _lifetime.Token);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            if (_roomToOpenOnJoin == invite.RoomId)
+                _roomToOpenOnJoin = null;
+            ReportIssue(accept == true ? $"Joining {invite.Name} failed: {ex.Message}" : $"Declining the invite failed: {ex.Message}");
+        }
+    }
+
+    private void OnInvitedRoomJoined(string roomId)
+    {
+        if (_inviteQuestions.Remove(roomId, out var question))
+            Withdraw(question);
+        if (_roomToOpenOnJoin == roomId && _roomsById.TryGetValue(roomId, out var room))
+        {
+            _roomToOpenOnJoin = null;
+            SelectedConversation = room;
+        }
+    }
 
     internal void AskToDelete(ConversationViewModel conversation, MessageViewModel message)
-    {
-        _deleteFrom = conversation;
-        MessageToDelete = message;
-    }
+        => Ask(new QuestionViewModel("Delete message?", "Others will see that a message was deleted here.",
+            [QuestionChoice.Cancel(), new("Delete", () => conversation.DeleteAsync(message), IsAccent: true)],
+            Quote: message.PreviewText));
 
     [RelayCommand]
-    private async Task ConfirmDeleteAsync()
-    {
-        if (MessageToDelete is not { } message || _deleteFrom is not { } conversation)
-            return;
-        CancelDelete();
-        await conversation.DeleteAsync(message);
-    }
+    private void AskToSignOut()
+        => Ask(new QuestionViewModel("Sign out?",
+            "Signing out removes this login from your account. You'll need your password to sign in again.",
+            [QuestionChoice.Cancel(), new("Sign out", SignOutFromMenuAsync, IsAccent: true)]));
 
-    [RelayCommand]
-    private void CancelDelete()
+    private async Task SignOutFromMenuAsync()
     {
-        MessageToDelete = null;
-        _deleteFrom = null;
-        RequestComposerFocus();
+        try
+        {
+            await SignOutAsync();
+        }
+        catch (Exception ex)
+        {
+            ReportIssue($"Signing out failed: {ex.Message}");
+        }
     }
 
     /// <summary>The latest problem reported by the session, until dismissed.</summary>
@@ -322,6 +415,10 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         {
             case RoomJoined joined:
                 AddRoom(joined.Room, joined.LatestMessage);
+                OnInvitedRoomJoined(joined.Room.RoomId);
+                break;
+            case InviteReceived invite:
+                AskAboutInvite(invite);
                 break;
             case RoomUpdated updated when _roomsById.TryGetValue(updated.Room.RoomId, out var room):
                 var (wasDirect, hadUnread) = (room.IsDirect, room.HasUnread);
@@ -402,6 +499,8 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     {
         if (value is ThreadViewModel thread)
             thread.ClearUnread();
+        else if (value is RoomViewModel room && IsWindowActive)
+            _ = room.ShowUnreadLineAsync(keepLine: false);
         UpdateSeenRoom();
         MarkSelectedRoomAsReadIfSeen();
         if (IsMemberListOpen && value?.Room != _membersRoom)

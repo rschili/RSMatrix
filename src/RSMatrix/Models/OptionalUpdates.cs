@@ -8,7 +8,10 @@ namespace RSMatrix.Models;
 public enum OptionalUpdates
 {
     None = 0,
-    /// <summary>Read receipts. Without them, <see cref="Room.HasUnread"/> doesn't see reading done on other devices.</summary>
+    /// <summary>
+    /// Read receipts. Without them, <see cref="Room.HasUnread"/> doesn't see reading done on other devices and
+    /// <see cref="Room.ReadReceipts"/> stays empty.
+    /// </summary>
     Receipts = 1,
     /// <summary>Who is typing, see <see cref="Room.TypingUsers"/>.</summary>
     Typing = 2,

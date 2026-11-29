@@ -38,6 +38,9 @@ public sealed class MatrixChatSession : IChatSession
     private readonly ConcurrentDictionary<string, Attachment> _attachmentsByUri = new(StringComparer.Ordinal);
 
     private readonly string? _recoveryKeyFile;
+    private readonly ConcurrentDictionary<string, RoomInvite> _invitesByRoomId = new(StringComparer.Ordinal);
+    // The receipts forwarded last per room, so a change forwards only the ones that moved.
+    private readonly Dictionary<string, IReadOnlyList<ReadReceipt>> _forwardedReceipts = new(StringComparer.Ordinal);
 
     private MatrixChatSession(MatrixClient client, ILogger logger, string? recoveryKeyFile)
     {
@@ -149,6 +152,9 @@ public sealed class MatrixChatSession : IChatSession
             ? ToChatMessage(message)
             : null;
 
+    public async Task<string?> GetFirstUnreadEventIdAsync(string roomId, CancellationToken cancellationToken)
+        => (await GetRoom(roomId).GetFirstUnreadMessageAsync(cancellationToken).ConfigureAwait(false))?.Id;
+
     public Task MarkAsReadAsync(string roomId, CancellationToken cancellationToken)
         => GetRoom(roomId).MarkAsReadAsync(cancellationToken);
 
@@ -202,6 +208,34 @@ public sealed class MatrixChatSession : IChatSession
         => await KeepRecoveryKeyAsync(await _client.ResetEncryptionAsync(password).ConfigureAwait(false)).ConfigureAwait(false);
 
     public Task SignOutAsync() => _client.LogoutAsync();
+
+    public async Task AcceptInviteAsync(string roomId, CancellationToken cancellationToken)
+    {
+        await GetInvite(roomId).AcceptAsync(cancellationToken).ConfigureAwait(false);
+        _invitesByRoomId.TryRemove(roomId, out _);
+    }
+
+    public async Task DeclineInviteAsync(string roomId, CancellationToken cancellationToken)
+    {
+        await GetInvite(roomId).DeclineAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
+        _invitesByRoomId.TryRemove(roomId, out _);
+    }
+
+    private RoomInvite GetInvite(string roomId)
+        => _invitesByRoomId.TryGetValue(roomId, out var invite) ? invite : throw new InvalidOperationException($"No invite to {roomId}.");
+
+    /// <summary>Each kind of request becomes an event of its own; the request is kept to answer it later.</summary>
+    private ChatEvent ToChatEvent(Request request) => request switch
+    {
+        RoomInvite invite => KeepInvite(invite),
+    };
+
+    private InviteReceived KeepInvite(RoomInvite invite)
+    {
+        _invitesByRoomId[invite.RoomId.Full] = invite;
+        return new InviteReceived(invite.RoomId.Full, invite.DisplayName, ToChatUser(invite.From), invite.Topic, invite.IsDirect,
+            invite.IsSpace);
+    }
 
     private async Task<string> KeepRecoveryKeyAsync(string recoveryKey)
     {
@@ -268,6 +302,9 @@ public sealed class MatrixChatSession : IChatSession
                     case NewMessage { Message: var message }:
                         _events.Writer.TryWrite(new MessageReceived(ToRoomInfo(message.Room), ToChatMessage(message)));
                         break;
+                    case Request request:
+                        _events.Writer.TryWrite(ToChatEvent(request));
+                        break;
                     case ClientIssue issue:
                         _logger.LogWarning("{Issue}", issue);
                         _events.Writer.TryWrite(new IssueReported(issue.Message, issue.Room?.RoomId.Full));
@@ -294,11 +331,15 @@ public sealed class MatrixChatSession : IChatSession
                         _events.Writer.TryWrite(new PresenceChanged(user.UserId.Full, presence));
                         break;
                     case RoomChanged { Room: var room } when !room.IsJoined:
+                        _forwardedReceipts.Remove(room.RoomId.Full);
                         if (_rooms.TryRemove(room.RoomId.Full, out _))
                             _events.Writer.TryWrite(new RoomLeft(room.RoomId.Full));
                         break;
                     case RoomChanged { Room: var room } when !_rooms.ContainsKey(room.RoomId.Full):
                         AddRoom(room);
+                        break;
+                    case RoomChanged { Room: var room, Change: RoomChange.Receipts }:
+                        ForwardReceipts(room);
                         break;
                     case RoomChanged { Room: var room, Change: RoomChange.Typing }:
                         _events.Writer.TryWrite(new TypingChanged(room.RoomId.Full, room.TypingUsers.Select(ToChatUser).ToList()));
@@ -330,6 +371,16 @@ public sealed class MatrixChatSession : IChatSession
         _rooms[room.RoomId.Full] = room;
         var latest = room.LatestMessage is { IsDeleted: false } message ? ToChatMessage(message) : null;
         _events.Writer.TryWrite(new RoomJoined(ToRoomInfo(room), latest));
+        ForwardReceipts(room);
+    }
+
+    private void ForwardReceipts(Room room)
+    {
+        var receipts = room.ReadReceipts;
+        var forwarded = _forwardedReceipts.GetValueOrDefault(room.RoomId.Full) ?? [];
+        foreach (var receipt in receipts.Except(forwarded))
+            _events.Writer.TryWrite(new ReceiptReceived(room.RoomId.Full, receipt.MessageId, ToChatUser(receipt.User)));
+        _forwardedReceipts[room.RoomId.Full] = receipts;
     }
 
     private void WriteSpaces()

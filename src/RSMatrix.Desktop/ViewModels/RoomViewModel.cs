@@ -132,6 +132,29 @@ public sealed partial class RoomViewModel : ConversationViewModel
             _ = Chat.MarkAsReadUpToAsync(this, newest.EventId);
     }
 
+    private int _unreadLineRequest;
+
+    /// <summary>
+    /// The user comes to the room: the "New" line moves above the first message they haven't read. Call it before marking
+    /// the room as read.
+    /// </summary>
+    /// <param name="keepLine">Keeps a line the user is still looking at when nothing new arrived.</param>
+    internal async Task ShowUnreadLineAsync(bool keepLine)
+    {
+        var request = ++_unreadLineRequest;
+        string? eventId;
+        try
+        {
+            eventId = await Chat.Session.GetFirstUnreadEventIdAsync(RoomId, Chat.Lifetime);
+        }
+        catch (Exception)
+        {
+            return;
+        }
+        if (request == _unreadLineRequest && (eventId != null || !keepLine))
+            Timeline.FirstUnreadEventId = eventId;
+    }
+
     private void ApplyReadState()
     {
         UnreadCount = _isSeen ? 0 : _info.NotificationCount;

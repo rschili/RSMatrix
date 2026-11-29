@@ -28,6 +28,9 @@ public sealed class DaySeparatorViewModel(DateOnly date, DateOnly today) : Timel
     }
 }
 
+/// <summary>The red "New" line above the first message the user hadn't read when they came to the room.</summary>
+public sealed class UnreadLineViewModel : TimelineItemViewModel;
+
 public sealed partial class MessageViewModel : TimelineItemViewModel
 {
     private const int MaxReaderAvatars = 3;
@@ -378,9 +381,13 @@ public sealed class RoomMessages(string currentUserId)
     {
         if (user.UserId == currentUserId)
             return;
-        if (_receiptsByUserId.TryGetValue(user.UserId, out var previous) &&
-            _messagesByEventId.TryGetValue(previous.EventId, out var previousMessage))
-            previousMessage.RemoveReader(user.UserId);
+        if (_receiptsByUserId.TryGetValue(user.UserId, out var previous))
+        {
+            if (previous.EventId == eventId)
+                return;
+            if (_messagesByEventId.TryGetValue(previous.EventId, out var previousMessage))
+                previousMessage.RemoveReader(user.UserId);
+        }
         _receiptsByUserId[user.UserId] = (eventId, user);
         if (_messagesByEventId.TryGetValue(eventId, out var message))
             message.AddReader(user);
@@ -442,6 +449,22 @@ public sealed class RoomTimeline(RoomMessages messages, Func<DateOnly> getToday)
 
     public MessageViewModel? LastMessage => Items.Count > 0 ? Items[^1] as MessageViewModel : null;
 
+    private readonly UnreadLineViewModel _unreadLine = new();
+
+    /// <summary>The "New" line goes above this message, now or once it's loaded. Null removes the line.</summary>
+    public string? FirstUnreadEventId
+    {
+        get;
+        set
+        {
+            if (value == field)
+                return;
+            field = value;
+            Items.Remove(_unreadLine);
+            PlaceUnreadLine();
+        }
+    }
+
     /// <summary>Adds a message from the live sync. Returns false when it was already there.</summary>
     public bool Append(MessageViewModel message)
     {
@@ -453,6 +476,7 @@ public sealed class RoomTimeline(RoomMessages messages, Func<DateOnly> getToday)
             Items.Add(new DaySeparatorViewModel(message.LocalDate, getToday()));
         message.IsGroupStart = StartsGroup(previous, message);
         Items.Add(message);
+        PlaceUnreadLine();
         return true;
     }
 
@@ -482,6 +506,7 @@ public sealed class RoomTimeline(RoomMessages messages, Func<DateOnly> getToday)
 
         for (var i = 0; i < prefix.Count; i++)
             Items.Insert(i, prefix[i]);
+        PlaceUnreadLine();
         return prefix.Count(item => item is MessageViewModel);
     }
 
@@ -520,6 +545,16 @@ public sealed class RoomTimeline(RoomMessages messages, Func<DateOnly> getToday)
             Items.RemoveAt(index - 1);
         else if (index < Items.Count && Items[index] is MessageViewModel next)
             next.IsGroupStart = StartsGroup(FindMessage(index - 1, -1), next);
+    }
+
+    private void PlaceUnreadLine()
+    {
+        if (FirstUnreadEventId is not { } eventId || Items.Contains(_unreadLine) || Messages.Find(eventId) is not { } message)
+            return;
+        // The room's messages include its threads, which this timeline may not show.
+        var index = Items.IndexOf(message);
+        if (index >= 0)
+            Items.Insert(index, _unreadLine);
     }
 
     private MessageViewModel? FindMessage(int start, int step)

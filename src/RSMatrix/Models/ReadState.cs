@@ -9,7 +9,7 @@ internal sealed class ReadState
     // A receipt further back than this many events counts as older than all of them.
     internal const int MaxEvents = 100;
 
-    private readonly List<(string EventId, bool IsOwn, bool MakesUnread)> _events = []; // oldest first
+    private readonly List<(string EventId, bool IsOwn, bool IsMessage, bool IsThreadReply)> _events = []; // oldest first
 
     /// <summary>The event the user's newest read receipt points at, from any of their devices.</summary>
     public string? ReceiptEventId { get; private set; }
@@ -18,12 +18,12 @@ internal sealed class ReadState
 
     public int MentionCount { get; set; }
 
-    /// <param name="makesUnread">Whether the event is a message from someone else.</param>
-    public void Add(string eventId, bool isOwn, bool makesUnread)
+    /// <param name="isMessage">Whether the event is a message that isn't deleted.</param>
+    public void Add(string eventId, bool isOwn, bool isMessage, bool isThreadReply)
     {
         if (IndexOf(eventId) >= 0)
             return;
-        _events.Add((eventId, isOwn, makesUnread));
+        _events.Add((eventId, isOwn, isMessage, isThreadReply));
         if (_events.Count > MaxEvents)
             _events.RemoveAt(0);
     }
@@ -48,14 +48,40 @@ internal sealed class ReadState
         {
             if (NotificationCount > 0)
                 return true;
-            var readUpTo = Math.Max(IndexOf(ReceiptEventId), _events.FindLastIndex(e => e.IsOwn));
-            for (var i = readUpTo + 1; i < _events.Count; i++)
+            for (var i = ReadUpToIndex + 1; i < _events.Count; i++)
             {
-                if (_events[i].MakesUnread)
+                if (_events[i] is { IsMessage: true, IsOwn: false })
                     return true;
             }
             return false;
         }
+    }
+
+    /// <summary>
+    /// Finds the first message from someone else in the main timeline after the read position, the later of the user's
+    /// receipt and their own newest event. Returns false when the receipt is further back than the events kept here.
+    /// </summary>
+    public bool TryFindFirstUnread(out string? eventId)
+    {
+        eventId = null;
+        var readUpTo = ReadUpToIndex;
+        if (readUpTo < 0 && ReceiptEventId != null)
+            return false;
+        var index = _events.FindIndex(readUpTo + 1, e => e is { IsMessage: true, IsOwn: false, IsThreadReply: false });
+        if (index >= 0)
+            eventId = _events[index].EventId;
+        return true;
+    }
+
+    /// <summary>
+    /// The newest message in the main timeline at or before the given event, so a receipt on a reaction or a join can be
+    /// shown at a message. Null if the event isn't among the events kept here or no message comes before it.
+    /// </summary>
+    public string? MessageAtOrBefore(string eventId)
+    {
+        var index = IndexOf(eventId);
+        var found = index < 0 ? -1 : _events.FindLastIndex(index, index + 1, e => e is { IsMessage: true, IsThreadReply: false });
+        return found < 0 ? null : _events[found].EventId;
     }
 
     /// <summary>The newest event of any type from someone else. Read receipts point there, never at our own events.</summary>
@@ -87,6 +113,8 @@ internal sealed class ReadState
         }
         return before != (NotificationCount, MentionCount, HasUnread);
     }
+
+    private int ReadUpToIndex => Math.Max(IndexOf(ReceiptEventId), _events.FindLastIndex(e => e.IsOwn));
 
     private int IndexOf(string? eventId) => eventId == null ? -1 : _events.FindIndex(e => e.EventId == eventId);
 }

@@ -145,6 +145,41 @@ public class ReadStateTests
         await Assert.That(lounge.HasNewBelow).IsFalse();
     }
 
+    [Test]
+    public async Task The_New_Line_Is_Placed_When_The_User_Comes_To_The_Room_And_Stays_While_They_Read()
+    {
+        var session = new ReadStateSession();
+        await using var chat = CreateChat(session);
+        var lounge = chat.Rooms.Single(r => r.RoomId == Lounge.RoomId);
+        var builds = chat.Rooms.Single(r => r.RoomId == Builds.RoomId);
+        foreach (var id in new[] { "$1", "$2", "$3" })
+            chat.Apply(new MessageReceived(Lounge, Message(id, id)));
+        string? LineAbove()
+        {
+            var index = lounge.Timeline.Items.IndexOf(lounge.Timeline.Items.OfType<UnreadLineViewModel>().SingleOrDefault()!);
+            return index < 0 ? null : ((MessageViewModel)lounge.Timeline.Items[index + 1]).EventId;
+        }
+
+        session.FirstUnread[Lounge.RoomId] = "$2";
+        chat.SelectedConversation = lounge;
+        await Assert.That(LineAbove()).IsEqualTo("$2");
+
+        // Read now, so coming back to the window with nothing new keeps the line.
+        chat.IsWindowActive = false;
+        chat.IsWindowActive = true;
+        await Assert.That(LineAbove()).IsEqualTo("$2");
+
+        chat.IsWindowActive = false;
+        chat.Apply(new MessageReceived(Lounge, Message("$4", "four")));
+        session.FirstUnread[Lounge.RoomId] = "$4";
+        chat.IsWindowActive = true;
+        await Assert.That(LineAbove()).IsEqualTo("$4");
+
+        chat.SelectedConversation = builds;
+        chat.SelectedConversation = lounge;
+        await Assert.That(LineAbove()).IsNull();
+    }
+
     private static ChatViewModel CreateChat(ReadStateSession session)
     {
         var chat = new ChatViewModel(session, _ => { }, getNow: () => Noon);
@@ -160,6 +195,10 @@ public class ReadStateTests
     private sealed class ReadStateSession : IChatSession
     {
         public List<string> MarkedAsRead { get; } = [];
+        public Dictionary<string, string> FirstUnread { get; } = [];
+
+        public Task<string?> GetFirstUnreadEventIdAsync(string roomId, CancellationToken cancellationToken)
+            => Task.FromResult(FirstUnread.GetValueOrDefault(roomId));
         public ChatUser CurrentUser { get; } = new("@me:example.org", "Me");
         public ChatPresence? CurrentUserPresence => null;
         public string ServerName => "example.org";
@@ -168,6 +207,7 @@ public class ReadStateTests
         public Task MarkAsReadAsync(string roomId, CancellationToken cancellationToken)
         {
             MarkedAsRead.Add(roomId);
+            FirstUnread.Remove(roomId);
             return Task.CompletedTask;
         }
 

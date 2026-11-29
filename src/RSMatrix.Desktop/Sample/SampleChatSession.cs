@@ -47,7 +47,8 @@ public sealed class SampleChatSession : IChatSession
     private readonly Dictionary<string, int> _historyPageByOldestEventId = [];
     private readonly ConcurrentDictionary<string, ChatPresence> _presenceByUserId;
     private readonly ConcurrentDictionary<string, byte[]> _uploadsByUri = new(StringComparer.Ordinal);
-    private readonly ConcurrentDictionary<string, bool> _unreadRoomIds = new(StringComparer.Ordinal);
+    // The first unread message by room ID.
+    private readonly ConcurrentDictionary<string, string> _firstUnreadEventIds = new(StringComparer.Ordinal);
 
     public SampleChatSession(DateTimeOffset? now = null)
     {
@@ -70,13 +71,13 @@ public sealed class SampleChatSession : IChatSession
             _events.Writer.TryWrite(chatEvent);
         _events.Writer.TryWrite(new ConnectionChanged(ConnectionState.Online, null));
         // Arrive after the initial sync, so they're unread.
-        _unreadRoomIds[Design.RoomId] = true;
-        _events.Writer.TryWrite(new MessageReceived(Design with { NotificationCount = 1, MentionCount = 1, HasUnread = true },
-            CreateMessage(Design, Carol, _now.AddMinutes(-3), ChatMessageKind.Text, "Rob, can you check the new icons?",
-                "<a href=\"https://matrix.to/#/@rob:sample.local\">Rob</a>, can you check the new icons?")));
-        _unreadRoomIds[Lounge.RoomId] = true;
-        _events.Writer.TryWrite(new MessageReceived(Lounge with { NotificationCount = 1, HasUnread = true },
-            CreateMessage(Lounge, Carol, _now.AddMinutes(-1), ChatMessageKind.Text, "Lunch at 12 tomorrow, then?")));
+        var designMessage = CreateMessage(Design, Carol, _now.AddMinutes(-3), ChatMessageKind.Text, "Rob, can you check the new icons?",
+            "<a href=\"https://matrix.to/#/@rob:sample.local\">Rob</a>, can you check the new icons?");
+        _firstUnreadEventIds[Design.RoomId] = designMessage.EventId;
+        _events.Writer.TryWrite(new MessageReceived(Design with { NotificationCount = 1, MentionCount = 1, HasUnread = true }, designMessage));
+        var loungeMessage = CreateMessage(Lounge, Carol, _now.AddMinutes(-1), ChatMessageKind.Text, "Lunch at 12 tomorrow, then?");
+        _firstUnreadEventIds[Lounge.RoomId] = loungeMessage.EventId;
+        _events.Writer.TryWrite(new MessageReceived(Lounge with { NotificationCount = 1, HasUnread = true }, loungeMessage));
         _events.Writer.TryWrite(new TypingChanged(Lounge.RoomId, [Alice]));
     }
 
@@ -169,9 +170,12 @@ public sealed class SampleChatSession : IChatSession
         return new HistoryPage(messages, page < 2);
     }
 
+    public Task<string?> GetFirstUnreadEventIdAsync(string roomId, CancellationToken cancellationToken)
+        => Task.FromResult(_firstUnreadEventIds.GetValueOrDefault(roomId));
+
     public Task MarkAsReadAsync(string roomId, CancellationToken cancellationToken)
     {
-        if (AllRooms.FirstOrDefault(r => r.RoomId == roomId) is { } room && _unreadRoomIds.TryRemove(roomId, out _))
+        if (AllRooms.FirstOrDefault(r => r.RoomId == roomId) is { } room && _firstUnreadEventIds.TryRemove(roomId, out _))
             _events.Writer.TryWrite(new RoomUpdated(room));
         return Task.CompletedTask;
     }

@@ -52,6 +52,12 @@ public interface IChatSession : IAsyncDisposable
     Task<ChatMessage?> GetMessageAsync(string roomId, string eventId, CancellationToken cancellationToken);
 
     /// <summary>
+    /// The first message from someone else in the room's main timeline that the user hasn't read, or null. Call it before
+    /// marking the room as read.
+    /// </summary>
+    Task<string?> GetFirstUnreadEventIdAsync(string roomId, CancellationToken cancellationToken) => Task.FromResult<string?>(null);
+
+    /// <summary>
     /// Marks the room as read up to its newest message. The new counts come back as <see cref="RoomUpdated"/>.
     /// Calls while one is under way are combined.
     /// </summary>
@@ -108,6 +114,12 @@ public interface IChatSession : IAsyncDisposable
 
     /// <summary>Replaces the account's encryption keys and confirms this login. Returns the new recovery key.</summary>
     Task<string> ResetEncryptionAsync(string password) => throw new NotSupportedException();
+
+    /// <summary>Joins the room of an <see cref="InviteReceived"/>. The room comes as <see cref="RoomJoined"/>.</summary>
+    Task AcceptInviteAsync(string roomId, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    /// <summary>Rejects an <see cref="InviteReceived"/>. The inviter sees that.</summary>
+    Task DeclineInviteAsync(string roomId, CancellationToken cancellationToken) => throw new NotSupportedException();
 
     /// <summary>Removes this login from the account. The session ends; dispose it afterwards.</summary>
     Task SignOutAsync() => Task.CompletedTask;
@@ -218,6 +230,13 @@ public abstract record ChatEvent;
 public sealed record RoomJoined(ChatRoomInfo Room, ChatMessage? LatestMessage) : ChatEvent;
 
 public sealed record RoomUpdated(ChatRoomInfo Room) : ChatEvent;
+
+/// <summary>
+/// Someone invited the user to a room or space. It waits for an answer; an unanswered invite comes again in the next
+/// session.
+/// </summary>
+/// <param name="Name">The room's name, else its alias, else the inviter's name, since direct chats have no name.</param>
+public sealed record InviteReceived(string RoomId, string Name, ChatUser From, string? Topic, bool IsDirect, bool IsSpace) : ChatEvent;
 
 /// <summary>The user left the room, or was kicked or banned.</summary>
 public sealed record RoomLeft(string RoomId) : ChatEvent;

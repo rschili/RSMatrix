@@ -91,6 +91,69 @@ public class ReadStateTests
         await Assert.That(context.Room().HasUnread).IsTrue();
     }
 
+    private const string ThreadReply = ""","m.relates_to":{"rel_type":"m.thread","event_id":"$a"}""";
+
+    [Test]
+    public async Task FirstUnread_IsTheFirstMainTimelineMessageAfterTheReceiptAndOurOwnMessages()
+    {
+        using var context = new MatrixTestContext();
+        await context.Process(Sync([Text("$a", "hi"), Reaction("$r", "$a", "👍")], receipts: Receipt("$r")));
+        var room = context.Room();
+        await Assert.That(await room.GetFirstUnreadMessageAsync()).IsNull();
+
+        await context.Process(Sync([Text("$t", "in thread", relatesTo: ThreadReply), Text("$b", "one"), Text("$c", "two")]));
+        await Assert.That((await room.GetFirstUnreadMessageAsync())?.Id).IsEqualTo("$b");
+
+        await context.Process(Sync([Text("$own", "me", sender: Own), Text("$d", "three")]));
+        await Assert.That((await room.GetFirstUnreadMessageAsync())?.Id).IsEqualTo("$d");
+        await Assert.That(context.Requests).IsEmpty();
+    }
+
+    [Test]
+    public async Task FirstUnread_WhenTheReceiptIsBeforeAGap_WalksForwardFromIt()
+    {
+        using var context = new MatrixTestContext();
+        await context.Process(Sync([Text("$a", "hi")], receipts: Receipt("$a")));
+        await context.Process(Sync([Text("$z", "much later")], limited: true));
+        context.Send = (request, _) => Task.FromResult(MatrixTestContext.Json(request.RequestUri!.PathAndQuery switch
+        {
+            var path when path.Contains("/context/%24a") => """{"start":"s0","end":"e0"}""",
+            var path when path.Contains("from=e0") => """{"start":"e0","end":"e1","chunk":[""" + string.Join(",",
+                Reaction("$r", "$a", "👍"), Text("$b", "skipped by our own message"), Text("$own", "me", sender: Own)) + "]}",
+            var path when path.Contains("from=e1") => """{"start":"e1","end":"e2","chunk":[""" + string.Join(",",
+                Text("$t", "in thread", relatesTo: ThreadReply), Text("$c", "first unread"), Text("$d", "next")) + "]}",
+            var path => throw new InvalidOperationException($"Unexpected request {path}"),
+        }));
+
+        var firstUnread = await context.Room().GetFirstUnreadMessageAsync();
+
+        await Assert.That(firstUnread?.Id).IsEqualTo("$c");
+        await Assert.That(firstUnread!.HasAllReactions).IsFalse();
+    }
+
+    [Test]
+    public async Task ReadReceipts_OfOthers_SitOnTheNewestMessageAtOrBeforeTheirEvent()
+    {
+        using var context = new MatrixTestContext();
+        await context.Process(Sync([Text("$a", "hi"), Reaction("$r", "$a", "👍"), Text("$b", "there", sender: Own)],
+            receipts: Receipt("$r", "@carol:example.org")));
+        var room = context.Room();
+        await Assert.That(room.ReadReceipts.Single() is { MessageId: "$a", User.User.UserId.Full: "@carol:example.org" }).IsTrue();
+        await Assert.That(RoomChanges(context)).IsEmpty();
+
+        // Thread receipts, private ones of others and our own aren't listed; an unknown event is kept as it is.
+        await context.Process(Sync([], receipts: Receipt("$b", "@carol:example.org", threadId: ""","thread_id":"$a" """)));
+        await context.Process(Sync([], receipts: Receipt("$b", "@dave:example.org", type: "m.read.private")));
+        await context.Process(Sync([], receipts: Receipt("$b")));
+        await Assert.That(RoomChanges(context)).IsEmpty();
+        await context.Process(Sync([], receipts: Receipt("$elsewhere", "@dave:example.org")));
+        await Assert.That(room.ReadReceipts.Select(r => r.MessageId)).IsEquivalentTo(["$a", "$elsewhere"]);
+        await Assert.That(RoomChanges(context).Single().Change).IsEqualTo(RoomChange.Receipts);
+
+        await context.Process(Sync([], receipts: Receipt("$b", "@carol:example.org", threadId: ""","thread_id":"main" """)));
+        await Assert.That(room.ReadReceipts.Single(r => r.User.User.UserId.Full == "@carol:example.org").MessageId).IsEqualTo("$b");
+    }
+
     [Test]
     public async Task MarkAsRead_PointsAtTheNewestEventFromSomeoneElse_AndClearsTheCounts()
     {

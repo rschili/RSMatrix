@@ -6,12 +6,12 @@ using RSMatrix.Desktop.ViewModels;
 
 namespace RSMatrix.Desktop.Views;
 
-/// <summary>Asks before deleting <see cref="ChatViewModel.MessageToDelete"/>. Enter deletes, Esc cancels.</summary>
-public partial class DeleteMessageDialog : UserControl
+/// <summary>Shows <see cref="ChatViewModel.Question"/>. Enter picks the accent choice, Esc the first one.</summary>
+public partial class QuestionDialog : UserControl
 {
     private ChatViewModel? _viewModel;
 
-    public DeleteMessageDialog()
+    public QuestionDialog()
     {
         InitializeComponent();
     }
@@ -28,21 +28,24 @@ public partial class DeleteMessageDialog : UserControl
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(ChatViewModel.MessageToDelete) && _viewModel?.MessageToDelete != null)
+        if (e.PropertyName == nameof(ChatViewModel.Question) && _viewModel?.Question != null)
             Dispatcher.UIThread.Post(() => Focus());
     }
 
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
-        if (_viewModel is not { } chat)
+        if (_viewModel?.Question is not { } question)
             return;
-        if (e.Key == Key.Escape)
-            chat.CancelDeleteCommand.Execute(null);
-        else if (e.Key == Key.Enter)
-            chat.ConfirmDeleteCommand.Execute(null);
-        else
+        var choice = e.Key switch
+        {
+            Key.Escape => question.Choices[0],
+            Key.Enter => question.Choices.FirstOrDefault(c => c.IsAccent),
+            _ => null,
+        };
+        if (choice == null)
             return;
+        _viewModel.AnswerCommand.Execute(choice);
         e.Handled = true;
     }
 }

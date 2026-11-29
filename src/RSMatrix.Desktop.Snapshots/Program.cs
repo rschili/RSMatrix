@@ -452,7 +452,16 @@ void RenderMessageActions(ChatViewModel chat)
     general.DeleteCommand.Execute(viewModel);
     Pump(TimeSpan.FromMilliseconds(300));
     Save("actions-delete");
-    chat.CancelDeleteCommand.Execute(null);
+    chat.AnswerCommand.Execute(chat.Question!.Choices[0]);
+    chat.AskToSignOutCommand.Execute(null);
+    Pump(TimeSpan.FromMilliseconds(300));
+    Save("sign-out");
+    chat.AnswerCommand.Execute(chat.Question!.Choices[0]);
+    chat.Apply(new InviteReceived("!book-club:sample.local", "Book Club", new ChatUser("@dave:sample.local", "Dave"),
+        "One book a month, talk on the last Friday.", IsDirect: false, IsSpace: false));
+    Pump(TimeSpan.FromMilliseconds(300));
+    Save("invite");
+    chat.AnswerCommand.Execute(chat.Question!.Choices[0]);
 
     window.MouseMove(new Point(1, 1));
     var summary = window.GetVisualDescendants().OfType<Button>()

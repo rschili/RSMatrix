@@ -43,6 +43,25 @@ public class RoomTimelineTests
     }
 
     [Test]
+    public async Task The_New_Line_Waits_For_Its_Message_And_Sits_Below_The_Day_Separator()
+    {
+        var timeline = CreateTimeline();
+        timeline.Append(Message("$2", Alice, Noon));
+        timeline.FirstUnreadEventId = "$1";
+        await Assert.That(timeline.Items.OfType<UnreadLineViewModel>()).IsEmpty();
+
+        var unread = Message("$1", Bob, Noon.AddDays(-1));
+        timeline.Prepend([Message("$0", Alice, Noon.AddDays(-1)), unread]);
+
+        var index = timeline.Items.IndexOf(unread);
+        await Assert.That(timeline.Items[index - 1]).IsTypeOf<UnreadLineViewModel>();
+        await Assert.That(timeline.Items[0]).IsTypeOf<DaySeparatorViewModel>();
+
+        timeline.FirstUnreadEventId = null;
+        await Assert.That(timeline.Items.OfType<UnreadLineViewModel>()).IsEmpty();
+    }
+
+    [Test]
     public async Task History_From_The_Same_Day_Shares_The_Day_Separator()
     {
         var timeline = CreateTimeline();
@@ -150,6 +169,11 @@ public class RoomTimelineTests
         await Assert.That(first.ReadBy).IsEquivalentTo([Carol]);
         await Assert.That(second.ReadBy).IsEquivalentTo([Bob]);
         await Assert.That(first.ReadersToolTip).IsEqualTo("Seen by Carol");
+
+        // The same receipt again leaves the avatars alone.
+        var readers = second.ReadBy;
+        timeline.Messages.ApplyReceipt("$2", Bob);
+        await Assert.That(second.ReadBy).IsSameReferenceAs(readers);
     }
 
     [Test]

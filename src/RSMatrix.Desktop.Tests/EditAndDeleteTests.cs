@@ -86,15 +86,15 @@ public class EditAndDeleteTests
         var mine = Find(room, "$mine");
 
         room.DeleteCommand.Execute(mine);
-        await Assert.That(chat.MessageToDelete).IsEqualTo(mine);
-        chat.CancelDeleteCommand.Execute(null);
-        await Assert.That(chat.MessageToDelete).IsNull();
+        await Assert.That(chat.Question?.Quote).IsEqualTo("Hello");
+        await chat.AnswerCommand.ExecuteAsync(chat.Question!.Choices[0]);
+        await Assert.That(chat.Question).IsNull();
         await Assert.That(session.Calls).IsEmpty();
 
         room.DeleteCommand.Execute(mine);
-        await chat.ConfirmDeleteCommand.ExecuteAsync(null);
+        await chat.AnswerCommand.ExecuteAsync(chat.Question!.Choices.Single(c => c.IsAccent));
         await Assert.That(mine.IsDeleted).IsTrue();
-        await Assert.That(chat.MessageToDelete).IsNull();
+        await Assert.That(chat.Question).IsNull();
         await Assert.That(string.Join(",", session.Calls)).IsEqualTo("delete $mine");
     }
 
@@ -106,7 +106,7 @@ public class EditAndDeleteTests
         var mine = Find(room, "$mine");
 
         room.DeleteCommand.Execute(mine);
-        await chat.ConfirmDeleteCommand.ExecuteAsync(null);
+        await chat.AnswerCommand.ExecuteAsync(chat.Question!.Choices.Single(c => c.IsAccent));
 
         await Assert.That(mine.IsDeleted).IsFalse();
         await Assert.That(mine.Body).IsEqualTo("Hello");
