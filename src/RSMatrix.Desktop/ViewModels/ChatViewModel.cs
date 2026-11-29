@@ -46,9 +46,10 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         if (_security == LoginSecurity.Confirmed)
         {
             if (SecurityScreen?.Page != LoginSecurityPage.RecoveryKey)
-                SecurityScreen = null;
+                CloseSecurityScreen();
             return;
         }
+        CloseSecurityScreen();
         LoginSecurityViewModel? screen = null;
         screen = new LoginSecurityViewModel(_session, _security, notice, () =>
         {
@@ -60,6 +61,12 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         SecurityScreen = screen;
         if (_security == LoginSecurity.EncryptionNotSetUp)
             screen.SetUpCommand.Execute(null);
+    }
+
+    private void CloseSecurityScreen()
+    {
+        _ = SecurityScreen?.StopEmojiConfirmationAsync();
+        SecurityScreen = null;
     }
 
     private async Task SignOutAsync()

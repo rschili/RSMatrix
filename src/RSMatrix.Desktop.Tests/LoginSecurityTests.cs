@@ -58,6 +58,77 @@ public class LoginSecurityTests
     }
 
     [Test]
+    public async Task Matching_Emojis_From_Another_App_Confirm_The_Login()
+    {
+        var session = new SecuritySession(LoginSecurity.NotConfirmed);
+        await using var chat = new ChatViewModel(session, _ => { });
+        var screen = chat.SecurityScreen!;
+
+        var asking = screen.ConfirmFromOtherAppCommand.ExecuteAsync(null);
+        await Assert.That(screen.Page).IsEqualTo(LoginSecurityPage.WaitingForOtherApp);
+        session.Confirmation.Emojis.SetResult([new("🐶", "Dog"), new("🔑", "Key")]);
+        await asking;
+        await Assert.That(screen.Page).IsEqualTo(LoginSecurityPage.CompareEmojis);
+        await Assert.That(screen.Emojis.Select(e => e.Name)).IsEquivalentTo(["Dog", "Key"]);
+
+        await screen.EmojisMatchCommand.ExecuteAsync(null);
+        await Assert.That(session.Confirmation.Confirmed).IsTrue();
+        await Assert.That(session.Confirmation.Disposed).IsTrue();
+        await Assert.That(chat.SecurityScreen).IsNull();
+    }
+
+    [Test]
+    public async Task Emojis_That_Do_Not_Match_Cancel_And_Go_Back()
+    {
+        var session = new SecuritySession(LoginSecurity.NotConfirmed);
+        await using var chat = new ChatViewModel(session, _ => { });
+        var screen = chat.SecurityScreen!;
+        var asking = screen.ConfirmFromOtherAppCommand.ExecuteAsync(null);
+        session.Confirmation.Emojis.SetResult([new("🐶", "Dog")]);
+        await asking;
+
+        await screen.EmojisDoNotMatchCommand.ExecuteAsync(null);
+
+        await Assert.That(session.Confirmation.Disposed).IsTrue();
+        await Assert.That(session.Confirmation.Confirmed).IsFalse();
+        await Assert.That(screen.Page).IsEqualTo(LoginSecurityPage.Confirm);
+        await Assert.That(screen.ErrorMessage).IsEqualTo("This login wasn't confirmed, because the emojis didn't match.");
+    }
+
+    [Test]
+    public async Task Other_App_Cancelling_Goes_Back_And_Says_Why()
+    {
+        var session = new SecuritySession(LoginSecurity.NotConfirmed);
+        await using var chat = new ChatViewModel(session, _ => { });
+        var screen = chat.SecurityScreen!;
+        var asking = screen.ConfirmFromOtherAppCommand.ExecuteAsync(null);
+
+        session.Confirmation.Emojis.SetException(new InvalidOperationException("The other app cancelled."));
+        await asking;
+
+        await Assert.That(screen.Page).IsEqualTo(LoginSecurityPage.Confirm);
+        await Assert.That(screen.ErrorMessage).IsEqualTo("The other app cancelled.");
+        await Assert.That(session.Confirmation.Disposed).IsTrue();
+    }
+
+    [Test]
+    public async Task Cancel_While_Waiting_Stops_Asking()
+    {
+        var session = new SecuritySession(LoginSecurity.NotConfirmed);
+        await using var chat = new ChatViewModel(session, _ => { });
+        var screen = chat.SecurityScreen!;
+        var asking = screen.ConfirmFromOtherAppCommand.ExecuteAsync(null);
+
+        await screen.StopWaitingCommand.ExecuteAsync(null);
+        session.Confirmation.Emojis.SetException(new InvalidOperationException("cancelled"));
+        await asking;
+
+        await Assert.That(session.Confirmation.Disposed).IsTrue();
+        await Assert.That(screen.Page).IsEqualTo(LoginSecurityPage.Confirm);
+        await Assert.That(screen.ErrorMessage).IsNull();
+    }
+
+    [Test]
     public async Task Lost_Recovery_Key_Resets_Encryption_With_The_Password_And_Shows_The_New_Key()
     {
         var session = new SecuritySession(LoginSecurity.NotConfirmed);
@@ -166,6 +237,11 @@ public class LoginSecurityTests
             return Task.FromResult("RESET KEY");
         }
 
+        public FakeEmojiConfirmation Confirmation { get; } = new();
+
+        public Task<IEmojiConfirmation> ConfirmFromOtherAppAsync(CancellationToken cancellationToken)
+            => Task.FromResult<IEmojiConfirmation>(Confirmation);
+
         public Task SignOutAsync()
         {
             SignedOut = true;
@@ -213,5 +289,26 @@ public class LoginSecurityTests
             => throw new NotSupportedException();
         public Task SetPresenceAsync(PresenceState state, CancellationToken cancellationToken) => Task.CompletedTask;
         public Task SetStatusMessageAsync(string? statusMessage, CancellationToken cancellationToken) => Task.CompletedTask;
+    }
+
+    private sealed class FakeEmojiConfirmation : IEmojiConfirmation
+    {
+        public TaskCompletionSource<IReadOnlyList<ConfirmationEmoji>> Emojis { get; } = new();
+        public bool Confirmed { get; private set; }
+        public bool Disposed { get; private set; }
+
+        public Task<IReadOnlyList<ConfirmationEmoji>> GetEmojisAsync(CancellationToken cancellationToken) => Emojis.Task;
+
+        public Task ConfirmAsync(CancellationToken cancellationToken)
+        {
+            Confirmed = true;
+            return Task.CompletedTask;
+        }
+
+        public ValueTask DisposeAsync()
+        {
+            Disposed = true;
+            return ValueTask.CompletedTask;
+        }
     }
 }

@@ -94,6 +94,72 @@ public class RustInteropTests
         }
     }
 
+    /// <summary>
+    /// The peer plays the verified device, the way Element X answers a new login: it accepts, starts the emoji
+    /// verification itself, confirms, and hands over the self-signing key.
+    /// </summary>
+    [Test]
+    public async Task DeviceVerification_WithMatrixRustSdk()
+    {
+        var peer = Environment.GetEnvironmentVariable("RSMATRIX_RUST_PEER");
+        TUnit.Core.Skip.When(string.IsNullOrEmpty(peer), "Set RSMATRIX_RUST_PEER to run the matrix-rust-sdk interop test.");
+
+        await using var server = new LocalHomeserver();
+        // A new user: the peer creates the account's identity and holds its private keys.
+        var user = await server.RegisterUserAsync("verify");
+        var storeRoot = Path.Combine(Path.GetTempPath(), $"rsmatrix-interop-{Guid.NewGuid():N}");
+        using var process = Process.Start(new ProcessStartInfo(peer!,
+            ["verify", server.BaseUri.AbsoluteUri.TrimEnd('/'), user, LocalHomeserver.Password])
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true
+        })!;
+        var output = new System.Collections.Concurrent.BlockingCollection<string>();
+        var errors = process.StandardError.ReadToEndAsync();
+        var reader = Task.Run(async () =>
+        {
+            while (await process.StandardOutput.ReadLineAsync() is { } line)
+            {
+                Console.WriteLine($"peer: {line}");
+                output.Add(line);
+            }
+            output.CompleteAdding();
+        });
+        string WaitForLine(string prefix)
+        {
+            foreach (var line in output.GetConsumingEnumerable(server.CancellationToken))
+                if (line.StartsWith(prefix, StringComparison.Ordinal))
+                    return line;
+            throw new InvalidOperationException($"The peer ended without printing \"{prefix}\".");
+        }
+        try
+        {
+            await Task.Run(() => WaitForLine("cross-signed device"));
+            var client = await server.LoginClientAsync(user, Path.Combine(storeRoot, "rsmatrix"), crossSign: false);
+            await Assert.That(client.EncryptionState).IsEqualTo(EncryptionState.DeviceNotVerified);
+            // matrix-rust-sdk ignores requests from devices it hasn't queried yet. A person takes a few seconds
+            // before asking; give the peer that time to see our new device.
+            await Task.Delay(TimeSpan.FromSeconds(3), server.CancellationToken);
+
+            await using var verification = await client.RequestDeviceVerificationAsync(server.CancellationToken);
+            var emojis = await verification.GetEmojisAsync(server.CancellationToken);
+            var peerEmojis = await Task.Run(() => WaitForLine("emojis: "));
+            await Assert.That(peerEmojis).IsEqualTo("emojis: " + string.Join(", ", emojis.Select(e => e.Name)));
+
+            await verification.ConfirmAsync(server.CancellationToken);
+            await Assert.That(client.EncryptionState).IsEqualTo(EncryptionState.Operational);
+        }
+        finally
+        {
+            if (!process.HasExited)
+                process.Kill();
+            await reader;
+            Console.Error.WriteLine(await errors);
+            if (Directory.Exists(storeRoot))
+                Directory.Delete(storeRoot, true);
+        }
+    }
+
     private static async Task WaitForJoinedMembersAsync(RSMatrix.Http.HttpClientParameters user, string roomPath, int count,
         CancellationToken cancellationToken)
     {

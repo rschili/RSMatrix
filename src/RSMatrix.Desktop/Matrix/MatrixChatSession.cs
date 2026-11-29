@@ -213,6 +213,58 @@ public sealed class MatrixChatSession : IChatSession
     public async Task<string> ResetEncryptionAsync(string password)
         => await KeepRecoveryKeyAsync(await _client.ResetEncryptionAsync(password).ConfigureAwait(false)).ConfigureAwait(false);
 
+    public async Task<IEmojiConfirmation> ConfirmFromOtherAppAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            return new EmojiConfirmation(await _client.RequestDeviceVerificationAsync(cancellationToken).ConfigureAwait(false));
+        }
+        catch (InvalidOperationException ex)
+        {
+            _logger.LogWarning(ex, "Could not ask other apps to confirm this login.");
+            throw new InvalidOperationException("No other app where you're signed in can confirm this login.", ex);
+        }
+    }
+
+    /// <summary>Puts the SDK's device verification into the app's words.</summary>
+    private sealed class EmojiConfirmation(DeviceVerification verification) : IEmojiConfirmation
+    {
+        public async Task<IReadOnlyList<ConfirmationEmoji>> GetEmojisAsync(CancellationToken cancellationToken)
+        {
+            try
+            {
+                var emojis = await verification.GetEmojisAsync(cancellationToken).ConfigureAwait(false);
+                return emojis.Select(e => new ConfirmationEmoji(e.Symbol, e.Name)).ToList();
+            }
+            catch (VerificationCancelledException ex)
+            {
+                throw Describe(ex);
+            }
+        }
+
+        public async Task ConfirmAsync(CancellationToken cancellationToken)
+        {
+            try
+            {
+                await verification.ConfirmAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (VerificationCancelledException ex)
+            {
+                throw Describe(ex);
+            }
+        }
+
+        public ValueTask DisposeAsync() => verification.DisposeAsync();
+
+        private static InvalidOperationException Describe(VerificationCancelledException ex) => new(ex.Code switch
+        {
+            "m.user" => "The other app cancelled.",
+            "m.timeout" => "The other app didn't answer in time.",
+            "m.mismatched_sas" => "The other app reported that the emojis don't match.",
+            _ => $"The other app stopped: {ex.Message}",
+        }, ex);
+    }
+
     public Task SignOutAsync() => _client.LogoutAsync();
 
     public ChatRoomLink? ReadRoomLink(string link)

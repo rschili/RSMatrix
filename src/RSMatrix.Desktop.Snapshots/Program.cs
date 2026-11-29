@@ -171,6 +171,12 @@ void RenderLoginSecurity()
     screen.ShowResetCommand.Execute(null);
     Pump(TimeSpan.FromMilliseconds(300));
     Save("security-reset");
+    screen.BackCommand.Execute(null);
+    screen.ConfirmFromOtherAppCommand.Execute(null);
+    Pump(TimeSpan.FromMilliseconds(300));
+    Save("security-waiting");
+    Pump(TimeSpan.FromSeconds(2));
+    Save("security-emojis");
 
     main.OpenSession(new SampleChatSession());
     Pump(TimeSpan.FromMilliseconds(400));

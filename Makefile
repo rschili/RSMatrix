@@ -1,4 +1,4 @@
-.PHONY: default build test ide clean-release publish matrix-up matrix-down matrix-logs matrix-status matrix-seed test-integration test-integration-disposable test-matrix-scripts desktop desktop-bob desktop-sample desktop-snapshots desktop-layout-previews test-desktop
+.PHONY: default build test ide clean-release publish matrix-up matrix-down matrix-logs matrix-status matrix-seed test-integration test-integration-disposable test-matrix-scripts desktop desktop-bob desktop-real desktop-sample desktop-snapshots desktop-layout-previews test-desktop
 
 MATRIX_PORT ?= 8008
 export MATRIX_PORT
@@ -10,6 +10,8 @@ DESKTOP_USER ?= alice
 DESKTOP_DATA := temp/desktop-data/$(DESKTOP_USER)
 # Outside DESKTOP_DATA, so the account's recovery key survives the fresh start of each run.
 DESKTOP_RECOVERY_KEY_FILE := temp/desktop-data/$(DESKTOP_USER).recovery-key
+# The app's normal data directory, which keeps the login of a real account across rebuilds.
+DESKTOP_REAL_DATA ?= $(HOME)/.local/share/rsmatrix
 
 default: build
 
@@ -46,6 +48,10 @@ desktop:
 
 desktop-bob:
 	$(MAKE) desktop DESKTOP_USER=bob
+
+# A real account: signs in through the dialog once, then resumes the stored session.
+desktop-real:
+	dotnet run --project $(DESKTOP_PROJECT) -- --data-dir $(DESKTOP_REAL_DATA) 2>&1 | tee temp/desktop-real.log
 
 desktop-sample:
 	dotnet run --project $(DESKTOP_PROJECT) -- --sample

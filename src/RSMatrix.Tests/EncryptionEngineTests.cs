@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using RSMatrix.Crypto;
+using RSMatrix.Http;
 using RSMatrix.Models;
 
 namespace RSMatrix.Tests;
@@ -89,10 +90,10 @@ public class EncryptionEngineTests
             var privateKey = new Ed25519KeyPair(CryptoPrimitives.FromBase64(SecretStorage.Decrypt(recoveryKey, name, secret)));
             await Assert.That(CryptoPrimitives.ToBase64(privateKey.PublicKey)).IsEqualTo(SingleKey(upload[property]!));
         }
-        // Secrets are stored before the keys are published, so they never exist without them.
+        // Secrets change only after the server accepted the keys, so a refused password leaves secret storage as it was.
         var secretIndex = fixture.Context.Requests.FindIndex(r => r.Path.EndsWith("/account_data/m.cross_signing.master"));
         var uploadIndex = fixture.Context.Requests.FindIndex(r => r.Path.EndsWith("/keys/device_signing/upload"));
-        await Assert.That(secretIndex).IsLessThan(uploadIndex);
+        await Assert.That(secretIndex).IsGreaterThan(uploadIndex);
         await Assert.That(ClientIssueTests.ReadAll(fixture.Context.Client).Count).IsEqualTo(0);
     }
 
@@ -263,6 +264,27 @@ public class EncryptionEngineTests
     }
 
     [Test]
+    public async Task ResetEncryption_WithARefusedPassword_LeavesSecretStorageAsItWas()
+    {
+        var identity = new TestIdentity();
+        using var fixture = await EncryptedRoomFixture.StartAsync(f =>
+        {
+            f.OwnIdentity = identity;
+            f.RequirePasswordForSigningKeys = true;
+            f.RefusePasswordForSigningKeys = true;
+            f.StoreSecret(SecretStorage.DecodeRecoveryKey(SecretStorage.CreateRecoveryKey()), "m.cross_signing.self_signing",
+                CryptoPrimitives.ToBase64(identity.SelfSigning.Seed));
+        });
+        var accountDataBefore = new Dictionary<string, string>(fixture.AccountData);
+
+        await Assert.That(async () => await fixture.Context.Client.ResetEncryptionAsync("wrong-password"))
+            .Throws<MatrixResponseException>();
+
+        await Assert.That(fixture.AccountData).IsEquivalentTo(accountDataBefore);
+        await Assert.That(fixture.Context.Client.EncryptionState).IsEqualTo(EncryptionState.DeviceNotVerified);
+    }
+
+    [Test]
     public async Task DeviceNotCrossSigned_GetsNoRoomKey_ButAWithheldNotice()
     {
         using var fixture = await EncryptedRoomFixture.StartAsync(f => f.AliceIdentity = null);
@@ -415,6 +437,8 @@ public class EncryptionEngineTests
         public List<string> SavedRecoveryKeys { get; } = [];
         /// <summary>The server asks for the password before accepting signing keys, as when they replace existing ones.</summary>
         public bool RequirePasswordForSigningKeys { get; set; }
+        /// <summary>The server refuses the password, as with a wrong one.</summary>
+        public bool RefusePasswordForSigningKeys { get; set; }
 
         public static async Task<EncryptedRoomFixture> StartAsync(Action<EncryptedRoomFixture>? configure = null)
         {
@@ -487,6 +511,8 @@ public class EncryptionEngineTests
                     ? MatrixTestContext.Json(content)
                     : MatrixTestContext.Json("""{"errcode":"M_NOT_FOUND","error":"Not found"}""", System.Net.HttpStatusCode.NotFound);
             }
+            if (path.EndsWith("/keys/device_signing/upload") && RefusePasswordForSigningKeys && body.Contains("\"auth\""))
+                return MatrixTestContext.Json("""{"errcode":"M_FORBIDDEN","error":"Invalid password"}""", System.Net.HttpStatusCode.Unauthorized);
             if (path.EndsWith("/keys/device_signing/upload") && RequirePasswordForSigningKeys && !body.Contains("\"auth\""))
                 return MatrixTestContext.Json("""{"session":"uia-session","flows":[{"stages":["m.login.password"]}],"params":{}}""",
                     System.Net.HttpStatusCode.Unauthorized);

@@ -112,6 +112,15 @@ Encrypted rooms only work between devices verified with the account's encryption
   await client.VerifyWithRecoveryKeyAsync(recoveryKey);
   ```
 
+  Or verify it from another verified device of the account, like Element, by comparing emojis:
+
+  ```cs
+  await using DeviceVerification verification = await client.RequestDeviceVerificationAsync(cancellationToken);
+  IReadOnlyList<VerificationEmoji> emojis = await verification.GetEmojisAsync(cancellationToken);
+  // Show the emojis; if the user says they match the other device's:
+  await verification.ConfirmAsync(cancellationToken);
+  ```
+
   If the recovery key is lost and no verified device is left, `ResetEncryptionAsync(password)` can replace the account's keys and returns a new recovery key. Other devices then need to be verified again, and other users see that the keys changed.
 - `Operational`: encrypted rooms work.
 

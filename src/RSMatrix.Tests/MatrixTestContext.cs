@@ -19,8 +19,10 @@ internal sealed class MatrixTestContext : IDisposable
     {
         _handler = new Handler(async (request, token) =>
         {
-            Requests.Add((request.RequestUri!.PathAndQuery,
-                request.Content == null ? "" : await request.Content.ReadAsStringAsync(token)));
+            var body = request.Content == null ? "" : await request.Content.ReadAsStringAsync(token);
+            // Background work like a running verification sends requests while the test processes syncs.
+            lock (Requests)
+                Requests.Add((request.RequestUri!.PathAndQuery, body));
             return Send != null ? await Send(request, token) : Json("""{"event_id":"$sent","room_id":"!invite:example.org"}""");
         });
         UserId.TryParse("@bot:example.org", out var user);

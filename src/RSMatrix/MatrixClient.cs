@@ -98,6 +98,22 @@ public sealed class MatrixClient : IAsyncDisposable
         return RequireEncryption().VerifyWithRecoveryKeyAsync(recoveryKey);
     }
 
+    /// <summary>
+    /// Asks the account's other verified devices to verify this one by comparing emojis, for a device in
+    /// <see cref="EncryptionState.DeviceNotVerified"/>. The first device to accept takes part. Returns once the request is
+    /// sent; <see cref="DeviceVerification.GetEmojisAsync"/> waits for the other device.
+    /// </summary>
+    /// <remarks>Only one verification runs at a time. Dispose the returned verification to cancel it.</remarks>
+    /// <exception cref="InvalidOperationException">
+    /// The client has no store directory, the device is verified already, the account has no keys, another verification
+    /// is running, or the account has no other verified device.
+    /// </exception>
+    public Task<DeviceVerification> RequestDeviceVerificationAsync(CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed != 0, this);
+        return RequireEncryption().RequestOwnDeviceVerificationAsync(cancellationToken);
+    }
+
     private EncryptionEngine RequireEncryption()
         => Encryption ?? throw new InvalidOperationException("Encryption needs a store directory; log in with one.");
 

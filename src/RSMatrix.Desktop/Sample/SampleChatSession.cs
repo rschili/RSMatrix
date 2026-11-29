@@ -286,6 +286,24 @@ public sealed class SampleChatSession : IChatSession
 
     public Task<string> ResetEncryptionAsync(string password) => Task.FromResult(RecoveryKey);
 
+    public Task<IEmojiConfirmation> ConfirmFromOtherAppAsync(CancellationToken cancellationToken)
+        => Task.FromResult<IEmojiConfirmation>(new SampleEmojiConfirmation());
+
+    /// <summary>Another app accepts after a moment; the emojis always match.</summary>
+    private sealed class SampleEmojiConfirmation : IEmojiConfirmation
+    {
+        public async Task<IReadOnlyList<ConfirmationEmoji>> GetEmojisAsync(CancellationToken cancellationToken)
+        {
+            await Task.Delay(TimeSpan.FromSeconds(1.5), cancellationToken).ConfigureAwait(false);
+            return [new("🐶", "Dog"), new("🔑", "Key"), new("🚀", "Rocket"), new("🌵", "Cactus"), new("🎸", "Guitar"),
+                new("💡", "Light Bulb"), new("☂️", "Umbrella")];
+        }
+
+        public Task ConfirmAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
     public ValueTask DisposeAsync()
     {
         _events.Writer.TryComplete();

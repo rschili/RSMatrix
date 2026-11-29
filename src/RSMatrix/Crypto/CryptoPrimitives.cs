@@ -78,7 +78,7 @@ internal static class CryptoPrimitives
 {
     public static byte[] Hkdf(byte[] inputKeyMaterial, byte[]? salt, string info, int length)
         => HKDF.DeriveKey(HashAlgorithmName.SHA256, inputKeyMaterial, length, salt,
-            System.Text.Encoding.ASCII.GetBytes(info));
+            System.Text.Encoding.UTF8.GetBytes(info));
 
     public static byte[] Hmac(byte[] key, ReadOnlySpan<byte> data) => HMACSHA256.HashData(key, data);
 

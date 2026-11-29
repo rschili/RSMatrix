@@ -10,6 +10,7 @@ make matrix-up && make matrix-seed  # local Synapse with rooms and messages
 make desktop                        # signs in as alice on the local server
 make desktop-bob                    # a second instance as bob, e.g. to chat with alice
 make desktop DESKTOP_USER=carol     # any other seeded user
+make desktop-real                   # your own account, kept in ~/.local/share/rsmatrix
 ```
 
 `make matrix-seed` creates rooms for alice, bob and carol, with formatted messages, a direct chat, an encrypted room, an image and a room with 150 messages for scrolling back. All users have the password `rsmatrix-test-password`.
@@ -20,7 +21,7 @@ Command line options: `--sample`, `--data-dir DIR`, `--user ID`, `--password PW`
 
 ## Encryption
 
-A login can only use the app once it's confirmed. Right after signing in, a screen covers the chats: an account without encryption gets it set up and the user sees the recovery key; otherwise the user enters the recovery key, resets the encryption with the password, or signs out. When another app resets the account's encryption, the same screen comes back and says so. See `ViewModels/LoginSecurityViewModel.cs`.
+A login can only use the app once it's confirmed. Right after signing in, a screen covers the chats: an account without encryption gets it set up and the user sees the recovery key; otherwise the user confirms from another app by comparing emojis, enters the recovery key, resets the encryption with the password, or signs out. When another app resets the account's encryption, the same screen comes back and says so. See `ViewModels/LoginSecurityViewModel.cs`.
 
 ## Settings
 

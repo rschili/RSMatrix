@@ -115,6 +115,12 @@ public interface IChatSession : IAsyncDisposable
     /// <summary>Replaces the account's encryption keys and confirms this login. Returns the new recovery key.</summary>
     Task<string> ResetEncryptionAsync(string password) => throw new NotSupportedException();
 
+    /// <summary>
+    /// Asks the user's other confirmed apps to confirm this login by comparing emojis. Returns once the request is out.
+    /// Failures throw with a message for the user.
+    /// </summary>
+    Task<IEmojiConfirmation> ConfirmFromOtherAppAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
+
     /// <summary>The room a link points at, or null when it isn't a link to a room.</summary>
     ChatRoomLink? ReadRoomLink(string link) => null;
 
@@ -142,6 +148,21 @@ public interface IChatSession : IAsyncDisposable
     /// <summary>Removes this login from the account. The session ends; dispose it afterwards.</summary>
     Task SignOutAsync() => Task.CompletedTask;
 }
+
+/// <summary>
+/// Confirming this login by comparing emojis with another app where the user is signed in. Failures throw with a message
+/// for the user. Disposing cancels it.
+/// </summary>
+public interface IEmojiConfirmation : IAsyncDisposable
+{
+    /// <summary>Waits until another app accepted, then returns the emojis both apps show.</summary>
+    Task<IReadOnlyList<ConfirmationEmoji>> GetEmojisAsync(CancellationToken cancellationToken);
+
+    /// <summary>The emojis match. Returns once the other app agreed as well and this login is confirmed.</summary>
+    Task ConfirmAsync(CancellationToken cancellationToken);
+}
+
+public sealed record ConfirmationEmoji(string Symbol, string Name);
 
 /// <summary>Whether this login can take part in chats.</summary>
 public enum LoginSecurity

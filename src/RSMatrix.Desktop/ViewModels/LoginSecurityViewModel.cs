@@ -12,8 +12,14 @@ public enum LoginSecurityPage
     /// <summary>Shows the new recovery key after setting up or resetting encryption.</summary>
     RecoveryKey,
 
-    /// <summary>Asks for the recovery key to confirm this login.</summary>
+    /// <summary>Offers to confirm this login from another app, or asks for the recovery key.</summary>
     Confirm,
+
+    /// <summary>Waits until another app accepts to confirm this login.</summary>
+    WaitingForOtherApp,
+
+    /// <summary>Shows the emojis to compare with the other app.</summary>
+    CompareEmojis,
 
     /// <summary>Replaces the account's encryption when the recovery key is lost.</summary>
     Reset,
@@ -42,7 +48,8 @@ public sealed partial class LoginSecurityViewModel : ObservableObject
     }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsSettingUp), nameof(IsShowingRecoveryKey), nameof(IsConfirming), nameof(IsResetting))]
+    [NotifyPropertyChangedFor(nameof(IsSettingUp), nameof(IsShowingRecoveryKey), nameof(IsConfirming), nameof(IsResetting),
+        nameof(IsWaitingForOtherApp), nameof(IsComparingEmojis))]
     public partial LoginSecurityPage Page { get; private set; }
 
     public bool IsSettingUp => Page == LoginSecurityPage.SettingUp;
@@ -52,6 +59,17 @@ public sealed partial class LoginSecurityViewModel : ObservableObject
     public bool IsConfirming => Page == LoginSecurityPage.Confirm;
 
     public bool IsResetting => Page == LoginSecurityPage.Reset;
+
+    public bool IsWaitingForOtherApp => Page == LoginSecurityPage.WaitingForOtherApp;
+
+    public bool IsComparingEmojis => Page == LoginSecurityPage.CompareEmojis;
+
+    /// <summary>The emojis to compare, while <see cref="Page"/> shows them.</summary>
+    [ObservableProperty]
+    public partial IReadOnlyList<ConfirmationEmoji> Emojis { get; private set; } = [];
+
+    /// <summary>The running confirmation from another app, or null.</summary>
+    private IEmojiConfirmation? _emojiConfirmation;
 
     public string? Notice { get; }
 
@@ -72,7 +90,8 @@ public sealed partial class LoginSecurityViewModel : ObservableObject
     public partial string? ErrorMessage { get; private set; }
 
     [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(ConfirmCommand), nameof(ResetCommand), nameof(SetUpCommand), nameof(SignOutCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ConfirmCommand), nameof(ResetCommand), nameof(SetUpCommand), nameof(SignOutCommand),
+        nameof(ConfirmFromOtherAppCommand), nameof(EmojisMatchCommand), nameof(EmojisDoNotMatchCommand))]
     public partial bool IsBusy { get; private set; }
 
     /// <summary>Sets up encryption on the first page; runs right away and again when the user retries.</summary>
@@ -96,6 +115,103 @@ public sealed partial class LoginSecurityViewModel : ObservableObject
         }
         _close();
     }, "This login couldn't be confirmed");
+
+    /// <summary>Asks the other apps, waits for one to accept and shows the emojis.</summary>
+    [RelayCommand(CanExecute = nameof(IsIdle))]
+    private async Task ConfirmFromOtherAppAsync()
+    {
+        ErrorMessage = null;
+        Page = LoginSecurityPage.WaitingForOtherApp;
+        IEmojiConfirmation confirmation;
+        try
+        {
+            confirmation = await _session.ConfirmFromOtherAppAsync(CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            if (Page == LoginSecurityPage.WaitingForOtherApp)
+                ShowConfirmPage(ex.Message);
+            return;
+        }
+        if (Page != LoginSecurityPage.WaitingForOtherApp)
+        {
+            // The user went back while the request was being sent.
+            await confirmation.DisposeAsync();
+            return;
+        }
+        _emojiConfirmation = confirmation;
+        try
+        {
+            var emojis = await confirmation.GetEmojisAsync(CancellationToken.None);
+            if (_emojiConfirmation != confirmation)
+                return;
+            Emojis = emojis;
+            Page = LoginSecurityPage.CompareEmojis;
+        }
+        catch (Exception ex)
+        {
+            if (_emojiConfirmation != confirmation)
+                return;
+            await StopEmojiConfirmationAsync();
+            ShowConfirmPage(ex.Message);
+        }
+    }
+
+    [RelayCommand(CanExecute = nameof(IsIdle))]
+    private async Task EmojisMatchAsync()
+    {
+        if (_emojiConfirmation is not { } confirmation)
+            return;
+        ErrorMessage = null;
+        IsBusy = true;
+        try
+        {
+            await confirmation.ConfirmAsync(CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            await StopEmojiConfirmationAsync();
+            ShowConfirmPage($"This login couldn't be confirmed: {ex.Message}");
+            return;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+        await StopEmojiConfirmationAsync();
+        _close();
+    }
+
+    [RelayCommand(CanExecute = nameof(IsIdle))]
+    private async Task EmojisDoNotMatchAsync()
+    {
+        await StopEmojiConfirmationAsync();
+        ShowConfirmPage("This login wasn't confirmed, because the emojis didn't match.");
+    }
+
+    /// <summary>Leaves the waiting page and cancels the request.</summary>
+    [RelayCommand]
+    private async Task StopWaitingAsync()
+    {
+        ShowConfirmPage(null);
+        await StopEmojiConfirmationAsync();
+    }
+
+    /// <summary>Cancels a running confirmation from another app, e.g. when this screen goes away.</summary>
+    public async Task StopEmojiConfirmationAsync()
+    {
+        if (_emojiConfirmation is not { } confirmation)
+            return;
+        _emojiConfirmation = null;
+        Emojis = [];
+        await confirmation.DisposeAsync();
+    }
+
+    private void ShowConfirmPage(string? error)
+    {
+        Page = LoginSecurityPage.Confirm;
+        ErrorMessage = error;
+    }
 
     [RelayCommand]
     private void ShowReset()
