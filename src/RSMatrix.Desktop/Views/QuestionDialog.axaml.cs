@@ -29,7 +29,13 @@ public partial class QuestionDialog : UserControl
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(ChatViewModel.Question) && _viewModel?.Question != null)
-            Dispatcher.UIThread.Post(() => Focus());
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (_viewModel?.Question?.HasInput == true)
+                    Input.Focus();
+                else
+                    Focus();
+            });
     }
 
     protected override void OnKeyDown(KeyEventArgs e)

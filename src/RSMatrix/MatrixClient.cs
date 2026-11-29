@@ -2199,6 +2199,25 @@ public sealed class MatrixClient : IAsyncDisposable
         return _rooms[roomId.Full];
     }
 
+    /// <summary>
+    /// Joins a room or space and returns it once the sync has delivered it, so it is in <see cref="Rooms"/> by then.
+    /// Takes a room ID, an alias, a matrix.to link or a matrix: URI. The servers a link lists help the user's server
+    /// find a room it isn't in yet.
+    /// </summary>
+    /// <exception cref="ArgumentException">The text is neither a room ID, an alias nor a link to a room.</exception>
+    public async Task<Room> JoinRoomAsync(string roomIdAliasOrLink, CancellationToken cancellationToken = default)
+    {
+        if (!RoomLink.TryParse(roomIdAliasOrLink, out var link))
+            throw new ArgumentException($"\"{roomIdAliasOrLink}\" is neither a room ID, an alias nor a link to a room.", nameof(roomIdAliasOrLink));
+        var joined = await MatrixHelper.PostJoinRoomAsync(HttpClientParameters, link!.RoomIdOrAlias, link.Via,
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+        if (!RoomId.TryParse(joined.RoomId, out var roomId) || roomId == null)
+            throw new InvalidOperationException($"The server joined a room with an invalid ID: {joined.RoomId}");
+        Logger.LogInformation("Joined room {RoomId}.", roomId.Full);
+        await WaitForSyncAsync(() => _rooms.TryGetValue(roomId.Full, out var room) && room.IsJoined, cancellationToken).ConfigureAwait(false);
+        return _rooms[roomId.Full];
+    }
+
     private Room? FindDirectRoom(MatrixId userId)
     {
         if (!_directRooms.TryGetValue(userId.Full, out var roomIds))
@@ -2215,7 +2234,7 @@ public sealed class MatrixClient : IAsyncDisposable
     }
 
     /// <summary>Returns once a sync has been handled after which the condition holds, or right away if it holds now.</summary>
-    private async Task WaitForSyncAsync(Func<bool> condition, CancellationToken cancellationToken)
+    internal async Task WaitForSyncAsync(Func<bool> condition, CancellationToken cancellationToken)
     {
         var waiter = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _syncWaiters[waiter] = condition;

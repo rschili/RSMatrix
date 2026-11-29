@@ -328,7 +328,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             new("Later", () => AnswerInviteAsync(invite, null)),
             new("Decline", () => AnswerInviteAsync(invite, accept: false)),
             new("Accept", () => AnswerInviteAsync(invite, accept: true), IsAccent: true),
-        ], Quote: invite.Topic);
+        ], quote: invite.Topic);
         _inviteQuestions[invite.RoomId] = question;
         Ask(question);
     }
@@ -339,19 +339,19 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         _inviteQuestions.Remove(invite.RoomId);
         if (accept == null)
             return;
-        if (accept == true && !invite.IsSpace)
-            _roomToOpenOnJoin = invite.RoomId;
         try
         {
-            if (accept == true)
-                await _session.AcceptInviteAsync(invite.RoomId, _lifetime.Token);
-            else
+            if (accept == false)
+            {
                 await _session.DeclineInviteAsync(invite.RoomId, _lifetime.Token);
+                return;
+            }
+            await _session.AcceptInviteAsync(invite.RoomId, _lifetime.Token);
+            if (!invite.IsSpace)
+                OpenWhenJoined(invite.RoomId);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            if (_roomToOpenOnJoin == invite.RoomId)
-                _roomToOpenOnJoin = null;
             ReportIssue(accept == true ? $"Joining {invite.Name} failed: {ex.Message}" : $"Declining the invite failed: {ex.Message}");
         }
     }
@@ -367,10 +367,105 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         }
     }
 
+    /// <summary>Opens the room now if it is here already, else once it is joined.</summary>
+    private void OpenWhenJoined(string roomId)
+    {
+        if (_roomsById.TryGetValue(roomId, out var room))
+            SelectedConversation = room;
+        else
+            _roomToOpenOnJoin = roomId;
+    }
+
+    [RelayCommand]
+    private void AskToJoinRoom()
+    {
+        QuestionViewModel? question = null;
+        question = new QuestionViewModel("Join a room", "Enter the room's address or paste a link to it.",
+            [QuestionChoice.Cancel(), new("Join", () => JoinRoomAsync(question!.InputText), IsAccent: true)],
+            inputPlaceholder: "#room:example.org");
+        Ask(question);
+    }
+
+    /// <summary>Opens the room a clicked link points at, or asks to join it. False when it isn't a link to a room.</summary>
+    internal bool OpenRoomLink(string link)
+    {
+        if (_session.ReadRoomLink(link) is not { } roomLink)
+            return false;
+        if (roomLink.JoinedRoomId is { } roomId && _roomsById.TryGetValue(roomId, out var room))
+        {
+            SelectedConversation = room;
+            return true;
+        }
+        Ask(new QuestionViewModel($"Join {roomLink.Name}?", "The link points to a room you aren't in yet.",
+            [QuestionChoice.Cancel(), new("Join", () => JoinRoomAsync(link), IsAccent: true)]));
+        return true;
+    }
+
+    private async Task JoinRoomAsync(string roomIdAliasOrLink)
+    {
+        if (string.IsNullOrWhiteSpace(roomIdAliasOrLink))
+            return;
+        try
+        {
+            OpenWhenJoined(await _session.JoinRoomAsync(roomIdAliasOrLink.Trim(), _lifetime.Token));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            ReportIssue($"Joining the room failed: {ex.Message}");
+        }
+    }
+
+    [RelayCommand]
+    private void AskToLeaveRoom()
+    {
+        if (SelectedConversation?.Room is not { } room)
+            return;
+        Ask(new QuestionViewModel($"Leave {room.Name}?", "You can come back if the room is public or someone invites you again.",
+            [QuestionChoice.Cancel(), new("Leave", () => LeaveRoomAsync(room), IsAccent: true)]));
+    }
+
+    private async Task LeaveRoomAsync(RoomViewModel room)
+    {
+        try
+        {
+            await _session.LeaveRoomAsync(room.RoomId, _lifetime.Token);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            ReportIssue($"Leaving {room.Name} failed: {ex.Message}");
+        }
+    }
+
+    [RelayCommand]
+    private void AskToInvite()
+    {
+        if (SelectedConversation?.Room is not { } room)
+            return;
+        QuestionViewModel? question = null;
+        question = new QuestionViewModel($"Invite to {room.Name}", "Enter their Matrix ID.",
+            [QuestionChoice.Cancel(), new("Invite", () => InviteAsync(room, question!.InputText), IsAccent: true)],
+            inputPlaceholder: "@alice:example.org");
+        Ask(question);
+    }
+
+    private async Task InviteAsync(RoomViewModel room, string userId)
+    {
+        if (string.IsNullOrWhiteSpace(userId))
+            return;
+        try
+        {
+            await _session.InviteAsync(room.RoomId, userId.Trim(), _lifetime.Token);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            ReportIssue($"Inviting {userId.Trim()} failed: {ex.Message}");
+        }
+    }
+
     internal void AskToDelete(ConversationViewModel conversation, MessageViewModel message)
         => Ask(new QuestionViewModel("Delete message?", "Others will see that a message was deleted here.",
             [QuestionChoice.Cancel(), new("Delete", () => conversation.DeleteAsync(message), IsAccent: true)],
-            Quote: message.PreviewText));
+            quote: message.PreviewText));
 
     [RelayCommand]
     private void AskToSignOut()
@@ -422,9 +517,12 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
                 break;
             case RoomUpdated updated when _roomsById.TryGetValue(updated.Room.RoomId, out var room):
                 var (wasDirect, hadUnread) = (room.IsDirect, room.HasUnread);
+                var memberCounts = (room.JoinedMemberCount, room.InvitedMemberCount);
                 GetOrAddRoom(updated.Room);
                 if (room.IsDirect != wasDirect || room.HasUnread != hadUnread)
                     RefreshSidebar();
+                if (room == _membersRoom && memberCounts != (room.JoinedMemberCount, room.InvitedMemberCount))
+                    _ = LoadMembersAsync();
                 break;
             case RoomLeft left when _roomsById.TryGetValue(left.RoomId, out var room):
                 RemoveRoom(room);
@@ -652,8 +750,12 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     private async Task LoadMembersAsync()
     {
         var room = SelectedConversation?.Room;
-        _membersRoom = room;
-        Members = [];
+        // A reload for the same room keeps the old list until the new one is there.
+        if (room != _membersRoom)
+        {
+            _membersRoom = room;
+            Members = [];
+        }
         if (room == null)
             return;
         try

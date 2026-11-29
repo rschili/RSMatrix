@@ -28,6 +28,7 @@
             <TextBlock Text="{Binding Quote}" TextWrapping="Wrap" MaxLines="3" TextTrimming="CharacterEllipsis" />
           </Border>
           <TextBlock Classes="secondary" TextWrapping="Wrap" Text="{Binding Text}" />
+          <TextBox x:Name="Input" IsVisible="{Binding HasInput}" Text="{Binding InputText}" PlaceholderText="{Binding InputPlaceholder}" />
         </StackPanel>
       </DockPanel>
     </Border>

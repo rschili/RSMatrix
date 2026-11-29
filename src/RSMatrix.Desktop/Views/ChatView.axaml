@@ -51,9 +51,12 @@
     <Border Grid.Column="1" Background="{DynamicResource SidebarBackgroundBrush}"
             BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,1,0">
       <DockPanel>
-        <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="20,18,18,10">
+        <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto,Auto" Margin="20,18,12,10">
           <TextBlock Classes="title" Text="{Binding SelectedRoomGroup.Name, FallbackValue=Rooms}" TextTrimming="CharacterEllipsis" />
           <TextBlock Grid.Column="1" Classes="caption tertiary" Text="{Binding ServerName}" VerticalAlignment="Center" />
+          <Button Grid.Column="2" Classes="icon" Padding="4" Margin="6,-4,0,-4" Command="{Binding AskToJoinRoomCommand}" ToolTip.Tip="Join a room">
+            <Path Classes="icon" Width="14" Height="14" Data="{StaticResource AddIcon}" />
+          </Button>
         </Grid>
 
         <Border DockPanel.Dock="Bottom" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,1,0,0" Padding="16,10,10,10">
@@ -188,6 +191,16 @@
           <TextBlock Grid.Column="1" Classes="title" Text="{Binding SelectedConversation.Title}" TextTrimming="CharacterEllipsis" MaxWidth="560" />
           <Path Grid.Column="2" Classes="icon encrypted" Width="16" Height="16" Margin="8,0,0,0" Data="{StaticResource EncryptedIcon}"
                 IsVisible="{Binding SelectedConversation.Room.IsEncrypted}" ToolTip.Tip="End-to-end encrypted" VerticalAlignment="Center" />
+          <Button Grid.Column="3" Classes="icon" HorizontalAlignment="Right" Margin="0,0,4,0" ToolTip.Tip="Room menu"
+                  IsVisible="{Binding !SelectedConversation.IsThread}">
+            <Path Classes="icon" Data="{StaticResource MoreIcon}" />
+            <Button.Flyout>
+              <MenuFlyout Placement="BottomEdgeAlignedRight">
+                <MenuItem Header="Invite…" Command="{Binding AskToInviteCommand}" />
+                <MenuItem Header="Leave room…" Command="{Binding AskToLeaveRoomCommand}" />
+              </MenuFlyout>
+            </Button.Flyout>
+          </Button>
           <Button Grid.Column="4" Classes="icon memberListToggle" Classes.active="{Binding IsMemberListOpen}" Margin="0,0,-12,0"
                   Command="{Binding ToggleMemberListCommand}" ToolTip.Tip="{Binding SelectedConversation.Room.MemberCountToolTip}">
             <StackPanel Orientation="Horizontal" Spacing="5">
@@ -275,9 +288,10 @@
               BorderBrush="{DynamicResource DividerBrush}" BorderThickness="1,0,0,0" IsVisible="{Binding IsMemberListOpen}">
         <DockPanel>
           <Border DockPanel.Dock="Top" Height="56" Padding="16,0" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,0,1">
-            <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
+            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8" VerticalAlignment="Center">
               <TextBlock Classes="title" Text="Members" />
               <TextBlock Grid.Column="1" Classes="caption tertiary" Text="{Binding JoinedMemberCount}" VerticalAlignment="Center" />
+              <Button Grid.Column="2" Classes="link" Content="Invite…" Command="{Binding AskToInviteCommand}" VerticalAlignment="Center" />
             </Grid>
           </Border>
           <ScrollViewer>

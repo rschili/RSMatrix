@@ -3,7 +3,7 @@ using RSMatrix.Desktop.ViewModels;
 
 namespace RSMatrix.Desktop.Tests;
 
-public class InviteTests
+public class MembershipTests
 {
     private static readonly ChatUser Alice = new("@alice:example.org", "Alice");
     private static readonly ChatRoomInfo Lounge = new("!lounge:example.org", "Lounge", IsEncrypted: false, IsDirect: false);
@@ -17,7 +17,7 @@ public class InviteTests
     [Test]
     public async Task Invites_Are_Asked_One_After_Another_And_An_Accepted_Room_Opens_Once_Joined()
     {
-        var session = new InviteSession();
+        var session = new MembershipSession();
         await using var chat = new ChatViewModel(session, _ => { });
         chat.Apply(Invite(Lounge));
         chat.Apply(Invite(Design, isDirect: true));
@@ -36,7 +36,7 @@ public class InviteTests
     [Test]
     public async Task An_Invite_Accepted_Elsewhere_Goes_Away_And_Later_Answers_Nothing()
     {
-        var session = new InviteSession();
+        var session = new MembershipSession();
         await using var chat = new ChatViewModel(session, _ => { });
         chat.Apply(Invite(Lounge));
         chat.Apply(Invite(Design));
@@ -53,7 +53,7 @@ public class InviteTests
     [Test]
     public async Task A_Failed_Answer_Is_Reported()
     {
-        await using var chat = new ChatViewModel(new InviteSession { Fail = true }, _ => { });
+        await using var chat = new ChatViewModel(new MembershipSession { Fail = true }, _ => { });
         chat.Apply(Invite(Lounge));
 
         await chat.AnswerCommand.ExecuteAsync(Choice(chat, "Accept"));
@@ -61,7 +61,59 @@ public class InviteTests
         await Assert.That(chat.Issue).IsEqualTo("Joining Lounge failed: Gone.");
     }
 
-    private sealed class InviteSession : IChatSession
+    [Test]
+    public async Task Joining_Asks_For_The_Address_And_Opens_The_Room()
+    {
+        var session = new MembershipSession();
+        await using var chat = new ChatViewModel(session, _ => { });
+
+        chat.AskToJoinRoomCommand.Execute(null);
+        chat.Question!.InputText = " #lounge:example.org ";
+        await chat.AnswerCommand.ExecuteAsync(Choice(chat, "Join"));
+        await Assert.That(session.Answers).IsEquivalentTo(["join #lounge:example.org"]);
+
+        chat.Apply(new RoomJoined(Lounge, null));
+        await Assert.That(chat.SelectedConversation?.Room.RoomId).IsEqualTo(Lounge.RoomId);
+    }
+
+    [Test]
+    public async Task A_Room_Link_Opens_A_Joined_Room_And_Asks_For_Others()
+    {
+        var session = new MembershipSession();
+        await using var chat = new ChatViewModel(session, _ => { });
+        chat.Apply(new RoomJoined(Lounge, null));
+
+        await Assert.That(chat.OpenRoomLink("https://example.org")).IsFalse();
+        await Assert.That(chat.OpenRoomLink("https://matrix.to/#/#lounge:example.org")).IsTrue();
+        await Assert.That(chat.SelectedConversation?.Room.RoomId).IsEqualTo(Lounge.RoomId);
+        await Assert.That(chat.Question).IsNull();
+
+        await Assert.That(chat.OpenRoomLink("https://matrix.to/#/#design:example.org")).IsTrue();
+        await Assert.That(chat.Question?.Title).IsEqualTo("Join #design:example.org?");
+        await chat.AnswerCommand.ExecuteAsync(Choice(chat, "Join"));
+        await Assert.That(session.Answers).IsEquivalentTo(["join https://matrix.to/#/#design:example.org"]);
+    }
+
+    [Test]
+    public async Task Leaving_And_Inviting_Go_To_The_Selected_Room()
+    {
+        var session = new MembershipSession();
+        await using var chat = new ChatViewModel(session, _ => { });
+        chat.Apply(new RoomJoined(Lounge, null));
+        chat.SelectedConversation = chat.Rooms.Single();
+
+        chat.AskToInviteCommand.Execute(null);
+        chat.Question!.InputText = "@carol:example.org";
+        await chat.AnswerCommand.ExecuteAsync(Choice(chat, "Invite"));
+        chat.AskToLeaveRoomCommand.Execute(null);
+        await Assert.That(chat.Question?.Title).IsEqualTo("Leave Lounge?");
+        await chat.AnswerCommand.ExecuteAsync(Choice(chat, "Leave"));
+
+        await Assert.That(session.Answers).IsEquivalentTo(["invite !lounge:example.org @carol:example.org", "leave !lounge:example.org"],
+            TUnit.Assertions.Enums.CollectionOrdering.Matching);
+    }
+
+    private sealed class MembershipSession : IChatSession
     {
         public List<string> Answers { get; } = [];
         public bool Fail { get; init; }
@@ -69,6 +121,21 @@ public class InviteTests
         public ChatPresence? CurrentUserPresence => null;
         public string ServerName => "example.org";
         public long? MaxUploadSize => null;
+
+        public ChatRoomLink? ReadRoomLink(string link)
+            => link.StartsWith("https://matrix.to/#/", StringComparison.Ordinal)
+                ? new ChatRoomLink(link[20..], link.EndsWith("#lounge:example.org", StringComparison.Ordinal) ? Lounge.RoomId : null)
+                : null;
+
+        public async Task<string> JoinRoomAsync(string roomIdAliasOrLink, CancellationToken cancellationToken)
+        {
+            await Answer($"join {roomIdAliasOrLink}");
+            return roomIdAliasOrLink.Contains("lounge", StringComparison.Ordinal) ? Lounge.RoomId : Design.RoomId;
+        }
+
+        public Task LeaveRoomAsync(string roomId, CancellationToken cancellationToken) => Answer($"leave {roomId}");
+
+        public Task InviteAsync(string roomId, string userId, CancellationToken cancellationToken) => Answer($"invite {roomId} {userId}");
 
         public Task AcceptInviteAsync(string roomId, CancellationToken cancellationToken) => Answer($"accept {roomId}");
 

@@ -209,6 +209,28 @@ public sealed class MatrixChatSession : IChatSession
 
     public Task SignOutAsync() => _client.LogoutAsync();
 
+    public ChatRoomLink? ReadRoomLink(string link)
+    {
+        if (!RoomLink.TryParse(link, out var roomLink))
+            return null;
+        var target = roomLink!.RoomIdOrAlias;
+        var joined = _rooms.Values.FirstOrDefault(room => room.RoomId.Equals(target) || target.Equals(room.CanonicalAlias)
+            || room.AltAliases?.Contains(target) == true);
+        return new ChatRoomLink(target.Full, joined?.RoomId.Full);
+    }
+
+    public async Task<string> JoinRoomAsync(string roomIdAliasOrLink, CancellationToken cancellationToken)
+        => (await _client.JoinRoomAsync(roomIdAliasOrLink, cancellationToken).ConfigureAwait(false)).RoomId.Full;
+
+    public Task LeaveRoomAsync(string roomId, CancellationToken cancellationToken) => GetRoom(roomId).LeaveAsync(cancellationToken);
+
+    public Task InviteAsync(string roomId, string userId, CancellationToken cancellationToken)
+    {
+        if (!UserId.TryParse(userId.Trim(), out var user) || user == null)
+            throw new ArgumentException($"\"{userId}\" isn't a Matrix ID like @alice:example.org.", nameof(userId));
+        return GetRoom(roomId).InviteAsync(user, cancellationToken: cancellationToken);
+    }
+
     public async Task AcceptInviteAsync(string roomId, CancellationToken cancellationToken)
     {
         await GetInvite(roomId).AcceptAsync(cancellationToken).ConfigureAwait(false);

@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Documents;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Media;
 using RSMatrix.Desktop.Content;
 
@@ -12,6 +13,10 @@ namespace RSMatrix.Desktop.Controls;
 /// </summary>
 public sealed class RichTextBlock : SelectableTextBlock
 {
+    /// <summary>Raised when the user clicks a link. The browser opens it unless a handler marks it handled.</summary>
+    public static readonly RoutedEvent<LinkClickedEventArgs> LinkClickedEvent =
+        RoutedEvent.Register<RichTextBlock, LinkClickedEventArgs>("LinkClicked", RoutingStrategies.Bubble);
+
     private static readonly Cursor HandCursor = new(StandardCursorType.Hand);
     private IReadOnlyList<MessageInline> _content = [];
     private readonly List<(int Start, int End, TextInline Inline)> _clickableRanges = [];
@@ -138,7 +143,10 @@ public sealed class RichTextBlock : SelectableTextBlock
         }
         else if (inline.Link != null && Uri.TryCreate(inline.Link, UriKind.Absolute, out var uri))
         {
-            _ = TopLevel.GetTopLevel(this)?.Launcher.LaunchUriAsync(uri);
+            var clicked = new LinkClickedEventArgs(inline.Link) { RoutedEvent = LinkClickedEvent, Source = this };
+            RaiseEvent(clicked);
+            if (!clicked.Handled)
+                _ = TopLevel.GetTopLevel(this)?.Launcher.LaunchUriAsync(uri);
         }
     }
 
@@ -157,4 +165,9 @@ public sealed class RichTextBlock : SelectableTextBlock
         }
         return null;
     }
+}
+
+public sealed class LinkClickedEventArgs(string link) : RoutedEventArgs
+{
+    public string Link { get; } = link;
 }

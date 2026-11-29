@@ -1,10 +1,29 @@
+using CommunityToolkit.Mvvm.ComponentModel;
+
 namespace RSMatrix.Desktop.ViewModels;
 
 /// <summary>A question over the chat, like "Delete message?". The choices show left to right; Esc picks the first one.</summary>
-/// <param name="Quote">Shown in a box below the title, like the message to delete.</param>
-public sealed record QuestionViewModel(string Title, string Text, IReadOnlyList<QuestionChoice> Choices, string? Quote = null)
+/// <param name="quote">Shown in a box below the title, like the message to delete.</param>
+/// <param name="inputPlaceholder">Shows a text field with this placeholder; the choices read <see cref="InputText"/>.</param>
+public sealed partial class QuestionViewModel(string title, string text, IReadOnlyList<QuestionChoice> choices, string? quote = null,
+    string? inputPlaceholder = null) : ObservableObject
 {
+    public string Title { get; } = title;
+
+    public string Text { get; } = text;
+
+    public IReadOnlyList<QuestionChoice> Choices { get; } = choices;
+
+    public string? Quote { get; } = quote;
+
     public bool HasQuote => Quote != null;
+
+    public string? InputPlaceholder { get; } = inputPlaceholder;
+
+    public bool HasInput => InputPlaceholder != null;
+
+    [ObservableProperty]
+    public partial string InputText { get; set; } = "";
 }
 
 /// <param name="Pick">Runs once the question is closed.</param>

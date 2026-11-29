@@ -238,15 +238,27 @@ internal static class MatrixHelper
     private static string AccountDataPath(MatrixId userId, string type)
         => $"/_matrix/client/v3/user/{Uri.EscapeDataString(userId.Full)}/account_data/{Uri.EscapeDataString(type)}";
 
-    internal static async Task<RoomIdResponse> PostJoinRoomAsync(HttpClientParameters httpClientParameters, MatrixId roomId, string? reason = null,
-        CancellationToken cancellationToken = default)
+    /// <param name="via">Servers to join through, for a room the user's server isn't in yet.</param>
+    internal static async Task<RoomIdResponse> PostJoinRoomAsync(HttpClientParameters httpClientParameters, MatrixId roomIdOrAlias,
+        IReadOnlyList<string>? via = null, string? reason = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(httpClientParameters, nameof(httpClientParameters));
-        ArgumentNullException.ThrowIfNull(roomId, nameof(roomId));
+        ArgumentNullException.ThrowIfNull(roomIdOrAlias, nameof(roomIdOrAlias));
 
-        var path = $"/_matrix/client/v3/rooms/{Uri.EscapeDataString(roomId.Full)}/join";
+        var query = via is { Count: > 0 } ? "?" + string.Join("&", via.Select(server => $"via={Uri.EscapeDataString(server)}")) : "";
+        var path = $"/_matrix/client/v3/join/{Uri.EscapeDataString(roomIdOrAlias.Full)}{query}";
         return await HttpClientHelper.SendAsync<RoomIdResponse>(httpClientParameters, path, HttpMethod.Post, MembershipChangeContent(reason),
             cancellationToken: cancellationToken).ConfigureAwait(false);
+    }
+
+    internal static Task PostInviteAsync(HttpClientParameters httpClientParameters, MatrixId roomId, MatrixId userId, string? reason,
+        CancellationToken cancellationToken)
+    {
+        var content = new JsonObject { ["user_id"] = userId.Full };
+        if (reason != null)
+            content["reason"] = reason;
+        return HttpClientHelper.SendAsync(httpClientParameters, $"/_matrix/client/v3/rooms/{Uri.EscapeDataString(roomId.Full)}/invite",
+            HttpMethod.Post, JsonContent.Create(content), cancellationToken: cancellationToken);
     }
 
     /// <summary>Leaves a room, which also rejects an invite or withdraws a knock.</summary>

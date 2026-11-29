@@ -28,6 +28,7 @@ public partial class ChatView : UserControl
         AddHandler(PointerWheelChangedEvent, OnActivity, RoutingStrategies.Tunnel, handledEventsToo: true);
         AddHandler(KeyDownEvent, OnActivity, RoutingStrategies.Tunnel, handledEventsToo: true);
         AddHandler(MediaImageView.ViewRequestedEvent, OnImageViewRequested);
+        AddHandler(RichTextBlock.LinkClickedEvent, OnLinkClicked);
         Composer.AddHandler(TextBox.PastingFromClipboardEvent, OnComposerPasting);
         ConversationArea.AddHandler(DragDrop.DragOverEvent, OnDragOver);
         ConversationArea.AddHandler(DragDrop.DropEvent, OnDrop);
@@ -126,6 +127,12 @@ public partial class ChatView : UserControl
         {
             chat.ReportIssue($"Couldn't read {file.Name}: {ex.Message}");
         }
+    }
+
+    private void OnLinkClicked(object? sender, LinkClickedEventArgs e)
+    {
+        if (_viewModel?.OpenRoomLink(e.Link) == true)
+            e.Handled = true;
     }
 
     private void OnImageViewRequested(object? sender, RoutedEventArgs e)

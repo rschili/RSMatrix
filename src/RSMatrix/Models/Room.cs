@@ -402,6 +402,24 @@ public class Room
         return await SendRoomEventAsync("m.reaction", reaction).ConfigureAwait(false);
     }
 
+    /// <summary>Invites a user to the room. The new member comes as <see cref="RoomChange.Members"/>.</summary>
+    /// <param name="reason">Shown to the invited user.</param>
+    public Task InviteAsync(MatrixId userId, string? reason = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(userId);
+        return MatrixHelper.PostInviteAsync(Client.HttpClientParameters, RoomId, userId, reason, cancellationToken);
+    }
+
+    /// <summary>
+    /// Leaves the room and returns once the sync has delivered the leave, so <see cref="IsJoined"/> is false by then. The
+    /// room comes as <see cref="RoomChanged"/> like any other leave.
+    /// </summary>
+    public async Task LeaveAsync(CancellationToken cancellationToken = default)
+    {
+        await MatrixHelper.PostLeaveRoomAsync(Client.HttpClientParameters, RoomId, cancellationToken: cancellationToken).ConfigureAwait(false);
+        await Client.WaitForSyncAsync(() => !IsJoined, cancellationToken).ConfigureAwait(false);
+    }
+
     /// <summary>
     /// Redacts (deletes) an event in the room.
     /// Redaction is irreversible. The server may remove the event content from storage.

@@ -115,6 +115,21 @@ public interface IChatSession : IAsyncDisposable
     /// <summary>Replaces the account's encryption keys and confirms this login. Returns the new recovery key.</summary>
     Task<string> ResetEncryptionAsync(string password) => throw new NotSupportedException();
 
+    /// <summary>The room a link points at, or null when it isn't a link to a room.</summary>
+    ChatRoomLink? ReadRoomLink(string link) => null;
+
+    /// <summary>
+    /// Joins a room by room ID, alias or link and returns the room's ID. The room comes as <see cref="RoomJoined"/>.
+    /// Throws <see cref="ArgumentException"/> for text that is no room.
+    /// </summary>
+    Task<string> JoinRoomAsync(string roomIdAliasOrLink, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    /// <summary>Leaves the room. It comes as <see cref="RoomLeft"/>.</summary>
+    Task LeaveRoomAsync(string roomId, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    /// <summary>Invites a user. Throws <see cref="ArgumentException"/> when the text isn't a user ID.</summary>
+    Task InviteAsync(string roomId, string userId, CancellationToken cancellationToken) => throw new NotSupportedException();
+
     /// <summary>Joins the room of an <see cref="InviteReceived"/>. The room comes as <see cref="RoomJoined"/>.</summary>
     Task AcceptInviteAsync(string roomId, CancellationToken cancellationToken) => throw new NotSupportedException();
 
@@ -175,6 +190,11 @@ public sealed record ChatReaction(string Key, IReadOnlyList<ChatUser> Users);
 /// <param name="JoinedMemberCount">As the server counts them, including the current user. Zero when unknown.</param>
 public sealed record ChatRoomInfo(string RoomId, string Name, bool IsEncrypted, bool IsDirect, string? AvatarUrl = null,
     int NotificationCount = 0, int MentionCount = 0, bool HasUnread = false, int JoinedMemberCount = 0, int InvitedMemberCount = 0);
+
+/// <summary>A link to a room.</summary>
+/// <param name="Name">The alias or room ID the link points at.</param>
+/// <param name="JoinedRoomId">The room's ID when the user is in it already.</param>
+public sealed record ChatRoomLink(string Name, string? JoinedRoomId);
 
 /// <param name="AvatarUrl">The space's picture as an mxc:// URI, or null to show a letter.</param>
 /// <param name="RoomIds">The joined rooms the space lists, in the space's order.</param>

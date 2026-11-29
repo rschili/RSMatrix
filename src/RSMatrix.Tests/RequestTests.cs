@@ -86,8 +86,11 @@ public class RequestTests
         await request.DeclineAsync("Not today");
         await request.DeclineAsync();
 
-        await Assert.That(string.Join(" ", context.Requests.Select(r => r.Path.Split('/')[^1]))).IsEqualTo("join leave leave");
-        await Assert.That(Uri.UnescapeDataString(context.Requests[0].Path)).IsEqualTo("/_matrix/client/v3/rooms/!invite:example.org/join");
+        await Assert.That(context.Requests.Select(r => Uri.UnescapeDataString(r.Path)).ToList()).IsEquivalentTo([
+            "/_matrix/client/v3/join/!invite:example.org",
+            "/_matrix/client/v3/rooms/!invite:example.org/leave",
+            "/_matrix/client/v3/rooms/!invite:example.org/leave",
+        ], TUnit.Assertions.Enums.CollectionOrdering.Matching);
         await Assert.That(context.Requests[0].Body).IsEqualTo("{}");
         await Assert.That(context.Requests[1].Body).IsEqualTo("""{"reason":"Not today"}""");
         await Assert.That(context.Requests[2].Body).IsEqualTo("{}");
@@ -106,7 +109,7 @@ public class RequestTests
         await request.AcceptAsync();
 
         await Assert.That(context.Requests.Select(r => Uri.UnescapeDataString(r.Path)).ToList()).IsEquivalentTo([
-            "/_matrix/client/v3/rooms/!invite:example.org/join",
+            "/_matrix/client/v3/join/!invite:example.org",
             "/_matrix/client/v3/user/@bot:example.org/account_data/m.direct",
             "/_matrix/client/v3/user/@bot:example.org/account_data/m.direct",
         ], TUnit.Assertions.Enums.CollectionOrdering.Matching);

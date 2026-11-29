@@ -462,6 +462,11 @@ void RenderMessageActions(ChatViewModel chat)
     Pump(TimeSpan.FromMilliseconds(300));
     Save("invite");
     chat.AnswerCommand.Execute(chat.Question!.Choices[0]);
+    chat.AskToJoinRoomCommand.Execute(null);
+    chat.Question!.InputText = "#book-club:sample.local";
+    Pump(TimeSpan.FromMilliseconds(300));
+    Save("join-room");
+    chat.AnswerCommand.Execute(chat.Question!.Choices[0]);
 
     window.MouseMove(new Point(1, 1));
     var summary = window.GetVisualDescendants().OfType<Button>()
