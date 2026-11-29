@@ -1,0 +1,100 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:RSMatrix.Desktop.ViewModels"
+             x:Class="RSMatrix.Desktop.Views.LoginSecurityView"
+             x:DataType="vm:LoginSecurityViewModel">
+  <UserControl.Styles>
+    <Style Selector="TextBlock">
+      <Setter Property="TextWrapping" Value="Wrap" />
+    </Style>
+    <Style Selector="TextBlock.error">
+      <Setter Property="Foreground" Value="{DynamicResource ErrorBrush}" />
+    </Style>
+    <Style Selector="ProgressBar">
+      <Setter Property="IsIndeterminate" Value="True" />
+      <Setter Property="MinHeight" Value="3" />
+      <Setter Property="Height" Value="3" />
+    </Style>
+    <Style Selector="Button.wide">
+      <Setter Property="MinWidth" Value="88" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+    </Style>
+  </UserControl.Styles>
+
+  <ScrollViewer>
+    <StackPanel Width="460" Margin="24" Spacing="14" HorizontalAlignment="Center" VerticalAlignment="Center">
+      <Border Background="{DynamicResource SidebarBackgroundBrush}" CornerRadius="6" Padding="14,10"
+              IsVisible="{Binding Notice, Converter={x:Static ObjectConverters.IsNotNull}}">
+        <TextBlock FontWeight="SemiBold" Text="{Binding Notice}" />
+      </Border>
+
+      <!-- An account without encryption gets it during sign-in. -->
+      <StackPanel Spacing="14" IsVisible="{Binding IsSettingUp}">
+        <TextBlock Classes="title" Text="Setting up encryption" />
+        <TextBlock Classes="secondary" Text="Your account doesn't use encryption yet. The app sets it up now and gives you a recovery key." />
+        <ProgressBar IsVisible="{Binding IsBusy}" />
+        <TextBlock Classes="error" Text="{Binding ErrorMessage}" IsVisible="{Binding ErrorMessage, Converter={x:Static ObjectConverters.IsNotNull}}" />
+        <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+          <Button Classes="wide" Content="Sign out" Command="{Binding SignOutCommand}" />
+          <Button Classes="wide accent" Content="Try again" Command="{Binding SetUpCommand}"
+                  IsVisible="{Binding ErrorMessage, Converter={x:Static ObjectConverters.IsNotNull}}" />
+        </StackPanel>
+      </StackPanel>
+
+      <StackPanel Spacing="14" IsVisible="{Binding IsShowingRecoveryKey}">
+        <TextBlock Classes="title" Text="Your recovery key" />
+        <Border Background="{DynamicResource SidebarBackgroundBrush}" CornerRadius="6" Padding="14,12">
+          <SelectableTextBlock Text="{Binding RecoveryKey}" FontFamily="{DynamicResource MonospaceFont}" FontSize="16" TextWrapping="Wrap" />
+        </Border>
+        <StackPanel Orientation="Horizontal" Spacing="8">
+          <Button Classes="wide" Content="Copy" Click="OnCopyClick" />
+          <Button Classes="wide" Content="Save to file…" Click="OnSaveClick" />
+        </StackPanel>
+        <TextBlock Text="Whenever you sign in with your password, confirm the new login from an app where you're already signed in, or enter this recovery key." />
+        <TextBlock Text="Keep it in a password manager or another safe place. If you lose it while you're signed out everywhere, your encrypted messages are gone for good." />
+        <TextBlock Classes="error" Text="{Binding ErrorMessage}" IsVisible="{Binding ErrorMessage, Converter={x:Static ObjectConverters.IsNotNull}}" />
+        <Button Classes="wide accent" HorizontalAlignment="Right" Content="Continue" Command="{Binding ContinueCommand}" />
+      </StackPanel>
+
+      <StackPanel Spacing="14" IsVisible="{Binding IsConfirming}">
+        <TextBlock Classes="title" Text="Confirm this login" />
+        <TextBlock Classes="secondary" Text="Your account uses encryption. Enter your recovery key to confirm that this login is yours." />
+        <TextBox x:Name="RecoveryKeyBox" Text="{Binding EnteredRecoveryKey}" PlaceholderText="Recovery key"
+                 FontFamily="{DynamicResource MonospaceFont}">
+          <TextBox.KeyBindings>
+            <KeyBinding Gesture="Enter" Command="{Binding ConfirmCommand}" />
+          </TextBox.KeyBindings>
+        </TextBox>
+        <ProgressBar IsVisible="{Binding IsBusy}" />
+        <TextBlock Classes="error" Text="{Binding ErrorMessage}" IsVisible="{Binding ErrorMessage, Converter={x:Static ObjectConverters.IsNotNull}}" />
+        <Grid ColumnDefinitions="*,Auto">
+          <StackPanel Orientation="Horizontal" Spacing="18" VerticalAlignment="Center">
+            <Button Classes="link" Content="Lost your recovery key?" Command="{Binding ShowResetCommand}" />
+            <Button Classes="link" Content="Sign out" Command="{Binding SignOutCommand}" />
+          </StackPanel>
+          <Button Grid.Column="1" Classes="wide accent" Content="Confirm" Command="{Binding ConfirmCommand}" />
+        </Grid>
+      </StackPanel>
+
+      <StackPanel Spacing="14" IsVisible="{Binding IsResetting}">
+        <TextBlock Classes="title" Text="Reset encryption" />
+        <TextBlock Text="Only reset if you've lost your recovery key." />
+        <TextBlock Classes="secondary" Text="Your older encrypted messages will be lost, the people you chat with will see a notice that your encryption changed, and apps where you're still signed in need to be confirmed again." />
+        <StackPanel Spacing="6">
+          <TextBlock Classes="caption secondary" Text="Your account password" />
+          <TextBox x:Name="PasswordBox" Text="{Binding Password}" PasswordChar="•" RevealPassword="False">
+            <TextBox.KeyBindings>
+              <KeyBinding Gesture="Enter" Command="{Binding ResetCommand}" />
+            </TextBox.KeyBindings>
+          </TextBox>
+        </StackPanel>
+        <ProgressBar IsVisible="{Binding IsBusy}" />
+        <TextBlock Classes="error" Text="{Binding ErrorMessage}" IsVisible="{Binding ErrorMessage, Converter={x:Static ObjectConverters.IsNotNull}}" />
+        <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+          <Button Classes="wide" Content="Back" Command="{Binding BackCommand}" />
+          <Button Classes="wide accent" Content="Reset encryption" Command="{Binding ResetCommand}" />
+        </StackPanel>
+      </StackPanel>
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

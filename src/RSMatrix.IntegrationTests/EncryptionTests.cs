@@ -42,7 +42,7 @@ public class EncryptionTests
             var bobPing = await ReceiveAsync(bob, pingId, server.CancellationToken);
             var bobRoom = bobPing.Room;
             await ReceiveAsync(carol, pingId, server.CancellationToken);
-            await Assert.That(bob.EncryptionState).IsEqualTo(EncryptionState.Ready);
+            await Assert.That(bob.EncryptionState).IsEqualTo(EncryptionState.Operational);
             await Assert.That(bobRoom.IsEncrypted).IsTrue();
             await Assert.That(bobPing.IsEncrypted).IsFalse();
 

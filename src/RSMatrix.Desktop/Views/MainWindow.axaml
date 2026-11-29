@@ -9,7 +9,10 @@
         MinWidth="720" MinHeight="460"
         WindowStartupLocation="CenterScreen">
   <Panel>
-    <ContentControl Content="{Binding Chat}" />
+    <!-- Until this login is confirmed, the security screen covers the chats. -->
+    <ContentControl Content="{Binding Chat}"
+                    IsVisible="{Binding Chat.SecurityScreen, Converter={x:Static ObjectConverters.IsNull}, FallbackValue=True}" />
+    <ContentControl Content="{Binding Chat.SecurityScreen, FallbackValue={x:Null}}" />
     <StackPanel IsVisible="{Binding IsSignedOut}" Spacing="14" HorizontalAlignment="Center" VerticalAlignment="Center">
       <TextBlock Classes="secondary" HorizontalAlignment="Center" Text="Not signed in" />
       <Button Classes="accent" HorizontalAlignment="Center" Padding="24,8" Content="Sign in…" Command="{Binding SignInCommand}" />

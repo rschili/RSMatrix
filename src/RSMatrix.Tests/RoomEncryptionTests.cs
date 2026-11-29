@@ -115,7 +115,7 @@ public class RoomEncryptionTests
     public async Task WithoutEncryption_PlaintextIsMarkedUnencrypted_AndEncryptedEventsAreSkipped()
     {
         using var context = new MatrixTestContext();
-        await Assert.That(context.Client.EncryptionState).IsEqualTo(EncryptionState.Off);
+        await Assert.That(context.Client.EncryptionState).IsEqualTo(EncryptionState.NoStore);
         await SetEncryption(context, """{"algorithm":"m.megolm.v1.aes-sha2"}""");
         await context.Process("""
         {"next_batch":"next","rooms":{"join":{"!room:example.org":{"timeline":{"events":[

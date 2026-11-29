@@ -10,7 +10,7 @@ namespace RSMatrix.IntegrationTests;
 public class CrossSigningTests
 {
     [Test]
-    public async Task LoggingInCreatesNoIdentity_SetUpOnce_AndEveryDeviceWithTheRecoveryKeyIsSigned()
+    public async Task LoggingInCreatesNoKeys_SetUpOnce_AndEveryDeviceWithTheRecoveryKeyIsVerified()
     {
         await using var server = new LocalHomeserver();
         var user = await server.RegisterUserAsync("dana");
@@ -23,11 +23,13 @@ public class CrossSigningTests
             var firstStore = Path.Combine(storeRoot, "first");
             var first = await server.LoginClientAsync(user, firstStore, firstDevice, crossSign: false);
             await Assert.That(ReadIssues(first).Count).IsEqualTo(0);
-            await Assert.That(first.EncryptionState).IsEqualTo(EncryptionState.NoIdentity);
+            await Assert.That(first.EncryptionState).IsEqualTo(EncryptionState.AccountNotSetUp);
             await Assert.That(CrossSigning.ReadIdentity(await QueryKeysAsync(observer, userId), userId)).IsNull();
 
-            server.RecoveryKeys[user] = await first.SetUpCrossSigningAsync(LocalHomeserver.Password);
-            await Assert.That(first.EncryptionState).IsEqualTo(EncryptionState.Ready);
+            server.RecoveryKeys[user] = await first.SetUpEncryptionAsync();
+            await Assert.That(first.EncryptionState).IsEqualTo(EncryptionState.Operational);
+            await Assert.That(async () => await first.SetUpEncryptionAsync())
+                .Throws<InvalidOperationException>().WithMessageContaining("already has encryption keys");
             await first.DisposeAsync();
             var identity = await QueryIdentityAsync(observer, userId);
             await Assert.That(await IsCrossSignedAsync(observer, userId, firstDevice)).IsTrue();
@@ -35,7 +37,7 @@ public class CrossSigningTests
             // A signed device restarts without needing the key.
             var restarted = await server.ResumeClientAsync(user, firstStore, crossSign: false);
             await Assert.That(ReadIssues(restarted).Count).IsEqualTo(0);
-            await Assert.That(restarted.EncryptionState).IsEqualTo(EncryptionState.Ready);
+            await Assert.That(restarted.EncryptionState).IsEqualTo(EncryptionState.Operational);
 
             var secondDevice = $"SECOND{Guid.NewGuid():N}";
             var second = await server.LoginClientAsync(user, Path.Combine(storeRoot, "second"), secondDevice);
@@ -45,14 +47,21 @@ public class CrossSigningTests
 
             var thirdDevice = $"THIRD{Guid.NewGuid():N}";
             var third = await server.LoginClientAsync(user, Path.Combine(storeRoot, "third"), thirdDevice, crossSign: false);
-            await Assert.That(ReadIssues(third).Single().Kind).IsEqualTo(ClientIssueKind.DeviceNotCrossSigned);
-            await Assert.That(third.EncryptionState).IsEqualTo(EncryptionState.DeviceNotSigned);
+            await Assert.That(ReadIssues(third).Count).IsEqualTo(0);
+            await Assert.That(third.EncryptionState).IsEqualTo(EncryptionState.DeviceNotVerified);
             await Assert.That(await IsCrossSignedAsync(observer, userId, thirdDevice)).IsFalse();
 
+            // An app verifies after logging in, once the user entered the key.
             var wrongKey = SecretStorage.CreateRecoveryKey();
+            await Assert.That(async () => await third.VerifyWithRecoveryKeyAsync(wrongKey))
+                .Throws<ArgumentException>().WithMessageContaining("does not belong");
+            await third.VerifyWithRecoveryKeyAsync(server.RecoveryKeys[user]);
+            await Assert.That(third.EncryptionState).IsEqualTo(EncryptionState.Operational);
+            await Assert.That(await IsCrossSignedAsync(observer, userId, thirdDevice)).IsTrue();
+
             await Assert.That(async () => await server.LoginClientAsync(user, Path.Combine(storeRoot, "fourth"),
                 recoveryKey: wrongKey))
-                .Throws<InvalidOperationException>().WithMessageContaining("does not match");
+                .Throws<ArgumentException>().WithMessageContaining("does not belong");
         }
         finally
         {
@@ -62,7 +71,7 @@ public class CrossSigningTests
     }
 
     [Test]
-    public async Task SetUp_ReplacesLostRecoveryKey_AndOtherDevicesNeedTheNewOne()
+    public async Task Reset_ReplacesLostRecoveryKey_AndRunningDevicesNoticeAndNeedTheNewOne()
     {
         await using var server = new LocalHomeserver();
         var user = await server.RegisterUserAsync("erin");
@@ -74,25 +83,31 @@ public class CrossSigningTests
             var firstDevice = $"FIRST{Guid.NewGuid():N}";
             var firstStore = Path.Combine(storeRoot, "first");
             var first = await server.LoginClientAsync(user, firstStore, firstDevice);
-            await first.DisposeAsync();
             var firstKey = server.RecoveryKeys[user];
             var oldMaster = (await QueryIdentityAsync(observer, userId)).MasterKey;
 
-            // The key got lost: a new device can't sign itself and sets up a new identity instead.
+            // The key got lost: a new device can't verify itself and resets the account's keys instead.
             var secondDevice = $"SECOND{Guid.NewGuid():N}";
             var second = await server.LoginClientAsync(user, Path.Combine(storeRoot, "second"), secondDevice, crossSign: false);
-            await Assert.That(await IsCrossSignedAsync(observer, userId, secondDevice)).IsFalse();
-            server.RecoveryKeys[user] = await second.SetUpCrossSigningAsync(LocalHomeserver.Password);
+            await Assert.That(second.EncryptionState).IsEqualTo(EncryptionState.DeviceNotVerified);
+            server.RecoveryKeys[user] = await second.ResetEncryptionAsync(LocalHomeserver.Password);
+            await Assert.That(second.EncryptionState).IsEqualTo(EncryptionState.Operational);
 
             await Assert.That(server.RecoveryKeys[user]).IsNotEqualTo(firstKey);
             await Assert.That((await QueryIdentityAsync(observer, userId)).MasterKey).IsNotEqualTo(oldMaster);
             await Assert.That(await IsCrossSignedAsync(observer, userId, secondDevice)).IsTrue();
             await Assert.That(await IsCrossSignedAsync(observer, userId, firstDevice)).IsFalse();
 
-            // The first device is signed again when it resumes with the new key.
-            var restarted = await server.ResumeClientAsync(user, firstStore);
-            await Assert.That(ReadIssues(restarted).Single().Kind).IsEqualTo(ClientIssueKind.IdentityChanged);
+            // The running first device notices, and the new key verifies it again.
+            var changed = await ReceiveUpdateAsync<EncryptionChanged>(first, _ => true, server.CancellationToken);
+            await Assert.That(changed.State).IsEqualTo(EncryptionState.DeviceNotVerified);
+            await Assert.That(first.EncryptionState).IsEqualTo(EncryptionState.DeviceNotVerified);
+            await first.VerifyWithRecoveryKeyAsync(server.RecoveryKeys[user]);
+            await Assert.That(first.EncryptionState).IsEqualTo(EncryptionState.Operational);
             await Assert.That(await IsCrossSignedAsync(observer, userId, firstDevice)).IsTrue();
+            // Our own account's change is not reported as another user's changed identity.
+            await Assert.That(ReadIssues(first).Any(i => i.Kind == ClientIssueKind.IdentityChanged)).IsFalse();
+            await Assert.That(ReadIssues(second).Any(i => i.Kind == ClientIssueKind.IdentityChanged)).IsFalse();
         }
         finally
         {
@@ -116,7 +131,7 @@ public class CrossSigningTests
             // Carol's second device has no recovery key, so it stays unsigned.
             var carolUnsigned = await server.LoginClientAsync(carolUser, Path.Combine(storeRoot, "carol-unsigned"),
                 crossSign: false);
-            await Assert.That(ReadIssues(carolUnsigned).Single().Kind).IsEqualTo(ClientIssueKind.DeviceNotCrossSigned);
+            await Assert.That(carolUnsigned.EncryptionState).IsEqualTo(EncryptionState.DeviceNotVerified);
             var (roomPath, bobRoom) = await CreateEncryptedRoomAsync(alice, bob, [carol, carolUnsigned],
                 new { algorithm = "m.megolm.v1.aes-sha2" }, server.CancellationToken);
 

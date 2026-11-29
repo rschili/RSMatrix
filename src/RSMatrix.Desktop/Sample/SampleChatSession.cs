@@ -239,6 +239,20 @@ public sealed class SampleChatSession : IChatSession
         }
     }
 
+    /// <summary>The sample's recovery key. Confirming with anything else fails.</summary>
+    public const string RecoveryKey = "EsUC xSqr 5qQ8 kE5P vQ3G GwGb 3Ug9 X8iN hLz4 DgY6 fMNh 1Ane";
+
+    /// <summary>Starts as confirmed; the snapshots set another value to show the security screen.</summary>
+    public LoginSecurity Security { get; init; } = LoginSecurity.Confirmed;
+
+    public Task<string> SetUpEncryptionAsync() => Task.FromResult(RecoveryKey);
+
+    public Task ConfirmWithRecoveryKeyAsync(string recoveryKey) => recoveryKey == RecoveryKey
+        ? Task.CompletedTask
+        : Task.FromException(new ArgumentException("The recovery key does not belong to the account."));
+
+    public Task<string> ResetEncryptionAsync(string password) => Task.FromResult(RecoveryKey);
+
     public ValueTask DisposeAsync()
     {
         _events.Writer.TryComplete();

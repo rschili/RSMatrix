@@ -1,23 +1,30 @@
 namespace RSMatrix.Models;
 
-/// <summary>How ready the client is for encrypted rooms. See <see cref="MatrixClient.EncryptionState"/>.</summary>
+/// <summary>
+/// Whether this client can read and send in encrypted rooms, and what's missing if not. See
+/// <see cref="MatrixClient.EncryptionState"/>. Changes that another client makes come as <see cref="EncryptionChanged"/>.
+/// </summary>
 public enum EncryptionState
 {
-    /// <summary>The client was logged in without a store directory. Encrypted messages are ignored and sending to encrypted rooms throws.</summary>
-    Off,
+    /// <summary>
+    /// The client was logged in without a store directory, so it has no encryption keys. Encrypted messages are ignored
+    /// and sending to encrypted rooms throws. Other clients don't count this device as unverified.
+    /// </summary>
+    NoStore,
 
     /// <summary>
-    /// The account has no cross-signing identity. Clients that follow the spec won't share keys with this device.
-    /// <see cref="MatrixClient.SetUpCrossSigningAsync"/> creates one.
+    /// The account has no encryption keys yet. Clients that follow the spec won't share keys with this device.
+    /// <see cref="MatrixClient.SetUpEncryptionAsync"/> creates them.
     /// </summary>
-    NoIdentity,
+    AccountNotSetUp,
 
     /// <summary>
-    /// The account has a cross-signing identity, but it hasn't signed this device. Resume or log in once with the recovery key.
-    /// <see cref="MatrixClient.Updates"/> reports why as a <see cref="ClientIssue"/> of kind <see cref="ClientIssueKind.DeviceNotCrossSigned"/>.
+    /// The account has encryption keys, but this device isn't verified with them. Clients that follow the spec won't
+    /// share keys with it or show its encrypted messages. <see cref="MatrixClient.VerifyWithRecoveryKeyAsync"/> verifies
+    /// it; <see cref="MatrixClient.ResetEncryptionAsync"/> replaces the account's keys when the recovery key is lost.
     /// </summary>
-    DeviceNotSigned,
+    DeviceNotVerified,
 
-    /// <summary>This device is cross-signed.</summary>
-    Ready
+    /// <summary>This device is verified: encrypted rooms work.</summary>
+    Operational
 }

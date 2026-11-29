@@ -78,6 +78,33 @@ public interface IChatSession : IAsyncDisposable
 
     /// <summary>Sets the text others see with the current user's presence. Null clears it.</summary>
     Task SetStatusMessageAsync(string? statusMessage, CancellationToken cancellationToken);
+
+    /// <summary>Whether this login can take part in chats, or what the user has to do first. Changes come as <see cref="LoginSecurityChanged"/>.</summary>
+    LoginSecurity Security => LoginSecurity.Confirmed;
+
+    /// <summary>Creates the account's encryption keys and confirms this login. Returns the recovery key.</summary>
+    Task<string> SetUpEncryptionAsync() => throw new NotSupportedException();
+
+    /// <summary>Confirms this login with the account's recovery key. Throws <see cref="ArgumentException"/> when the key is wrong.</summary>
+    Task ConfirmWithRecoveryKeyAsync(string recoveryKey) => throw new NotSupportedException();
+
+    /// <summary>Replaces the account's encryption keys and confirms this login. Returns the new recovery key.</summary>
+    Task<string> ResetEncryptionAsync(string password) => throw new NotSupportedException();
+
+    /// <summary>Removes this login from the account. The session ends; dispose it afterwards.</summary>
+    Task SignOutAsync() => Task.CompletedTask;
+}
+
+/// <summary>Whether this login can take part in chats.</summary>
+public enum LoginSecurity
+{
+    Confirmed,
+
+    /// <summary>The account has no encryption yet; the app sets it up and shows the recovery key.</summary>
+    EncryptionNotSetUp,
+
+    /// <summary>The account uses encryption, and this login isn't confirmed.</summary>
+    NotConfirmed,
 }
 
 /// <summary>A file to send.</summary>
@@ -201,6 +228,9 @@ public sealed record ConnectionChanged(ConnectionState State, string? Detail) : 
 
 /// <summary>A user's presence or status text changed. Comes for the current user too.</summary>
 public sealed record PresenceChanged(string UserId, ChatPresence Presence) : ChatEvent;
+
+/// <summary>Another app set up or reset the account's encryption, so this login needs to be confirmed again.</summary>
+public sealed record LoginSecurityChanged(LoginSecurity Security) : ChatEvent;
 
 /// <summary>A problem the session keeps running through, like a message that could not be decrypted.</summary>
 public sealed record IssueReported(string Message, string? RoomId) : ChatEvent;

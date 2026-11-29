@@ -13,7 +13,10 @@ namespace RSMatrix.Desktop.Matrix;
 
 /// <param name="Password">Needed to log in. Resuming a stored session only needs it after the server ended the session.</param>
 /// <param name="Homeserver">Only used to log in; a stored session knows its homeserver.</param>
-/// <param name="RecoveryKeyFile">Where the recovery key is read from, when a new device needs it. Defaults to the account's data directory.</param>
+/// <param name="RecoveryKeyFile">
+/// For development: the recovery key is read from this file when signing in, and written to it after setting up or
+/// resetting encryption, so fresh test runs don't ask for it.
+/// </param>
 public sealed record MatrixLogin(string UserId, string? Password, Uri? Homeserver, string? RecoveryKeyFile = null);
 
 /// <summary>
@@ -34,10 +37,13 @@ public sealed class MatrixChatSession : IChatSession
     // The UI refers to media by mxc:// URI. Files of messages download through their attachment, which can decrypt them.
     private readonly ConcurrentDictionary<string, Attachment> _attachmentsByUri = new(StringComparer.Ordinal);
 
-    private MatrixChatSession(MatrixClient client, ILogger logger)
+    private readonly string? _recoveryKeyFile;
+
+    private MatrixChatSession(MatrixClient client, ILogger logger, string? recoveryKeyFile)
     {
         _client = client;
         _logger = logger;
+        _recoveryKeyFile = recoveryKeyFile;
         CurrentUser = new ChatUser(client.CurrentUser.UserId.Full, client.CurrentUser.UserId.Localpart.ToString());
         ServerName = client.CurrentUser.UserId.Domain.ToString();
         _events.Writer.TryWrite(new ConnectionChanged(ConnectionState.Online, null));
@@ -60,9 +66,7 @@ public sealed class MatrixChatSession : IChatSession
     public static async Task<MatrixChatSession> ConnectAsync(MatrixLogin login, LocalData localData,
         ILoggerFactory loggerFactory, CancellationToken cancellationToken)
     {
-        // The app has no screen for the recovery key yet, so it reads it from a file.
-        var recoveryKeyFile = login.RecoveryKeyFile ?? localData.GetRecoveryKeyPath(login.UserId);
-        var recoveryKey = File.Exists(recoveryKeyFile)
+        var recoveryKey = login.RecoveryKeyFile is { } recoveryKeyFile && File.Exists(recoveryKeyFile)
             ? (await File.ReadAllTextAsync(recoveryKeyFile, cancellationToken).ConfigureAwait(false)).Trim()
             : null;
         var logger = loggerFactory.CreateLogger<MatrixClient>();
@@ -82,7 +86,7 @@ public sealed class MatrixChatSession : IChatSession
             login.Password ?? throw new InvalidOperationException("Enter the password to sign in."), cancellationToken,
             storeDirectory: localData.StoreDirectory, homeserver: login.Homeserver, logger: logger,
             recoveryKey: recoveryKey).ConfigureAwait(false);
-        return new MatrixChatSession(client, loggerFactory.CreateLogger<MatrixChatSession>());
+        return new MatrixChatSession(client, loggerFactory.CreateLogger<MatrixChatSession>(), login.RecoveryKeyFile);
     }
 
     public IAsyncEnumerable<ChatEvent> ReadEventsAsync(CancellationToken cancellationToken)
@@ -168,6 +172,36 @@ public sealed class MatrixChatSession : IChatSession
     public Task SetStatusMessageAsync(string? statusMessage, CancellationToken cancellationToken)
         => _client.SetStatusMessageAsync(statusMessage, cancellationToken);
 
+    public LoginSecurity Security => ToLoginSecurity(_client.EncryptionState);
+
+    public async Task<string> SetUpEncryptionAsync()
+        => await KeepRecoveryKeyAsync(await _client.SetUpEncryptionAsync().ConfigureAwait(false)).ConfigureAwait(false);
+
+    public async Task ConfirmWithRecoveryKeyAsync(string recoveryKey)
+    {
+        await _client.VerifyWithRecoveryKeyAsync(recoveryKey).ConfigureAwait(false);
+        await KeepRecoveryKeyAsync(recoveryKey).ConfigureAwait(false);
+    }
+
+    public async Task<string> ResetEncryptionAsync(string password)
+        => await KeepRecoveryKeyAsync(await _client.ResetEncryptionAsync(password).ConfigureAwait(false)).ConfigureAwait(false);
+
+    public Task SignOutAsync() => _client.LogoutAsync();
+
+    private async Task<string> KeepRecoveryKeyAsync(string recoveryKey)
+    {
+        if (_recoveryKeyFile != null)
+            await File.WriteAllTextAsync(_recoveryKeyFile, recoveryKey).ConfigureAwait(false);
+        return recoveryKey;
+    }
+
+    private static LoginSecurity ToLoginSecurity(EncryptionState state) => state switch
+    {
+        EncryptionState.AccountNotSetUp => LoginSecurity.EncryptionNotSetUp,
+        EncryptionState.DeviceNotVerified => LoginSecurity.NotConfirmed,
+        _ => LoginSecurity.Confirmed,
+    };
+
     public async Task<byte[]?> DownloadMediaAsync(string mxcUri, CancellationToken cancellationToken)
         => _attachmentsByUri.TryGetValue(mxcUri, out var attachment)
             ? await attachment.DownloadAsync(cancellationToken).ConfigureAwait(false)
@@ -192,7 +226,6 @@ public sealed class MatrixChatSession : IChatSession
 
     public async ValueTask DisposeAsync()
     {
-        // RSMatrix has no logout yet, so the device stays signed in and resumes on the next start.
         await _client.DisposeAsync().ConfigureAwait(false);
         await _lifetime.CancelAsync().ConfigureAwait(false);
         try
@@ -223,6 +256,9 @@ public sealed class MatrixChatSession : IChatSession
                     case ClientIssue issue:
                         _logger.LogWarning("{Issue}", issue);
                         _events.Writer.TryWrite(new IssueReported(issue.Message, issue.Room?.RoomId.Full));
+                        break;
+                    case EncryptionChanged changed:
+                        _events.Writer.TryWrite(new LoginSecurityChanged(ToLoginSecurity(changed.State)));
                         break;
                     case Models.ConnectionChanged changed:
                         _events.Writer.TryWrite(new ConnectionChanged(

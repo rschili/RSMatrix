@@ -63,12 +63,12 @@ public class EncryptionEngineTests
     }
 
     [Test]
-    public async Task SetUpCrossSigning_CreatesSigningKeysAndRecoveryKey_AndSignsItself()
+    public async Task SetUpEncryption_CreatesSigningKeysAndRecoveryKey_AndSignsItself()
     {
         using var fixture = await EncryptedRoomFixture.StartAsync();
 
         var recoveryKey = SecretStorage.DecodeRecoveryKey(fixture.SavedRecoveryKeys.Single());
-        await Assert.That(fixture.Context.Client.EncryptionState).IsEqualTo(EncryptionState.Ready);
+        await Assert.That(fixture.Context.Client.EncryptionState).IsEqualTo(EncryptionState.Operational);
         var upload = JsonNode.Parse(fixture.Context.Requests.Single(r => r.Path.EndsWith("/keys/device_signing/upload")).Body)!;
         var master = SingleKey(upload["master_key"]!);
         var selfSigning = SingleKey(upload["self_signing_key"]!);
@@ -97,36 +97,50 @@ public class EncryptionEngineTests
     }
 
     [Test]
-    public async Task NoIdentity_IsNotReported_AndConnectingCreatesNone()
+    public async Task AccountWithoutKeys_IsNotReported_AndConnectingCreatesNone()
     {
-        using var fixture = await EncryptedRoomFixture.StartAsync(f => f.SetUpCrossSigning = false);
+        using var fixture = await EncryptedRoomFixture.StartAsync(f => f.SetUpEncryption = false);
 
-        await Assert.That(fixture.Context.Client.EncryptionState).IsEqualTo(EncryptionState.NoIdentity);
+        await Assert.That(fixture.Context.Client.EncryptionState).IsEqualTo(EncryptionState.AccountNotSetUp);
         await Assert.That(fixture.Context.Requests.Any(r => r.Path.Contains("/keys/device_signing/") ||
             r.Path.Contains("/keys/signatures/") || r.Path.Contains("/account_data/"))).IsFalse();
         await Assert.That(ClientIssueTests.ReadAll(fixture.Context.Client).Count).IsEqualTo(0);
     }
 
     [Test]
-    public async Task ExistingIdentity_WithoutRecoveryKey_IsReported()
+    public async Task ExistingKeys_WithoutRecoveryKey_LeaveDeviceUnverified_UntilVerifiedWithTheKey()
     {
-        var recoveryKey = SecretStorage.DecodeRecoveryKey(SecretStorage.CreateRecoveryKey());
+        var recoveryKey = SecretStorage.CreateRecoveryKey();
         var identity = new TestIdentity();
         using var fixture = await EncryptedRoomFixture.StartAsync(f =>
         {
             f.OwnIdentity = identity;
-            f.StoreSecret(recoveryKey, "m.cross_signing.self_signing", CryptoPrimitives.ToBase64(identity.SelfSigning.Seed));
+            f.StoreSecret(SecretStorage.DecodeRecoveryKey(recoveryKey), "m.cross_signing.self_signing", CryptoPrimitives.ToBase64(identity.SelfSigning.Seed));
         });
 
-        await Assert.That(fixture.Context.Client.EncryptionState).IsEqualTo(EncryptionState.DeviceNotSigned);
+        await Assert.That(fixture.Context.Client.EncryptionState).IsEqualTo(EncryptionState.DeviceNotVerified);
         await Assert.That(fixture.Context.Requests.Any(r => r.Path.Contains("/keys/device_signing/") || r.Path.Contains("/keys/signatures/"))).IsFalse();
-        var issue = ClientIssueTests.ReadAll(fixture.Context.Client).Single();
-        await Assert.That(issue.Kind).IsEqualTo(ClientIssueKind.DeviceNotCrossSigned);
-        await Assert.That(issue.Message.Contains("recovery key")).IsTrue();
+        await Assert.That(ClientIssueTests.ReadAll(fixture.Context.Client).Count).IsEqualTo(0);
+        await Assert.That(async () => await fixture.Context.Client.SetUpEncryptionAsync())
+            .Throws<InvalidOperationException>().WithMessageContaining("ResetEncryptionAsync");
+
+        await Assert.That(async () => await fixture.Context.Client.VerifyWithRecoveryKeyAsync(SecretStorage.CreateRecoveryKey()))
+            .Throws<ArgumentException>().WithMessageContaining("does not belong");
+        await Assert.That(async () => await fixture.Context.Client.VerifyWithRecoveryKeyAsync("not a key"))
+            .Throws<ArgumentException>().WithMessageContaining("invalid");
+        await fixture.Context.Client.VerifyWithRecoveryKeyAsync(recoveryKey);
+
+        await Assert.That(fixture.Context.Client.EncryptionState).IsEqualTo(EncryptionState.Operational);
+        var signatures = JsonNode.Parse(fixture.Context.Requests.Single(r => r.Path.EndsWith("/keys/signatures/upload")).Body)!;
+        await Assert.That(Verify(signatures[BotUser]!["BOT"]!, CryptoPrimitives.ToBase64(identity.SelfSigning.PublicKey))).IsTrue();
+        // Verifying a verified device does nothing.
+        await fixture.Context.Client.VerifyWithRecoveryKeyAsync(recoveryKey);
+        await Assert.That(fixture.Context.Requests.Count(r => r.Path.EndsWith("/keys/signatures/upload"))).IsEqualTo(1);
+        await Assert.That(ClientIssueTests.ReadAll(fixture.Context.Client).Count).IsEqualTo(0);
     }
 
     [Test]
-    public async Task ExistingIdentity_WithoutSecretStorage_IsReported()
+    public async Task ExistingKeys_WithoutSecretStorage_CantBeVerifiedWithARecoveryKey()
     {
         using var fixture = await EncryptedRoomFixture.StartAsync(f =>
         {
@@ -134,13 +148,60 @@ public class EncryptionEngineTests
             f.GivenRecoveryKey = SecretStorage.CreateRecoveryKey();
         });
 
-        var issue = ClientIssueTests.ReadAll(fixture.Context.Client).Single();
-        await Assert.That(issue.Kind).IsEqualTo(ClientIssueKind.DeviceNotCrossSigned);
-        await Assert.That(issue.Message.Contains("SetUpCrossSigningAsync")).IsTrue();
+        await Assert.That(fixture.Context.Client.EncryptionState).IsEqualTo(EncryptionState.DeviceNotVerified);
+        await Assert.That(ClientIssueTests.ReadAll(fixture.Context.Client).Count).IsEqualTo(0);
+        await Assert.That(async () => await fixture.Context.Client.VerifyWithRecoveryKeyAsync(fixture.GivenRecoveryKey!))
+            .Throws<InvalidOperationException>().WithMessageContaining("aren't stored under a recovery key");
     }
 
     [Test]
-    public async Task ExistingIdentity_WithRecoveryKey_SignsDeviceWithStoredKey()
+    public async Task VerifyWithRecoveryKey_WithoutKeys_PointsToSetUp()
+    {
+        using var fixture = await EncryptedRoomFixture.StartAsync(f => f.SetUpEncryption = false);
+
+        await Assert.That(async () => await fixture.Context.Client.VerifyWithRecoveryKeyAsync(SecretStorage.CreateRecoveryKey()))
+            .Throws<InvalidOperationException>().WithMessageContaining("SetUpEncryptionAsync");
+    }
+
+    [Test]
+    public async Task OwnKeysSetUpByAnotherClient_AreReported_AndTheKeyVerifiesThisDevice()
+    {
+        using var fixture = await EncryptedRoomFixture.StartAsync(f => f.SetUpEncryption = false);
+        var recoveryKey = SecretStorage.CreateRecoveryKey();
+        var identity = new TestIdentity();
+        fixture.OwnIdentity = identity;
+        fixture.StoreSecret(SecretStorage.DecodeRecoveryKey(recoveryKey), "m.cross_signing.self_signing", CryptoPrimitives.ToBase64(identity.SelfSigning.Seed));
+
+        await fixture.Context.Process("""{"next_batch":"next","device_lists":{"changed":["@bot:example.org"]}}""");
+
+        var changed = fixture.Context.ReadUpdates().Select(update => update.Value).OfType<EncryptionChanged>().Single();
+        await Assert.That(changed.State).IsEqualTo(EncryptionState.DeviceNotVerified);
+        await fixture.Context.Client.VerifyWithRecoveryKeyAsync(recoveryKey);
+        await Assert.That(fixture.Context.Client.EncryptionState).IsEqualTo(EncryptionState.Operational);
+    }
+
+    [Test]
+    public async Task OwnKeysResetByAnotherClient_AreReported_ButNotAsAChangedIdentity()
+    {
+        using var fixture = await EncryptedRoomFixture.StartAsync();
+        // Our own setup shows up as a change in the next sync; nothing changed for us.
+        await fixture.Context.Process("""{"next_batch":"next","device_lists":{"changed":["@bot:example.org"]}}""");
+        await Assert.That(fixture.Context.ReadUpdates()).IsEmpty();
+        await Assert.That(fixture.Context.Client.EncryptionState).IsEqualTo(EncryptionState.Operational);
+
+        fixture.OwnIdentity = new TestIdentity();
+        await fixture.Context.Process("""{"next_batch":"next2","device_lists":{"changed":["@bot:example.org"]}}""");
+
+        var updates = fixture.Context.ReadUpdates().Select(update => update.Value).ToList();
+        await Assert.That(updates.OfType<EncryptionChanged>().Single().State).IsEqualTo(EncryptionState.DeviceNotVerified);
+        await Assert.That(updates.OfType<ClientIssue>()).IsEmpty();
+        await Assert.That(fixture.Context.Client.EncryptionState).IsEqualTo(EncryptionState.DeviceNotVerified);
+        await Assert.That(fixture.Store.Data.PinnedMasterKeys[BotUser])
+            .IsEqualTo(CryptoPrimitives.ToBase64(fixture.OwnIdentity.Master.PublicKey));
+    }
+
+    [Test]
+    public async Task ExistingKeys_WithRecoveryKeyAtLogin_SignsDeviceWithStoredKey()
     {
         var recoveryKey = SecretStorage.CreateRecoveryKey();
         var identity = new TestIdentity();
@@ -159,7 +220,7 @@ public class EncryptionEngineTests
     }
 
     [Test]
-    public async Task ExistingIdentity_WithWrongRecoveryKey_Throws()
+    public async Task ExistingKeys_WithWrongRecoveryKeyAtLogin_Throws()
     {
         var identity = new TestIdentity();
         await Assert.That(async () => await EncryptedRoomFixture.StartAsync(f =>
@@ -168,11 +229,11 @@ public class EncryptionEngineTests
             f.GivenRecoveryKey = SecretStorage.CreateRecoveryKey();
             f.StoreSecret(SecretStorage.DecodeRecoveryKey(SecretStorage.CreateRecoveryKey()), "m.cross_signing.self_signing",
                 CryptoPrimitives.ToBase64(identity.SelfSigning.Seed));
-        })).Throws<InvalidOperationException>().WithMessageContaining("does not match");
+        })).Throws<ArgumentException>().WithMessageContaining("does not belong");
     }
 
     [Test]
-    public async Task SetUpCrossSigning_ReplacesExistingKeys_ConfirmedWithThePassword()
+    public async Task ResetEncryption_ReplacesExistingKeys_ConfirmedWithThePassword()
     {
         var identity = new TestIdentity();
         using var fixture = await EncryptedRoomFixture.StartAsync(f =>
@@ -182,7 +243,7 @@ public class EncryptionEngineTests
         });
         ClientIssueTests.ReadAll(fixture.Context.Client);
 
-        var newRecoveryKey = await fixture.Context.Client.SetUpCrossSigningAsync(EncryptedRoomFixture.Password);
+        var newRecoveryKey = await fixture.Context.Client.ResetEncryptionAsync(EncryptedRoomFixture.Password);
 
         var uploads = fixture.Context.Requests.Where(r => r.Path.EndsWith("/keys/device_signing/upload")).ToList();
         await Assert.That(uploads.Count).IsEqualTo(2);
@@ -195,7 +256,7 @@ public class EncryptionEngineTests
         await Assert.That(SecretStorage.MatchesKeyDescription(SecretStorage.DecodeRecoveryKey(newRecoveryKey),
             JsonSerializer.Deserialize<JsonElement>(fixture.AccountData[SecretStorage.KeyType(
                 JsonNode.Parse(fixture.AccountData[SecretStorage.DefaultKeyType])!["key"]!.GetValue<string>())]))).IsTrue();
-        await Assert.That(fixture.Context.Client.EncryptionState).IsEqualTo(EncryptionState.Ready);
+        await Assert.That(fixture.Context.Client.EncryptionState).IsEqualTo(EncryptionState.Operational);
         await Assert.That(fixture.Context.Requests.Any(r => r.Path.EndsWith("/keys/signatures/upload"))).IsTrue();
         // A deliberate reset is not reported as a changed identity.
         await Assert.That(ClientIssueTests.ReadAll(fixture.Context.Client).Count).IsEqualTo(0);
@@ -271,7 +332,7 @@ public class EncryptionEngineTests
     [Arguments(false)]
     public async Task WithheldKey_ExplainsUndecryptableMessage(bool hasIdentity)
     {
-        using var fixture = await EncryptedRoomFixture.StartAsync(f => f.SetUpCrossSigning = hasIdentity);
+        using var fixture = await EncryptedRoomFixture.StartAsync(f => f.SetUpEncryption = hasIdentity);
         await fixture.Context.Process("""
             {"next_batch":"next","to_device":{"events":[{"type":"m.room_key.withheld","sender":"@alice:example.org",
               "content":{"algorithm":"m.megolm.v1.aes-sha2","room_id":"!room:example.org","session_id":"withheld",
@@ -283,7 +344,7 @@ public class EncryptionEngineTests
         var issue = ClientIssueTests.ReadAll(fixture.Context.Client).Single();
         await Assert.That(issue.Message.Contains("withheld the key")).IsTrue();
         await Assert.That(issue.Message.Contains("m.unverified")).IsTrue();
-        await Assert.That(issue.Message.Contains("SetUpCrossSigningAsync")).IsEqualTo(!hasIdentity);
+        await Assert.That(issue.Message.Contains("SetUpEncryptionAsync")).IsEqualTo(!hasIdentity);
     }
 
     [Test]
@@ -321,7 +382,7 @@ public class EncryptionEngineTests
             AddKey(response, "self_signing_keys", userId, CrossSigning.CreateKey(userId, CrossSigning.SelfSigning, SelfSigning, Master));
         }
 
-        private static void AddKey(JsonObject response, string property, string userId, JsonObject key)
+        public static void AddKey(JsonObject response, string property, string userId, JsonObject key)
         {
             if (response[property] is not JsonObject keys)
                 response[property] = keys = [];
@@ -346,8 +407,11 @@ public class EncryptionEngineTests
         public const string Password = "bot-password";
         /// <summary>The recovery key given when connecting.</summary>
         public string? GivenRecoveryKey { get; set; }
-        /// <summary>Whether to create an identity after connecting, when the account has none.</summary>
-        public bool SetUpCrossSigning { get; set; } = true;
+        /// <summary>Whether to set up encryption after connecting, when the account has no keys.</summary>
+        public bool SetUpEncryption { get; set; } = true;
+        /// <summary>Our cross-signing keys and device keys as uploaded, so the server returns them like a real one.</summary>
+        private JsonObject? _uploadedSigningKeys;
+        private JsonObject? _ownDeviceKeys;
         public List<string> SavedRecoveryKeys { get; } = [];
         /// <summary>The server asks for the password before accepting signing keys, as when they replace existing ones.</summary>
         public bool RequirePasswordForSigningKeys { get; set; }
@@ -361,12 +425,8 @@ public class EncryptionEngineTests
             try
             {
                 fixture.Context.Client.Encryption = await EncryptionEngine.StartAsync(fixture.Store, fixture.Context.Client, fixture.GivenRecoveryKey);
-                if (fixture.OwnIdentity == null && fixture.SetUpCrossSigning)
-                {
-                    // Connecting reported the missing identity; the explicit setup resolves it.
-                    ClientIssueTests.ReadAll(fixture.Context.Client);
-                    fixture.SavedRecoveryKeys.Add(await fixture.Context.Client.SetUpCrossSigningAsync(Password));
-                }
+                if (fixture.OwnIdentity == null && fixture.SetUpEncryption)
+                    fixture.SavedRecoveryKeys.Add(await fixture.Context.Client.SetUpEncryptionAsync());
             }
             catch
             {
@@ -430,8 +490,16 @@ public class EncryptionEngineTests
             if (path.EndsWith("/keys/device_signing/upload") && RequirePasswordForSigningKeys && !body.Contains("\"auth\""))
                 return MatrixTestContext.Json("""{"session":"uia-session","flows":[{"stages":["m.login.password"]}],"params":{}}""",
                     System.Net.HttpStatusCode.Unauthorized);
+            if (path.EndsWith("/keys/device_signing/upload"))
+                _uploadedSigningKeys = JsonNode.Parse(body)!.AsObject();
+            if (path.EndsWith("/keys/signatures/upload"))
+                _ownDeviceKeys = JsonNode.Parse(body)![BotUser]!["BOT"]!.AsObject();
             if (path.EndsWith("/keys/upload"))
+            {
+                if (JsonNode.Parse(body)!["device_keys"] is JsonObject deviceKeys)
+                    _ownDeviceKeys = deviceKeys;
                 return MatrixTestContext.Json("""{"one_time_key_counts":{"signed_curve25519":50}}""");
+            }
             if (path.EndsWith("/members"))
                 return MatrixTestContext.Json("""
                     {"chunk":[{"type":"m.room.member","state_key":"@alice:example.org","content":{"membership":"join"}},
@@ -455,8 +523,14 @@ public class EncryptionEngineTests
             }
             if (body.Contains(BotUser))
             {
-                devices[BotUser] = new JsonObject();
-                OwnIdentity?.AddTo(response, BotUser);
+                devices[BotUser] = _ownDeviceKeys == null ? new JsonObject() : new JsonObject { ["BOT"] = _ownDeviceKeys.DeepClone() };
+                if (OwnIdentity != null)
+                    OwnIdentity.AddTo(response, BotUser);
+                else if (_uploadedSigningKeys != null)
+                {
+                    TestIdentity.AddKey(response, "master_keys", BotUser, _uploadedSigningKeys["master_key"]!.DeepClone().AsObject());
+                    TestIdentity.AddKey(response, "self_signing_keys", BotUser, _uploadedSigningKeys["self_signing_key"]!.DeepClone().AsObject());
+                }
             }
             return response;
         }

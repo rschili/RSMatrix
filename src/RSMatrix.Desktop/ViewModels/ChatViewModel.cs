@@ -31,6 +31,42 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         _getNow = getNow ?? (() => DateTimeOffset.Now);
         Media = new MediaLoader(session);
         Presence = new OwnPresenceViewModel(session, _getNow, ReportIssue, _lifetime.Token);
+        _security = session.Security;
+        ShowSecurityScreen(null);
+    }
+
+    private LoginSecurity _security;
+
+    /// <summary>Covers the chats until this login can take part in them. Null when it can.</summary>
+    [ObservableProperty]
+    public partial LoginSecurityViewModel? SecurityScreen { get; private set; }
+
+    private void ShowSecurityScreen(string? notice)
+    {
+        if (_security == LoginSecurity.Confirmed)
+        {
+            if (SecurityScreen?.Page != LoginSecurityPage.RecoveryKey)
+                SecurityScreen = null;
+            return;
+        }
+        LoginSecurityViewModel? screen = null;
+        screen = new LoginSecurityViewModel(_session, _security, notice, () =>
+        {
+            if (SecurityScreen != screen)
+                return;
+            _security = LoginSecurity.Confirmed;
+            SecurityScreen = null;
+        }, SignOutAsync);
+        SecurityScreen = screen;
+        if (_security == LoginSecurity.EncryptionNotSetUp)
+            screen.SetUpCommand.Execute(null);
+    }
+
+    private async Task SignOutAsync()
+    {
+        await _session.SignOutAsync();
+        await DisposeAsync();
+        _onSessionEnded(null);
     }
 
     public ChatUser CurrentUser => _session.CurrentUser;
@@ -272,6 +308,13 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
                 break;
             case IssueReported issue:
                 Issue = issue.Message;
+                break;
+            case LoginSecurityChanged changed:
+                var notice = _security == LoginSecurity.EncryptionNotSetUp
+                    ? "Encryption was set up for your account in another app."
+                    : "Your encryption was reset in another app.";
+                _security = changed.Security;
+                ShowSecurityScreen(notice);
                 break;
             case PresenceChanged changed:
                 if (changed.UserId == CurrentUser.UserId)

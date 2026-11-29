@@ -103,22 +103,19 @@ For troubleshooting, set the environment variable `RSMATRIX_DIAGNOSTICS` before 
 
 Encryption is on when the client has a store directory. Without one, encrypted messages are ignored and sending to encrypted rooms throws. On its own, encryption only publishes keys for this device and never changes the account, so a store costs nothing for bots in unencrypted rooms.
 
-Encrypted rooms only work between devices the account vouches for, called cross-signed devices. As the spec recommends, RSMatrix only shares keys with cross-signed devices and only shows encrypted messages from them, and other clients increasingly do the same. Logging in or resuming never creates or changes the account's cross-signing identity:
-
-- If the account has an identity, pass its recovery key once per new device, and the client signs the device with it:
+Encrypted rooms only work between devices verified with the account's encryption keys.
 
   ```cs
   await using MatrixClient client = await MatrixClient.LoginAsync(userId, password, cancellationToken,
       storeDirectory: store, recoveryKey: Environment.GetEnvironmentVariable("MATRIX_RECOVERY_KEY"));
+
+  await client.VerifyWithRecoveryKeyAsync(recoveryKey);
   ```
 
-- If the account has none, or its recovery key is lost, `SetUpCrossSigningAsync` creates a new identity, replacing the existing one, and returns its recovery key. Save the key somewhere safe, apart from the store; other devices of the account need it once.
+  If the recovery key is lost and no verified device is left, `ResetEncryptionAsync(password)` can replace the account's keys and returns a new recovery key. Other devices then need to be verified again, and other users see that the keys changed.
+- `Operational`: encrypted rooms work.
 
-  ```cs
-  string recoveryKey = await client.SetUpCrossSigningAsync(password);
-  ```
-
-`client.EncryptionState` provides info on encryption: `Off` without a store, `NoIdentity`, `DeviceNotSigned` (also reported as a `ClientIssue` of kind `DeviceNotCrossSigned`, with the reason) or `Ready`.
+When another client sets up or resets the account's encryption, `client.Updates` reports `EncryptionChanged` with the new state.
 
 > [!WARNING]
 > The encryption code was written by AI, from the Matrix specification. It has been tested locally against a synapse server, but I have not done any real-world testing yet.

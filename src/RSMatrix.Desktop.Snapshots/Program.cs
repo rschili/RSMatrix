@@ -127,6 +127,38 @@ void RenderSample()
     RenderUpload(chat);
 
     RenderSettings(chat);
+    RenderLoginSecurity();
+}
+
+// The screen that covers the chats until this login is confirmed.
+void RenderLoginSecurity()
+{
+    Appearance.Apply(Application.Current!, new AppearanceSettings { Theme = ThemePreference.Light });
+    main.OpenSession(new SampleChatSession { Security = LoginSecurity.EncryptionNotSetUp });
+    Pump(TimeSpan.FromMilliseconds(400));
+    Save("security-recovery-key");
+
+    main.OpenSession(new SampleChatSession { Security = LoginSecurity.NotConfirmed });
+    var screen = main.Chat!.SecurityScreen!;
+    Pump(TimeSpan.FromMilliseconds(400));
+    Save("security-confirm");
+    screen.EnteredRecoveryKey = "EsTc oGp8 wrong";
+    screen.ConfirmCommand.Execute(null);
+    Pump(TimeSpan.FromMilliseconds(300));
+    Save("security-confirm-wrong-key");
+    screen.ShowResetCommand.Execute(null);
+    Pump(TimeSpan.FromMilliseconds(300));
+    Save("security-reset");
+
+    main.OpenSession(new SampleChatSession());
+    Pump(TimeSpan.FromMilliseconds(400));
+    main.Chat!.Apply(new LoginSecurityChanged(LoginSecurity.NotConfirmed));
+    Pump(TimeSpan.FromMilliseconds(400));
+    Save("security-reset-elsewhere");
+    Application.Current!.RequestedThemeVariant = ThemeVariant.Dark;
+    Pump(TimeSpan.FromMilliseconds(400));
+    Save("security-reset-elsewhere-dark");
+    Application.Current!.RequestedThemeVariant = ThemeVariant.Light;
 }
 
 // The end of the General room in each message layout and theme, as small pictures for the settings dialog.
@@ -228,6 +260,17 @@ async Task RenderLiveAsync(string userId, string password, string homeserver)
         Pump(TimeSpan.FromMilliseconds(200));
     Pump(TimeSpan.FromSeconds(2));
     Console.WriteLine($"Connection: {chat.ConnectionText}. Rooms: {string.Join(", ", chat.Rooms.Select(r => r.Name))}");
+    if (chat.SecurityScreen is { } security)
+    {
+        Save("live-security");
+        Console.WriteLine($"Security screen: {security.Page}. {security.ErrorMessage}");
+        if (security.Page != LoginSecurityPage.RecoveryKey)
+        {
+            await CloseAsync();
+            return;
+        }
+        security.ContinueCommand.Execute(null);
+    }
     foreach (var room in chat.Rooms.ToList())
     {
         chat.SelectedConversation = room;
@@ -237,7 +280,11 @@ async Task RenderLiveAsync(string userId, string password, string homeserver)
 
     // Scroll back through the room with the longest history. Each step should load older messages
     // while the messages on screen stay where they are.
-    var longest = chat.Rooms.MaxBy(r => r.Timeline.MessageCount)!;
+    if (chat.Rooms.MaxBy(r => r.Timeline.MessageCount) is not { } longest)
+    {
+        await CloseAsync();
+        return;
+    }
     chat.SelectedConversation = longest;
     Pump(TimeSpan.FromSeconds(2));
     var scroller = window.GetVisualDescendants().OfType<ScrollViewer>().First(s => s.Name == "Scroller");
@@ -250,7 +297,7 @@ async Task RenderLiveAsync(string userId, string password, string homeserver)
         Console.WriteLine($"Step {step}: {longest.Timeline.MessageCount} messages, offset {scroller.Offset.Y:0}, extent {scroller.Extent.Height:0}");
         Save($"live-scrollback-{step}b");
     }
-    await main.CloseAsync();
+    await CloseAsync();
 }
 
 // Hovers a message, reacts through the picker, takes the reaction back, opens the menu, replies and opens a thread.
@@ -398,6 +445,15 @@ void Invoke(Control control)
 Point Center(Control control)
     => control.TranslatePoint(new Point(control.Bounds.Width / 2, control.Bounds.Height / 2), window)
        ?? throw new InvalidOperationException("Not on screen.");
+
+// Closing continues on the UI thread, which only runs while pumped.
+async Task CloseAsync()
+{
+    var closing = main.CloseAsync();
+    while (!closing.IsCompleted)
+        Pump(TimeSpan.FromMilliseconds(100));
+    await closing;
+}
 
 void Click(Control control)
 {

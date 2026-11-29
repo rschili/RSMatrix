@@ -128,8 +128,8 @@ internal sealed class LocalHomeserver : IAsyncDisposable
     private async Task<MatrixClient> TrackAsync(string user, MatrixClient client, bool crossSign)
     {
         _clients.Add(client);
-        if (crossSign && client.EncryptionState == EncryptionState.NoIdentity)
-            RecoveryKeys[user] = await client.SetUpCrossSigningAsync(Password);
+        if (crossSign && client.EncryptionState == EncryptionState.AccountNotSetUp)
+            RecoveryKeys[user] = await client.SetUpEncryptionAsync();
         return client;
     }
 

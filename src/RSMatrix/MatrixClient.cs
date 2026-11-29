@@ -41,30 +41,67 @@ public sealed class MatrixClient : IAsyncDisposable
     internal EncryptionEngine? Encryption { get; set; }
 
     /// <summary>
-    /// How ready the client is for encrypted rooms. Encryption is on when the client was logged in with a store directory.
-    /// Clients that follow the spec only share keys with devices their owner cross-signed and only show encrypted
-    /// messages from them, so this device works in encrypted rooms once it is <see cref="EncryptionState.Ready"/>.
+    /// Whether this client can read and send in encrypted rooms. Encryption needs a store directory. Clients that follow
+    /// the spec only share keys with devices verified with the account's keys, and only show encrypted messages from them,
+    /// so this device works in encrypted rooms once it is <see cref="EncryptionState.Operational"/>. When another client
+    /// sets up or resets the account's encryption, <see cref="Updates"/> reports <see cref="EncryptionChanged"/>.
     /// </summary>
-    public EncryptionState EncryptionState => Encryption?.State ?? EncryptionState.Off;
+    public EncryptionState EncryptionState => Encryption?.State ?? EncryptionState.NoStore;
 
     /// <summary>
-    /// Creates new cross-signing keys for the account, protected by a new recovery key, and signs this device with them.
-    /// Replaces the keys the account had before. Returns the recovery key: save it somewhere safe, apart from the store
-    /// directory. Every new device of the account needs it once, and nobody can recover it for you.
+    /// Creates the account's encryption keys, stores them on the server protected by a new recovery key, and verifies
+    /// this device. Only for an account without keys (<see cref="EncryptionState.AccountNotSetUp"/>). Returns the recovery
+    /// key: show it to the user. Other devices of the account can be verified with it, and it is the only way back to
+    /// encrypted messages when no verified device is left. Nobody can recover it.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">
+    /// The client has no store directory, the account already has keys (<see cref="ResetEncryptionAsync"/> replaces them),
+    /// or the server refused the keys.
+    /// </exception>
+    public Task<string> SetUpEncryptionAsync()
+    {
+        ObjectDisposedException.ThrowIf(_disposed != 0, this);
+        return RequireEncryption().SetUpEncryptionAsync();
+    }
+
+    /// <summary>
+    /// Replaces the account's encryption keys and recovery key with new ones, and verifies this device. For when the
+    /// recovery key is lost and no verified device is left. Returns the new recovery key.
     /// </summary>
     /// <remarks>
-    /// Other devices of the account lose their cross-signature: they need the new recovery key once to be signed again.
-    /// Other users' clients see that the account's identity changed. Servers ask for the password before they replace
-    /// existing keys; servers that want a confirmation in the browser instead are not supported.
+    /// This device can't read older encrypted messages it doesn't hold the keys for. Other devices of the account are no
+    /// longer verified and get <see cref="EncryptionChanged"/>. Other users' clients see that the account's keys changed.
+    /// Servers ask for the password before they replace keys; servers that want a confirmation in the browser instead
+    /// are not supported.
     /// </remarks>
-    /// <exception cref="InvalidOperationException">Encryption is not enabled, or the server refused the new keys.</exception>
-    public Task<string> SetUpCrossSigningAsync(string password)
+    /// <exception cref="InvalidOperationException">The client has no store directory, or the server refused the new keys.</exception>
+    public Task<string> ResetEncryptionAsync(string password)
     {
         ArgumentException.ThrowIfNullOrEmpty(password);
         ObjectDisposedException.ThrowIf(_disposed != 0, this);
-        return Encryption?.SetUpCrossSigningAsync(password)
-           ?? throw new InvalidOperationException("Cross-signing needs encryption; log in with a store directory.");
+        return RequireEncryption().ResetEncryptionAsync(password);
     }
+
+    /// <summary>
+    /// Verifies this device with the account's recovery key, in the format clients show it ("EsTc oGp8 ..."; spaces don't
+    /// matter). Does nothing when the device is verified already.
+    /// </summary>
+    /// <exception cref="ArgumentException">The recovery key is malformed or doesn't belong to the account.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The client has no store directory, the account has no keys, its keys aren't stored under a recovery key (for
+    /// example when another client created them without one), or the server refused the signature.
+    /// </exception>
+    public Task VerifyWithRecoveryKeyAsync(string recoveryKey)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(recoveryKey);
+        ObjectDisposedException.ThrowIf(_disposed != 0, this);
+        return RequireEncryption().VerifyWithRecoveryKeyAsync(recoveryKey);
+    }
+
+    private EncryptionEngine RequireEncryption()
+        => Encryption ?? throw new InvalidOperationException("Encryption needs a store directory; log in with one.");
+
+    internal void ReportEncryptionChanged(EncryptionState state) => _updates.Writer.TryWrite(new EncryptionChanged(state));
 
     private ConcurrentDictionary<string, Room> _rooms = new(StringComparer.Ordinal);
     /// <summary>The direct chats m.direct lists, room IDs by the user ID of the other person. See <see cref="Room.IsDirect"/>.</summary>
@@ -257,9 +294,11 @@ public sealed class MatrixClient : IAsyncDisposable
     /// </param>
     /// <param name="logger">logger</param>
     /// <param name="recoveryKey">
-    /// The account's recovery key, in the format other clients show it ("EsTc oGp8 ..."; spaces don't matter). Used
-    /// when the account has a cross-signing identity, to sign this new device. Without it, the device stays unsigned;
-    /// see <see cref="EncryptionState"/>. A key that doesn't belong to the account makes LoginAsync throw.
+    /// The account's recovery key, in the format other clients show it ("EsTc oGp8 ..."; spaces don't matter), to verify
+    /// this new device when the account has encryption keys. For bots; apps can call
+    /// <see cref="VerifyWithRecoveryKeyAsync"/> after logging in. Without it, the device stays unverified; see
+    /// <see cref="EncryptionState"/>. A key that doesn't belong to the account makes LoginAsync throw
+    /// <see cref="ArgumentException"/>; other reasons the device can't be verified are logged.
     /// </param>
     /// <exception cref="ArgumentException">Provided arguments not valid</exception>
     /// <exception cref="InvalidOperationException">Mostly if connection fails</exception>
@@ -301,8 +340,7 @@ public sealed class MatrixClient : IAsyncDisposable
     /// <param name="password">(optional) The account password, to log in again after a soft logout.</param>
     /// <param name="logger">logger</param>
     /// <param name="recoveryKey">
-    /// The account's recovery key, to sign this device if the account has a cross-signing identity that hasn't signed
-    /// it yet. See <see cref="LoginAsync"/>.
+    /// The account's recovery key, to verify this device if it isn't verified yet. See <see cref="LoginAsync"/>.
     /// </param>
     /// <exception cref="PasswordRequiredException">The server ended the session, and no password was given.</exception>
     /// <exception cref="SessionEndedException">The server deleted the device.</exception>

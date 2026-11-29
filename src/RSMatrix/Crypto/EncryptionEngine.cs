@@ -51,7 +51,6 @@ internal sealed class EncryptionEngine
 
     private readonly EncryptionStore _store;
     private readonly MatrixClient _client;
-    private readonly string? _recoveryKey;
     private readonly HttpClientParameters _http;
     private readonly string _userId;
     private readonly string _deviceId;
@@ -73,11 +72,10 @@ internal sealed class EncryptionEngine
     private JsonObject? _crossSignedDeviceKeys;
     private bool _accountHasIdentity;
 
-    private EncryptionEngine(EncryptionStore store, MatrixClient client, string? recoveryKey)
+    private EncryptionEngine(EncryptionStore store, MatrixClient client)
     {
         _store = store;
         _client = client;
-        _recoveryKey = recoveryKey;
         _http = client.HttpClientParameters;
         _userId = store.Data.UserId;
         _deviceId = store.Data.DeviceId;
@@ -88,20 +86,31 @@ internal sealed class EncryptionEngine
     private string SigningKey => CryptoPrimitives.ToBase64(Account.SigningKey);
 
     /// <summary>
-    /// Publishes our device keys on first use, checks that the server agrees with the store, and signs the device
-    /// with the account's cross-signing keys if it isn't signed yet and the recovery key unlocks them.
-    /// Never creates or changes the account's identity.
+    /// Publishes our device keys on first use, checks that the server agrees with the store, reads the account's keys,
+    /// and verifies the device with the recovery key if it isn't verified yet. Never creates or changes the account's keys.
+    /// A recovery key that doesn't belong to the account throws; other reasons the device can't be verified are logged.
     /// </summary>
     public static async Task<EncryptionEngine> StartAsync(EncryptionStore store, MatrixClient client, string? recoveryKey)
     {
-        var engine = new EncryptionEngine(store, client, recoveryKey);
+        var engine = new EncryptionEngine(store, client);
         await engine.PublishDeviceKeysAsync().ConfigureAwait(false);
-        await engine.SignDeviceIfNeededAsync().ConfigureAwait(false);
+        var ownKeys = await engine.ReadOwnKeysAsync().ConfigureAwait(false);
+        if (recoveryKey != null && ownKeys.Identity != null && engine._crossSignedDeviceKeys == null)
+        {
+            try
+            {
+                await engine.VerifyWithRecoveryKeyAsync(recoveryKey, ownKeys.Identity, ownKeys.OwnDevice).ConfigureAwait(false);
+            }
+            catch (InvalidOperationException ex)
+            {
+                engine.Logger.LogWarning("Device {DeviceId} stays unverified: {Reason}", engine._deviceId, ex.Message);
+            }
+        }
         return engine;
     }
 
-    public EncryptionState State => _crossSignedDeviceKeys != null ? EncryptionState.Ready
-        : _accountHasIdentity ? EncryptionState.DeviceNotSigned : EncryptionState.NoIdentity;
+    public EncryptionState State => _crossSignedDeviceKeys != null ? EncryptionState.Operational
+        : _accountHasIdentity ? EncryptionState.DeviceNotVerified : EncryptionState.AccountNotSetUp;
 
     private async Task PublishDeviceKeysAsync()
     {
@@ -136,52 +145,88 @@ internal sealed class EncryptionEngine
         Logger.LogInformation("Published encryption keys for device {DeviceId}.", _deviceId);
     }
 
-    /// <summary>Signs this device with the account's cross-signing keys, unlocked with the recovery key, unless it is signed already.</summary>
-    private async Task SignDeviceIfNeededAsync()
+    private sealed record OwnKeys(UserIdentity? Identity, JsonElement? OwnDevice);
+
+    /// <summary>Reads the account's keys from the server and whether they verify this device, and updates <see cref="State"/>.</summary>
+    private async Task<OwnKeys> ReadOwnKeysAsync()
     {
         var (identity, ownDevice, hasInvalidIdentity) = await QueryOwnIdentityAsync().ConfigureAwait(false);
         _accountHasIdentity = identity != null || hasInvalidIdentity;
+        _crossSignedDeviceKeys = null;
         if (hasInvalidIdentity)
+            Logger.LogWarning("The account's published master key is invalid, so device {DeviceId} can't be verified. " +
+                "MatrixClient.ResetEncryptionAsync replaces it.", _deviceId);
+        else if (identity == null)
+            Logger.LogInformation("The account has no encryption keys, so device {DeviceId} is not verified.", _deviceId);
+        else
         {
-            ReportNotCrossSigned("the account's published master key is invalid. MatrixClient.SetUpCrossSigningAsync replaces it");
-            return;
+            PinMasterKey(_userId, identity.MasterKey);
+            if (ownDevice is { } published && CrossSigning.IsDeviceCrossSigned(published, _userId, _deviceId, identity))
+                RememberCrossSignedDeviceKeys(published);
+            else
+                Logger.LogInformation("Device {DeviceId} is not verified with the account's keys.", _deviceId);
         }
-        if (identity == null)
-        {
-            Logger.LogInformation("The account has no cross-signing identity, so device {DeviceId} is not cross-signed.", _deviceId);
-            return;
-        }
+        return new OwnKeys(identity, ownDevice);
+    }
 
-        PinMasterKey(_userId, identity.MasterKey);
-        if (ownDevice is { } published && CrossSigning.IsDeviceCrossSigned(published, _userId, _deviceId, identity))
+    /// <summary>
+    /// Another client may have set up or reset the account's keys. Reads them again and reports a changed state.
+    /// </summary>
+    private async Task RecheckOwnKeysAsync()
+    {
+        var before = State;
+        try
         {
-            Logger.LogDebug("Device {DeviceId} is cross-signed.", _deviceId);
-            RememberCrossSignedDeviceKeys(published);
+            await ReadOwnKeysAsync().ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is MatrixResponseException or HttpRequestException)
+        {
+            Logger.LogWarning(ex, "Could not read the account's encryption keys after they changed.");
             return;
         }
+        if (State != before)
+        {
+            Logger.LogInformation("Another client changed the account's encryption keys: {Before} -> {After}.", before, State);
+            _client.ReportEncryptionChanged(State);
+        }
+    }
 
-        if (await ReadStoredSelfSigningKeyAsync().ConfigureAwait(false) is not { } stored)
+    public async Task VerifyWithRecoveryKeyAsync(string recoveryKey)
+    {
+        await _lock.WaitAsync(_http.CancellationToken).ConfigureAwait(false);
+        try
         {
-            ReportNotCrossSigned("the account's signing keys are not in secret storage, so a recovery key can't unlock them. " +
-                "MatrixClient.SetUpCrossSigningAsync creates new ones");
-            return;
+            var ownKeys = await ReadOwnKeysAsync().ConfigureAwait(false);
+            if (ownKeys.Identity == null)
+                throw new InvalidOperationException(_accountHasIdentity
+                    ? "The account's published encryption keys are invalid. MatrixClient.ResetEncryptionAsync replaces them."
+                    : "The account has no encryption keys yet. MatrixClient.SetUpEncryptionAsync creates them.");
+            if (_crossSignedDeviceKeys == null)
+                await VerifyWithRecoveryKeyAsync(recoveryKey, ownKeys.Identity, ownKeys.OwnDevice).ConfigureAwait(false);
         }
-        if (_recoveryKey == null)
+        finally
         {
-            ReportNotCrossSigned("signing it needs the account's recovery key, and none was given. Resume or log in once with the recovery key");
-            return;
+            _lock.Release();
         }
+    }
+
+    /// <summary>Unlocks the self-signing key from secret storage with the recovery key and signs this device with it.</summary>
+    private async Task VerifyWithRecoveryKeyAsync(string encodedRecoveryKey, UserIdentity identity, JsonElement? ownDevice)
+    {
         byte[] recoveryKey;
         try
         {
-            recoveryKey = SecretStorage.DecodeRecoveryKey(_recoveryKey);
+            recoveryKey = SecretStorage.DecodeRecoveryKey(encodedRecoveryKey);
         }
         catch (FormatException ex)
         {
             throw new ArgumentException($"The recovery key is invalid: {ex.Message}", "recoveryKey", ex);
         }
+        if (await ReadStoredSelfSigningKeyAsync().ConfigureAwait(false) is not { } stored)
+            throw new InvalidOperationException("The account's keys aren't stored under a recovery key, so a recovery key can't " +
+                "verify this device. Another client may have created them without one.");
         if (!SecretStorage.MatchesKeyDescription(recoveryKey, stored.KeyDescription))
-            throw new InvalidOperationException("The recovery key does not match the account's secret storage.");
+            throw new ArgumentException("The recovery key does not belong to the account.", "recoveryKey");
 
         Ed25519KeyPair selfSigningKey;
         try
@@ -193,19 +238,36 @@ internal sealed class EncryptionEngine
             throw new InvalidOperationException("The account's self-signing key can't be read with this recovery key.", ex);
         }
         if (CryptoPrimitives.ToBase64(selfSigningKey.PublicKey) != identity.SelfSigningKey)
-        {
-            ReportNotCrossSigned("the signing keys in secret storage don't match the published ones. " +
-                "MatrixClient.SetUpCrossSigningAsync creates new ones");
-            return;
-        }
+            throw new InvalidOperationException("The signing keys stored under the recovery key don't match the account's published " +
+                "keys. MatrixClient.ResetEncryptionAsync replaces them.");
         await SignOwnDeviceAsync(selfSigningKey, ownDevice).ConfigureAwait(false);
+    }
+
+    /// <summary>Creates the account's first keys and a recovery key, and signs this device. Returns the recovery key.</summary>
+    public async Task<string> SetUpEncryptionAsync()
+    {
+        await _lock.WaitAsync(_http.CancellationToken).ConfigureAwait(false);
+        try
+        {
+            var (identity, ownDevice, hasInvalidIdentity) = await QueryOwnIdentityAsync().ConfigureAwait(false);
+            if (identity != null || hasInvalidIdentity)
+            {
+                _accountHasIdentity = true;
+                throw new InvalidOperationException("The account already has encryption keys. MatrixClient.ResetEncryptionAsync replaces them.");
+            }
+            return await CreateIdentityAsync(ownDevice, password: null).ConfigureAwait(false);
+        }
+        finally
+        {
+            _lock.Release();
+        }
     }
 
     /// <summary>
     /// Creates new signing keys and a new recovery key, replacing existing ones, and signs this device.
     /// Other devices of the account lose their cross-signature. Returns the recovery key.
     /// </summary>
-    public async Task<string> SetUpCrossSigningAsync(string password)
+    public async Task<string> ResetEncryptionAsync(string password)
     {
         await _lock.WaitAsync(_http.CancellationToken).ConfigureAwait(false);
         try
@@ -237,7 +299,7 @@ internal sealed class EncryptionEngine
     /// Creates new signing keys and a new recovery key, stores the private keys in secret storage under it,
     /// publishes the keys and signs this device. Returns the encoded recovery key.
     /// </summary>
-    private async Task<string> CreateIdentityAsync(JsonElement? ownDevice, string password)
+    private async Task<string> CreateIdentityAsync(JsonElement? ownDevice, string? password)
     {
         var recoveryKey = RandomNumberGenerator.GetBytes(32);
 
@@ -275,7 +337,7 @@ internal sealed class EncryptionEngine
     /// Since v1.11 servers accept the first upload without authentication. Replacing existing keys needs the password,
     /// through user-interactive authentication.
     /// </summary>
-    private async Task UploadCrossSigningKeysAsync(JsonObject body, string password)
+    private async Task UploadCrossSigningKeysAsync(JsonObject body, string? password)
     {
         const string path = "/_matrix/client/v3/keys/device_signing/upload";
         string? session;
@@ -295,6 +357,9 @@ internal sealed class EncryptionEngine
                     "The server wants a confirmation other than the password to change the account's signing keys, " +
                     $"which RSMatrix doesn't support. Its options: {(flows.ValueKind == JsonValueKind.Array ? flows.GetRawText() : "none")}.", ex);
             session = GetString(challenge, "session");
+            if (password == null)
+                throw new InvalidOperationException("The server asks for the password before it accepts the account's first " +
+                    "encryption keys. MatrixClient.ResetEncryptionAsync sets them up with the password.", ex);
         }
 
         body["auth"] = new JsonObject
@@ -332,10 +397,7 @@ internal sealed class EncryptionEngine
         var response = await RequestAsync("Uploading the device's cross-signing signature", "/_matrix/client/v3/keys/signatures/upload",
             HttpMethod.Post, new JsonObject { [_userId] = new JsonObject { [_deviceId] = deviceKeys } }, retry: true).ConfigureAwait(false);
         if (response.TryGetProperty("failures", out var failures) && failures.ValueKind == JsonValueKind.Object && failures.EnumerateObject().Any())
-        {
-            ReportNotCrossSigned($"the server rejected its signature: {failures.GetRawText()}");
-            return;
-        }
+            throw new InvalidOperationException($"The server rejected the signature for device {_deviceId}: {failures.GetRawText()}");
         _crossSignedDeviceKeys = deviceKeys;
         Logger.LogInformation("Cross-signed device {DeviceId}.", _deviceId);
     }
@@ -346,12 +408,10 @@ internal sealed class EncryptionEngine
         _crossSignedDeviceKeys.Remove("unsigned");
     }
 
-    private void ReportNotCrossSigned(string reason)
-        => _client.ReportIssue(ClientIssueKind.DeviceNotCrossSigned,
-            $"Device {_deviceId} is not cross-signed: {reason}. Clients that follow the spec's recommendation " +
-            "won't share keys with it or show its encrypted messages.");
-
-    /// <summary>Remembers the user's master key and reports when it differs from the one seen before.</summary>
+    /// <summary>
+    /// Remembers the user's master key and reports when it differs from the one seen before. Our own account's changes
+    /// come as <see cref="EncryptionChanged"/> instead.
+    /// </summary>
     private void PinMasterKey(string userId, string masterKey)
     {
         var pinned = _store.Data.PinnedMasterKeys.GetValueOrDefault(userId);
@@ -359,7 +419,7 @@ internal sealed class EncryptionEngine
             return;
         _store.Data.PinnedMasterKeys[userId] = masterKey;
         _store.Save();
-        if (pinned != null)
+        if (pinned != null && userId != _userId)
         {
             _client.ReportIssue(ClientIssueKind.IdentityChanged,
                 $"The cross-signing identity of {userId} changed. Only devices signed by the new identity are trusted now.", userId: userId);
@@ -394,6 +454,8 @@ internal sealed class EncryptionEngine
                 ForgetDevices(user);
             foreach (var user in response.DeviceLists?.Left ?? [])
                 ForgetDevices(user);
+            if (response.DeviceLists?.Changed?.Contains(_userId) == true)
+                await RecheckOwnKeysAsync().ConfigureAwait(false);
 
             var changed = false;
             foreach (var ev in response.ToDevice?.Events ?? [])
@@ -742,7 +804,7 @@ internal sealed class EncryptionEngine
         if (!_store.Data.InboundGroupSessions.TryGetValue(sessionId, out var record))
         {
             failure = _withheldSessions.TryGetValue(sessionId, out var code)
-                ? $"the sender withheld the key from this device ({DescribeWithheldCode(code)}){(code == UnverifiedCode && State == EncryptionState.NoIdentity ? ". The account has no cross-signing identity; MatrixClient.SetUpCrossSigningAsync creates one" : "")}"
+                ? $"the sender withheld the key from this device ({DescribeWithheldCode(code)}){(code == UnverifiedCode ? DescribeUnverifiedState() : "")}"
                 : "the sender has not shared the key for it with this device";
             Logger.LogWarning("Cannot decrypt event {EventId} in {RoomId}: no key for session {SessionId}.", encrypted.EventId, roomId, sessionId);
             return null;
@@ -1142,6 +1204,13 @@ internal sealed class EncryptionEngine
             body == null ? null : JsonContent.Create(body));
         return retry ? MatrixRetry.ExecuteAsync(_http, operation, Send) : Send();
     }
+
+    private string DescribeUnverifiedState() => State switch
+    {
+        EncryptionState.AccountNotSetUp => ". The account has no encryption keys; MatrixClient.SetUpEncryptionAsync creates them",
+        EncryptionState.DeviceNotVerified => ". This device is not verified; MatrixClient.VerifyWithRecoveryKeyAsync verifies it",
+        _ => ""
+    };
 
     private static string DescribeWithheldCode(string code) => code switch
     {

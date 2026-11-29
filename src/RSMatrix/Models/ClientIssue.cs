@@ -9,12 +9,9 @@ public enum ClientIssueKind
     RoomKeyNotShared,
 
     /// <summary>
-    /// The account has a cross-signing identity, but this device is not signed by it, for example because no recovery key
-    /// was given. Clients that follow the spec won't share keys with it. See <see cref="MatrixClient.EncryptionState"/>.
+    /// Another user's encryption keys changed, usually because they reset their encryption. Only devices signed by the
+    /// new keys are trusted. Changes to our own account come as <see cref="EncryptionChanged"/>.
     /// </summary>
-    DeviceNotCrossSigned,
-
-    /// <summary>A user's cross-signing identity changed. Only devices signed by the new identity are trusted.</summary>
     IdentityChanged
 }
 

@@ -16,7 +16,11 @@ make desktop DESKTOP_USER=carol     # any other seeded user
 
 `make desktop` starts with fresh local data each time, because a recreated server no longer knows the old device. Run the project without arguments to use the normal data directory and the sign-in dialog.
 
-Command line options: `--sample`, `--data-dir DIR`, `--user ID`, `--password PW`, `--homeserver URL`, `--recovery-key-file PATH`, `--verbose`. The app reads the account's recovery key from that file, by default in the account's data directory, when a new device needs it to be cross-signed. `make desktop` keeps it next to the data directory, so it survives the fresh start. The app doesn't set up cross-signing for an account without it yet. With a password, the app signs in right away. Without one, it resumes the stored session of the last account and only asks for the password if the server ended the session. Logs go to the console.
+Command line options: `--sample`, `--data-dir DIR`, `--user ID`, `--password PW`, `--homeserver URL`, `--recovery-key-file PATH`, `--verbose`. The recovery key file is for development: the app confirms a new login with the key in it and writes the key there after setting up or resetting encryption. `make desktop` keeps it next to the data directory, so fresh starts don't ask for it. With a password, the app signs in right away. Without one, it resumes the stored session of the last account and only asks for the password if the server ended the session. Logs go to the console.
+
+## Encryption
+
+A login can only use the app once it's confirmed. Right after signing in, a screen covers the chats: an account without encryption gets it set up and the user sees the recovery key; otherwise the user enters the recovery key, resets the encryption with the password, or signs out. When another app resets the account's encryption, the same screen comes back and says so. See `ViewModels/LoginSecurityViewModel.cs`.
 
 ## Settings
 
@@ -30,7 +34,7 @@ The line below the user's name in the bottom left shows the presence and status 
 
 ## Looking at it without a display
 
-`make desktop-snapshots` renders the app headless with sample data and writes PNG files to `temp/snapshots`: the signed-out window and sign-in dialog, each sample room in light and dark, the message actions, a thread, scrolling back, the composer, a narrow window, the member list in a wide and a narrow window, the presence menu, the upload dialog, the settings dialog, the classic message layout and a few appearance choices. With `--live USER_ID PASSWORD HOMESERVER` it signs in to a server instead and renders every room.
+`make desktop-snapshots` renders the app headless with sample data and writes PNG files to `temp/snapshots`: the signed-out window and sign-in dialog, each sample room in light and dark, the message actions, a thread, scrolling back, the composer, a narrow window, the member list in a wide and a narrow window, the presence menu, the upload dialog, the settings dialog, the classic message layout, a few appearance choices, and the screens that confirm a login (`security-*`). With `--live USER_ID PASSWORD HOMESERVER` it signs in to a server instead and renders every room.
 
 ## How it is built
 
