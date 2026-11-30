@@ -517,6 +517,18 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         }
     }
 
+    internal async Task SetFavouriteAsync(RoomViewModel room, bool isFavourite)
+    {
+        try
+        {
+            await _session.SetFavouriteAsync(room.RoomId, isFavourite, _lifetime.Token);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            ReportIssue(isFavourite ? $"Adding {room.Name} to favourites failed: {ex.Message}" : $"Removing {room.Name} from favourites failed: {ex.Message}", room);
+        }
+    }
+
     internal void AskToInvite(RoomViewModel room)
     {
         if (!room.Permissions.Invite)
@@ -681,10 +693,10 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
                 AskAboutInvite(invite);
                 break;
             case RoomUpdated updated when _roomsById.TryGetValue(updated.Room.RoomId, out var room):
-                var (wasDirect, hadUnread) = (room.IsDirect, room.HasUnread);
+                var (wasDirect, hadUnread, wasFavourite) = (room.IsDirect, room.HasUnread, room.IsFavourite);
                 var memberCounts = (room.JoinedMemberCount, room.InvitedMemberCount);
                 GetOrAddRoom(updated.Room);
-                if (room.IsDirect != wasDirect || room.HasUnread != hadUnread)
+                if (room.IsDirect != wasDirect || room.HasUnread != hadUnread || room.IsFavourite != wasFavourite)
                     RefreshSidebar();
                 if (room == _membersRoom && memberCounts != (room.JoinedMemberCount, room.InvitedMemberCount))
                     _ = LoadMembersAsync();
@@ -829,13 +841,16 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         RefreshSidebar();
     }
 
-    /// <summary>Direct messages and rooms without a space by latest activity, a space's rooms in the space's order.</summary>
-    private IEnumerable<RoomViewModel> RoomsOf(RoomGroupViewModel group) => group.Kind switch
+    /// <summary>
+    /// Favourites first. Within those and the others, direct messages and rooms without a space by latest activity, a
+    /// space's rooms in the space's order.
+    /// </summary>
+    private IEnumerable<RoomViewModel> RoomsOf(RoomGroupViewModel group) => (group.Kind switch
     {
         RoomGroupKind.DirectMessages => Rooms.Where(room => room.IsDirect),
         RoomGroupKind.Space => group.RoomIds.Select(id => _roomsById.GetValueOrDefault(id)).OfType<RoomViewModel>(),
         _ => Rooms.Where(room => !room.IsDirect && !_roomIdsInSpaces.Contains(room.RoomId)),
-    };
+    }).OrderByDescending(room => room.IsFavourite);
 
     /// <summary>Where a room is shown when the user opens it from outside its group. A room can be in several spaces.</summary>
     private RoomGroupViewModel GroupOf(RoomViewModel room)

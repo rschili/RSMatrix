@@ -167,6 +167,9 @@ public interface IChatSession : IAsyncDisposable
     /// <summary>Leaves the room. It comes as <see cref="RoomLeft"/>.</summary>
     Task LeaveRoomAsync(string roomId, CancellationToken cancellationToken) => throw new NotSupportedException();
 
+    /// <summary>Marks the room as favourite or takes that back. The change comes as <see cref="RoomUpdated"/>.</summary>
+    Task SetFavouriteAsync(string roomId, bool isFavourite, CancellationToken cancellationToken) => throw new NotSupportedException();
+
     /// <summary>Invites a user. Throws <see cref="ArgumentException"/> when the text isn't a user ID.</summary>
     Task InviteAsync(string roomId, string userId, CancellationToken cancellationToken) => throw new NotSupportedException();
 
@@ -273,6 +276,8 @@ public sealed record ChatRoomInfo(string RoomId, string Name, bool IsEncrypted, 
     int NotificationCount = 0, int MentionCount = 0, bool HasUnread = false, int JoinedMemberCount = 0, int InvitedMemberCount = 0)
 {
     public ChatRoomPermissions Permissions { get; init; } = ChatRoomPermissions.All;
+    /// <summary>Favourites come first in their group of the room list.</summary>
+    public bool IsFavourite { get; init; }
 }
 
 /// <summary>A link to a room.</summary>

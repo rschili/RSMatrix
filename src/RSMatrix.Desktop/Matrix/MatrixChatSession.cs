@@ -334,6 +334,9 @@ public sealed class MatrixChatSession : IChatSession
 
     public Task LeaveRoomAsync(string roomId, CancellationToken cancellationToken) => GetRoom(roomId).LeaveAsync(cancellationToken);
 
+    public Task SetFavouriteAsync(string roomId, bool isFavourite, CancellationToken cancellationToken)
+        => GetRoom(roomId).SetPriorityAsync(isFavourite ? RoomPriority.Favourite : RoomPriority.Normal, cancellationToken);
+
     public Task InviteAsync(string roomId, string userId, CancellationToken cancellationToken)
         => GetRoom(roomId).InviteAsync(ToUserId(userId), cancellationToken: cancellationToken);
 
@@ -540,6 +543,7 @@ public sealed class MatrixChatSession : IChatSession
         {
             Permissions = new ChatRoomPermissions(permissions.SendMessages, permissions.SendReactions, permissions.Invite,
                 permissions.DeleteOthersMessages),
+            IsFavourite = room.Priority == RoomPriority.Favourite,
         };
     }
 

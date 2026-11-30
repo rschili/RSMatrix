@@ -33,7 +33,7 @@ public sealed class SampleChatSession : IChatSession
 
     // The member counts match GetMembersAsync.
     private static readonly ChatRoomInfo General = new("!general:sample.local", "General", IsEncrypted: false, IsDirect: false,
-        JoinedMemberCount: 6, InvitedMemberCount: 1);
+        JoinedMemberCount: 6, InvitedMemberCount: 1) { IsFavourite = true };
     private static readonly ChatRoomInfo Design = new("!design:sample.local", "Design", IsEncrypted: true, IsDirect: false,
         JoinedMemberCount: 4);
     private static readonly ChatRoomInfo AliceDirect = new("!alice:sample.local", "Alice", IsEncrypted: true, IsDirect: true,
@@ -151,7 +151,7 @@ public sealed class SampleChatSession : IChatSession
     /// <summary>Someone in the room reads a sent message after a moment.</summary>
     private async Task ReadLaterAsync(ChatRoomInfo room, string eventId)
     {
-        var reader = room == Lounge || room == Design ? Carol : room == Builds ? null : Alice;
+        var reader = room.RoomId == Lounge.RoomId || room.RoomId == Design.RoomId ? Carol : room.RoomId == Builds.RoomId ? null : Alice;
         if (reader == null)
             return;
         await Task.Delay(TimeSpan.FromSeconds(1.5)).ConfigureAwait(false);
@@ -385,7 +385,17 @@ public sealed class SampleChatSession : IChatSession
         return ValueTask.CompletedTask;
     }
 
-    private static IEnumerable<ChatRoomInfo> AllRooms => [General, Design, AliceDirect, Builds, Lounge];
+    private readonly ConcurrentDictionary<string, bool> _changedFavourites = new(StringComparer.Ordinal);
+
+    private IEnumerable<ChatRoomInfo> AllRooms => new[] { General, Design, AliceDirect, Builds, Lounge }
+        .Select(room => _changedFavourites.TryGetValue(room.RoomId, out var isFavourite) ? room with { IsFavourite = isFavourite } : room);
+
+    public Task SetFavouriteAsync(string roomId, bool isFavourite, CancellationToken cancellationToken)
+    {
+        _changedFavourites[roomId] = isFavourite;
+        _events.Writer.TryWrite(new RoomUpdated(AllRooms.First(room => room.RoomId == roomId)));
+        return Task.CompletedTask;
+    }
 
     private IEnumerable<ChatEvent> CreateEvents()
     {

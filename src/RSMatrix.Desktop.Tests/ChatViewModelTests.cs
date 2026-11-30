@@ -180,6 +180,19 @@ public class ChatViewModelTests
     }
 
     [Test]
+    public async Task Favourites_Come_First_In_Their_Group()
+    {
+        await using var chat = CreateChatWithSpace();
+        chat.SelectedRoomGroup = Group(chat, "Space");
+
+        chat.Apply(new RoomUpdated(SpaceRoomB with { IsFavourite = true }));
+        await Assert.That(SidebarTitles(chat)).IsEqualTo("B | A");
+
+        chat.Apply(new RoomUpdated(SpaceRoomB));
+        await Assert.That(SidebarTitles(chat)).IsEqualTo("A | B");
+    }
+
+    [Test]
     public async Task A_Group_Remembers_Its_Conversation_And_Opening_A_Room_Shows_Its_Group()
     {
         await using var chat = CreateChatWithSpace();

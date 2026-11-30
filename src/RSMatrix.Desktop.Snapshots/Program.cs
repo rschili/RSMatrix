@@ -427,6 +427,12 @@ void RenderProfile(ChatViewModel chat)
     chat.ToggleMemberListCommand.Execute(null);
 
     var general = (RoomViewModel)chat.SelectedConversation!;
+    var generalEntry = window.GetVisualDescendants().OfType<Control>().First(c => c.DataContext == general && c.ContextMenu != null);
+    generalEntry.ContextMenu!.Open(generalEntry);
+    Pump(TimeSpan.FromMilliseconds(300));
+    Save("room-menu");
+    generalEntry.ContextMenu.Close();
+
     general.OpenRoomSettingsCommand.Execute(null);
     Pump(TimeSpan.FromMilliseconds(500));
     Save("room-settings-invited");

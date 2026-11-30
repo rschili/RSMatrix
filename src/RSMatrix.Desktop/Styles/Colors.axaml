@@ -24,6 +24,7 @@
       <SolidColorBrush x:Key="MentionBadgeBrush" Color="#D03C3C" />
       <SolidColorBrush x:Key="OnlineBrush" Color="#2E9E5B" />
       <SolidColorBrush x:Key="AwayBrush" Color="#D69E2E" />
+      <SolidColorBrush x:Key="FavouriteBrush" Color="#E0A526" />
       <SolidColorBrush x:Key="WarningBrush" Color="#B7791F" />
       <SolidColorBrush x:Key="WarningBackgroundBrush" Color="#FDF6E7" />
       <SolidColorBrush x:Key="ErrorBrush" Color="#C53030" />
@@ -54,6 +55,7 @@
       <SolidColorBrush x:Key="MentionBadgeBrush" Color="#E05555" />
       <SolidColorBrush x:Key="OnlineBrush" Color="#3FB971" />
       <SolidColorBrush x:Key="AwayBrush" Color="#E3B341" />
+      <SolidColorBrush x:Key="FavouriteBrush" Color="#E8B33A" />
       <SolidColorBrush x:Key="WarningBrush" Color="#E0B252" />
       <SolidColorBrush x:Key="WarningBackgroundBrush" Color="#2B261A" />
       <SolidColorBrush x:Key="ErrorBrush" Color="#F07070" />

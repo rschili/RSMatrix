@@ -296,6 +296,25 @@
     <Setter Property="VerticalAlignment" Value="Top" />
     <Setter Property="Margin" Value="0,-7,-8,0" />
   </Style>
+  <Style Selector="Path.favouriteStar">
+    <Setter Property="Fill" Value="{DynamicResource FavouriteBrush}" />
+    <Setter Property="Stretch" Value="Uniform" />
+    <Setter Property="Width" Value="12" />
+    <Setter Property="Height" Value="12" />
+    <Setter Property="Margin" Value="5,0,0,0" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+  <!-- On the room icon's lower right corner, cut out from it like the unread badge. -->
+  <Style Selector="Path.favouriteStar.overlay">
+    <Setter Property="Width" Value="14" />
+    <Setter Property="Height" Value="14" />
+    <Setter Property="Stroke" Value="{DynamicResource SidebarBackgroundBrush}" />
+    <Setter Property="StrokeThickness" Value="1.5" />
+    <Setter Property="StrokeJoin" Value="Round" />
+    <Setter Property="HorizontalAlignment" Value="Right" />
+    <Setter Property="VerticalAlignment" Value="Bottom" />
+    <Setter Property="Margin" Value="0,0,-6,-5" />
+  </Style>
   <Style Selector="Border.badge TextBlock">
     <Setter Property="FontSize" Value="{DynamicResource FontSizeSmall}" />
     <Setter Property="FontWeight" Value="SemiBold" />

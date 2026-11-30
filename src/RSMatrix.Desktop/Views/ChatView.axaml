@@ -140,6 +140,9 @@
                 <Grid ColumnDefinitions="Auto,*,Auto" Background="Transparent">
                   <Grid.ContextMenu>
                     <ContextMenu>
+                      <MenuItem Header="Favourite" ToggleType="CheckBox" IsChecked="{Binding IsFavourite, Mode=OneWay}"
+                                Command="{Binding ToggleFavouriteCommand}" />
+                      <Separator />
                       <MenuItem Header="Invite…" Command="{Binding AskToInviteCommand}" IsVisible="{Binding Permissions.Invite}" />
                       <MenuItem Header="Room settings…" Command="{Binding OpenRoomSettingsCommand}" />
                       <MenuItem Header="Leave room…" Command="{Binding AskToLeaveCommand}" />
@@ -152,13 +155,18 @@
                     <Border Classes="badge overlay" Classes.mention="{Binding HasMention}" IsVisible="{Binding HasBadge}">
                       <TextBlock Text="{Binding UnreadCount}" />
                     </Border>
+                    <Path Classes="favouriteStar overlay" Data="{StaticResource StarIcon}" IsVisible="{Binding IsFavourite}" ToolTip.Tip="Favourite" />
                   </Panel>
                   <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
                     <!-- Left aligned, so the shield follows the name and the name gets trimmed first. -->
-                    <Grid ColumnDefinitions="*,Auto" HorizontalAlignment="Left">
+                    <Grid ColumnDefinitions="*,Auto,Auto" HorizontalAlignment="Left">
                       <TextBlock Classes="roomName" Classes.unread="{Binding HasUnread}" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
                       <Path Grid.Column="1" Classes="icon encrypted" Width="12" Height="12" Margin="5,0,0,0" VerticalAlignment="Center"
                             Data="{StaticResource EncryptedIcon}" IsVisible="{Binding IsEncrypted}" ToolTip.Tip="End-to-end encrypted" />
+                      <!-- Without room icons, the star follows the name. -->
+                      <Panel Grid.Column="2" IsVisible="{DynamicResource ShowRoomBadgeBesideName}">
+                        <Path Classes="favouriteStar" Data="{StaticResource StarIcon}" IsVisible="{Binding IsFavourite}" ToolTip.Tip="Favourite" />
+                      </Panel>
                     </Grid>
                     <TextBlock Classes="caption secondary" Text="{Binding LastMessagePreview}" TextTrimming="CharacterEllipsis" MaxLines="1"
                                IsVisible="{DynamicResource ShowRoomPreviews}" />

@@ -47,6 +47,9 @@ public sealed partial class RoomViewModel : ConversationViewModel
     [ObservableProperty]
     public partial bool IsDirect { get; private set; }
 
+    [ObservableProperty]
+    public partial bool IsFavourite { get; private set; }
+
     /// <summary>The room's picture as an mxc:// URI, or null for the letter badge.</summary>
     [ObservableProperty]
     public partial string? AvatarUrl { get; private set; }
@@ -83,6 +86,9 @@ public sealed partial class RoomViewModel : ConversationViewModel
     [RelayCommand]
     private void OpenRoomSettings() => Chat.OpenRoomSettings(this);
 
+    [RelayCommand]
+    private Task ToggleFavourite() => Chat.SetFavouriteAsync(this, !IsFavourite);
+
     /// <summary>The latest problem with this room, shown while it is open, until dismissed.</summary>
     public string? Issue { get; internal set; }
 
@@ -110,6 +116,7 @@ public sealed partial class RoomViewModel : ConversationViewModel
         Name = info.Name;
         IsEncrypted = info.IsEncrypted;
         IsDirect = info.IsDirect;
+        IsFavourite = info.IsFavourite;
         AvatarUrl = info.AvatarUrl;
         JoinedMemberCount = info.JoinedMemberCount;
         InvitedMemberCount = info.InvitedMemberCount;
