@@ -250,11 +250,53 @@ public sealed partial class OwnPresenceViewModel : ObservableObject
 }
 
 /// <summary>A member in the member list. Follows presence changes while the list is open.</summary>
-public sealed partial class MemberViewModel(ChatMember member, Func<DateTimeOffset> getNow) : ObservableObject
+/// <summary>A member in the member list, with the actions of its right-click menu.</summary>
+public sealed partial class MemberViewModel(ChatMember member, Func<DateTimeOffset> getNow, ChatViewModel? chat = null,
+    RoomViewModel? room = null) : ObservableObject
 {
     public ChatUser User => member.User;
 
     public bool IsInvited => member.IsInvited;
+
+    public bool IsIgnored => member.IsIgnored;
+
+    public bool CanIgnore => chat != null && User.UserId != chat.CurrentUser.UserId;
+
+    // Removing someone from a direct chat ends it; leaving does the same.
+    public bool CanKick => member.CanKick && room is { IsDirect: false };
+
+    public bool CanBan => member.CanBan && room is { IsDirect: false };
+
+    public bool HasMenu => CanIgnore || CanKick || CanBan;
+
+    public string IgnoreText => IsIgnored ? "Stop ignoring" : "Ignore…";
+
+    public string KickText => IsInvited ? "Cancel invite…" : "Remove from room…";
+
+    [RelayCommand]
+    private void ToggleIgnore()
+    {
+        if (chat == null)
+            return;
+        if (IsIgnored)
+            _ = chat.SetIgnoredAsync(User, ignore: false);
+        else
+            chat.AskToIgnore(User);
+    }
+
+    [RelayCommand]
+    private void AskToKick()
+    {
+        if (room != null && CanKick)
+            chat?.AskToKick(room, this);
+    }
+
+    [RelayCommand]
+    private void AskToBan()
+    {
+        if (room != null && CanBan)
+            chat?.AskToBan(room, this);
+    }
 
     /// <summary>"Admin" and the like, or null for ordinary members.</summary>
     public string? RoleText => member.Role switch
@@ -280,7 +322,7 @@ public sealed partial class MemberViewModel(ChatMember member, Func<DateTimeOffs
 
     public string? StatusMessage => Presence?.StatusMessage;
 
-    public bool HasStatusMessage => !IsInvited && StatusMessage != null;
+    public bool HasStatusMessage => !IsInvited && !IsIgnored && StatusMessage != null;
 
     /// <summary>The user ID, presence with last seen, and the full status text.</summary>
     public string ToolTipText

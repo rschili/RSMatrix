@@ -18,6 +18,7 @@ public sealed class RichTextBlock : SelectableTextBlock
         RoutedEvent.Register<RichTextBlock, LinkClickedEventArgs>("LinkClicked", RoutingStrategies.Bubble);
 
     private static readonly Cursor HandCursor = new(StandardCursorType.Hand);
+    private static readonly Cursor TextCursor = new(StandardCursorType.Ibeam);
     private IReadOnlyList<MessageInline> _content = [];
     private readonly List<(int Start, int End, TextInline Inline)> _clickableRanges = [];
     private readonly HashSet<TextInline> _revealedSpoilers = [];
@@ -127,7 +128,10 @@ public sealed class RichTextBlock : SelectableTextBlock
     protected override void OnPointerMoved(PointerEventArgs e)
     {
         base.OnPointerMoved(e);
-        Cursor = FindClickable(e.GetPosition(this)) != null ? HandCursor : null;
+        var position = e.GetPosition(this);
+        Cursor = FindClickable(position) != null ? HandCursor
+            : IsOverText(position) ? TextCursor
+            : Cursor.Default;
     }
 
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
@@ -157,7 +161,7 @@ public sealed class RichTextBlock : SelectableTextBlock
     {
         if (_clickableRanges.Count == 0)
             return null;
-        var hit = TextLayout.HitTestPoint(position - new Point(Padding.Left, Padding.Top));
+        var hit = HitTest(position);
         if (!hit.IsInside)
             return null;
         var index = hit.CharacterHit.FirstCharacterIndex;
@@ -168,6 +172,11 @@ public sealed class RichTextBlock : SelectableTextBlock
         }
         return null;
     }
+
+    private bool IsOverText(Point position) => HitTest(position).IsInside;
+
+    private TextHitTestResult HitTest(Point position)
+        => TextLayout.HitTestPoint(position - new Point(Padding.Left, Padding.Top));
 }
 
 public sealed class LinkClickedEventArgs(string link) : RoutedEventArgs

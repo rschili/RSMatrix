@@ -1,7 +1,7 @@
 namespace RSMatrix.Models;
 
 /// <summary>Everything the client receives, as one of a few small records.</summary>
-public union Update(NewMessage, MessageChanged, RoomChanged, SpaceChanged, PresenceChanged, ProfileChanged, Request, ConnectionChanged, EncryptionChanged, ClientIssue);
+public union Update(NewMessage, MessageChanged, RoomChanged, SpaceChanged, PresenceChanged, ProfileChanged, IgnoredUsersChanged, Request, ConnectionChanged, EncryptionChanged, ClientIssue);
 
 public sealed record NewMessage(Message Message);
 
@@ -57,6 +57,13 @@ public sealed record PresenceChanged(User User);
 /// new values. Calls on this client, like <see cref="MatrixClient.SetDisplayNameAsync"/>, don't report it.
 /// </summary>
 public sealed record ProfileChanged(User User);
+
+/// <summary>
+/// Another app changed the users the current user ignores. <see cref="MatrixClient.IgnoredUsers"/> already holds the new
+/// list, and messages the client returns follow it; apps load their timelines again. Calls on this client, like
+/// <see cref="MatrixClient.IgnoreUserAsync"/>, don't report it.
+/// </summary>
+public sealed record IgnoredUsersChanged;
 
 public enum RoomChange
 {

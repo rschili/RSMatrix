@@ -166,7 +166,7 @@ internal sealed class TimelineCache(Room room, bool holdsNewest)
         List<Message> result = [];
         for (var i = end - 1; i >= 0 && result.Count < limit; i--)
         {
-            if (_entries[i] is MessageEntry message)
+            if (_entries[i] is MessageEntry message && !IsIgnored(message))
                 result.Add(Build(message));
         }
         return result;
@@ -175,7 +175,8 @@ internal sealed class TimelineCache(Room room, bool holdsNewest)
     /// <summary>Up to <paramref name="limit"/> replies of a thread older than <paramref name="beforeId"/>, or the newest ones if it is null. Newest first.</summary>
     public List<Message> TakeOlderInThread(string threadRootId, string? beforeId, int limit)
     {
-        var replies = _relatedByTarget.GetValueOrDefault(threadRootId)?.OfType<MessageEntry>().Where(m => m.ThreadRootId == threadRootId).ToList() ?? [];
+        var replies = _relatedByTarget.GetValueOrDefault(threadRootId)?.OfType<MessageEntry>()
+            .Where(m => m.ThreadRootId == threadRootId && !IsIgnored(m)).ToList() ?? [];
         var end = beforeId == null ? replies.Count : replies.FindIndex(m => m.EventId == beforeId);
         List<Message> result = [];
         for (var i = end - 1; i >= 0 && result.Count < limit; i--)
@@ -199,7 +200,7 @@ internal sealed class TimelineCache(Room room, bool holdsNewest)
         // The newest edit wins, by timestamp, then by the larger event ID.
         var currentEdit = edits.OrderByDescending(e => e.Timestamp).ThenByDescending(e => e.EventId, StringComparer.Ordinal).FirstOrDefault();
 
-        var reactions = related.OfType<ReactionEntry>().Where(r => !IsDeleted(r.EventId))
+        var reactions = related.OfType<ReactionEntry>().Where(r => !IsDeleted(r.EventId) && !room.Client.IsIgnored(r.User.User.UserId))
             .Select(r => new ReactionEvent(r.EventId, r.Key, r.User)).ToList();
 
         return new Message(message.EventId, room, message.Sender, message.Timestamp, message.IsOwn, message.IsEncrypted,
@@ -209,7 +210,7 @@ internal sealed class TimelineCache(Room room, bool holdsNewest)
 
     private ThreadSummary? BuildThread(MessageEntry root, IReadOnlyList<TimelineEntry> related)
     {
-        var replies = related.OfType<MessageEntry>().Where(m => m.ThreadRootId == root.EventId && !IsDeleted(m.EventId)).ToList();
+        var replies = related.OfType<MessageEntry>().Where(m => m.ThreadRootId == root.EventId && !IsDeleted(m.EventId) && !IsIgnored(m)).ToList();
         // Replies are newer than their thread's first message, so a cache that holds the newest events has all of them.
         if (root.BundledThread is { } bundled && (!holdsNewest || replies.Count == 0))
         {
@@ -220,6 +221,12 @@ internal sealed class TimelineCache(Room room, bool holdsNewest)
             return null;
         return new ThreadSummary(replies.Count, Build(replies[^1]), root.IsOwn || replies.Any(r => r.IsOwn));
     }
+
+    /// <summary>
+    /// Messages of ignored users stay in the cache and are left out when messages are built, so ignoring and unignoring
+    /// apply to what the client holds already. The client drops new events of ignored users before they get here.
+    /// </summary>
+    public bool IsIgnored(MessageEntry message) => room.Client.IsIgnored(message.Sender.User.UserId);
 
     /// <summary>Only the sender can edit a message, and an encrypted message is only edited by an encrypted edit.</summary>
     public static bool IsValidEdit(MessageEntry message, EditEntry edit)

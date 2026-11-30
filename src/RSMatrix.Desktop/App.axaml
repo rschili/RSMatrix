@@ -2,6 +2,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:RSMatrix.Desktop.ViewModels"
              xmlns:views="using:RSMatrix.Desktop.Views"
+             xmlns:controls="using:RSMatrix.Desktop.Controls"
              x:Class="RSMatrix.Desktop.App"
              Name="RSMatrix"
              RequestedThemeVariant="Default">
@@ -18,6 +19,26 @@
     </DataTemplate>
     <DataTemplate DataType="vm:SettingsViewModel">
       <views:SettingsDialog />
+    </DataTemplate>
+    <DataTemplate DataType="vm:RoomSettingsViewModel">
+      <views:RoomSettingsDialog />
+    </DataTemplate>
+    <DataTemplate DataType="vm:AccountSettingsViewModel">
+      <views:AccountSettingsDialog />
+    </DataTemplate>
+    <!-- A person in a settings list, with one action -->
+    <DataTemplate DataType="vm:PersonRowViewModel">
+      <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12" Margin="0,6">
+        <controls:AvatarView Width="32" Height="32" DisplayName="{Binding User.DisplayName}" ColorSeed="{Binding User.UserId}"
+                             AvatarUrl="{Binding User.AvatarUrl}" VerticalAlignment="Center" />
+        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+          <TextBlock Text="{Binding User.DisplayName}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding User.UserId}" />
+          <TextBlock Classes="caption secondary" Text="{Binding Detail}" TextTrimming="CharacterEllipsis" IsVisible="{Binding HasDetail}"
+                     ToolTip.Tip="{Binding Detail}" />
+        </StackPanel>
+        <Button Grid.Column="2" VerticalAlignment="Center" Content="{Binding ActionText}" Command="{Binding ActCommand}"
+                IsVisible="{Binding HasAction}" />
+      </Grid>
     </DataTemplate>
   </Application.DataTemplates>
 

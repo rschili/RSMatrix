@@ -288,13 +288,15 @@ internal static class MatrixHelper
             cancellationToken: cancellationToken).ConfigureAwait(false);
     }
 
-    internal static Task PostInviteAsync(HttpClientParameters httpClientParameters, MatrixId roomId, MatrixId userId, string? reason,
-        CancellationToken cancellationToken)
+    /// <summary>Changes another user's membership in a room.</summary>
+    /// <param name="action">The endpoint: invite, kick, ban or unban.</param>
+    internal static Task PostMembershipActionAsync(HttpClientParameters httpClientParameters, MatrixId roomId, string action,
+        MatrixId userId, string? reason, CancellationToken cancellationToken)
     {
         var content = new JsonObject { ["user_id"] = userId.Full };
         if (reason != null)
             content["reason"] = reason;
-        return HttpClientHelper.SendAsync(httpClientParameters, $"/_matrix/client/v3/rooms/{Uri.EscapeDataString(roomId.Full)}/invite",
+        return HttpClientHelper.SendAsync(httpClientParameters, $"/_matrix/client/v3/rooms/{Uri.EscapeDataString(roomId.Full)}/{action}",
             HttpMethod.Post, JsonContent.Create(content), cancellationToken: cancellationToken);
     }
 

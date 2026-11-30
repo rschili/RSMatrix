@@ -218,7 +218,21 @@ public partial class ChatView : UserControl
         ApplyRoomListWidth();
     }
 
-    private void OnComposerFocusRequested() => Composer.Focus();
+    /// <summary>The own entry in the member list has nothing to offer.</summary>
+    private void OnMemberMenuOpening(object? sender, CancelEventArgs e)
+    {
+        if (sender is ContextMenu { DataContext: MemberViewModel { HasMenu: false } })
+            e.Cancel = true;
+    }
+
+    /// <summary>While a settings dialog is open, the focus goes back there, so Esc still closes it.</summary>
+    private void OnComposerFocusRequested()
+    {
+        if ((RoomSettingsHost.Presenter?.Child ?? AccountSettingsHost.Presenter?.Child) is { } dialog)
+            dialog.Focus();
+        else
+            Composer.Focus();
+    }
 
     private void OnComposerKeyDown(object? sender, KeyEventArgs e)
     {

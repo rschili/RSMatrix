@@ -9,6 +9,10 @@
     <Setter Property="FontSize" Value="{DynamicResource ControlContentThemeFontSize}" />
   </Style>
 
+  <Style Selector="SelectableTextBlock">
+    <Setter Property="Cursor" Value="IBeam" />
+  </Style>
+
   <Style Selector="TextBlock.secondary, SelectableTextBlock.secondary">
     <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
   </Style>

@@ -75,7 +75,11 @@ public sealed record RoomPowerLevels
             Invite: level >= Invite,
             DeleteOthersMessages: level >= Redact && May("m.room.redaction"),
             EnableEncryption: May("m.room.encryption", isState: true),
-            ChangePowerLevels: May("m.room.power_levels", isState: true));
+            ChangePowerLevels: May("m.room.power_levels", isState: true))
+        {
+            PowerLevels = this,
+            OwnLevel = level,
+        };
     }
 
     /// <summary>
@@ -199,7 +203,7 @@ public enum RoomRole
 
 /// <summary>
 /// What a user may do in a room under its power levels. Apps use it to hide what the user may not do. Actions on
-/// other members, like kicking, also depend on their level and aren't covered yet.
+/// other members also depend on their level: only people with a lower level can be kicked or banned.
 /// </summary>
 public sealed record RoomPermissions(
     bool SendMessages,
@@ -207,4 +211,23 @@ public sealed record RoomPermissions(
     bool Invite,
     bool DeleteOthersMessages,
     bool EnableEncryption,
-    bool ChangePowerLevels);
+    bool ChangePowerLevels)
+{
+    internal RoomPowerLevels PowerLevels { get; init; } = new();
+    internal long OwnLevel { get; init; }
+
+    /// <summary>Whether the user may remove this member from the room, or withdraw their invite.</summary>
+    public bool CanKick(MatrixId userId) => OwnLevel >= PowerLevels.Kick && Outranks(userId);
+
+    /// <summary>Whether the user may ban this person. Works for people outside the room too.</summary>
+    public bool CanBan(MatrixId userId) => OwnLevel >= PowerLevels.Ban && Outranks(userId);
+
+    /// <summary>Whether the user may lift this person's ban, which takes the kick and the ban level.</summary>
+    public bool CanUnban(MatrixId userId) => CanKick(userId) && OwnLevel >= PowerLevels.Ban;
+
+    private bool Outranks(MatrixId userId)
+    {
+        ArgumentNullException.ThrowIfNull(userId);
+        return PowerLevels.GetLevel(userId.Full) < OwnLevel;
+    }
+}

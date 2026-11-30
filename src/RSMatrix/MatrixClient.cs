@@ -239,6 +239,72 @@ public sealed class MatrixClient : IAsyncDisposable
 
     private static readonly SpecVersion ProfileFieldDeletionVersion = new(1, 16, null, null);
 
+    private ImmutableHashSet<MatrixId> _ignoredUsers = [];
+
+    /// <summary>
+    /// The users the current user ignores, from m.ignored_user_list. The server sends no more events from them except
+    /// room state, and drops their invites; the client hides their messages and reactions it already holds. Changes
+    /// from other apps come as <see cref="IgnoredUsersChanged"/>.
+    /// </summary>
+    public IReadOnlySet<MatrixId> IgnoredUsers => _ignoredUsers;
+
+    internal bool IsIgnored(MatrixId userId) => _ignoredUsers.Count > 0 && _ignoredUsers.Contains(userId);
+
+    internal bool IsIgnored(string userId)
+        => _ignoredUsers.Count > 0 && UserId.TryParse(userId, out var id) && id != null && _ignoredUsers.Contains(id);
+
+    /// <summary>
+    /// Ignores a user in every room. Their messages and reactions disappear from what the client returns right away;
+    /// apps load their timelines again to drop what they show.
+    /// </summary>
+    public Task IgnoreUserAsync(MatrixId userId, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(userId);
+        if (userId.Equals(CurrentUser.UserId))
+            throw new ArgumentException("Users can't ignore themselves.", nameof(userId));
+        return ChangeIgnoredUsersAsync(userId, ignore: true, cancellationToken);
+    }
+
+    /// <summary>
+    /// Stops ignoring a user. Messages the client still holds come back; the server doesn't send those it held back
+    /// while the user was ignored.
+    /// </summary>
+    public Task UnignoreUserAsync(MatrixId userId, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(userId);
+        return ChangeIgnoredUsersAsync(userId, ignore: false, cancellationToken);
+    }
+
+    private async Task ChangeIgnoredUsersAsync(MatrixId userId, bool ignore, CancellationToken cancellationToken)
+    {
+        ObjectDisposedException.ThrowIf(_disposed != 0, this);
+        // Starts from the server's copy, so entries other apps added meanwhile stay.
+        var current = await MatrixHelper.GetAccountDataAsync(HttpClientParameters, CurrentUser.UserId, "m.ignored_user_list", cancellationToken)
+            .ConfigureAwait(false);
+        var content = current is { ValueKind: JsonValueKind.Object } existing ? JsonObject.Create(existing)! : new JsonObject();
+        if (content["ignored_users"] is not JsonObject users)
+            content["ignored_users"] = users = [];
+        if (ignore != users.ContainsKey(userId.Full))
+        {
+            if (ignore)
+                users[userId.Full] = new JsonObject();
+            else
+                users.Remove(userId.Full);
+            await MatrixHelper.PutAccountDataAsync(HttpClientParameters, CurrentUser.UserId, "m.ignored_user_list", content, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        _ignoredUsers = ToUserIds(users.Select(user => user.Key));
+    }
+
+    /// <summary>The user IDs in m.ignored_user_list.</summary>
+    private static ImmutableHashSet<MatrixId> ReadIgnoredUsers(JsonElement? content)
+        => content is { ValueKind: JsonValueKind.Object } list && list.TryGetProperty("ignored_users", out var users)
+            && users.ValueKind == JsonValueKind.Object ? ToUserIds(users.EnumerateObject().Select(user => user.Name)) : [];
+
+    /// <summary>Invalid user IDs are skipped.</summary>
+    private static ImmutableHashSet<MatrixId> ToUserIds(IEnumerable<string> userIds)
+        => [.. userIds.Select(id => UserId.TryParse(id, out var userId) ? userId : null).OfType<MatrixId>()];
+
     /// <summary>Reads the current user's name and picture from their profile. Returns whether they changed.</summary>
     private async Task<bool> FetchOwnProfileAsync()
     {
@@ -1111,7 +1177,7 @@ public sealed class MatrixClient : IAsyncDisposable
         List<Update> updates = [];
         HashSet<Room> joinedOrLeft = [];
         if (response.AccountData?.Events is { } accountData)
-            HandleAccountDataReceived(null, accountData);
+            HandleAccountDataReceived(null, accountData, updates);
         if (response.Presence?.Events is { } presence)
             HandlePresenceReceived(presence);
 
@@ -1134,7 +1200,7 @@ public sealed class MatrixClient : IAsyncDisposable
                 if (roomEvents.Summary != null)
                     membersChanged |= HandleRoomSummaryReceived(room, roomEvents.Summary);
                 if (roomEvents.AccountData?.Events is { } roomAccountData)
-                    HandleAccountDataReceived(roomId, roomAccountData);
+                    HandleAccountDataReceived(roomId, roomAccountData, updates);
                 if (roomEvents.State?.Events is { } state)
                     membersChanged |= HandleStateReceived(roomId, state, fromTimeline: false);
                 if (roomEvents.Timeline != null)
@@ -1154,7 +1220,10 @@ public sealed class MatrixClient : IAsyncDisposable
                 if (newlyJoined)
                 {
                     lock (room)
+                    {
                         room.IsJoined = true;
+                        room.Removal = null;
+                    }
                     joinedOrLeft.Add(room);
                 }
                 if (room.Space is { } space)
@@ -1176,13 +1245,17 @@ public sealed class MatrixClient : IAsyncDisposable
 
         if (response.Rooms?.Leaves is { } leaves)
         {
-            foreach (var roomIdString in leaves.Keys)
+            foreach (var (roomIdString, leftRoom) in leaves)
             {
                 // Leaving also covers invites that were declined or withdrawn. Those rooms were never joined.
                 if (!_rooms.TryGetValue(roomIdString, out var room) || !room.IsJoined)
                     continue;
+                var removal = ReadRemoval(room, leftRoom);
                 lock (room)
+                {
                     room.IsJoined = false;
+                    room.Removal = removal;
+                }
                 joinedOrLeft.Add(room);
                 if (!_hasSynced)
                     continue;
@@ -1535,7 +1608,7 @@ public sealed class MatrixClient : IAsyncDisposable
         foreach (var id in userIds.EnumerateArray())
         {
             if (id.ValueKind == JsonValueKind.String && UserId.TryParse(id.GetString(), out var userId) && userId != null
-                && !userId.Equals(CurrentUser.UserId))
+                && !userId.Equals(CurrentUser.UserId) && !IsIgnored(userId))
                 users.Add(GetOrAddUser(GetOrAddUser(userId), room));
         }
         room.TypingUsers = users;
@@ -1703,6 +1776,42 @@ public sealed class MatrixClient : IAsyncDisposable
         return false;
     }
 
+    /// <summary>Who removed the current user from a room they left, from their member event in the leave section. Null if they left by themselves.</summary>
+    private RoomRemoval? ReadRemoval(Room room, JsonElement leftRoom)
+    {
+        var ownId = CurrentUser.UserId.Full;
+        RoomEvent? memberEvent = null;
+        // The timeline holds the newest events; the state section the state before them.
+        foreach (var section in (string[])["state", "timeline"])
+        {
+            if (leftRoom.ValueKind != JsonValueKind.Object || !leftRoom.TryGetProperty(section, out var part)
+                || part.ValueKind != JsonValueKind.Object || !part.TryGetProperty("events", out var events) || events.ValueKind != JsonValueKind.Array)
+                continue;
+            foreach (var e in events.EnumerateArray())
+            {
+                if (e.ValueKind == JsonValueKind.Object && e.TryGetProperty("type", out var type) && type.ValueKind == JsonValueKind.String
+                    && type.GetString() == "m.room.member" && e.TryGetProperty("state_key", out var stateKey)
+                    && stateKey.ValueKind == JsonValueKind.String && stateKey.GetString() == ownId)
+                {
+                    try
+                    {
+                        memberEvent = e.Deserialize<RoomEvent>();
+                    }
+                    catch (JsonException ex)
+                    {
+                        Logger.LogWarning(ex, "Could not read the own member event when leaving room {RoomId}.", room.RoomId.Full);
+                    }
+                }
+            }
+        }
+        if (memberEvent?.Content is not { ValueKind: JsonValueKind.Object } content || memberEvent.Sender == ownId
+            || !UserId.TryParse(memberEvent.Sender, out var senderId) || senderId == null)
+            return null;
+        var isBanned = content.TryGetProperty("membership", out var membership) && membership.ValueKind == JsonValueKind.String
+            && membership.GetString() == "ban";
+        return new RoomRemoval(GetOrAddUser(GetOrAddUser(senderId), room), Room.ReadReason(content), isBanned);
+    }
+
     /// <summary>Returns whether this changed the room's members, see <see cref="HandleStateReceived"/>.</summary>
     private bool HandleRoomMemberEvent(Room room, RoomEvent e, bool fromTimeline)
     {
@@ -1775,6 +1884,15 @@ public sealed class MatrixClient : IAsyncDisposable
                 roomUser.AvatarUrl = member.AvatarUrl;
                 if (isCurrentState)
                     roomUser.Membership = member.Membership;
+            }
+            if (isCurrentState)
+            {
+                // Keeps who changed the membership and why, for the list of banned users.
+                lock (room)
+                {
+                    if (!room.StateEvents.ContainsKey((e.Type, e.StateKey)))
+                        room.StateEvents = room.StateEvents.SetItem((e.Type, e.StateKey), new RoomStateEvent(e));
+                }
             }
         }
     }
@@ -2033,6 +2151,9 @@ public sealed class MatrixClient : IAsyncDisposable
     /// </summary>
     private TimelineEntry? ReadEntry(Room room, RoomEvent e, bool live)
     {
+        // The server stops sending events of ignored users, but a sync or page may have started before.
+        if (IsIgnored(e.Sender))
+            return null;
         var isEncrypted = e.Type == "m.room.encrypted";
         if (e.Unsigned?.RedactedBecause != null)
         {
@@ -2325,7 +2446,7 @@ public sealed class MatrixClient : IAsyncDisposable
         }
     }
 
-    private void HandleAccountDataReceived(MatrixId? roomId, List<BasicEvent> accountData)
+    private void HandleAccountDataReceived(MatrixId? roomId, List<BasicEvent> accountData, List<Update> updates)
     {
         var kind = roomId == null ? UnhandledKind.AccountData : UnhandledKind.RoomAccountData;
         foreach (var ev in accountData)
@@ -2345,6 +2466,18 @@ public sealed class MatrixClient : IAsyncDisposable
             if (roomId == null && ev.Type == "m.direct")
             {
                 _directRooms = ReadDirectRooms(ev.Content);
+                continue;
+            }
+            if (roomId == null && ev.Type == "m.ignored_user_list")
+            {
+                // Our own changes are applied already, so only those from other apps differ.
+                var ignored = ReadIgnoredUsers(ev.Content);
+                if (!ignored.SetEquals(_ignoredUsers))
+                {
+                    _ignoredUsers = ignored;
+                    if (_hasSynced)
+                        updates.Add(new IgnoredUsersChanged());
+                }
                 continue;
             }
             Diagnostics.ReportUnhandled(Logger, kind, ev.Type, ev);

@@ -174,6 +174,16 @@ public sealed partial class MainWindowViewModel : ObservableObject
         _localData.SaveSettings(settings);
     }
 
+    /// <summary>Shows an error that nothing else caught, in the chat's banner or on the sign-in screen.</summary>
+    public void ShowUnexpectedError(Exception exception)
+    {
+        var message = $"Something went wrong: {exception.Message}";
+        if (Chat != null)
+            Chat.ReportIssue(message);
+        else
+            Login?.ShowError(message);
+    }
+
     /// <param name="error">Why the session ended, or null when the user signed out.</param>
     private void OnSessionEnded(string? error)
     {

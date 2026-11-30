@@ -28,6 +28,8 @@ public sealed class SampleChatSession : IChatSession
     private static readonly ChatUser Erin = new("@erin:sample.local", "Erin");
     private static readonly ChatUser Frank = new("@frank:sample.local", "Frank");
     private static readonly ChatUser Builder = new("@ci:sample.local", "Build Bot");
+    private static readonly ChatUser Mallory = new("@mallory:sample.local", "Mallory");
+    private static readonly ChatUser Spammer = new("@deals:spam.example", "Best Deals");
 
     // The member counts match GetMembersAsync.
     private static readonly ChatRoomInfo General = new("!general:sample.local", "General", IsEncrypted: false, IsDirect: false,
@@ -205,17 +207,70 @@ public sealed class SampleChatSession : IChatSession
             _ when roomId == Design.RoomId => [Me, Alice, Carol, Erin],
             _ => [Me, Alice, Bob, Carol, Dave, Erin],
         };
-        var invited = roomId == General.RoomId ? new[] { Frank } : [];
-        ChatRole RoleOf(ChatUser user)
-        {
-            if (roomId == Builds.RoomId)
-                return user == Builder ? ChatRole.Admin : ChatRole.User;
-            if (user == Alice)
-                return ChatRole.Admin;
-            return roomId == General.RoomId && user == Bob ? ChatRole.Moderator : ChatRole.User;
-        }
-        return [.. joined.Select(u => new ChatMember(u, false, _presenceByUserId.GetValueOrDefault(u.UserId), RoleOf(u))),
-            .. invited.Select(u => new ChatMember(u, true, _presenceByUserId.GetValueOrDefault(u.UserId)))];
+        var invited = roomId == General.RoomId ? _invitedToGeneral.ToArray() : [];
+        joined = roomId == General.RoomId ? joined.Where(u => !_removedFromGeneral.Contains(u.UserId)).ToArray() : joined;
+        return [.. joined.Select(u => ToMember(roomId, u, isInvited: false)), .. invited.Select(u => ToMember(roomId, u, isInvited: true))];
+    }
+
+    private static ChatRole RoleOf(string roomId, ChatUser user)
+    {
+        if (roomId == Builds.RoomId)
+            return user == Builder ? ChatRole.Admin : ChatRole.User;
+        if (user == Alice || (roomId == General.RoomId && user == Me))
+            return ChatRole.Admin;
+        return roomId == General.RoomId && user == Bob ? ChatRole.Moderator : ChatRole.User;
+    }
+
+    // The user is an admin in General, so moderation shows there.
+    private static bool CanRemove(string roomId, ChatUser user) => roomId == General.RoomId && RoleOf(roomId, user) < ChatRole.Admin;
+
+    private ChatMember ToMember(string roomId, ChatUser user, bool isInvited)
+        => new(user, isInvited, _presenceByUserId.GetValueOrDefault(user.UserId), isInvited ? ChatRole.User : RoleOf(roomId, user),
+            _ignoredUsers.Any(u => u.UserId == user.UserId), CanRemove(roomId, user), CanRemove(roomId, user));
+
+    private readonly List<ChatUser> _invitedToGeneral = [Frank];
+    private readonly HashSet<string> _removedFromGeneral = new(StringComparer.Ordinal);
+    private readonly List<ChatBan> _bannedFromGeneral = [new(Mallory, Alice, "Spam links", CanUnban: true)];
+    private readonly List<ChatUser> _ignoredUsers = [Spammer];
+
+    public Task<IReadOnlyList<ChatBan>> GetBannedUsersAsync(string roomId, CancellationToken cancellationToken)
+        => Task.FromResult<IReadOnlyList<ChatBan>>(roomId == General.RoomId ? [.. _bannedFromGeneral] : []);
+
+    public async Task KickAsync(string roomId, string userId, string? reason, CancellationToken cancellationToken)
+    {
+        await Task.Delay(TimeSpan.FromMilliseconds(100), cancellationToken).ConfigureAwait(false);
+        _invitedToGeneral.RemoveAll(u => u.UserId == userId);
+        _removedFromGeneral.Add(userId);
+    }
+
+    public async Task BanAsync(string roomId, string userId, string? reason, CancellationToken cancellationToken)
+    {
+        await KickAsync(roomId, userId, reason, cancellationToken).ConfigureAwait(false);
+        _bannedFromGeneral.Add(new ChatBan(FindUser(userId), Me, reason, CanUnban: true));
+    }
+
+    public async Task UnbanAsync(string roomId, string userId, CancellationToken cancellationToken)
+    {
+        await Task.Delay(TimeSpan.FromMilliseconds(100), cancellationToken).ConfigureAwait(false);
+        _bannedFromGeneral.RemoveAll(ban => ban.User.UserId == userId);
+    }
+
+    private static ChatUser FindUser(string userId)
+        => new[] { Alice, Bob, Carol, Dave, Erin, Frank }.FirstOrDefault(u => u.UserId == userId) ?? new ChatUser(userId, userId);
+
+    public IReadOnlyList<ChatUser> IgnoredUsers => [.. _ignoredUsers];
+
+    public async Task IgnoreUserAsync(string userId, CancellationToken cancellationToken)
+    {
+        await Task.Delay(TimeSpan.FromMilliseconds(100), cancellationToken).ConfigureAwait(false);
+        if (_ignoredUsers.All(u => u.UserId != userId))
+            _ignoredUsers.Add(FindUser(userId));
+    }
+
+    public async Task UnignoreUserAsync(string userId, CancellationToken cancellationToken)
+    {
+        await Task.Delay(TimeSpan.FromMilliseconds(100), cancellationToken).ConfigureAwait(false);
+        _ignoredUsers.RemoveAll(u => u.UserId == userId);
     }
 
     public async Task SetPresenceAsync(PresenceState state, CancellationToken cancellationToken)

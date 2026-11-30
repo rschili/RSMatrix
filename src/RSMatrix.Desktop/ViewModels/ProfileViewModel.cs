@@ -5,7 +5,7 @@ using RSMatrix.Desktop.Content;
 
 namespace RSMatrix.Desktop.ViewModels;
 
-/// <summary>The dialog where the user changes the name and picture of their profile. Nothing changes before Save.</summary>
+/// <summary>The Profile page of Account settings, where the user changes their name and picture. Nothing changes before Save.</summary>
 public sealed partial class ProfileViewModel : ObservableObject
 {
     /// <summary>Pictures are scaled to fit into a square of this size; avatars show much smaller.</summary>
@@ -14,16 +14,15 @@ public sealed partial class ProfileViewModel : ObservableObject
     private readonly IChatSession _session;
     private readonly ChatUser _saved;
     private readonly CancellationToken _cancellationToken;
-    private readonly Action _close;
+    private readonly Action _onSaved;
     private bool _removePicture;
 
-    /// <param name="close">Closes the dialog.</param>
-    public ProfileViewModel(IChatSession session, CancellationToken cancellationToken, Action close)
+    public ProfileViewModel(IChatSession session, CancellationToken cancellationToken, Action onSaved)
     {
         _session = session;
         _saved = session.CurrentUser;
         _cancellationToken = cancellationToken;
-        _close = close;
+        _onSaved = onSaved;
         DisplayName = _saved.DisplayName;
     }
 
@@ -97,7 +96,7 @@ public sealed partial class ProfileViewModel : ObservableObject
                 await _session.SetAvatarAsync(picture, _cancellationToken);
             else if (IsPictureRemoved)
                 await _session.RemoveAvatarAsync(_cancellationToken);
-            _close();
+            _onSaved();
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -108,7 +107,4 @@ public sealed partial class ProfileViewModel : ObservableObject
             IsSaving = false;
         }
     }
-
-    [RelayCommand]
-    private void Cancel() => _close();
 }

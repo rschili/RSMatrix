@@ -381,14 +381,15 @@ void RenderUpload(ChatViewModel chat)
         throw new InvalidOperationException("Esc should close the upload dialog.");
 }
 
-// The profile dialog from the user's badge: as it opens, with a new picture and name, and the badge after saving.
+// Account settings from the user's badge: the Profile page as it opens, with a new picture and name, and after saving.
+// Then the ignored users, and Room settings with the invited and banned users.
 void RenderProfile(ChatViewModel chat)
 {
-    chat.OpenProfileCommand.Execute(null);
+    chat.OpenAccountSettingsCommand.Execute(null);
     Pump(TimeSpan.FromMilliseconds(300));
     Save("profile");
 
-    var profile = chat.Profile!;
+    var profile = chat.AccountSettings!.Profile;
     _ = profile.ChoosePictureAsync(LargePicture());
     for (var i = 0; i < 300 && profile.NewPicture == null; i++)
         Pump(TimeSpan.FromMilliseconds(20));
@@ -397,12 +398,47 @@ void RenderProfile(ChatViewModel chat)
     Save("profile-new-picture");
 
     profile.SaveCommand.Execute(null);
-    for (var i = 0; i < 300 && chat.Profile != null; i++)
+    for (var i = 0; i < 300 && chat.AccountSettings!.Profile == profile; i++)
         Pump(TimeSpan.FromMilliseconds(20));
-    if (chat.Profile != null)
-        throw new InvalidOperationException("Save should close the profile dialog.");
+    if (chat.AccountSettings!.Profile == profile)
+        throw new InvalidOperationException("Save should start the profile page over.");
     Pump(TimeSpan.FromMilliseconds(500));
     Save("profile-saved");
+
+    window.GetVisualDescendants().OfType<AccountSettingsDialog>().Single().FindControl<ListBox>("Pages")!.SelectedIndex = 1;
+    Pump(TimeSpan.FromMilliseconds(300));
+    Save("account-ignored-users");
+    chat.AccountSettings!.CloseCommand.Execute(null);
+
+    chat.SelectedConversation = chat.Rooms.First(r => r.Name == "General");
+    chat.ToggleMemberListCommand.Execute(null);
+    Pump(TimeSpan.FromMilliseconds(500));
+    var member = window.GetVisualDescendants().OfType<Control>().First(c => c.DataContext is MemberViewModel { User.DisplayName: "Dave" } && c.ContextMenu != null);
+    member.ContextMenu!.Open(member);
+    Pump(TimeSpan.FromMilliseconds(300));
+    Save("member-menu");
+    member.ContextMenu.Close();
+    var dave = (MemberViewModel)member.DataContext!;
+    dave.AskToBanCommand.Execute(null);
+    chat.Question!.InputText = "Spam links";
+    Pump(TimeSpan.FromMilliseconds(300));
+    Save("member-ban");
+    _ = chat.AnswerCommand.ExecuteAsync(chat.Question.Choices[0]);
+    chat.ToggleMemberListCommand.Execute(null);
+
+    var general = (RoomViewModel)chat.SelectedConversation!;
+    general.OpenRoomSettingsCommand.Execute(null);
+    Pump(TimeSpan.FromMilliseconds(500));
+    Save("room-settings-invited");
+    window.GetVisualDescendants().OfType<RoomSettingsDialog>().Single().FindControl<ListBox>("Pages")!.SelectedIndex = 1;
+    Pump(TimeSpan.FromMilliseconds(300));
+    Save("room-settings-banned");
+    chat.RoomSettings!.Banned[0].ActCommand.Execute(null);
+    Pump(TimeSpan.FromMilliseconds(300));
+    Save("room-settings-unban");
+    _ = chat.AnswerCommand.ExecuteAsync(chat.Question!.Choices[0]);
+    chat.RoomSettings!.CloseCommand.Execute(null);
+    Pump(TimeSpan.FromMilliseconds(200));
 }
 
 // The sample landscape at the size of a phone photo, with grain like one, so it's a few megabytes.

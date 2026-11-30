@@ -4,17 +4,16 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
-using Avalonia.Threading;
 using RSMatrix.Desktop.ViewModels;
 
 namespace RSMatrix.Desktop.Views;
 
-/// <summary>Shows a <see cref="ProfileViewModel"/> over the chat. Enter saves, Esc cancels.</summary>
-public partial class ProfileDialog : UserControl
+/// <summary>Shows a <see cref="ProfileViewModel"/> in Account settings. Enter saves.</summary>
+public partial class ProfilePage : UserControl
 {
     private ProfileViewModel? _viewModel;
 
-    public ProfileDialog()
+    public ProfilePage()
     {
         InitializeComponent();
     }
@@ -26,10 +25,8 @@ public partial class ProfileDialog : UserControl
             _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
         _viewModel = DataContext as ProfileViewModel;
         ShowNewPicture();
-        if (_viewModel == null)
-            return;
-        _viewModel.PropertyChanged += OnViewModelPropertyChanged;
-        Dispatcher.UIThread.Post(() => NameInput.Focus());
+        if (_viewModel != null)
+            _viewModel.PropertyChanged += OnViewModelPropertyChanged;
     }
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -79,14 +76,9 @@ public partial class ProfileDialog : UserControl
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
-        if (_viewModel is not { } profile)
+        if (e.Key != Key.Enter || _viewModel is not { } profile || !profile.SaveCommand.CanExecute(null))
             return;
-        if (e.Key == Key.Escape)
-            profile.CancelCommand.Execute(null);
-        else if (e.Key == Key.Enter && profile.SaveCommand.CanExecute(null))
-            profile.SaveCommand.Execute(null);
-        else
-            return;
+        profile.SaveCommand.Execute(null);
         e.Handled = true;
     }
 }

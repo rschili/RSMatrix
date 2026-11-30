@@ -1,0 +1,33 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:RSMatrix.Desktop.ViewModels"
+             xmlns:controls="using:RSMatrix.Desktop.Controls"
+             x:Class="RSMatrix.Desktop.Views.ProfilePage"
+             x:DataType="vm:ProfileViewModel">
+  <StackPanel Classes="settingsPage">
+    <TextBlock Classes="title" Text="Profile" />
+    <StackPanel Orientation="Horizontal" Spacing="16">
+      <Button Classes="avatar" Click="OnChoosePictureClick" ToolTip.Tip="Choose a picture">
+        <controls:AvatarView x:Name="Avatar" Width="80" Height="80" DisplayName="{Binding DisplayName}" ColorSeed="{Binding UserId}"
+                             AvatarUrl="{Binding AvatarUrl}" />
+      </Button>
+      <StackPanel VerticalAlignment="Center" Spacing="6">
+        <Button Classes="link" Content="Choose picture…" Click="OnChoosePictureClick" />
+        <Button Classes="link" Content="Remove picture" Command="{Binding RemovePictureCommand}" IsVisible="{Binding HasPicture}" />
+      </StackPanel>
+    </StackPanel>
+    <StackPanel Spacing="6" Width="320" HorizontalAlignment="Left">
+      <TextBlock Text="Name" />
+      <TextBox x:Name="NameInput" Text="{Binding DisplayName}" />
+    </StackPanel>
+    <StackPanel Spacing="6">
+      <TextBlock Text="Matrix ID" />
+      <SelectableTextBlock Classes="secondary" Text="{Binding UserId}" />
+    </StackPanel>
+    <TextBlock Classes="caption secondary" TextWrapping="Wrap" Text="Others see your name and picture in every room you're in." />
+    <TextBlock Text="{Binding ErrorText}" Foreground="{DynamicResource ErrorBrush}" TextWrapping="Wrap"
+               IsVisible="{Binding ErrorText, Converter={x:Static ObjectConverters.IsNotNull}}" />
+    <Button MinWidth="88" HorizontalAlignment="Left" HorizontalContentAlignment="Center" Classes="accent" Content="Save"
+            Command="{Binding SaveCommand}" ToolTip.Tip="Enter" />
+  </StackPanel>
+</UserControl>

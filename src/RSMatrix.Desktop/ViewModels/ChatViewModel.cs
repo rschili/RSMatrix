@@ -295,21 +295,41 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         _ = upload.LoadAsync();
     }
 
-    /// <summary>The open profile dialog, if any.</summary>
+    /// <summary>The open Account settings dialog, if any.</summary>
     [ObservableProperty]
-    public partial ProfileViewModel? Profile { get; private set; }
+    public partial AccountSettingsViewModel? AccountSettings { get; private set; }
 
+    /// <summary>Opens Account settings on the Profile page.</summary>
     [RelayCommand]
-    private void OpenProfile()
+    private void OpenAccountSettings()
     {
-        ProfileViewModel? profile = null;
-        profile = new ProfileViewModel(_session, _lifetime.Token, () =>
+        AccountSettingsViewModel? settings = null;
+        settings = new AccountSettingsViewModel(this, () =>
         {
-            if (Profile == profile)
-                Profile = null;
-            OnPropertyChanged(nameof(CurrentUser));
+            if (AccountSettings == settings)
+                AccountSettings = null;
+            RequestComposerFocus();
         });
-        Profile = profile;
+        AccountSettings = settings;
+    }
+
+    internal void OnProfileSaved() => OnPropertyChanged(nameof(CurrentUser));
+
+    /// <summary>The open Room settings dialog, if any.</summary>
+    [ObservableProperty]
+    public partial RoomSettingsViewModel? RoomSettings { get; private set; }
+
+    internal void OpenRoomSettings(RoomViewModel room)
+    {
+        RoomSettingsViewModel? settings = null;
+        settings = new RoomSettingsViewModel(this, room, () =>
+        {
+            if (RoomSettings == settings)
+                RoomSettings = null;
+            RequestComposerFocus();
+        });
+        RoomSettings = settings;
+        _ = settings.LoadAsync();
     }
 
     /// <summary>The question shown over the chat, if any. Further questions wait until it is answered.</summary>
@@ -522,6 +542,89 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         }
     }
 
+    internal void AskToIgnore(ChatUser user)
+        => Ask(new QuestionViewModel($"Ignore {user.DisplayName}?",
+            "You won't see their messages, reactions or invites in any room. You can stop ignoring them in Account settings.",
+            [QuestionChoice.Cancel(), new("Ignore", () => SetIgnoredAsync(user, ignore: true), IsAccent: true)], quote: user.UserId));
+
+    internal async Task SetIgnoredAsync(ChatUser user, bool ignore)
+    {
+        try
+        {
+            if (ignore)
+                await _session.IgnoreUserAsync(user.UserId, _lifetime.Token);
+            else
+                await _session.UnignoreUserAsync(user.UserId, _lifetime.Token);
+            OnIgnoredUsersChanged();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            ReportIssue(ignore ? $"Ignoring {user.DisplayName} failed: {ex.Message}" : $"Unignoring {user.DisplayName} failed: {ex.Message}");
+        }
+    }
+
+    /// <summary>Loads the timelines again, which leaves out ignored people's messages or brings them back.</summary>
+    private void OnIgnoredUsersChanged()
+    {
+        foreach (var room in Rooms)
+            room.ReloadMessages();
+        if (IsMemberListOpen)
+            _ = LoadMembersAsync();
+        AccountSettings?.RefreshIgnoredUsers();
+    }
+
+    internal void AskToKick(RoomViewModel room, MemberViewModel member)
+    {
+        var name = member.User.DisplayName;
+        if (member.IsInvited)
+        {
+            Ask(new QuestionViewModel($"Cancel {name}'s invite?", $"They won't be able to join {room.Name} with it.",
+                [QuestionChoice.Cancel("Keep invite"), new("Cancel invite", () => KickAsync(room, member.User, null), IsAccent: true)]));
+            return;
+        }
+        QuestionViewModel? question = null;
+        question = new QuestionViewModel($"Remove {name} from {room.Name}?", "They can come back if the room is public or someone invites them again.",
+            [QuestionChoice.Cancel(), new("Remove", () => KickAsync(room, member.User, question!.InputText), IsAccent: true)],
+            inputPlaceholder: "Reason (optional)");
+        Ask(question);
+    }
+
+    internal void AskToBan(RoomViewModel room, MemberViewModel member)
+    {
+        QuestionViewModel? question = null;
+        question = new QuestionViewModel($"Ban {member.User.DisplayName} from {room.Name}?",
+            "They can't come back until someone unbans them in Room settings.",
+            [QuestionChoice.Cancel(), new("Ban", () => BanAsync(room, member.User, question!.InputText), IsAccent: true)],
+            inputPlaceholder: "Reason (optional)");
+        Ask(question);
+    }
+
+    private async Task KickAsync(RoomViewModel room, ChatUser user, string? reason)
+    {
+        try
+        {
+            await _session.KickAsync(room.RoomId, user.UserId, NullIfBlank(reason), _lifetime.Token);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            ReportIssue($"Removing {user.DisplayName} failed: {ex.Message}", room);
+        }
+    }
+
+    private async Task BanAsync(RoomViewModel room, ChatUser user, string? reason)
+    {
+        try
+        {
+            await _session.BanAsync(room.RoomId, user.UserId, NullIfBlank(reason), _lifetime.Token);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            ReportIssue($"Banning {user.DisplayName} failed: {ex.Message}", room);
+        }
+    }
+
+    private static string? NullIfBlank(string? text) => string.IsNullOrWhiteSpace(text) ? null : text.Trim();
+
     internal void AskToDelete(ConversationViewModel conversation, MessageViewModel message)
         => Ask(new QuestionViewModel(message.IsOwn ? "Delete message?" : $"Delete {message.Sender.DisplayName}'s message?",
             "Others will see that a message was deleted here.",
@@ -588,6 +691,11 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
                 break;
             case RoomLeft left when _roomsById.TryGetValue(left.RoomId, out var room):
                 RemoveRoom(room);
+                if (left.Removal is { } removal)
+                    ReportIssue(DescribeRemoval(room, removal));
+                break;
+            case IgnoredUsersChanged:
+                OnIgnoredUsersChanged();
                 break;
             case SpacesChanged changed:
                 ApplySpaces(changed.Spaces);
@@ -655,6 +763,12 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
                 OnPropertyChanged(nameof(CurrentUser));
                 break;
         }
+    }
+
+    private static string DescribeRemoval(RoomViewModel room, ChatRemoval removal)
+    {
+        var text = $"{removal.By.DisplayName} {(removal.IsBanned ? "banned" : "removed")} you from {room.Name}";
+        return removal.Reason is { } reason ? $"{text}: {reason}" : $"{text}.";
     }
 
     partial void OnSelectedConversationChanged(ConversationViewModel? oldValue, ConversationViewModel? newValue)
@@ -842,7 +956,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
                 return;
             Members = members.OrderBy(m => m.IsInvited)
                 .ThenBy(m => m.User.DisplayName, StringComparer.CurrentCultureIgnoreCase)
-                .Select(m => new MemberViewModel(m, _getNow))
+                .Select(m => new MemberViewModel(m, _getNow, this, room))
                 .ToList();
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
@@ -899,6 +1013,8 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
 
     private void RemoveRoom(RoomViewModel room)
     {
+        if (RoomSettings?.Room == room)
+            RoomSettings = null;
         _roomsById.Remove(room.RoomId);
         Rooms.Remove(room);
         if (SelectedConversation?.Room == room)

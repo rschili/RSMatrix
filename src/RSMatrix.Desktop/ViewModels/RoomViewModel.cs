@@ -80,6 +80,9 @@ public sealed partial class RoomViewModel : ConversationViewModel
     [RelayCommand]
     private void AskToInvite() => Chat.AskToInvite(this);
 
+    [RelayCommand]
+    private void OpenRoomSettings() => Chat.OpenRoomSettings(this);
+
     /// <summary>The latest problem with this room, shown while it is open, until dismissed.</summary>
     public string? Issue { get; internal set; }
 

@@ -100,8 +100,10 @@ public class PowerLevelsTests
         using var context = await SyncedAsync(Create("10"),
             PowerLevels("""{"users":{"@bot:example.org":50},"invite":50,"redact":50,"events":{"m.room.message":60,"m.room.encryption":100,"m.room.power_levels":100}}"""));
 
-        await Assert.That(context.Room().Permissions).IsEqualTo(new RoomPermissions(
-            SendMessages: false, SendReactions: true, Invite: true, DeleteOthersMessages: true, EnableEncryption: false, ChangePowerLevels: false));
+        var permissions = context.Room().Permissions;
+
+        await Assert.That((permissions.SendMessages, permissions.SendReactions, permissions.Invite, permissions.DeleteOthersMessages,
+            permissions.EnableEncryption, permissions.ChangePowerLevels)).IsEqualTo((false, true, true, true, false, false));
     }
 
     [Test]

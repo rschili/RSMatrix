@@ -66,7 +66,7 @@
 
         <Border DockPanel.Dock="Bottom" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,1,0,0" Padding="16,10,10,10">
           <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
-            <Button Classes="avatar" VerticalAlignment="Center" Command="{Binding OpenProfileCommand}" ToolTip.Tip="Edit profile">
+            <Button Classes="avatar" VerticalAlignment="Center" Command="{Binding OpenAccountSettingsCommand}" ToolTip.Tip="Account settings">
               <Panel>
                 <controls:AvatarView Width="32" Height="32" DisplayName="{Binding CurrentUser.DisplayName}" ColorSeed="{Binding CurrentUser.UserId}"
                                      AvatarUrl="{Binding CurrentUser.AvatarUrl}" />
@@ -124,7 +124,8 @@
               <Path Classes="icon" Data="{StaticResource MoreIcon}" />
               <Button.Flyout>
                 <MenuFlyout Placement="TopEdgeAlignedRight">
-                  <MenuItem Header="Settings…" Command="{Binding OpenSettingsCommand}" />
+                  <MenuItem Header="Account settings…" Command="{Binding OpenAccountSettingsCommand}" />
+                  <MenuItem Header="App settings…" Command="{Binding OpenSettingsCommand}" />
                   <MenuItem Header="Sign out…" Command="{Binding AskToSignOutCommand}" />
                 </MenuFlyout>
               </Button.Flyout>
@@ -140,6 +141,7 @@
                   <Grid.ContextMenu>
                     <ContextMenu>
                       <MenuItem Header="Invite…" Command="{Binding AskToInviteCommand}" IsVisible="{Binding Permissions.Invite}" />
+                      <MenuItem Header="Room settings…" Command="{Binding OpenRoomSettingsCommand}" />
                       <MenuItem Header="Leave room…" Command="{Binding AskToLeaveCommand}" />
                     </ContextMenu>
                   </Grid.ContextMenu>
@@ -302,6 +304,13 @@
               <ItemsControl.ItemTemplate>
                 <DataTemplate x:DataType="vm:MemberViewModel">
                   <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10" Margin="8,5" Background="Transparent" ToolTip.Tip="{Binding ToolTipText}">
+                    <Grid.ContextMenu>
+                      <ContextMenu Opening="OnMemberMenuOpening">
+                        <MenuItem Header="{Binding IgnoreText}" Command="{Binding ToggleIgnoreCommand}" IsVisible="{Binding CanIgnore}" />
+                        <MenuItem Header="{Binding KickText}" Command="{Binding AskToKickCommand}" IsVisible="{Binding CanKick}" />
+                        <MenuItem Header="Ban…" Command="{Binding AskToBanCommand}" IsVisible="{Binding CanBan}" />
+                      </ContextMenu>
+                    </Grid.ContextMenu>
                     <Panel VerticalAlignment="Center">
                       <controls:AvatarView Width="24" Height="24" DisplayName="{Binding User.DisplayName}" ColorSeed="{Binding User.UserId}"
                                            AvatarUrl="{Binding User.AvatarUrl}" />
@@ -315,6 +324,7 @@
                                    IsVisible="{Binding RoleText, Converter={x:Static ObjectConverters.IsNotNull}}" />
                       </Grid>
                       <TextBlock Classes="caption tertiary" Text="Invited" IsVisible="{Binding IsInvited}" />
+                      <TextBlock Classes="caption tertiary" Text="Ignored" IsVisible="{Binding IsIgnored}" />
                       <TextBlock Classes="caption tertiary" Text="{Binding StatusMessage}" IsVisible="{Binding HasStatusMessage}"
                                  TextTrimming="CharacterEllipsis" />
                     </StackPanel>
@@ -328,14 +338,14 @@
     </Panel>
 
     <views:ImageViewer x:Name="Viewer" Grid.ColumnSpan="4" />
+    <!-- Below the question dialog, which asks for confirmations from these -->
+    <ContentControl x:Name="RoomSettingsHost" Grid.ColumnSpan="4" Content="{Binding RoomSettings}" />
+    <ContentControl x:Name="AccountSettingsHost" Grid.ColumnSpan="4" Content="{Binding AccountSettings}" />
     <Panel Grid.ColumnSpan="4" IsVisible="{Binding Question, Converter={x:Static ObjectConverters.IsNotNull}}">
       <views:QuestionDialog />
     </Panel>
     <Panel Grid.ColumnSpan="4" IsVisible="{Binding Upload, Converter={x:Static ObjectConverters.IsNotNull}}">
       <views:UploadDialog DataContext="{Binding Upload}" />
-    </Panel>
-    <Panel Grid.ColumnSpan="4" IsVisible="{Binding Profile, Converter={x:Static ObjectConverters.IsNotNull}}">
-      <views:ProfileDialog DataContext="{Binding Profile}" />
     </Panel>
   </Grid>
 </UserControl>

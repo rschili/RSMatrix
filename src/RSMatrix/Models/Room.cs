@@ -438,8 +438,43 @@ public class Room
     public Task InviteAsync(MatrixId userId, string? reason = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(userId);
-        return MatrixHelper.PostInviteAsync(Client.HttpClientParameters, RoomId, userId, reason, cancellationToken);
+        return MatrixHelper.PostMembershipActionAsync(Client.HttpClientParameters, RoomId, "invite", userId, reason, cancellationToken);
     }
+
+    /// <summary>
+    /// Removes a member from the room, or withdraws their invite. They can join again unless the room needs an invite.
+    /// See <see cref="RoomPermissions.CanKick"/>. The change comes as <see cref="RoomChange.Members"/>.
+    /// </summary>
+    /// <param name="reason">Shown to the removed user.</param>
+    public Task KickAsync(MatrixId userId, string? reason = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(userId);
+        return MatrixHelper.PostMembershipActionAsync(Client.HttpClientParameters, RoomId, "kick", userId, reason, cancellationToken);
+    }
+
+    /// <summary>
+    /// Removes a user from the room and keeps them out until <see cref="UnbanAsync"/>. Works for people outside the
+    /// room too. See <see cref="RoomPermissions.CanBan"/>. The change comes as <see cref="RoomChange.Members"/>.
+    /// </summary>
+    /// <param name="reason">Shown to the banned user and in <see cref="RoomBan.Reason"/>.</param>
+    public Task BanAsync(MatrixId userId, string? reason = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(userId);
+        return MatrixHelper.PostMembershipActionAsync(Client.HttpClientParameters, RoomId, "ban", userId, reason, cancellationToken);
+    }
+
+    /// <summary>Lifts a ban, so the user can be invited or join again. See <see cref="RoomPermissions.CanUnban"/>.</summary>
+    public Task UnbanAsync(MatrixId userId, string? reason = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(userId);
+        return MatrixHelper.PostMembershipActionAsync(Client.HttpClientParameters, RoomId, "unban", userId, reason, cancellationToken);
+    }
+
+    /// <summary>
+    /// Set when someone else removed or banned the current user, so <see cref="IsJoined"/> became false. Null while
+    /// joined and after leaving by themselves.
+    /// </summary>
+    public RoomRemoval? Removal { get; internal set; }
 
     /// <summary>
     /// Leaves and forgets the room, and returns once the sync has delivered the leave, so <see cref="IsJoined"/> is false
@@ -595,7 +630,7 @@ public class Room
         {
             Cache.MarkRead();
             if (Cache.FindMessage(eventId) is { } known)
-                return Cache.Build(known);
+                return Cache.IsIgnored(known) ? null : Cache.Build(known);
         }
 
         RoomEvent e;
@@ -873,13 +908,37 @@ public class Room
     /// </summary>
     public async Task<IReadOnlyList<RoomUser>> GetMembersAsync(CancellationToken cancellationToken = default)
     {
-        if (!_allMembersLoaded)
-        {
-            var response = await MatrixHelper.GetMembersAsync(Client.HttpClientParameters, RoomId, cancellationToken).ConfigureAwait(false);
-            Client.AddLoadedMembers(this, response.Chunk ?? []);
-            _allMembersLoaded = true;
-        }
+        await LoadAllMembersAsync(cancellationToken).ConfigureAwait(false);
         return Users.Values.Where(u => u.Membership is Membership.Join or Membership.Invite).ToList();
+    }
+
+    /// <summary>The users banned from the room, with who banned them and why. Loads the member list like <see cref="GetMembersAsync"/>.</summary>
+    public async Task<IReadOnlyList<RoomBan>> GetBannedUsersAsync(CancellationToken cancellationToken = default)
+    {
+        await LoadAllMembersAsync(cancellationToken).ConfigureAwait(false);
+        var stateEvents = StateEvents;
+        List<RoomBan> bans = [];
+        foreach (var user in Users.Values.Where(u => u.Membership == Membership.Ban))
+        {
+            var memberEvent = stateEvents.GetValueOrDefault(("m.room.member", user.User.UserId.Full));
+            var bannedBy = memberEvent != null && UserId.TryParse(memberEvent.Sender, out var senderId) && senderId != null
+                ? Client.GetOrAddUser(Client.GetOrAddUser(senderId), this) : null;
+            bans.Add(new RoomBan(user, bannedBy, memberEvent == null ? null : ReadReason(memberEvent.Content)));
+        }
+        return bans;
+    }
+
+    internal static string? ReadReason(JsonElement memberContent)
+        => memberContent.ValueKind == JsonValueKind.Object && memberContent.TryGetProperty("reason", out var reason)
+            && reason.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(reason.GetString()) ? reason.GetString() : null;
+
+    private async Task LoadAllMembersAsync(CancellationToken cancellationToken)
+    {
+        if (_allMembersLoaded)
+            return;
+        var response = await MatrixHelper.GetMembersAsync(Client.HttpClientParameters, RoomId, cancellationToken).ConfigureAwait(false);
+        Client.AddLoadedMembers(this, response.Chunk ?? []);
+        _allMembersLoaded = true;
     }
 
     /// <summary>
@@ -1019,3 +1078,11 @@ public class RoomEncryption
         Algorithm = algorithm ?? throw new ArgumentNullException(nameof(algorithm));
     }
 }
+
+/// <summary>A user banned from a room.</summary>
+/// <param name="BannedBy">Null if the client doesn't know the ban's event.</param>
+public sealed record RoomBan(RoomUser User, RoomUser? BannedBy, string? Reason);
+
+/// <summary>How someone else removed the current user from a room.</summary>
+/// <param name="IsBanned">Banned, so the user can't join again until someone lifts the ban.</param>
+public sealed record RoomRemoval(RoomUser RemovedBy, string? Reason, bool IsBanned);

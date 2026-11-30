@@ -76,6 +76,27 @@ public interface IChatSession : IAsyncDisposable
     /// <summary>Joined and invited members of the room, in no particular order.</summary>
     Task<IReadOnlyList<ChatMember>> GetMembersAsync(string roomId, CancellationToken cancellationToken);
 
+    /// <summary>The users banned from the room.</summary>
+    Task<IReadOnlyList<ChatBan>> GetBannedUsersAsync(string roomId, CancellationToken cancellationToken)
+        => Task.FromResult<IReadOnlyList<ChatBan>>([]);
+
+    /// <summary>Removes a member from the room, or withdraws their invite.</summary>
+    Task KickAsync(string roomId, string userId, string? reason, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    /// <summary>Removes a user from the room and keeps them out until unbanned.</summary>
+    Task BanAsync(string roomId, string userId, string? reason, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    Task UnbanAsync(string roomId, string userId, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    /// <summary>The users the current user ignores, in every room. Changes from other apps come as <see cref="IgnoredUsersChanged"/>.</summary>
+    IReadOnlyList<ChatUser> IgnoredUsers => [];
+
+    /// <summary>Hides the user's messages and reactions in every room. Loaded timelines need loading again.</summary>
+    Task IgnoreUserAsync(string userId, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    /// <summary>Shows the user's messages again, except those sent while they were ignored.</summary>
+    Task UnignoreUserAsync(string userId, CancellationToken cancellationToken) => throw new NotSupportedException();
+
     /// <summary>Returns the whole file, or null when it is not available.</summary>
     Task<byte[]?> DownloadMediaAsync(string mxcUri, CancellationToken cancellationToken);
 
@@ -198,7 +219,15 @@ public sealed record OutgoingImage(int Width, int Height, EncodedImage? Thumbnai
 public sealed record ChatUser(string UserId, string DisplayName, string? AvatarUrl = null);
 
 /// <param name="Presence">Null while the server hasn't told.</param>
-public sealed record ChatMember(ChatUser User, bool IsInvited, ChatPresence? Presence = null, ChatRole Role = ChatRole.User);
+/// <param name="CanKick">The current user may remove the member, or withdraw their invite.</param>
+public sealed record ChatMember(ChatUser User, bool IsInvited, ChatPresence? Presence = null, ChatRole Role = ChatRole.User,
+    bool IsIgnored = false, bool CanKick = false, bool CanBan = false);
+
+/// <param name="BannedBy">Null when the session doesn't know.</param>
+public sealed record ChatBan(ChatUser User, ChatUser? BannedBy, string? Reason, bool CanUnban);
+
+/// <summary>Someone else removed or banned the current user from a room.</summary>
+public sealed record ChatRemoval(ChatUser By, string? Reason, bool IsBanned);
 
 /// <summary>A member's rank in a room.</summary>
 public enum ChatRole
@@ -314,7 +343,8 @@ public sealed record RoomUpdated(ChatRoomInfo Room) : ChatEvent;
 public sealed record InviteReceived(string RoomId, string Name, ChatUser From, string? Topic, bool IsDirect, bool IsSpace) : ChatEvent;
 
 /// <summary>The user left the room, or was kicked or banned.</summary>
-public sealed record RoomLeft(string RoomId) : ChatEvent;
+/// <param name="Removal">Set when someone else removed the user.</param>
+public sealed record RoomLeft(string RoomId, ChatRemoval? Removal = null) : ChatEvent;
 
 /// <summary>The user's spaces in their order. Comes at the start and after any change to a space or its rooms.</summary>
 public sealed record SpacesChanged(IReadOnlyList<ChatSpaceInfo> Spaces) : ChatEvent;
@@ -347,6 +377,9 @@ public sealed record TypingChanged(string RoomId, IReadOnlyList<ChatUser> Users)
 public sealed record ReceiptReceived(string RoomId, string EventId, ChatUser User) : ChatEvent;
 
 public sealed record ConnectionChanged(ConnectionState State, string? Detail) : ChatEvent;
+
+/// <summary>The current user ignored someone or stopped ignoring them in another app. Loaded timelines need loading again.</summary>
+public sealed record IgnoredUsersChanged : ChatEvent;
 
 /// <summary>The current user changed their name or picture in another app.</summary>
 public sealed record ProfileChanged(ChatUser User) : ChatEvent;
