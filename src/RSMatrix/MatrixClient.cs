@@ -25,7 +25,7 @@ public sealed class MatrixClient : IAsyncDisposable
     /// </summary>
     public User CurrentUser { get; }
     internal IList<SpecVersion> SupportedSpecVersions { get; }
-    internal static SpecVersion CurrentSpecVersion { get; } = new SpecVersion(1, 17, null, null);
+    internal static SpecVersion CurrentSpecVersion { get; } = new SpecVersion(1, 19, null, null);
     internal HttpClientParameters HttpClientParameters { get; private set; }
     internal Capabilities ServerCapabilities { get; private set; }
 
@@ -637,8 +637,8 @@ public sealed class MatrixClient : IAsyncDisposable
             .OrderBy(v => v, SpecVersion.Comparer.Instance).ToList();
 
         if (!parsedVersions.Contains(CurrentSpecVersion))
-            logger.LogWarning("The server does not support the spec version which was used to implement this library ({ExpectedVersion}), so errors may occur. Supported versions by the server are: {SupportedVersions}",
-                CurrentSpecVersion.VersionString, string.Join(',', parsedVersions));
+            logger.LogWarning("The server supports Matrix up to {ServerVersion}, RSMatrix targets {ExpectedVersion}. Features from newer versions may not work.",
+                parsedVersions.LastOrDefault()?.VersionString, CurrentSpecVersion.VersionString);
 
         var serverCapabilities = await MatrixRetry.ExecuteAsync(http, "Fetching capabilities",
             () => MatrixHelper.FetchCapabilitiesAsync(http)).ConfigureAwait(false);

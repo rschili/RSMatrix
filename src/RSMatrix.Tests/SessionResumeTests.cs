@@ -610,7 +610,7 @@ public class SessionResumeTests
                 return Json("""{"m.homeserver":{"base_url":"https://matrix.example.org/"}}""");
             }
             if (path == "/_matrix/client/versions")
-                return Json("""{"versions":["v1.17"]}""");
+                return Json("""{"versions":["v1.19"]}""");
             if (path == "/_matrix/client/v3/login" && request.Method == HttpMethod.Get)
                 return Json("""{"flows":[{"type":"m.login.password"}]}""");
             if (path == "/_matrix/client/v3/login" && request.Method == HttpMethod.Post)

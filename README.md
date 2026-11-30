@@ -12,6 +12,7 @@ I'm trying to keep it as simple as possible without sacrificing essential featur
 Trying to find the sweet spot between being too simple, or too complicated. Imho the matrix protocol itself is quite complex and has a ton of things to consider.
 
 RSMatrix is text-only. It does not support voice or video calls, and there are no plans to add them.
+The SDK was written and checked against the [Matrix Client-Server API spec version **1.19**](https://spec.matrix.org/v1.19/client-server-api/).
 
 ## Usage
 
