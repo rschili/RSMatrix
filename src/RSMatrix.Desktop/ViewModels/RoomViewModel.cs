@@ -10,6 +10,7 @@ public sealed partial class RoomViewModel : ConversationViewModel
     private const int HistoryPageSize = 30;
     private readonly Dictionary<string, ThreadViewModel> _threadsByRootId = new(StringComparer.Ordinal);
     private string? _oldestLoadedEventId;
+    private int _reloadCount;
     private string? _previewEventId;
     private ChatRoomInfo _info;
     private bool _isSeen;
@@ -242,13 +243,36 @@ public sealed partial class RoomViewModel : ConversationViewModel
             thread.RefreshTimes();
     }
 
+    /// <summary>
+    /// The session missed messages after the loaded ones. Drops what's loaded here and in the threads, and loads the
+    /// newest messages again while the room is open.
+    /// </summary>
+    internal void ReloadMessages()
+    {
+        _reloadCount++;
+        Timeline.Messages.Clear();
+        Timeline.Clear();
+        foreach (var thread in _threadsByRootId.Values)
+            thread.ClearMessages();
+        _oldestLoadedEventId = null;
+        _newestSeenWhileScrolledUp = null;
+        HasMoreHistory = true;
+        HistoryError = null;
+        if (Chat.SelectedConversation?.Room == this && LoadOlderMessagesCommand.CanExecute(null))
+            LoadOlderMessagesCommand.Execute(null);
+    }
+
     protected override async Task LoadOlderAsync(CancellationToken cancellationToken)
     {
         // Pages can come back without text messages for the main timeline, so keep going until something new shows up.
         var added = 0;
         while (added == 0 && HasMoreHistory)
         {
+            var reloadCount = _reloadCount;
             var page = await Chat.Session.LoadHistoryAsync(RoomId, _oldestLoadedEventId, HistoryPageSize, cancellationToken);
+            // The messages were reloaded meanwhile, so the page may not fit to them. Load the newest page instead.
+            if (reloadCount != _reloadCount)
+                continue;
             if (page.Messages.Count > 0)
                 _oldestLoadedEventId = page.Messages[0].EventId;
             HasMoreHistory = page.HasMore;

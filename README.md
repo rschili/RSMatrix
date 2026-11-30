@@ -101,7 +101,7 @@ For troubleshooting, set the environment variable `RSMATRIX_DIAGNOSTICS` before 
 
 ## End-to-end encryption
 
-Encryption is on when the client has a store directory. Without one, encrypted messages are ignored and sending to encrypted rooms throws. On its own, encryption only publishes keys for this device and never changes the account, so a store costs nothing for bots in unencrypted rooms.
+Encryption needs a store directory. Without one, encrypted messages are ignored and sending to encrypted rooms throws. A store alone publishes no keys and never changes the account: the device takes part in encryption only after one of the calls below. Bots in unencrypted rooms can use a store just for resuming.
 
 Encrypted rooms only work between devices verified with the account's encryption keys.
 

@@ -115,6 +115,8 @@ public class LoginTests
                     throw new HttpRequestException("Temporary network failure after login");
                 return Json("{}");
             }
+            if (path.StartsWith("/_matrix/client/v3/profile/", StringComparison.Ordinal))
+                return Json("{}");
             if (path.EndsWith("/filter", StringComparison.Ordinal) && request.Method == HttpMethod.Post)
             {
                 FilterBody = await request.Content!.ReadAsStringAsync(cancellationToken);

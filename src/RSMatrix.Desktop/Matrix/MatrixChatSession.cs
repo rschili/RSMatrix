@@ -8,6 +8,7 @@ using RSMatrix.Desktop.Storage;
 using RSMatrix.Models;
 using ConnectionChanged = RSMatrix.Desktop.Chat.ConnectionChanged;
 using PresenceChanged = RSMatrix.Desktop.Chat.PresenceChanged;
+using ProfileChanged = RSMatrix.Desktop.Chat.ProfileChanged;
 
 namespace RSMatrix.Desktop.Matrix;
 
@@ -47,7 +48,6 @@ public sealed class MatrixChatSession : IChatSession
         _client = client;
         _logger = logger;
         _recoveryKeyFile = recoveryKeyFile;
-        CurrentUser = new ChatUser(client.CurrentUser.UserId.Full, client.CurrentUser.UserId.Localpart.ToString());
         ServerName = client.CurrentUser.UserId.Domain.ToString();
         foreach (var room in client.Rooms)
             AddRoom(room);
@@ -56,7 +56,7 @@ public sealed class MatrixChatSession : IChatSession
         _pumps = ForwardUpdatesAsync();
     }
 
-    public ChatUser CurrentUser { get; }
+    public ChatUser CurrentUser => new(_client.CurrentUser.UserId.Full, _client.CurrentUser.DisplayName, _client.CurrentUser.AvatarUrl);
 
     public ChatPresence? CurrentUserPresence => ToChatPresence(_client.CurrentUser);
 
@@ -198,6 +198,18 @@ public sealed class MatrixChatSession : IChatSession
 
     public Task SetStatusMessageAsync(string? statusMessage, CancellationToken cancellationToken)
         => _client.SetStatusMessageAsync(statusMessage, cancellationToken);
+
+    public Task SetDisplayNameAsync(string name, CancellationToken cancellationToken)
+        => _client.SetDisplayNameAsync(name, cancellationToken);
+
+    public async Task SetAvatarAsync(EncodedImage picture, CancellationToken cancellationToken)
+    {
+        using var content = new MemoryStream(picture.Content, writable: false);
+        await _client.SetAvatarAsync(content, picture.MimeType, cancellationToken: cancellationToken).ConfigureAwait(false);
+    }
+
+    public Task RemoveAvatarAsync(CancellationToken cancellationToken)
+        => _client.RemoveAvatarAsync(cancellationToken);
 
     public LoginSecurity Security => ToLoginSecurity(_client.EncryptionState);
 
@@ -398,6 +410,9 @@ public sealed class MatrixChatSession : IChatSession
                     case EncryptionChanged changed:
                         _events.Writer.TryWrite(new LoginSecurityChanged(ToLoginSecurity(changed.State)));
                         break;
+                    case Models.ProfileChanged:
+                        _events.Writer.TryWrite(new ProfileChanged(CurrentUser));
+                        break;
                     case Models.ConnectionChanged changed:
                         _events.Writer.TryWrite(new ConnectionChanged(
                             changed.IsOnline ? ConnectionState.Online : ConnectionState.Reconnecting, changed.Error?.Message));
@@ -423,6 +438,9 @@ public sealed class MatrixChatSession : IChatSession
                         break;
                     case RoomChanged { Room: var room } when !_rooms.ContainsKey(room.RoomId.Full):
                         AddRoom(room);
+                        break;
+                    case RoomChanged { Room: var room, Change: RoomChange.MessagesSkipped }:
+                        _events.Writer.TryWrite(new MessagesSkipped(room.RoomId.Full));
                         break;
                     case RoomChanged { Room: var room, Change: RoomChange.Receipts }:
                         ForwardReceipts(room);

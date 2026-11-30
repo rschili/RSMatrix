@@ -85,7 +85,7 @@ public sealed class SampleChatSession : IChatSession
         _events.Writer.TryWrite(new TypingChanged(Lounge.RoomId, [Alice]));
     }
 
-    public ChatUser CurrentUser => Me;
+    public ChatUser CurrentUser { get; private set; } = Me;
 
     public ChatPresence? CurrentUserPresence => _presenceByUserId[Me.UserId];
 
@@ -228,6 +228,26 @@ public sealed class SampleChatSession : IChatSession
     {
         await Task.Delay(TimeSpan.FromMilliseconds(100), cancellationToken).ConfigureAwait(false);
         ReportOwnPresence(CurrentUserPresence! with { StatusMessage = statusMessage });
+    }
+
+    public async Task SetDisplayNameAsync(string name, CancellationToken cancellationToken)
+    {
+        await Task.Delay(TimeSpan.FromMilliseconds(300), cancellationToken).ConfigureAwait(false);
+        CurrentUser = CurrentUser with { DisplayName = name };
+    }
+
+    public async Task SetAvatarAsync(EncodedImage picture, CancellationToken cancellationToken)
+    {
+        await Task.Delay(TimeSpan.FromMilliseconds(500), cancellationToken).ConfigureAwait(false);
+        var uri = $"mxc://sample.local/upload-{Interlocked.Increment(ref _nextEventNumber)}";
+        _uploadsByUri[uri] = picture.Content;
+        CurrentUser = CurrentUser with { AvatarUrl = uri };
+    }
+
+    public async Task RemoveAvatarAsync(CancellationToken cancellationToken)
+    {
+        await Task.Delay(TimeSpan.FromMilliseconds(300), cancellationToken).ConfigureAwait(false);
+        CurrentUser = CurrentUser with { AvatarUrl = null };
     }
 
     private void ReportOwnPresence(ChatPresence presence)

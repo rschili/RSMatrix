@@ -100,6 +100,35 @@ internal static class MatrixHelper
         return await HttpClientHelper.SendAsync<PresenceResponse>(parameters, path).ConfigureAwait(false);
     }
 
+    public static async Task<ProfileResponse> GetProfileAsync(HttpClientParameters parameters, MatrixId userId,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(parameters);
+        ArgumentNullException.ThrowIfNull(userId);
+        var path = $"/_matrix/client/v3/profile/{Uri.EscapeDataString(userId.Full)}";
+        return await HttpClientHelper.SendAsync<ProfileResponse>(parameters, path, cancellationToken: cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <param name="key">A profile field like <c>displayname</c> or <c>avatar_url</c>.</param>
+    public static async Task PutProfileFieldAsync(HttpClientParameters parameters, MatrixId userId, string key, string value,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(parameters);
+        ArgumentNullException.ThrowIfNull(userId);
+        var content = JsonContent.Create(new JsonObject { [key] = value });
+        var path = $"/_matrix/client/v3/profile/{Uri.EscapeDataString(userId.Full)}/{Uri.EscapeDataString(key)}";
+        await HttpClientHelper.SendAsync(parameters, path, HttpMethod.Put, content, cancellationToken).ConfigureAwait(false);
+    }
+
+    public static async Task DeleteProfileFieldAsync(HttpClientParameters parameters, MatrixId userId, string key,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(parameters);
+        ArgumentNullException.ThrowIfNull(userId);
+        var path = $"/_matrix/client/v3/profile/{Uri.EscapeDataString(userId.Full)}/{Uri.EscapeDataString(key)}";
+        await HttpClientHelper.SendAsync(parameters, path, HttpMethod.Delete, cancellationToken: cancellationToken).ConfigureAwait(false);
+    }
+
     public static async Task PutPresenceAsync(HttpClientParameters parameters, MatrixId userId, PresenceRequest presence,
         CancellationToken cancellationToken = default)
     {

@@ -84,6 +84,25 @@ public class SessionResumeTests
     }
 
     [Test]
+    public async Task LoginAndResume_WithStore_PublishNoEncryptionKeys()
+    {
+        var directory = NewDirectory();
+        try
+        {
+            var first = new FakeServer();
+            await RunUntilEndAsync(LoginAsync(first, directory));
+            var second = new FakeServer();
+            await RunUntilEndAsync(ResumeAsync(second, directory));
+
+            await Assert.That(first.KeyUploads + second.KeyUploads).IsEqualTo(0);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Test]
     public async Task Resume_StartsWithThePresenceSetBefore()
     {
         var directory = NewDirectory();
@@ -158,7 +177,6 @@ public class SessionResumeTests
             var login = JsonNode.Parse(server.LoginBodies.Single())!;
             await Assert.That(login["device_id"]).IsNull();
             await Assert.That(login["initial_device_display_name"]!.GetValue<string>()).IsEqualTo("RSMatrix");
-            await Assert.That(server.PublishedDeviceIds).IsEquivalentTo([FakeServer.GeneratedDeviceId]);
             await Assert.That(MatrixClient.GetStoredSession(directory, User)!.DeviceId).IsEqualTo(FakeServer.GeneratedDeviceId);
         }
         finally
@@ -569,7 +587,7 @@ public class SessionResumeTests
         public int? HardLogoutOnSync { get; init; }
         /// <summary>The device keys the client published, so a second server instance can answer like the first.</summary>
         public JsonNode? DeviceKeys { get; set; }
-        public List<string> PublishedDeviceIds { get; } = [];
+        public int KeyUploads { get; private set; }
         public TaskCompletionSource SyncHanging { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public int LoginCount { get; private set; }
         public List<string> LoginBodies { get; } = [];
@@ -630,12 +648,10 @@ public class SessionResumeTests
                 return Json("""{"m.upload.size":1000}""");
             if (path == "/_matrix/client/v3/keys/upload")
             {
+                KeyUploads++;
                 var body = JsonNode.Parse(await request.Content!.ReadAsStringAsync(cancellationToken))!;
                 if (body["device_keys"] is { } published)
-                {
-                    PublishedDeviceIds.Add(published["device_id"]!.GetValue<string>());
                     DeviceKeys ??= published.DeepClone();
-                }
                 return Json("{}");
             }
             if (path == "/_matrix/client/v3/keys/query")
@@ -644,6 +660,8 @@ public class SessionResumeTests
             if (path.StartsWith("/_matrix/client/v3/keys/", StringComparison.Ordinal))
                 return Json("{}");
             if (path.EndsWith("/status", StringComparison.Ordinal))
+                return Json("{}");
+            if (path.StartsWith("/_matrix/client/v3/profile/", StringComparison.Ordinal))
                 return Json("{}");
             if (path.EndsWith("/filter", StringComparison.Ordinal) && request.Method == HttpMethod.Post)
                 return Json("""{"filter_id":"filter1"}""");

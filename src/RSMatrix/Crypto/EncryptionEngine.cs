@@ -90,14 +90,16 @@ internal sealed class EncryptionEngine
     internal string SigningKey => CryptoPrimitives.ToBase64(Account.SigningKey);
 
     /// <summary>
-    /// Publishes our device keys on first use, checks that the server agrees with the store, reads the account's keys,
-    /// and verifies the device with the recovery key if it isn't verified yet. Never creates or changes the account's keys.
+    /// Checks that the server still has our device keys if the store published them, reads the account's keys, and
+    /// verifies the device with the recovery key if it isn't verified yet. Never creates or changes the account's keys,
+    /// and publishes the device keys only to verify the device with the recovery key.
     /// A recovery key that doesn't belong to the account throws; other reasons the device can't be verified are logged.
     /// </summary>
     public static async Task<EncryptionEngine> StartAsync(EncryptionStore store, MatrixClient client, string? recoveryKey)
     {
         var engine = new EncryptionEngine(store, client);
-        await engine.PublishDeviceKeysAsync().ConfigureAwait(false);
+        if (store.Data.DeviceKeysUploaded)
+            await engine.PublishDeviceKeysAsync().ConfigureAwait(false);
         var ownKeys = await engine.ReadOwnKeysAsync().ConfigureAwait(false);
         if (recoveryKey != null && ownKeys.Identity != null && engine._crossSignedDeviceKeys == null)
         {
@@ -116,6 +118,19 @@ internal sealed class EncryptionEngine
     public EncryptionState State => _crossSignedDeviceKeys != null ? EncryptionState.Operational
         : _accountHasIdentity ? EncryptionState.DeviceNotVerified : EncryptionState.AccountNotSetUp;
 
+    /// <summary>
+    /// Whether the server has our device keys. Until then, other clients don't see this device as one that takes part
+    /// in encryption. Only the calls that set up or verify encryption publish them.
+    /// </summary>
+    private bool DeviceKeysPublished => _store.Data.DeviceKeysUploaded;
+
+    private async Task EnsureDeviceKeysPublishedAsync()
+    {
+        if (!DeviceKeysPublished)
+            await PublishDeviceKeysAsync().ConfigureAwait(false);
+    }
+
+    /// <summary>Checks that the server's copy of our device keys matches the store, and uploads them if it has none.</summary>
     private async Task PublishDeviceKeysAsync()
     {
         var query = new JsonObject { ["device_keys"] = new JsonObject { [_userId] = new JsonArray(_deviceId) } };
@@ -234,6 +249,8 @@ internal sealed class EncryptionEngine
                     : "The account has no encryption keys yet. MatrixClient.SetUpEncryptionAsync creates them.");
             if (_verification != null)
                 throw new InvalidOperationException("A verification of this device is running already.");
+            // The other device checks our published keys.
+            await EnsureDeviceKeysPublishedAsync().ConfigureAwait(false);
             ForgetDevices(_userId);
             var devices = (await GetDevicesAsync([_userId], retry: true).ConfigureAwait(false)).Where(d => d.IsCrossSigned).ToList();
             if (devices.Count == 0)
@@ -316,6 +333,7 @@ internal sealed class EncryptionEngine
         if (CryptoPrimitives.ToBase64(selfSigningKey.PublicKey) != identity.SelfSigningKey)
             throw new InvalidOperationException("The signing keys stored under the recovery key don't match the account's published " +
                 "keys. MatrixClient.ResetEncryptionAsync replaces them.");
+        await EnsureDeviceKeysPublishedAsync().ConfigureAwait(false);
         await SignOwnDeviceAsync(selfSigningKey, ownDevice).ConfigureAwait(false);
     }
 
@@ -378,6 +396,8 @@ internal sealed class EncryptionEngine
     /// </summary>
     private async Task<string> CreateIdentityAsync(JsonElement? ownDevice, string? password)
     {
+        // First, so a device whose keys the server refuses doesn't leave the account with keys nobody got the recovery key for.
+        await EnsureDeviceKeysPublishedAsync().ConfigureAwait(false);
         var recoveryKey = RandomNumberGenerator.GetBytes(32);
 
         var master = Ed25519KeyPair.Generate();
@@ -630,6 +650,8 @@ internal sealed class EncryptionEngine
 
     private async Task<bool> ReplenishKeysAsync(Dictionary<string, int>? counts, List<string>? unusedFallbackKeyTypes)
     {
+        if (!DeviceKeysPublished)
+            return false;
         var count = counts?.GetValueOrDefault(SignedCurve25519) ?? 0;
         var fallbackUsed = unusedFallbackKeyTypes != null && !unusedFallbackKeyTypes.Contains(SignedCurve25519);
         if (count >= OneTimeKeyTarget / 2 && !fallbackUsed)
@@ -969,6 +991,9 @@ internal sealed class EncryptionEngine
         if (room.Encryption?.Algorithm != MegolmAlgorithm)
             throw new NotSupportedException(
                 $"Cannot send to room {room.RoomId.Full}: its encryption algorithm '{room.Encryption?.Algorithm}' is not supported.");
+        if (!DeviceKeysPublished)
+            throw new InvalidOperationException($"Cannot send to encrypted room {room.RoomId.Full}: encryption isn't set up on " +
+                "this device. MatrixClient.SetUpEncryptionAsync, VerifyWithRecoveryKeyAsync or RequestDeviceVerificationAsync set it up.");
 
         await _lock.WaitAsync(_http.CancellationToken).ConfigureAwait(false);
         try

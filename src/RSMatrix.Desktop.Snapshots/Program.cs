@@ -148,6 +148,7 @@ void RenderSample()
     chat.ToggleMemberListCommand.Execute(null);
     // After the Lounge snapshots above, which would show the sent image.
     RenderUpload(chat);
+    RenderProfile(chat);
 
     RenderSettings(chat);
     RenderLoginSecurity();
@@ -378,6 +379,30 @@ void RenderUpload(ChatViewModel chat)
     Pump(TimeSpan.FromMilliseconds(200));
     if (chat.Upload != null)
         throw new InvalidOperationException("Esc should close the upload dialog.");
+}
+
+// The profile dialog from the user's badge: as it opens, with a new picture and name, and the badge after saving.
+void RenderProfile(ChatViewModel chat)
+{
+    chat.OpenProfileCommand.Execute(null);
+    Pump(TimeSpan.FromMilliseconds(300));
+    Save("profile");
+
+    var profile = chat.Profile!;
+    _ = profile.ChoosePictureAsync(LargePicture());
+    for (var i = 0; i < 300 && profile.NewPicture == null; i++)
+        Pump(TimeSpan.FromMilliseconds(20));
+    profile.DisplayName = "Robert";
+    Pump(TimeSpan.FromMilliseconds(300));
+    Save("profile-new-picture");
+
+    profile.SaveCommand.Execute(null);
+    for (var i = 0; i < 300 && chat.Profile != null; i++)
+        Pump(TimeSpan.FromMilliseconds(20));
+    if (chat.Profile != null)
+        throw new InvalidOperationException("Save should close the profile dialog.");
+    Pump(TimeSpan.FromMilliseconds(500));
+    Save("profile-saved");
 }
 
 // The sample landscape at the size of a phone photo, with grain like one, so it's a few megabytes.

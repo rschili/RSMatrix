@@ -429,6 +429,12 @@ public sealed class RoomMessages(string currentUserId)
         }
         return true;
     }
+    /// <summary>Forgets the messages of all timelines. Receipts stay and attach again when their message comes back.</summary>
+    internal void Clear()
+    {
+        _messagesByEventId.Clear();
+        _waitingRepliesByEventId.Clear();
+    }
 }
 
 /// <summary>
@@ -506,6 +512,16 @@ public sealed class RoomTimeline(RoomMessages messages, Func<DateOnly> getToday)
             Items.Insert(i, prefix[i]);
         PlaceUnreadLine();
         return prefix.Count(item => item is MessageViewModel);
+    }
+
+    /// <summary>Removes all messages except the ones not sent yet, which move to the end.</summary>
+    public void Clear()
+    {
+        var unsent = Items.OfType<MessageViewModel>().Where(m => !m.IsSent).ToList();
+        Items.Clear();
+        MessageCount = 0;
+        foreach (var message in unsent)
+            Append(message);
     }
 
     /// <summary>Records the event ID of a sent message. Drops it if the sync already delivered the echo.</summary>

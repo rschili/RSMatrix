@@ -369,6 +369,15 @@ internal class PresenceResponse
     public string? StatusMessage { get; set; }
 }
 
+internal class ProfileResponse
+{
+    [JsonPropertyName("displayname")]
+    public string? DisplayName { get; set; }
+
+    [JsonPropertyName("avatar_url")]
+    public string? AvatarUrl { get; set; }
+}
+
 internal class UploadResponse
 {
     [JsonPropertyName("content_uri")]

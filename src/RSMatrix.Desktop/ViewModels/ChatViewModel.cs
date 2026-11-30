@@ -295,6 +295,23 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         _ = upload.LoadAsync();
     }
 
+    /// <summary>The open profile dialog, if any.</summary>
+    [ObservableProperty]
+    public partial ProfileViewModel? Profile { get; private set; }
+
+    [RelayCommand]
+    private void OpenProfile()
+    {
+        ProfileViewModel? profile = null;
+        profile = new ProfileViewModel(_session, _lifetime.Token, () =>
+        {
+            if (Profile == profile)
+                Profile = null;
+            OnPropertyChanged(nameof(CurrentUser));
+        });
+        Profile = profile;
+    }
+
     /// <summary>The question shown over the chat, if any. Further questions wait until it is answered.</summary>
     [ObservableProperty]
     public partial QuestionViewModel? Question { get; private set; }
@@ -578,6 +595,10 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             case MessageReceived received:
                 AddMessage(received.Room, received.Message);
                 break;
+            case MessagesSkipped skipped when _roomsById.TryGetValue(skipped.RoomId, out var room):
+                room.ReloadMessages();
+                RefreshSidebar();
+                break;
             case ConnectionChanged changed:
                 ConnectionState = changed.State;
                 ConnectionDetail = changed.Detail;
@@ -629,6 +650,9 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
                     Presence.ApplyReported(changed.Presence);
                 foreach (var member in Members.Where(m => m.User.UserId == changed.UserId))
                     member.Presence = changed.Presence;
+                break;
+            case ProfileChanged:
+                OnPropertyChanged(nameof(CurrentUser));
                 break;
         }
     }

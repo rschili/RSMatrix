@@ -8,6 +8,7 @@ namespace RSMatrix.Desktop.Chat;
 /// </summary>
 public interface IChatSession : IAsyncDisposable
 {
+    /// <summary>The user's name and picture from their profile. Changes from other apps come as <see cref="ProfileChanged"/>.</summary>
     ChatUser CurrentUser { get; }
 
     /// <summary>What others see of the current user, or null while the server hasn't told. Changes come as <see cref="PresenceChanged"/>.</summary>
@@ -96,6 +97,15 @@ public interface IChatSession : IAsyncDisposable
 
     /// <summary>Sets the text others see with the current user's presence. Null clears it.</summary>
     Task SetStatusMessageAsync(string? statusMessage, CancellationToken cancellationToken);
+
+    /// <summary>Sets the name in the user's profile, which shows in every room.</summary>
+    Task SetDisplayNameAsync(string name, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    /// <summary>Uploads a picture and sets it in the user's profile, which shows in every room.</summary>
+    Task SetAvatarAsync(EncodedImage picture, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    /// <summary>Removes the picture from the user's profile.</summary>
+    Task RemoveAvatarAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
 
     /// <summary>
     /// Tells the room whether the user is typing. Call it on every change of the composer's text: typing ends by itself a
@@ -311,6 +321,12 @@ public sealed record SpacesChanged(IReadOnlyList<ChatSpaceInfo> Spaces) : ChatEv
 
 public sealed record MessageReceived(ChatRoomInfo Room, ChatMessage Message) : ChatEvent;
 
+/// <summary>
+/// The session missed messages in the room, usually after being offline for a while. The messages that follow come
+/// after a gap, so the room's loaded messages should be loaded again.
+/// </summary>
+public sealed record MessagesSkipped(string RoomId) : ChatEvent;
+
 /// <summary>A message was edited or deleted.</summary>
 /// <param name="Message">The message as it is now, or null when the session doesn't hold it.</param>
 public sealed record MessageUpdated(string RoomId, string EventId, ChatMessage? Message) : ChatEvent;
@@ -331,6 +347,9 @@ public sealed record TypingChanged(string RoomId, IReadOnlyList<ChatUser> Users)
 public sealed record ReceiptReceived(string RoomId, string EventId, ChatUser User) : ChatEvent;
 
 public sealed record ConnectionChanged(ConnectionState State, string? Detail) : ChatEvent;
+
+/// <summary>The current user changed their name or picture in another app.</summary>
+public sealed record ProfileChanged(ChatUser User) : ChatEvent;
 
 /// <summary>A user's presence or status text changed. Comes for the current user too.</summary>
 public sealed record PresenceChanged(string UserId, ChatPresence Presence) : ChatEvent;

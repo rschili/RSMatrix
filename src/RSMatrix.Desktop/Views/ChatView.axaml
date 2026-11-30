@@ -66,11 +66,14 @@
 
         <Border DockPanel.Dock="Bottom" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,1,0,0" Padding="16,10,10,10">
           <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
-            <Panel VerticalAlignment="Center">
-              <controls:AvatarView Width="32" Height="32" DisplayName="{Binding CurrentUser.DisplayName}" ColorSeed="{Binding CurrentUser.UserId}" />
-              <Ellipse Classes="presenceDot" IsVisible="{Binding IsOnline}"
-                       Classes.online="{Binding Presence.IsOnline}" Classes.away="{Binding Presence.IsAway}" />
-            </Panel>
+            <Button Classes="avatar" VerticalAlignment="Center" Command="{Binding OpenProfileCommand}" ToolTip.Tip="Edit profile">
+              <Panel>
+                <controls:AvatarView Width="32" Height="32" DisplayName="{Binding CurrentUser.DisplayName}" ColorSeed="{Binding CurrentUser.UserId}"
+                                     AvatarUrl="{Binding CurrentUser.AvatarUrl}" />
+                <Ellipse Classes="presenceDot" IsVisible="{Binding IsOnline}"
+                         Classes.online="{Binding Presence.IsOnline}" Classes.away="{Binding Presence.IsAway}" />
+              </Panel>
+            </Button>
             <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
               <TextBlock Text="{Binding CurrentUser.DisplayName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
                          ToolTip.Tip="{Binding CurrentUser.UserId}" />
@@ -330,6 +333,9 @@
     </Panel>
     <Panel Grid.ColumnSpan="4" IsVisible="{Binding Upload, Converter={x:Static ObjectConverters.IsNotNull}}">
       <views:UploadDialog DataContext="{Binding Upload}" />
+    </Panel>
+    <Panel Grid.ColumnSpan="4" IsVisible="{Binding Profile, Converter={x:Static ObjectConverters.IsNotNull}}">
+      <views:ProfileDialog DataContext="{Binding Profile}" />
     </Panel>
   </Grid>
 </UserControl>

@@ -13,8 +13,8 @@ public enum EncryptionState
     NoStore,
 
     /// <summary>
-    /// The account has no encryption keys yet. Clients that follow the spec won't share keys with this device.
-    /// <see cref="MatrixClient.SetUpEncryptionAsync"/> creates them.
+    /// The account has no encryption keys yet. <see cref="MatrixClient.SetUpEncryptionAsync"/> creates them. Until
+    /// then this device publishes no keys, so other clients don't count it as unverified.
     /// </summary>
     AccountNotSetUp,
 
@@ -22,6 +22,7 @@ public enum EncryptionState
     /// The account has encryption keys, but this device isn't verified with them. Clients that follow the spec won't
     /// share keys with it or show its encrypted messages. <see cref="MatrixClient.VerifyWithRecoveryKeyAsync"/> verifies
     /// it; <see cref="MatrixClient.ResetEncryptionAsync"/> replaces the account's keys when the recovery key is lost.
+    /// Until one of these or <see cref="MatrixClient.RequestDeviceVerificationAsync"/> runs, this device publishes no keys.
     /// </summary>
     DeviceNotVerified,
 

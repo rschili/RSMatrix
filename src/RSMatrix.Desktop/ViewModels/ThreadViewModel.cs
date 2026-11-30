@@ -49,6 +49,13 @@ public sealed partial class ThreadViewModel : ConversationViewModel
         OnMessageAdded(messages[^1]);
     }
 
+    /// <summary>The room loads its messages again, including the replies in this thread.</summary>
+    internal void ClearMessages()
+    {
+        Timeline.Clear();
+        NotifyReplyCountChanged();
+    }
+
     internal void RefreshTimes() => OnPropertyChanged(nameof(LastReplyText));
 
     internal void RefreshTitle() => OnPropertyChanged(nameof(Title));
@@ -68,11 +75,16 @@ public sealed partial class ThreadViewModel : ConversationViewModel
 
     protected override void OnMessageAdded(ChatMessage message)
     {
+        NotifyReplyCountChanged();
+        if (message.Timestamp > LastActivity)
+            LastActivity = message.Timestamp;
+    }
+
+    private void NotifyReplyCountChanged()
+    {
         OnPropertyChanged(nameof(ReplyCount));
         OnPropertyChanged(nameof(HasReplies));
         OnPropertyChanged(nameof(ReplyCountText));
-        if (message.Timestamp > LastActivity)
-            LastActivity = message.Timestamp;
     }
 }
 

@@ -241,6 +241,25 @@ public class ChatViewModelTests
         await Assert.That(string.Join(",", chat.RoomGroups.Select(g => g.Name))).IsEqualTo("Direct messages,Space");
     }
 
+    [Test]
+    public async Task Skipped_Messages_Drop_The_Loaded_Ones_But_Keep_Unsent_Ones()
+    {
+        await using var chat = CreateChat();
+        chat.Apply(new MessageReceived(Room, Message("$root", Noon, "Root")));
+        chat.Apply(new MessageReceived(Room, Message("$reply", Noon.AddMinutes(1), "Reply", threadRootId: "$root")));
+        var room = chat.Rooms.Single();
+        var thread = room.GetOrCreateThread("$root");
+        room.Timeline.Append(room.CreateMessageViewModel(Message("", Noon.AddMinutes(2), "Unsent")));
+
+        chat.Apply(new MessagesSkipped(Room.RoomId));
+        chat.Apply(new MessageReceived(Room, Message("$new", Noon.AddMinutes(30), "New")));
+        chat.Apply(new MessageReceived(Room, Message("$root", Noon, "Root")));
+
+        var bodies = room.Timeline.Items.OfType<MessageViewModel>().Select(m => m.Body);
+        await Assert.That(string.Join(",", bodies)).IsEqualTo("Unsent,New,Root");
+        await Assert.That(thread.ReplyCount).IsEqualTo(0);
+    }
+
     private static async Task WaitUntil(Func<bool> condition)
     {
         for (var i = 0; i < 100 && !condition(); i++)

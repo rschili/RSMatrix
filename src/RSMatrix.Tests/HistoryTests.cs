@@ -298,6 +298,22 @@ public class HistoryTests
     }
 
     [Test]
+    public async Task LimitedSync_ReportsSkippedMessages_BeforeTheNewOnes()
+    {
+        using var context = new MatrixTestContext();
+        await context.Process(SyncWithPrevBatch("p0", Text("$1", "one")));
+        context.ReadUpdates();
+
+        await context.Process(LimitedSync("p1", Text("$5", "five")));
+
+        var updates = context.ReadUpdates().Select(u => u.Value).ToList();
+        var skipped = updates.FindIndex(u => u is RoomChanged { Change: RoomChange.MessagesSkipped });
+        var newMessage = updates.FindIndex(u => u is NewMessage { Message.Id: "$5" });
+        await Assert.That(skipped).IsGreaterThanOrEqualTo(0);
+        await Assert.That(newMessage).IsGreaterThan(skipped);
+    }
+
+    [Test]
     public async Task Cut_KeepsNewerReactions_ForMessagesLoadedAgain()
     {
         using var context = new MatrixTestContext();

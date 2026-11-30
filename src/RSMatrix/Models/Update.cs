@@ -1,7 +1,7 @@
 namespace RSMatrix.Models;
 
 /// <summary>Everything the client receives, as one of a few small records.</summary>
-public union Update(NewMessage, MessageChanged, RoomChanged, SpaceChanged, PresenceChanged, Request, ConnectionChanged, EncryptionChanged, ClientIssue);
+public union Update(NewMessage, MessageChanged, RoomChanged, SpaceChanged, PresenceChanged, ProfileChanged, Request, ConnectionChanged, EncryptionChanged, ClientIssue);
 
 public sealed record NewMessage(Message Message);
 
@@ -52,6 +52,12 @@ public sealed record RoomChanged(Room Room, RoomChange Change);
 /// </summary>
 public sealed record PresenceChanged(User User);
 
+/// <summary>
+/// The current user changed their name or picture in another app. <see cref="MatrixClient.CurrentUser"/> already holds the
+/// new values. Calls on this client, like <see cref="MatrixClient.SetDisplayNameAsync"/>, don't report it.
+/// </summary>
+public sealed record ProfileChanged(User User);
+
 public enum RoomChange
 {
     /// <summary>The result of <see cref="Room.DisplayName"/> changed.</summary>
@@ -82,6 +88,12 @@ public enum RoomChange
     /// left or rejoined <see cref="MatrixClient.Rooms"/>.
     /// </summary>
     Replaced,
+    /// <summary>
+    /// The server left out messages since the previous sync, usually after the client was offline for a while. Comes
+    /// before the room's new messages, which follow a gap; <see cref="Room.GetMessagesAsync(int, Message?, System.Threading.CancellationToken)"/>
+    /// loads the ones in between.
+    /// </summary>
+    MessagesSkipped,
 }
 
 /// <summary>

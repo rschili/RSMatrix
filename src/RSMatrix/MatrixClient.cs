@@ -41,10 +41,12 @@ public sealed class MatrixClient : IAsyncDisposable
     internal EncryptionEngine? Encryption { get; set; }
 
     /// <summary>
-    /// Whether this client can read and send in encrypted rooms. Encryption needs a store directory. Clients that follow
-    /// the spec only share keys with devices verified with the account's keys, and only show encrypted messages from them,
-    /// so this device works in encrypted rooms once it is <see cref="EncryptionState.Operational"/>. When another client
-    /// sets up or resets the account's encryption, <see cref="Updates"/> reports <see cref="EncryptionChanged"/>.
+    /// Whether this client can read and send in encrypted rooms. Encryption needs a store directory, and the device takes
+    /// part only after <see cref="SetUpEncryptionAsync"/>, <see cref="VerifyWithRecoveryKeyAsync"/>,
+    /// <see cref="RequestDeviceVerificationAsync"/> or <see cref="ResetEncryptionAsync"/>: these publish its keys, logging
+    /// in doesn't. Clients that follow the spec only share keys with devices verified with the account's keys, and only show
+    /// encrypted messages from them, so this device works in encrypted rooms once it is <see cref="EncryptionState.Operational"/>.
+    /// When another client sets up or resets the account's encryption, <see cref="Updates"/> reports <see cref="EncryptionChanged"/>.
     /// </summary>
     public EncryptionState EncryptionState => Encryption?.State ?? EncryptionState.NoStore;
 
@@ -194,6 +196,81 @@ public sealed class MatrixClient : IAsyncDisposable
         return PutPresenceAsync(cancellationToken);
     }
 
+    /// <summary>Sets the current user's name in their profile. The server shows it in every room they're in.</summary>
+    public async Task SetDisplayNameAsync(string name, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        ObjectDisposedException.ThrowIf(_disposed != 0, this);
+        await MatrixHelper.PutProfileFieldAsync(HttpClientParameters, CurrentUser.UserId, "displayname", name, cancellationToken)
+            .ConfigureAwait(false);
+        lock (CurrentUser)
+            CurrentUser.ProfileName = name;
+    }
+
+    /// <summary>
+    /// Uploads a picture and sets it in the current user's profile. The server shows it in every room they're in. The SDK
+    /// doesn't change images: scale them down before, if needed.
+    /// </summary>
+    /// <exception cref="MatrixResponseException">M_TOO_LARGE: the picture is over <see cref="MaxUploadSize"/>.</exception>
+    public async Task SetAvatarAsync(Stream content, string mimeType, string? fileName = null, CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed != 0, this);
+        var (file, _) = await MediaHelper.UploadAsync(HttpClientParameters, content, mimeType, fileName, encrypt: false, MaxUploadSize,
+            cancellationToken).ConfigureAwait(false);
+        var url = file.Uri.ToString();
+        await MatrixHelper.PutProfileFieldAsync(HttpClientParameters, CurrentUser.UserId, "avatar_url", url, cancellationToken)
+            .ConfigureAwait(false);
+        lock (CurrentUser)
+            CurrentUser.AvatarUrl = url;
+    }
+
+    /// <summary>Removes the picture from the current user's profile.</summary>
+    public async Task RemoveAvatarAsync(CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed != 0, this);
+        // Deleting a profile field came with v1.16. Before, an empty value removed it.
+        if (SupportedSpecVersions.Any(v => v.CompareTo(ProfileFieldDeletionVersion) >= 0))
+            await MatrixHelper.DeleteProfileFieldAsync(HttpClientParameters, CurrentUser.UserId, "avatar_url", cancellationToken).ConfigureAwait(false);
+        else
+            await MatrixHelper.PutProfileFieldAsync(HttpClientParameters, CurrentUser.UserId, "avatar_url", "", cancellationToken).ConfigureAwait(false);
+        lock (CurrentUser)
+            CurrentUser.AvatarUrl = null;
+    }
+
+    private static readonly SpecVersion ProfileFieldDeletionVersion = new(1, 16, null, null);
+
+    /// <summary>Reads the current user's name and picture from their profile. Returns whether they changed.</summary>
+    private async Task<bool> FetchOwnProfileAsync()
+    {
+        ProfileResponse response;
+        try
+        {
+            response = await MatrixHelper.GetProfileAsync(HttpClientParameters, CurrentUser.UserId, HttpClientParameters.CancellationToken)
+                .ConfigureAwait(false);
+        }
+        // An account without name or picture may have no profile at all.
+        catch (MatrixResponseException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
+        {
+            response = new ProfileResponse();
+        }
+        catch (MatrixResponseException ex) when (!ex.IsTransient)
+        {
+            Logger.LogWarning(ex, "Could not read our own profile.");
+            return false;
+        }
+        var name = string.IsNullOrWhiteSpace(response.DisplayName) ? null : response.DisplayName;
+        var avatarUrl = string.IsNullOrWhiteSpace(response.AvatarUrl) ? null : response.AvatarUrl;
+        var user = CurrentUser;
+        lock (user)
+        {
+            if (user.ProfileName == name && user.AvatarUrl == avatarUrl)
+                return false;
+            user.ProfileName = name;
+            user.AvatarUrl = avatarUrl;
+            return true;
+        }
+    }
+
     private async Task PutPresenceAsync(CancellationToken cancellationToken)
     {
         ObjectDisposedException.ThrowIf(_disposed != 0, this);
@@ -228,6 +305,8 @@ public sealed class MatrixClient : IAsyncDisposable
     private string? _deviceId;
     private SessionStore? _sessionStore;
     private string? _resumeSyncToken;
+    // Set while handling a sync when one of our own member events changed name or picture.
+    private bool _ownMemberChanged;
 
     private MatrixClient(HttpClientParameters parameters,
         MatrixId userId,
@@ -304,7 +383,8 @@ public sealed class MatrixClient : IAsyncDisposable
     /// can continue with <see cref="GetStoredSession"/> and <see cref="ResumeAsync"/>. The files are plain JSON and
     /// contain the access token and private keys; protect the directory like a password file. It holds one session per
     /// user, and only one client at a time can use it. A session the directory held for this user before is replaced;
-    /// its device is logged out if the server still knows it. Without a store directory nothing is kept, encrypted
+    /// its device is logged out if the server still knows it. The device publishes no encryption keys until encryption is
+    /// set up or verified, see <see cref="EncryptionState"/>. Without a store directory nothing is kept, encrypted
     /// messages are ignored and sending to encrypted rooms throws <see cref="NotSupportedException"/>.
     /// </param>
     /// <param name="homeserver">
@@ -315,7 +395,8 @@ public sealed class MatrixClient : IAsyncDisposable
     /// <param name="recoveryKey">
     /// The account's recovery key, in the format other clients show it ("EsTc oGp8 ..."; spaces don't matter), to verify
     /// this new device when the account has encryption keys. For bots; apps can call
-    /// <see cref="VerifyWithRecoveryKeyAsync"/> after logging in. Without it, the device stays unverified; see
+    /// <see cref="VerifyWithRecoveryKeyAsync"/> after logging in. Verifying publishes the device's keys. Without it, the
+    /// device stays unverified and publishes no keys; see
     /// <see cref="EncryptionState"/>. A key that doesn't belong to the account makes LoginAsync throw
     /// <see cref="ArgumentException"/>; other reasons the device can't be verified are logged.
     /// </param>
@@ -829,6 +910,7 @@ public sealed class MatrixClient : IAsyncDisposable
 
     private async Task InitAsync()
     {
+        await FetchOwnProfileAsync().ConfigureAwait(false);
         await FetchOwnPresenceAsync().ConfigureAwait(false);
         List<string> ephemeralNotTypes = [];
         if (!_optionalUpdates.HasFlag(OptionalUpdates.Receipts))
@@ -1126,6 +1208,12 @@ public sealed class MatrixClient : IAsyncDisposable
             }
         }
 
+        if (_ownMemberChanged)
+        {
+            _ownMemberChanged = false;
+            await AddOwnProfileChangeAsync(updates).ConfigureAwait(false);
+        }
+
         // Malformed events are skipped at their own boundary. Delivery failures or
         // unexpected processing errors must propagate, not advance the sync token.
         foreach (var update in updates)
@@ -1135,6 +1223,19 @@ public sealed class MatrixClient : IAsyncDisposable
 
         if (response.Rooms?.Knocks is { Count: > 0 } knocks)
             Diagnostics.ReportUnhandled(Logger, UnhandledKind.SyncSection, "rooms.knock", knocks.First().Value);
+    }
+
+    private async Task AddOwnProfileChangeAsync(List<Update> updates)
+    {
+        try
+        {
+            if (await FetchOwnProfileAsync().ConfigureAwait(false))
+                updates.Add(new ProfileChanged(CurrentUser));
+        }
+        catch (Exception ex) when (!HttpClientParameters.CancellationToken.IsCancellationRequested)
+        {
+            Logger.LogWarning(ex, "Couldn't read our own profile after our member event changed.");
+        }
     }
 
     /// <summary>Takes the fields the server sent; it leaves out the ones that didn't change. Returns whether the member counts changed.</summary>
@@ -1395,9 +1496,10 @@ public sealed class MatrixClient : IAsyncDisposable
                 user.CurrentlyActive = parsedPresence.CurrentlyActive;
                 if (parsedPresence.LastActiveAgo is { } ago)
                     user.LastActiveAt = DateTimeOffset.UtcNow.AddMilliseconds(-ago);
-                if (parsedPresence.AvatarUrl != null)
+                // Our own profile comes from the profile itself, see FetchOwnProfileAsync.
+                if (parsedPresence.AvatarUrl != null && user != CurrentUser)
                     user.AvatarUrl = parsedPresence.AvatarUrl;
-                if (parsedPresence.DisplayName != null)
+                if (parsedPresence.DisplayName != null && user != CurrentUser)
                     user.ProfileName = parsedPresence.DisplayName;
             }
 
@@ -1623,6 +1725,9 @@ public sealed class MatrixClient : IAsyncDisposable
 
         var changed = roomUser.RoomName != roomMember.DisplayName || roomUser.AvatarUrl != roomMember.AvatarUrl ||
             roomUser.Membership != roomMember.Membership;
+        // A profile change reaches us as new member events in every room. A name for one room looks the same.
+        if (wasKnown && user == CurrentUser && (roomUser.RoomName != roomMember.DisplayName || roomUser.AvatarUrl != roomMember.AvatarUrl))
+            _ownMemberChanged = true;
         if (changed)
         {
             lock (roomUser)
@@ -1778,6 +1883,7 @@ public sealed class MatrixClient : IAsyncDisposable
             {
                 cache.Clear();
                 room.ReadState.Clear();
+                updates.Add(new RoomChanged(room, RoomChange.MessagesSkipped));
             }
             var wasEmpty = cache.IsEmpty;
             foreach (var e in timeline.Events ?? [])

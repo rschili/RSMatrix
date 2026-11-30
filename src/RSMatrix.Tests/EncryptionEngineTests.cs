@@ -101,11 +101,15 @@ public class EncryptionEngineTests
     public async Task AccountWithoutKeys_IsNotReported_AndConnectingCreatesNone()
     {
         using var fixture = await EncryptedRoomFixture.StartAsync(f => f.SetUpEncryption = false);
+        // The server asks for one-time keys.
+        await fixture.Context.Process("""{"next_batch":"next","device_one_time_keys_count":{"signed_curve25519":0}}""");
 
         await Assert.That(fixture.Context.Client.EncryptionState).IsEqualTo(EncryptionState.AccountNotSetUp);
-        await Assert.That(fixture.Context.Requests.Any(r => r.Path.Contains("/keys/device_signing/") ||
+        await Assert.That(fixture.Context.Requests.Any(r => r.Path.Contains("/keys/upload") || r.Path.Contains("/keys/device_signing/") ||
             r.Path.Contains("/keys/signatures/") || r.Path.Contains("/account_data/"))).IsFalse();
         await Assert.That(ClientIssueTests.ReadAll(fixture.Context.Client).Count).IsEqualTo(0);
+        await Assert.That(async () => await fixture.Context.Room().SendMessageAsync("secret"))
+            .Throws<InvalidOperationException>().WithMessageContaining("SetUpEncryptionAsync");
     }
 
     [Test]
@@ -120,7 +124,8 @@ public class EncryptionEngineTests
         });
 
         await Assert.That(fixture.Context.Client.EncryptionState).IsEqualTo(EncryptionState.DeviceNotVerified);
-        await Assert.That(fixture.Context.Requests.Any(r => r.Path.Contains("/keys/device_signing/") || r.Path.Contains("/keys/signatures/"))).IsFalse();
+        await Assert.That(fixture.Context.Requests.Any(r => r.Path.Contains("/keys/upload") ||
+            r.Path.Contains("/keys/device_signing/") || r.Path.Contains("/keys/signatures/"))).IsFalse();
         await Assert.That(ClientIssueTests.ReadAll(fixture.Context.Client).Count).IsEqualTo(0);
         await Assert.That(async () => await fixture.Context.Client.SetUpEncryptionAsync())
             .Throws<InvalidOperationException>().WithMessageContaining("ResetEncryptionAsync");
@@ -129,9 +134,14 @@ public class EncryptionEngineTests
             .Throws<ArgumentException>().WithMessageContaining("does not belong");
         await Assert.That(async () => await fixture.Context.Client.VerifyWithRecoveryKeyAsync("not a key"))
             .Throws<ArgumentException>().WithMessageContaining("invalid");
+        // A wrong key publishes nothing.
+        await Assert.That(fixture.Context.Requests.Any(r => r.Path.Contains("/keys/upload"))).IsFalse();
         await fixture.Context.Client.VerifyWithRecoveryKeyAsync(recoveryKey);
 
         await Assert.That(fixture.Context.Client.EncryptionState).IsEqualTo(EncryptionState.Operational);
+        var keyUpload = fixture.Context.Requests.FindIndex(r => r.Path.EndsWith("/keys/upload") && r.Body.Contains("device_keys"));
+        await Assert.That(keyUpload).IsGreaterThanOrEqualTo(0);
+        await Assert.That(keyUpload).IsLessThan(fixture.Context.Requests.FindIndex(r => r.Path.EndsWith("/keys/signatures/upload")));
         var signatures = JsonNode.Parse(fixture.Context.Requests.Single(r => r.Path.EndsWith("/keys/signatures/upload")).Body)!;
         await Assert.That(Verify(signatures[BotUser]!["BOT"]!, CryptoPrimitives.ToBase64(identity.SelfSigning.PublicKey))).IsTrue();
         // Verifying a verified device does nothing.

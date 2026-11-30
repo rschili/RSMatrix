@@ -27,6 +27,10 @@ public sealed class AvatarView : Control
     public static readonly StyledProperty<bool> IsSquareProperty =
         AvaloniaProperty.Register<AvatarView, bool>(nameof(IsSquare));
 
+    /// <summary>A picture to show instead of the one at <see cref="AvatarUrl"/>, like one the user just picked.</summary>
+    public static readonly StyledProperty<Bitmap?> PictureProperty =
+        AvaloniaProperty.Register<AvatarView, Bitmap?>(nameof(Picture));
+
     private static readonly Color[] Palette =
     [
         Color.Parse("#368BD6"), Color.Parse("#AC3BA8"), Color.Parse("#0DA678"), Color.Parse("#E64F7A"),
@@ -44,7 +48,7 @@ public sealed class AvatarView : Control
 
     static AvatarView()
     {
-        AffectsRender<AvatarView>(DisplayNameProperty, ColorSeedProperty, IsSquareProperty);
+        AffectsRender<AvatarView>(DisplayNameProperty, ColorSeedProperty, IsSquareProperty, PictureProperty);
     }
 
     public string? DisplayName
@@ -63,6 +67,12 @@ public sealed class AvatarView : Control
     {
         get => GetValue(IsSquareProperty);
         set => SetValue(IsSquareProperty, value);
+    }
+
+    public Bitmap? Picture
+    {
+        get => GetValue(PictureProperty);
+        set => SetValue(PictureProperty, value);
     }
 
     public string? AvatarUrl
@@ -100,7 +110,7 @@ public sealed class AvatarView : Control
             return;
         var rect = new Rect(0, 0, size, size);
         var radius = IsSquare ? size * 0.28 : size / 2;
-        if (_picture is { } picture)
+        if ((Picture ?? _picture) is { } picture)
         {
             // Servers cut avatar thumbnails square; other pictures lose their edges.
             var side = Math.Min(picture.Size.Width, picture.Size.Height);
