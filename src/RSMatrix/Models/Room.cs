@@ -148,6 +148,15 @@ public class Room
     /// </summary>
     public IReadOnlyList<Space> Spaces { get; internal set; } = [];
 
+    /// <summary>
+    /// Whether the user marked the room as favourite or low priority, from the m.favourite and m.lowpriority tags in its
+    /// m.tag room account data. A room with both tags counts as favourite. Changes come as <see cref="RoomChange.Priority"/>.
+    /// </summary>
+    public RoomPriority Priority => HasFavouriteTag ? RoomPriority.Favourite : HasLowPriorityTag ? RoomPriority.Low : RoomPriority.Normal;
+
+    internal bool HasFavouriteTag { get; set; }
+    internal bool HasLowPriorityTag { get; set; }
+
     /// <summary>Set when the room is a space. Spaces aren't listed in <see cref="MatrixClient.Rooms"/>.</summary>
     internal Space? Space { get; set; }
 
@@ -494,6 +503,29 @@ public class Room
             Client.Logger.LogWarning(ex, "Couldn't forget room {RoomId} after leaving it.", RoomId.Full);
         }
         await Client.WaitForSyncAsync(() => !IsJoined, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Marks the room as favourite or low priority, or neither, and returns once the sync has the change, so
+    /// <see cref="Priority"/> holds the new value by then. Setting one removes the other, as other clients do.
+    /// </summary>
+    public async Task SetPriorityAsync(RoomPriority priority, CancellationToken cancellationToken = default)
+    {
+        var (favourite, lowPriority) = (priority == RoomPriority.Favourite, priority == RoomPriority.Low);
+        await SetTagAsync("m.favourite", favourite, HasFavouriteTag, cancellationToken).ConfigureAwait(false);
+        await SetTagAsync("m.lowpriority", lowPriority, HasLowPriorityTag, cancellationToken).ConfigureAwait(false);
+        await Client.WaitForSyncAsync(() => HasFavouriteTag == favourite && HasLowPriorityTag == lowPriority, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    private Task SetTagAsync(string tag, bool isWanted, bool isSet, CancellationToken cancellationToken)
+    {
+        if (isWanted == isSet)
+            return Task.CompletedTask;
+        var userId = Client.CurrentUser.UserId;
+        return isWanted
+            ? MatrixHelper.PutRoomTagAsync(Client.HttpClientParameters, userId, RoomId, tag, cancellationToken)
+            : MatrixHelper.DeleteRoomTagAsync(Client.HttpClientParameters, userId, RoomId, tag, cancellationToken);
     }
 
     /// <summary>
@@ -1086,3 +1118,11 @@ public sealed record RoomBan(RoomUser User, RoomUser? BannedBy, string? Reason);
 /// <summary>How someone else removed the current user from a room.</summary>
 /// <param name="IsBanned">Banned, so the user can't join again until someone lifts the ban.</param>
 public sealed record RoomRemoval(RoomUser RemovedBy, string? Reason, bool IsBanned);
+
+/// <summary>Where the user wants a room in their room list. Apps usually show favourites first and low priority rooms last.</summary>
+public enum RoomPriority
+{
+    Normal,
+    Favourite,
+    Low,
+}

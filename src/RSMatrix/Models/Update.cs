@@ -88,6 +88,8 @@ public enum RoomChange
     Spaces,
     /// <summary><see cref="Room.IsDirect"/> changed.</summary>
     Direct,
+    /// <summary><see cref="Room.Priority"/> changed: the user marked the room as favourite or low priority, or took that back.</summary>
+    Priority,
     /// <summary><see cref="Room.PowerLevels"/> changed, and with them maybe <see cref="Room.Permissions"/> and the members' roles.</summary>
     PowerLevels,
     /// <summary>

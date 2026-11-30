@@ -272,6 +272,19 @@ internal static class MatrixHelper
         => HttpClientHelper.SendAsync(httpClientParameters, AccountDataPath(userId, type), HttpMethod.Put, JsonContent.Create(content),
             cancellationToken);
 
+    internal static Task PutRoomTagAsync(HttpClientParameters httpClientParameters, MatrixId userId, MatrixId roomId, string tag,
+        CancellationToken cancellationToken)
+        => HttpClientHelper.SendAsync(httpClientParameters, RoomTagPath(userId, roomId, tag), HttpMethod.Put,
+            JsonContent.Create(new JsonObject()), cancellationToken);
+
+    internal static Task DeleteRoomTagAsync(HttpClientParameters httpClientParameters, MatrixId userId, MatrixId roomId, string tag,
+        CancellationToken cancellationToken)
+        => HttpClientHelper.SendAsync(httpClientParameters, RoomTagPath(userId, roomId, tag), HttpMethod.Delete,
+            cancellationToken: cancellationToken);
+
+    private static string RoomTagPath(MatrixId userId, MatrixId roomId, string tag)
+        => $"/_matrix/client/v3/user/{Uri.EscapeDataString(userId.Full)}/rooms/{Uri.EscapeDataString(roomId.Full)}/tags/{Uri.EscapeDataString(tag)}";
+
     private static string AccountDataPath(MatrixId userId, string type)
         => $"/_matrix/client/v3/user/{Uri.EscapeDataString(userId.Full)}/account_data/{Uri.EscapeDataString(type)}";
 

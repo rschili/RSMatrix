@@ -1354,15 +1354,17 @@ public sealed class MatrixClient : IAsyncDisposable
             updates.Add(new RoomChanged(room, RoomChange.Receipts));
         if (after.PowerLevelsEventId != before.PowerLevelsEventId)
             updates.Add(new RoomChanged(room, RoomChange.PowerLevels));
+        if (after.Priority != before.Priority)
+            updates.Add(new RoomChanged(room, RoomChange.Priority));
     }
 
     private sealed record RoomSnapshot(string DisplayName, string? Topic, string? AvatarUrl, bool IsEncrypted,
         (int, int, bool) Unread, IReadOnlyList<RoomUser> TypingUsers, IReadOnlyList<ReadReceipt> ReadReceipts, string? SpaceOrder,
-        string? PowerLevelsEventId)
+        string? PowerLevelsEventId, RoomPriority Priority)
     {
         public static RoomSnapshot Of(Room room) => new(room.DisplayName, room.Topic, room.AvatarUrl, room.IsEncrypted,
             (room.NotificationCount, room.MentionCount, room.HasUnread), room.TypingUsers, room.ReadReceipts, room.SpaceOrder,
-            room.StateEvents.GetValueOrDefault(("m.room.power_levels", ""))?.EventId);
+            room.StateEvents.GetValueOrDefault(("m.room.power_levels", ""))?.EventId, room.Priority);
     }
 
     private void AddSpaceChanges(Space space, RoomSnapshot before, bool membersChanged, bool newlyJoined, List<Update> updates)
@@ -2461,6 +2463,18 @@ public sealed class MatrixClient : IAsyncDisposable
                     ? ReadOrder(value) : null;
                 lock (room)
                     room.SpaceOrder = order;
+                continue;
+            }
+            if (roomId != null && ev.Type == "m.tag")
+            {
+                var room = GetOrAddRoom(roomId);
+                JsonElement? tags = ev.Content is { ValueKind: JsonValueKind.Object } content && content.TryGetProperty("tags", out var value) &&
+                    value.ValueKind == JsonValueKind.Object ? value : null;
+                lock (room)
+                {
+                    room.HasFavouriteTag = tags?.TryGetProperty("m.favourite", out _) == true;
+                    room.HasLowPriorityTag = tags?.TryGetProperty("m.lowpriority", out _) == true;
+                }
                 continue;
             }
             if (roomId == null && ev.Type == "m.direct")
