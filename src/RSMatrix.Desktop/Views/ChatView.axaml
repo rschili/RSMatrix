@@ -126,6 +126,7 @@
                 <MenuFlyout Placement="TopEdgeAlignedRight">
                   <MenuItem Header="Account settings…" Command="{Binding OpenAccountSettingsCommand}" />
                   <MenuItem Header="App settings…" Command="{Binding OpenSettingsCommand}" />
+                  <MenuItem Header="Server info…" Command="{Binding OpenServerInfoCommand}" />
                   <MenuItem Header="Sign out…" Command="{Binding AskToSignOutCommand}" />
                 </MenuFlyout>
               </Button.Flyout>
@@ -349,6 +350,8 @@
     <!-- Below the question dialog, which asks for confirmations from these -->
     <ContentControl x:Name="RoomSettingsHost" Grid.ColumnSpan="4" Content="{Binding RoomSettings}" />
     <ContentControl x:Name="AccountSettingsHost" Grid.ColumnSpan="4" Content="{Binding AccountSettings}" />
+    <ContentControl x:Name="ServerInfoHost" Grid.ColumnSpan="4" Content="{Binding ServerInfo}" />
+    <ContentControl x:Name="MessageSourceHost" Grid.ColumnSpan="4" Content="{Binding MessageSource}" />
     <Panel Grid.ColumnSpan="4" IsVisible="{Binding Question, Converter={x:Static ObjectConverters.IsNotNull}}">
       <views:QuestionDialog />
     </Panel>

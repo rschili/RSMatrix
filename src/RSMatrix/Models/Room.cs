@@ -156,6 +156,8 @@ public class Room
 
     internal bool HasFavouriteTag { get; set; }
     internal bool HasLowPriorityTag { get; set; }
+    /// <summary>From the m.server_notice tag. Server notices in other rooms are ignored.</summary>
+    internal bool IsServerNoticeRoom { get; set; }
 
     /// <summary>Set when the room is a space. Spaces aren't listed in <see cref="MatrixClient.Rooms"/>.</summary>
     internal Space? Space { get; set; }

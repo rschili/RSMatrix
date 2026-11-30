@@ -16,6 +16,9 @@ public interface IChatSession : IAsyncDisposable
 
     string ServerName { get; }
 
+    /// <summary>The homeserver's address and the Matrix versions it supports, or null when unknown.</summary>
+    ChatServer? Server => null;
+
     /// <summary>Single reader. Completes when the session ends.</summary>
     IAsyncEnumerable<ChatEvent> ReadEventsAsync(CancellationToken cancellationToken);
 
@@ -87,6 +90,12 @@ public interface IChatSession : IAsyncDisposable
     Task BanAsync(string roomId, string userId, string? reason, CancellationToken cancellationToken) => throw new NotSupportedException();
 
     Task UnbanAsync(string roomId, string userId, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    /// <summary>
+    /// The room's newest message the session holds, leaving out ignored users, or null when it holds none. The room list
+    /// reads it again after ignoring someone.
+    /// </summary>
+    ChatMessage? GetLatestMessage(string roomId) => null;
 
     /// <summary>The users the current user ignores, in every room. Changes from other apps come as <see cref="IgnoredUsersChanged"/>.</summary>
     IReadOnlyList<ChatUser> IgnoredUsers => [];
@@ -220,6 +229,9 @@ public sealed record OutgoingImage(int Width, int Height, EncodedImage? Thumbnai
 
 /// <param name="AvatarUrl">The user's picture as an mxc:// URI, or null to show a letter.</param>
 public sealed record ChatUser(string UserId, string DisplayName, string? AvatarUrl = null);
+
+/// <param name="SpecVersions">The Matrix versions the server supports, oldest first, like "r0.6.1", "v1.1" … "v1.12".</param>
+public sealed record ChatServer(string Address, IReadOnlyList<string> SpecVersions);
 
 /// <param name="Presence">Null while the server hasn't told.</param>
 /// <param name="CanKick">The current user may remove the member, or withdraw their invite.</param>

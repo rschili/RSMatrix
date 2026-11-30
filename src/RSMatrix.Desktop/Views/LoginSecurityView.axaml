@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:RSMatrix.Desktop.ViewModels"
+             xmlns:controls="using:RSMatrix.Desktop.Controls"
              xmlns:chat="using:RSMatrix.Desktop.Chat"
              x:Class="RSMatrix.Desktop.Views.LoginSecurityView"
              x:DataType="vm:LoginSecurityViewModel">
@@ -52,7 +53,7 @@
           <Button Classes="wide" Content="Save to file…" Click="OnSaveClick" />
         </StackPanel>
         <TextBlock Text="Whenever you sign in with your password, confirm the new login from an app where you're already signed in, or enter this recovery key." />
-        <TextBlock Text="Keep it in a password manager or another safe place. If you lose it while you're signed out everywhere, your encrypted messages are gone for good." />
+        <controls:NoteView IsWarning="True" Text="Keep it in a password manager or another safe place. If you lose it while you're signed out everywhere, your encrypted messages are gone for good." />
         <TextBlock Classes="error" Text="{Binding ErrorMessage}" IsVisible="{Binding ErrorMessage, Converter={x:Static ObjectConverters.IsNotNull}}" />
         <Button Classes="wide accent" HorizontalAlignment="Right" Content="Continue" Command="{Binding ContinueCommand}" />
       </StackPanel>
@@ -118,7 +119,7 @@
       <StackPanel Spacing="14" IsVisible="{Binding IsResetting}">
         <TextBlock Classes="title" Text="Reset encryption" />
         <TextBlock Text="Only reset if you can't confirm from another app and you've lost your recovery key." />
-        <TextBlock Classes="secondary" Text="Your older encrypted messages will be lost, the people you chat with will see a notice that your encryption changed, and apps where you're still signed in need to be confirmed again." />
+        <controls:NoteView IsWarning="True" Text="Your older encrypted messages will be lost, the people you chat with will see a notice that your encryption changed, and apps where you're still signed in need to be confirmed again." />
         <StackPanel Spacing="6">
           <TextBlock Classes="caption secondary" Text="Your account password" />
           <TextBox x:Name="PasswordBox" Text="{Binding Password}" PasswordChar="•" RevealPassword="False">

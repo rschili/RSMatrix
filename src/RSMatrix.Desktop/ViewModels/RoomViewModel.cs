@@ -309,6 +309,13 @@ public sealed partial class RoomViewModel : ConversationViewModel
         SetPreview(message);
     }
 
+    /// <summary>Shows the newest message the session holds, after ignoring someone or no longer ignoring them.</summary>
+    internal void RefreshPreview()
+    {
+        if (Chat.Session.GetLatestMessage(RoomId) is { } latest && latest.EventId != _previewEventId)
+            SetPreview(latest);
+    }
+
     private void SetPreview(ChatMessage message)
     {
         _previewEventId = message.EventId;

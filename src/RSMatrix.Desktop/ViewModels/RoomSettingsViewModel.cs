@@ -47,11 +47,11 @@ public sealed partial class RoomSettingsViewModel : ObservableObject
             var bans = await _chat.Session.GetBannedUsersAsync(Room.RoomId, _chat.Lifetime);
             Invited = members.Where(m => m.IsInvited)
                 .OrderBy(m => m.User.DisplayName, StringComparer.CurrentCultureIgnoreCase)
-                .Select(m => new PersonRowViewModel(m.User, null, "Cancel invite", m.CanKick ? row => AskToCancelInvite(row) : null))
+                .Select(m => new PersonRowViewModel(m.User, null, "Cancel invite…", m.CanKick ? row => AskToCancelInvite(row) : null))
                 .ToList();
             Banned = bans
                 .OrderBy(b => b.User.DisplayName, StringComparer.CurrentCultureIgnoreCase)
-                .Select(b => new PersonRowViewModel(b.User, DescribeBan(b), "Unban", b.CanUnban ? row => AskToUnban(row) : null))
+                .Select(b => new PersonRowViewModel(b.User, DescribeBan(b), "Unban…", b.CanUnban ? row => AskToUnban(row) : null))
                 .ToList();
         }
         catch (OperationCanceledException) when (_chat.Lifetime.IsCancellationRequested)

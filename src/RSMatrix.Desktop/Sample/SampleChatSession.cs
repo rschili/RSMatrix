@@ -93,6 +93,9 @@ public sealed class SampleChatSession : IChatSession
 
     public string ServerName => "sample.local";
 
+    public ChatServer Server => new("https://matrix.sample.local",
+        ["r0.5.0", "r0.6.0", "r0.6.1", .. Enumerable.Range(1, 12).Select(minor => $"v1.{minor}")]);
+
     public IAsyncEnumerable<ChatEvent> ReadEventsAsync(CancellationToken cancellationToken)
         => _events.Reader.ReadAllAsync(cancellationToken);
 

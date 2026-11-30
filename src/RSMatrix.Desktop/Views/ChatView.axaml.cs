@@ -228,7 +228,8 @@ public partial class ChatView : UserControl
     /// <summary>While a settings dialog is open, the focus goes back there, so Esc still closes it.</summary>
     private void OnComposerFocusRequested()
     {
-        if ((RoomSettingsHost.Presenter?.Child ?? AccountSettingsHost.Presenter?.Child) is { } dialog)
+        if ((RoomSettingsHost.Presenter?.Child ?? AccountSettingsHost.Presenter?.Child ?? ServerInfoHost.Presenter?.Child
+                ?? MessageSourceHost.Presenter?.Child) is { } dialog)
             dialog.Focus();
         else
             Composer.Focus();

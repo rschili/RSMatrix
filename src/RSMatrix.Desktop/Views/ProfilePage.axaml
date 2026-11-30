@@ -22,7 +22,10 @@
     </StackPanel>
     <StackPanel Spacing="6">
       <TextBlock Text="Matrix ID" />
-      <SelectableTextBlock Classes="secondary" Text="{Binding UserId}" />
+      <StackPanel Orientation="Horizontal" Spacing="2">
+        <SelectableTextBlock Classes="secondary" Text="{Binding UserId}" VerticalAlignment="Center" />
+        <controls:CopyButton Text="{Binding UserId}" ToolTip.Tip="Copy Matrix ID" />
+      </StackPanel>
     </StackPanel>
     <TextBlock Classes="caption secondary" TextWrapping="Wrap" Text="Others see your name and picture in every room you're in." />
     <TextBlock Text="{Binding ErrorText}" Foreground="{DynamicResource ErrorBrush}" TextWrapping="Wrap"

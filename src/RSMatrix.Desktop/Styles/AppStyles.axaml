@@ -377,6 +377,24 @@
     <Setter Property="BorderThickness" Value="0,0,0,1" />
     <Setter Property="Padding" Value="24,8,16,8" />
   </Style>
+  <!-- NoteView: a short note in a tinted box -->
+  <Style Selector="Border.note">
+    <Setter Property="Background" Value="{DynamicResource CodeBackgroundBrush}" />
+    <Setter Property="CornerRadius" Value="8" />
+    <Setter Property="Padding" Value="12,10" />
+  </Style>
+  <Style Selector="Border.note TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+  </Style>
+  <Style Selector="Border.note.warning">
+    <Setter Property="Background" Value="{DynamicResource WarningBackgroundBrush}" />
+  </Style>
+  <Style Selector="Border.note.warning TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+  </Style>
+  <Style Selector="Border.note.warning Path.icon">
+    <Setter Property="Stroke" Value="{DynamicResource WarningBrush}" />
+  </Style>
   <Style Selector="Path.icon.warning">
     <Setter Property="Stroke" Value="{DynamicResource WarningBrush}" />
   </Style>

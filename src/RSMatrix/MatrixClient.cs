@@ -26,6 +26,18 @@ public sealed class MatrixClient : IAsyncDisposable
     public User CurrentUser { get; }
     internal IList<SpecVersion> SupportedSpecVersions { get; }
     internal static SpecVersion CurrentSpecVersion { get; } = new SpecVersion(1, 19, null, null);
+
+    /// <summary>The Matrix spec version RSMatrix is built for, like "v1.19".</summary>
+    public static string TargetSpecVersion => CurrentSpecVersion.VersionString;
+
+    /// <summary>
+    /// The Matrix spec versions the server supports, oldest first, like "r0.6.1", "v1.1" … "v1.12". Read once at login and
+    /// resume. Entries in a format RSMatrix doesn't know are left out.
+    /// </summary>
+    public IReadOnlyList<string> ServerSpecVersions => SupportedSpecVersions.Select(v => v.VersionString).ToList();
+
+    /// <summary>The homeserver's address, like https://matrix.example.org.</summary>
+    public Uri Homeserver => new(HttpClientParameters.BaseUri);
     internal HttpClientParameters HttpClientParameters { get; private set; }
     internal Capabilities ServerCapabilities { get; private set; }
 
@@ -699,8 +711,15 @@ public sealed class MatrixClient : IAsyncDisposable
             throw new InvalidOperationException("Failed to load supported spec versions from server.");
         }
 
-        var parsedVersions = versions.Versions.Select(v => SpecVersion.TryParse(v, out var cv) ? cv! : throw new InvalidOperationException($"Failed to parse server spec version number {v}"))
-            .OrderBy(v => v, SpecVersion.Comparer.Instance).ToList();
+        var parsedVersions = new List<SpecVersion>();
+        foreach (var entry in versions.Versions)
+        {
+            if (SpecVersion.TryParse(entry, out var parsed))
+                parsedVersions.Add(parsed!);
+            else
+                logger.LogDebug("Skipping the server's spec version {Version}, RSMatrix doesn't know its format.", entry);
+        }
+        parsedVersions.Sort(SpecVersion.Comparer.Instance);
 
         if (!parsedVersions.Contains(CurrentSpecVersion))
             logger.LogWarning("The server supports Matrix up to {ServerVersion}, RSMatrix targets {ExpectedVersion}. Features from newer versions may not work.",
@@ -832,32 +851,50 @@ public sealed class MatrixClient : IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// Finds the homeserver through the .well-known file on the user ID's host. Without that file, the host itself is
+    /// tried. Either way, the address must answer /versions like a homeserver.
+    /// </summary>
     private static async Task<string> DiscoverHomeserverAsync(HttpClientParameters http, MatrixId userId)
     {
         var logger = http.Logger;
-        var serverUri = $"https://{userId.Domain}";
-        if (!Uri.IsWellFormedUriString(serverUri, UriKind.Absolute))
-        {
-            logger.LogError("The server address '{Url}' seems invalid, it should look like : 'https://matrix.org'.", serverUri);
-            throw new ArgumentException("The server address seems invalid, it should be a well formed Uri.", nameof(userId));
-        }
-        logger.LogInformation("Connecting to {Url}", serverUri);
-        http.BaseUri = serverUri;
-        var wkUri = await MatrixHelper.FetchWellKnownUriAsync(http).ConfigureAwait(false);
-        if (wkUri.HomeServer == null || string.IsNullOrEmpty(wkUri.HomeServer.BaseUrl))
-        {
-            logger.LogError("Failed to load home server uri from provided server.");
-            throw new InvalidOperationException("Failed to load home server uri from provided server.");
-        }
-        var baseUri = wkUri.HomeServer.BaseUrl;
-        if (baseUri.EndsWith('/')) // according to doc, it may end with a trailing slash
-            baseUri = baseUri.Substring(0, baseUri.Length - 1);
+        if (!Uri.TryCreate($"https://{userId.Domain}", UriKind.Absolute, out var serverName))
+            throw new ArgumentException($"The user ID's server '{userId.Domain}' isn't a valid host name.", nameof(userId));
+        // The .well-known file lives on the host without the server name's port.
+        var hostUri = new UriBuilder(Uri.UriSchemeHttps, serverName.Host).Uri.AbsoluteUri.TrimEnd('/');
+        logger.LogInformation("Looking up the homeserver of {Host}", hostUri);
+        http.BaseUri = hostUri;
 
-        logger.LogInformation("Resolved Base URL: {BaseUrl}", baseUri);
-        if (!Uri.IsWellFormedUriString(baseUri, UriKind.Absolute))
+        string baseUri;
+        try
         {
-            logger.LogError("The server address '{Url}' seems invalid, it should look like : 'https://matrix.org'.", baseUri);
-            throw new InvalidOperationException("The resolved base uri seems invalid, it should be a well formed Uri.");
+            var wellKnown = await MatrixHelper.FetchWellKnownUriAsync(http).ConfigureAwait(false);
+            baseUri = wellKnown.HomeServer?.BaseUrl?.TrimEnd('/') ?? "";
+        }
+        catch (MatrixResponseException ex) when (ex.StatusCode == System.Net.HttpStatusCode.NotFound)
+        {
+            logger.LogInformation("{Host} has no .well-known file, trying the host itself as homeserver.", hostUri);
+            baseUri = hostUri;
+        }
+        catch (Exception ex) when (ex is MatrixResponseException { IsTransient: false } or System.Text.Json.JsonException)
+        {
+            throw new InvalidOperationException($"The .well-known file of {hostUri} is broken, so the homeserver can't be found. Enter its address.", ex);
+        }
+
+        if (!Uri.TryCreate(baseUri, UriKind.Absolute, out var parsed) || parsed.Scheme is not ("https" or "http"))
+            throw new InvalidOperationException($"The .well-known file of {hostUri} names no valid homeserver address. Enter its address.");
+
+        logger.LogInformation("Checking the homeserver at {BaseUrl}", baseUri);
+        http.BaseUri = baseUri;
+        try
+        {
+            var versions = await MatrixHelper.FetchSupportedSpecVersionsAsync(http).ConfigureAwait(false);
+            if (versions.Versions is not { Count: > 0 })
+                throw new InvalidOperationException($"{baseUri} lists no Matrix versions.");
+        }
+        catch (Exception ex) when (ex is MatrixResponseException { IsTransient: false } or System.Text.Json.JsonException)
+        {
+            throw new InvalidOperationException($"{baseUri} doesn't answer like a Matrix homeserver. Enter the homeserver's address.", ex);
         }
         return baseUri;
     }
@@ -2201,6 +2238,11 @@ public sealed class MatrixClient : IAsyncDisposable
 
     private MessageEntry? ReadMessage(Room room, RoomEvent e, RoomMessageContent content, bool isEncrypted)
     {
+        if (content.MsgType == "m.server_notice" && !room.IsServerNoticeRoom)
+        {
+            Logger.LogDebug("Ignoring server notice {EventId} outside the server notices room {RoomId}.", e.EventId, room.RoomId.Full);
+            return null;
+        }
         if (GetRoomUser(room, e.Sender) is not { } sender)
             return null;
         var kind = ToMessageKind(content.MsgType);
@@ -2325,7 +2367,7 @@ public sealed class MatrixClient : IAsyncDisposable
     private static MessageKind ToMessageKind(string msgType) => msgType switch
     {
         "m.text" => MessageKind.Text,
-        "m.notice" => MessageKind.Notice,
+        "m.notice" or "m.server_notice" => MessageKind.Notice,
         "m.emote" => MessageKind.Emote,
         "m.image" => MessageKind.Image,
         "m.file" => MessageKind.File,
@@ -2474,6 +2516,7 @@ public sealed class MatrixClient : IAsyncDisposable
                 {
                     room.HasFavouriteTag = tags?.TryGetProperty("m.favourite", out _) == true;
                     room.HasLowPriorityTag = tags?.TryGetProperty("m.lowpriority", out _) == true;
+                    room.IsServerNoticeRoom = tags?.TryGetProperty("m.server_notice", out _) == true;
                 }
                 continue;
             }

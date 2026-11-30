@@ -254,13 +254,13 @@ public partial class TimelineView : UserControl
         {
             if (message.CanEdit)
                 menu.Items.Add(CreateMenuItem("Edit", "EditIcon", () => conversation.StartEditCommand.Execute(message)));
-            menu.Items.Add(CreateMenuItem("Delete", "DeleteIcon", () => conversation.DeleteCommand.Execute(message)));
+            menu.Items.Add(CreateMenuItem("Delete…", "DeleteIcon", () => conversation.DeleteCommand.Execute(message)));
             menu.Items.Add(new Separator());
         }
         menu.Items.Add(CreateMenuItem("Copy text", "CopyIcon", () => CopyAsync(message.Body)));
         menu.Items.Add(CreateMenuItem("Copy message ID", "IdIcon", () => CopyAsync(message.EventId)));
         menu.Items.Add(new Separator());
-        var viewSource = CreateMenuItem("View source", "CodeIcon", () => ShowSource(message));
+        var viewSource = CreateMenuItem("View source…", "CodeIcon", () => (DataContext as ConversationViewModel)?.Chat.ShowSource(message));
         viewSource.IsEnabled = message.Source != null;
         menu.Items.Add(viewSource);
         ShowPinned(menu, button);
@@ -279,23 +279,6 @@ public partial class TimelineView : UserControl
     {
         if (TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard)
             await clipboard.SetTextAsync(text);
-    }
-
-    private void ShowSource(MessageViewModel message)
-    {
-        var text = new SelectableTextBlock { Text = message.Source, Margin = new Thickness(16), TextWrapping = TextWrapping.Wrap };
-        text.Bind(TextBlock.FontFamilyProperty, this.GetResourceObservable("MonospaceFont"));
-        var window = new Window
-        {
-            Title = $"Event source: {message.EventId}",
-            Width = 640,
-            Height = 520,
-            Content = new ScrollViewer { Content = text },
-        };
-        if (TopLevel.GetTopLevel(this) is Window owner)
-            window.Show(owner);
-        else
-            window.Show();
     }
 
     // Keeps the hover actions of the message visible while the flyout is open.

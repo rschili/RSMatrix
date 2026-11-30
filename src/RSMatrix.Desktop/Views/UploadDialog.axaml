@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:RSMatrix.Desktop.ViewModels"
+             xmlns:controls="using:RSMatrix.Desktop.Controls"
              x:Class="RSMatrix.Desktop.Views.UploadDialog"
              x:DataType="vm:UploadViewModel" Focusable="True">
   <Panel Classes="dialogBackdrop">
@@ -28,8 +29,7 @@
             </StackPanel>
           </DockPanel>
           <CheckBox IsVisible="{Binding CanShrink}" IsChecked="{Binding Shrink}" Content="Shrink to at most 2048 pixels" />
-          <TextBlock Text="{Binding LimitText}" Foreground="{DynamicResource WarningBrush}" TextWrapping="Wrap"
-                     IsVisible="{Binding IsOverLimit}" />
+          <controls:NoteView Text="{Binding LimitText}" IsWarning="True" IsVisible="{Binding IsOverLimit}" />
           <TextBlock Text="{Binding ErrorText}" Foreground="{DynamicResource ErrorBrush}" TextWrapping="Wrap"
                      IsVisible="{Binding ErrorText, Converter={x:Static ObjectConverters.IsNotNull}}" />
         </StackPanel>

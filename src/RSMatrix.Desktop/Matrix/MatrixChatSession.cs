@@ -62,6 +62,8 @@ public sealed class MatrixChatSession : IChatSession
 
     public string ServerName { get; }
 
+    public ChatServer Server => new(_client.Homeserver.AbsoluteUri.TrimEnd('/'), _client.ServerSpecVersions);
+
     /// <summary>
     /// Resumes the account's stored session, or logs in with the password if there is none or the server deleted
     /// the device.
@@ -512,11 +514,16 @@ public sealed class MatrixChatSession : IChatSession
         _events.Writer.TryComplete();
     }
 
+    public ChatMessage? GetLatestMessage(string roomId)
+        => _rooms.TryGetValue(roomId, out var room) ? GetLatestMessage(room) : null;
+
+    private ChatMessage? GetLatestMessage(Room room)
+        => room.LatestMessage is { IsDeleted: false } message ? ToChatMessage(message) : null;
+
     private void AddRoom(Room room)
     {
         _rooms[room.RoomId.Full] = room;
-        var latest = room.LatestMessage is { IsDeleted: false } message ? ToChatMessage(message) : null;
-        _events.Writer.TryWrite(new RoomJoined(ToRoomInfo(room), latest));
+        _events.Writer.TryWrite(new RoomJoined(ToRoomInfo(room), GetLatestMessage(room)));
         ForwardReceipts(room);
     }
 

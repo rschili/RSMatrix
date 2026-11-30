@@ -410,6 +410,15 @@ void RenderProfile(ChatViewModel chat)
     Save("account-ignored-users");
     chat.AccountSettings!.CloseCommand.Execute(null);
 
+    chat.OpenServerInfoCommand.Execute(null);
+    Pump(TimeSpan.FromMilliseconds(300));
+    Save("server-info");
+    Application.Current!.RequestedThemeVariant = ThemeVariant.Dark;
+    Pump(TimeSpan.FromMilliseconds(300));
+    Save("server-info-dark");
+    Application.Current!.RequestedThemeVariant = ThemeVariant.Light;
+    chat.ServerInfo!.CloseCommand.Execute(null);
+
     chat.SelectedConversation = chat.Rooms.First(r => r.Name == "General");
     chat.ToggleMemberListCommand.Execute(null);
     Pump(TimeSpan.FromMilliseconds(500));
@@ -510,6 +519,11 @@ void RenderMessageActions(ChatViewModel chat)
     window.KeyPress(Avalonia.Input.Key.Escape, Avalonia.Input.RawInputModifiers.None, Avalonia.Input.PhysicalKey.Escape, null);
     window.MouseMove(new Point(1, 1));
     Pump(TimeSpan.FromMilliseconds(100));
+
+    chat.ShowSource(viewModel);
+    Pump(TimeSpan.FromMilliseconds(300));
+    Save("message-source");
+    chat.MessageSource!.CloseCommand.Execute(null);
 
     window.MouseMove(Center(FindMessage()));
     Pump(TimeSpan.FromMilliseconds(100));

@@ -14,7 +14,7 @@ public abstract partial class ConversationViewModel : ObservableObject
         Timeline = new RoomTimeline(messages, chat.GetToday);
     }
 
-    protected ChatViewModel Chat { get; }
+    protected internal ChatViewModel Chat { get; }
 
     public RoomTimeline Timeline { get; }
 

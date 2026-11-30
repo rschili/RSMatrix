@@ -313,6 +313,41 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         AccountSettings = settings;
     }
 
+    /// <summary>The open Server info dialog, if any.</summary>
+    [ObservableProperty]
+    public partial ServerInfoViewModel? ServerInfo { get; private set; }
+
+    [RelayCommand]
+    private void OpenServerInfo()
+    {
+        ServerInfoViewModel? info = null;
+        info = new ServerInfoViewModel(this, () =>
+        {
+            if (ServerInfo == info)
+                ServerInfo = null;
+            RequestComposerFocus();
+        });
+        ServerInfo = info;
+    }
+
+    /// <summary>The open message source dialog, if any.</summary>
+    [ObservableProperty]
+    public partial MessageSourceViewModel? MessageSource { get; private set; }
+
+    internal void ShowSource(MessageViewModel message)
+    {
+        if (message.Source == null)
+            return;
+        MessageSourceViewModel? source = null;
+        source = new MessageSourceViewModel(message.EventId, message.Source, () =>
+        {
+            if (MessageSource == source)
+                MessageSource = null;
+            RequestComposerFocus();
+        });
+        MessageSource = source;
+    }
+
     internal void OnProfileSaved() => OnPropertyChanged(nameof(CurrentUser));
 
     /// <summary>The open Room settings dialog, if any.</summary>
@@ -579,7 +614,10 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     private void OnIgnoredUsersChanged()
     {
         foreach (var room in Rooms)
+        {
             room.ReloadMessages();
+            room.RefreshPreview();
+        }
         if (IsMemberListOpen)
             _ = LoadMembersAsync();
         AccountSettings?.RefreshIgnoredUsers();

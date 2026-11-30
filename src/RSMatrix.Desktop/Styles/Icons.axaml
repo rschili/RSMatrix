@@ -24,5 +24,8 @@
   <StreamGeometry x:Key="CodeIcon">M8 7 L3 12 L8 17 M16 7 L21 12 L16 17 M13.5 5 L10.5 19</StreamGeometry>
   <StreamGeometry x:Key="DirectMessagesIcon">M12 4 C16.97 4 21 7.36 21 11.5 C21 15.64 16.97 19 12 19 C10.9 19 9.85 18.84 8.88 18.54 L4 20 L5.4 16.2 C3.9 14.9 3 13.27 3 11.5 C3 7.36 7.03 4 12 4 Z M8 11.5 V11.51 M12 11.5 V11.51 M16 11.5 V11.51</StreamGeometry>
   <StreamGeometry x:Key="StarIcon">M12 3.5 L14.6 8.9 L20.5 9.6 L16.1 13.6 L17.3 19.5 L12 16.6 L6.7 19.5 L7.9 13.6 L3.5 9.6 L9.4 8.9 Z</StreamGeometry>
+  <StreamGeometry x:Key="ServerIcon">M5 4 H19 A1 1 0 0 1 20 5 V10 A1 1 0 0 1 19 11 H5 A1 1 0 0 1 4 10 V5 A1 1 0 0 1 5 4 Z M5 13 H19 A1 1 0 0 1 20 14 V19 A1 1 0 0 1 19 20 H5 A1 1 0 0 1 4 19 V14 A1 1 0 0 1 5 13 Z M8 7.5 V7.51 M8 16.5 V16.51 M12 7.5 H16 M12 16.5 H16</StreamGeometry>
+  <StreamGeometry x:Key="CheckIcon">M5 12.5 L10 17.5 L19 7</StreamGeometry>
+  <StreamGeometry x:Key="InfoIcon">M12 3 A9 9 0 1 1 11.99 3 Z M12 11 V16.5 M12 7.8 V8</StreamGeometry>
   <StreamGeometry x:Key="RoomsIcon">M9.5 4 L7.5 20 M16.5 4 L14.5 20 M4.5 9 H20 M4 15 H19.5</StreamGeometry>
 </ResourceDictionary>

@@ -72,8 +72,47 @@ public class LoginTests
         await Assert.That(login.RootElement.GetProperty("initial_device_display_name").GetString()).IsEqualTo("RSMatrix");
     }
 
-    private sealed class LoginHandler(bool failInitialization) : HttpMessageHandler
+    [Test]
+    public async Task Discovery_TriesTheHost_WhenItHasNoWellKnownFile_AndSkipsUnknownVersions()
     {
+        using var handler = new LoginHandler(failInitialization: false, wellKnownStatus: HttpStatusCode.NotFound,
+            versions: """["v1.12","totally-new-format"]""");
+        using var lifetime = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await using var client = await MatrixClient.LoginAsync("@bot:example.org:8448", "test-password", lifetime.Token,
+            "fixed-device", null, null, null, NullLogger.Instance, null, new HttpClient(handler, disposeHandler: false),
+            (_, _) => Task.CompletedTask);
+
+        await Assert.That(client.Homeserver).IsEqualTo(new Uri("https://example.org"));
+        await Assert.That(client.ServerSpecVersions).IsEquivalentTo(new[] { "v1.12" });
+        await Assert.That(handler.Requests.Take(2).ToList()).IsEquivalentTo(new[]
+        {
+            "https://example.org/.well-known/matrix/client",
+            "https://example.org/_matrix/client/versions",
+        });
+    }
+
+    [Test]
+    [Arguments(HttpStatusCode.OK, """{"m.homeserver":{"base_url":"https://matrix.example.org/"}}""", "https://matrix.example.org doesn't answer")]
+    [Arguments(HttpStatusCode.OK, """{"m.homeserver":{"base_url":"not a url"}}""", "names no valid homeserver address")]
+    [Arguments(HttpStatusCode.OK, "{}", "is broken")]
+    [Arguments(HttpStatusCode.Forbidden, "{}", "is broken")]
+    public async Task Discovery_FailsWithAClearMessage(HttpStatusCode status, string wellKnown, string expectedMessage)
+    {
+        using var handler = new LoginHandler(failInitialization: false, wellKnownStatus: status, wellKnown: wellKnown, versionsHost: "example.org");
+        using var lifetime = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => MatrixClient.LoginAsync("@bot:example.org", "test-password",
+            lifetime.Token, "fixed-device", null, null, null, NullLogger.Instance, null, new HttpClient(handler, disposeHandler: false),
+            (_, _) => Task.CompletedTask));
+
+        await Assert.That(error!.Message).Contains(expectedMessage);
+        await Assert.That(handler.LoginCount).IsEqualTo(0);
+    }
+
+    private sealed class LoginHandler(bool failInitialization, HttpStatusCode wellKnownStatus = HttpStatusCode.OK,
+        string wellKnown = """{"m.homeserver":{"base_url":"https://example.org"}}""", string versions = """["v1.12"]""",
+        string? versionsHost = null) : HttpMessageHandler
+    {
+        public List<string> Requests { get; } = [];
         public int LoginCount { get; private set; }
         public int CapabilitiesCount { get; private set; }
         public int PresenceCount { get; private set; }
@@ -85,10 +124,15 @@ public class LoginTests
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             var path = request.RequestUri!.AbsolutePath;
+            Requests.Add(request.RequestUri.AbsoluteUri);
             if (path == "/.well-known/matrix/client")
-                return Json("""{"m.homeserver":{"base_url":"https://example.org"}}""");
+                return Json(wellKnown, wellKnownStatus);
             if (path == "/_matrix/client/versions")
-                return Json("""{"versions":["v1.12"]}""");
+            {
+                if (versionsHost != null && request.RequestUri.Host != versionsHost)
+                    return new HttpResponseMessage(HttpStatusCode.NotFound) { Content = new StringContent("<html>Not found</html>") };
+                return Json($$"""{"versions":{{versions}}}""");
+            }
             if (path == "/_matrix/client/v3/login" && request.Method == HttpMethod.Get)
                 return Json("""{"flows":[{"type":"m.login.password"}]}""");
             if (path == "/_matrix/client/v3/login" && request.Method == HttpMethod.Post)
