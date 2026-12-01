@@ -1,0 +1,73 @@
+<Application xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:RSMatrix.Desktop.ViewModels"
+             xmlns:views="using:RSMatrix.Desktop.Views"
+             xmlns:controls="using:RSMatrix.Desktop.Controls"
+             x:Class="RSMatrix.Desktop.App"
+             Name="RSMatrix"
+             RequestedThemeVariant="Default">
+
+  <Application.DataTemplates>
+    <DataTemplate DataType="vm:ChatViewModel">
+      <views:ChatView />
+    </DataTemplate>
+    <DataTemplate DataType="vm:LoginSecurityViewModel">
+      <views:LoginSecurityView />
+    </DataTemplate>
+    <DataTemplate DataType="vm:LoginViewModel">
+      <views:LoginView />
+    </DataTemplate>
+    <DataTemplate DataType="vm:SettingsViewModel">
+      <views:SettingsDialog />
+    </DataTemplate>
+    <DataTemplate DataType="vm:RoomSettingsViewModel">
+      <views:RoomSettingsDialog />
+    </DataTemplate>
+    <DataTemplate DataType="vm:AccountSettingsViewModel">
+      <views:AccountSettingsDialog />
+    </DataTemplate>
+    <DataTemplate DataType="vm:AboutViewModel">
+      <views:AboutDialog />
+    </DataTemplate>
+    <DataTemplate DataType="vm:ServerInfoViewModel">
+      <views:ServerInfoDialog />
+    </DataTemplate>
+    <DataTemplate DataType="vm:MessageSourceViewModel">
+      <views:MessageSourceDialog />
+    </DataTemplate>
+    <!-- A person in a settings list, with one action -->
+    <DataTemplate DataType="vm:PersonRowViewModel">
+      <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12" Margin="0,6">
+        <controls:AvatarView Width="32" Height="32" DisplayName="{Binding User.DisplayName}" ColorSeed="{Binding User.UserId}"
+                             AvatarUrl="{Binding User.AvatarUrl}" VerticalAlignment="Center" />
+        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+          <TextBlock Text="{Binding User.DisplayName}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding User.UserId}" />
+          <TextBlock Classes="caption secondary" Text="{Binding Detail}" TextTrimming="CharacterEllipsis" IsVisible="{Binding HasDetail}"
+                     ToolTip.Tip="{Binding Detail}" />
+        </StackPanel>
+        <Button Grid.Column="2" VerticalAlignment="Center" Content="{Binding ActionText}" Command="{Binding ActCommand}"
+                IsVisible="{Binding HasAction}" />
+      </Grid>
+    </DataTemplate>
+  </Application.DataTemplates>
+
+  <Application.Resources>
+    <ResourceDictionary>
+      <ResourceDictionary.MergedDictionaries>
+        <ResourceInclude Source="/Styles/Colors.axaml" />
+        <ResourceInclude Source="/Styles/Icons.axaml" />
+      </ResourceDictionary.MergedDictionaries>
+      <FontFamily x:Key="MonospaceFont">Cascadia Mono, JetBrains Mono, Consolas, Menlo, DejaVu Sans Mono, Liberation Mono, monospace</FontFamily>
+    </ResourceDictionary>
+  </Application.Resources>
+
+  <Application.Styles>
+    <FluentTheme>
+      <FluentTheme.Palettes>
+        <ColorPaletteResources x:Key="Light" Accent="#3366CC" RegionColor="#FFFFFF" />
+        <ColorPaletteResources x:Key="Dark" Accent="#6F9BF2" RegionColor="#17191C" />
+      </FluentTheme.Palettes>
+    </FluentTheme>
+    <StyleInclude Source="/Styles/AppStyles.axaml" />
+  </Application.Styles>
+</Application>

@@ -8,11 +8,11 @@ public enum ClientIssueKind
     /// <summary>A device in the room did not receive the key for our encrypted messages and cannot read them.</summary>
     RoomKeyNotShared,
 
-    /// <summary>Joining a room after an invite failed.</summary>
-    AutoJoinFailed,
-
-    /// <summary>A sync request failed and the client keeps retrying. Reported once per interruption.</summary>
-    SyncInterrupted
+    /// <summary>
+    /// Another user's encryption keys changed, usually because they reset their encryption. Only devices signed by the
+    /// new keys are trusted. Changes to our own account come as <see cref="EncryptionChanged"/>.
+    /// </summary>
+    IdentityChanged
 }
 
 /// <summary>Something went wrong that callers may want to know about. The client keeps running.</summary>
@@ -25,7 +25,7 @@ public sealed class ClientIssue
 
     public Room? Room { get; }
 
-    /// <summary>The user involved, like the sender of an undecryptable event or the inviter.</summary>
+    /// <summary>The user involved, like the sender of an undecryptable event.</summary>
     public RoomUser? User { get; }
 
     public string? EventId { get; }

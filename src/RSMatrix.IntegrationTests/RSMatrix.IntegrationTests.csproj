@@ -1,13 +1,15 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFramework>net11.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
+    <!-- The Rust interop peer builds with cargo; its target folder holds gigabytes. -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);RustPeer/**</DefaultItemExcludes>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="TUnit" Version="1.85.0" />
+    <PackageReference Include="TUnit" Version="1.87.12" />
     <ProjectReference Include="../RSMatrix/RSMatrix.csproj" />
   </ItemGroup>
 </Project>

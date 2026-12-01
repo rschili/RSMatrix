@@ -1,21 +1,27 @@
 using System.Collections.Immutable;
+using System.Globalization;
+using System.Text;
+using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using Microsoft.Extensions.Logging;
 using RSMatrix.Http;
 
 namespace RSMatrix.Models;
 
 /// <summary>A room observed by the client.</summary>
 /// <remarks>Messages, notices, edits and reactions are encrypted automatically in encrypted rooms
-/// when the client was connected with an encryption store. Without one, they throw
+/// when the client was logged in with a store directory. Without one, they throw
 /// <see cref="NotSupportedException"/> once encryption has been observed.</remarks>
 public class Room
 {
-    internal MatrixTextClient Client { get; }
-    internal Room(MatrixId roomId, MatrixTextClient client)
+    internal MatrixClient Client { get; }
+    internal Room(MatrixId roomId, MatrixClient client)
     {
         RoomId = roomId ?? throw new ArgumentNullException(nameof(roomId));
         Client = client ?? throw new ArgumentNullException(nameof(client));
+        Cache = new TimelineCache(this, holdsNewest: true);
     }
 
     public MatrixId RoomId { get; }
@@ -30,15 +36,96 @@ public class Room
     public ImmutableDictionary<(string Type, string StateKey), RoomStateEvent> StateEvents { get; internal set; }
         = ImmutableDictionary<(string Type, string StateKey), RoomStateEvent>.Empty;
 
-    // ConcurrentDictionary is expensive, we only use it for the global things. Inside the room we use ImmutableDictionary instead as there is less data and less movement
+    /// <summary>
+    /// The room members the client knows. The sync only delivers members who show up in the timeline, so this is
+    /// incomplete until <see cref="GetMembersAsync"/> loaded the full list.
+    /// </summary>
     public ImmutableDictionary<string, RoomUser> Users { get; internal set; } = ImmutableDictionary<string, RoomUser>.Empty.WithComparers(StringComparer.Ordinal);
-    public string? DisplayName { get; internal set; }
+
+    /// <summary>The name set for the room, or null. <see cref="DisplayName"/> also covers rooms without one.</summary>
+    public string? Name { get; internal set; }
+    public string? Topic { get; internal set; }
+    /// <summary>The room's avatar as an mxc:// URI.</summary>
+    public string? AvatarUrl { get; internal set; }
     public MatrixId? CanonicalAlias { get; internal set; }
     public List<MatrixId>? AltAliases { get; internal set; }
 
-    public ReceivedTextMessage? LastMessage { get; internal set; }
+    public int JoinedMemberCount { get; internal set; }
+    public int InvitedMemberCount { get; internal set; }
 
-    public string? LastReceiptEventId { get; internal set; }
+    /// <summary>User IDs the server picked to name a room without a name, never the current user.</summary>
+    internal ImmutableArray<string> Heroes { get; set; } = [];
+
+    /// <summary>Whether the current user is in the room. False after leaving, being kicked or banned.</summary>
+    public bool IsJoined { get; internal set; }
+
+    /// <summary>
+    /// Whether the room was upgraded and the user joined the new room. <see cref="MatrixClient.Rooms"/> leaves such rooms
+    /// out. Changes come as <see cref="RoomChange.Replaced"/>.
+    /// </summary>
+    public bool IsReplaced { get; internal set; }
+
+    /// <summary>
+    /// The room's newest message the client holds, for room lists. Thread replies count, deleted messages too
+    /// (<see cref="Message.IsDeleted"/>). Null if the sync brought no message for the room yet. Doesn't ask the server.
+    /// </summary>
+    public Message? LatestMessage
+    {
+        get
+        {
+            lock (TimelineLock)
+                return Cache.TakeOlder(null, 1).FirstOrDefault();
+        }
+    }
+
+    private bool _allMembersLoaded;
+
+    internal TimelineCache Cache { get; }
+
+    internal ReadState ReadState { get; } = new();
+
+    /// <summary>
+    /// Messages since the user's read receipt that notify under the user's push rules, counted by the server. In a room
+    /// set to mentions only, other messages don't count; <see cref="HasUnread"/> covers them.
+    /// </summary>
+    public int NotificationCount
+    {
+        get
+        {
+            lock (TimelineLock)
+                return ReadState.NotificationCount;
+        }
+    }
+
+    /// <summary>
+    /// Messages since the user's read receipt that mention the user, the whole room or one of the user's keywords,
+    /// counted by the server. In encrypted rooms the server can't see mentions.
+    /// </summary>
+    public int MentionCount
+    {
+        get
+        {
+            lock (TimelineLock)
+                return ReadState.MentionCount;
+        }
+    }
+
+    /// <summary>
+    /// Whether someone else wrote since the user's read receipt or the user's own last event, also in rooms that don't
+    /// notify. Room lists show such rooms in bold.
+    /// </summary>
+    public bool HasUnread
+    {
+        get
+        {
+            lock (TimelineLock)
+                return ReadState.HasUnread;
+        }
+    }
+
+    /// <summary>Serialises the sync with history walks and guards <see cref="Cache"/>.</summary>
+    internal Lock TimelineLock { get; } = new();
+
     public RoomEncryption? Encryption { get; internal set; }
     internal bool HasEncryptionState { get; set; }
 
@@ -49,127 +136,292 @@ public class Room
     public bool IsEncrypted => HasEncryptionState || Encryption != null;
 
     /// <summary>
-    /// Whether this room is a direct message room, as indicated by is_direct on the m.room.member event.
+    /// Whether the current user's m.direct account data lists this room as a direct chat. Changes come as
+    /// <see cref="RoomChange.Direct"/>.
     /// </summary>
     public bool IsDirect { get; internal set; }
 
-    public Task SendTypingNotificationAsync(uint? timeoutMS = null)
+    /// <summary>
+    /// The joined spaces that list this room, in the order of <see cref="MatrixClient.Spaces"/>. Empty for rooms in no space.
+    /// Only the space's own list counts; a room naming a parent space is not enough. Changes come as
+    /// <see cref="RoomChange.Spaces"/>.
+    /// </summary>
+    public IReadOnlyList<Space> Spaces { get; internal set; } = [];
+
+    /// <summary>
+    /// Whether the user marked the room as favourite or low priority, from the m.favourite and m.lowpriority tags in its
+    /// m.tag room account data. A room with both tags counts as favourite. Changes come as <see cref="RoomChange.Priority"/>.
+    /// </summary>
+    public RoomPriority Priority => HasFavouriteTag ? RoomPriority.Favourite : HasLowPriorityTag ? RoomPriority.Low : RoomPriority.Normal;
+
+    internal bool HasFavouriteTag { get; set; }
+    internal bool HasLowPriorityTag { get; set; }
+    /// <summary>From the m.server_notice tag. Server notices in other rooms are ignored.</summary>
+    internal bool IsServerNoticeRoom { get; set; }
+
+    /// <summary>Set when the room is a space. Spaces aren't listed in <see cref="MatrixClient.Rooms"/>.</summary>
+    internal Space? Space { get; set; }
+
+    /// <summary>Where the user sorted this space in their space list, from m.space_order room account data. Null if unset or invalid.</summary>
+    internal string? SpaceOrder { get; set; }
+
+    /// <summary>
+    /// The room's power levels. Changes come as <see cref="RoomChange.PowerLevels"/>, also for <see cref="Permissions"/>
+    /// and <see cref="RoomUser.Role"/>.
+    /// </summary>
+    public RoomPowerLevels PowerLevels
     {
-        return MatrixHelper.PutTypingNotificationAsync(Client.HttpClientParameters, RoomId, Client.CurrentUser, timeoutMS);
+        get
+        {
+            var source = StateEvents.GetValueOrDefault(("m.room.power_levels", ""));
+            var create = StateEvents.GetValueOrDefault(("m.room.create", ""));
+            if (_powerLevels is { } cached && cached.Source == source && cached.Create == create)
+                return cached.Value;
+            var powerLevels = RoomPowerLevels.Read(source, create);
+            _powerLevels = new(source, create, powerLevels);
+            return powerLevels;
+        }
     }
 
-    public Task<string> SendTextMessageAsync(string body, string? inReplyTo, IList<MatrixId>? mentions)
-     => SendMessageInternalAsync("m.text", body, null, inReplyTo, mentions);
+    private PowerLevelsCache? _powerLevels;
+    private sealed record PowerLevelsCache(RoomStateEvent? Source, RoomStateEvent? Create, RoomPowerLevels Value);
 
-    public Task<string> SendHtmlMessageAsync(string body, string htmlBody, string? inReplyTo, IList<MatrixId>? mentions)
-        => SendMessageInternalAsync("m.text", body, (Format: "org.matrix.custom.html", FormattedBody: htmlBody), inReplyTo, mentions);
+    /// <summary>What the current user may do in the room under its <see cref="PowerLevels"/>.</summary>
+    public RoomPermissions Permissions => PowerLevels.GetPermissions(Client.CurrentUser.UserId.Full, IsEncrypted);
 
-    /// <summary>
-    /// Sends a notice (bot message) to the room.
-    /// Per the Matrix spec, m.notice should be used for automated/bot messages
-    /// to avoid notification loops between bots.
-    /// </summary>
-    public Task<string> SendNoticeAsync(string body, string? inReplyTo, IList<MatrixId>? mentions)
-        => SendMessageInternalAsync("m.notice", body, null, inReplyTo, mentions);
+    /// <summary>Other members who are typing right now, as the server reported last. Empty without <see cref="OptionalUpdates.Typing"/>.</summary>
+    public IReadOnlyList<RoomUser> TypingUsers { get; internal set; } = [];
 
     /// <summary>
-    /// Sends an HTML notice (bot message) to the room.
+    /// Other members' read receipts in the main timeline, the newest one per user. Empty without
+    /// <see cref="OptionalUpdates.Receipts"/>.
     /// </summary>
-    public Task<string> SendHtmlNoticeAsync(string body, string htmlBody, string? inReplyTo, IList<MatrixId>? mentions)
-        => SendMessageInternalAsync("m.notice", body, (Format: "org.matrix.custom.html", FormattedBody: htmlBody), inReplyTo, mentions);
+    public IReadOnlyList<ReadReceipt> ReadReceipts { get; internal set; } = [];
 
-    private Task<string> SendMessageInternalAsync(string msgType, string body, (string Format, string FormattedBody)? formatted, string? inReplyTo, IList<MatrixId>? mentions)
-        => SendMessageInternalAsync(msgType, body, formatted, inReplyTo, mentions, null, null);
+    private static readonly TimeSpan TypingTimeout = TimeSpan.FromSeconds(4);
+    private static readonly TimeSpan TypingResendInterval = TimeSpan.FromSeconds(3);
+    private long? _typingSentAt;
 
-    internal async Task<string> SendMessageInternalAsync(string msgType, string body, (string Format, string FormattedBody)? formatted,
-        string? inReplyTo, IList<MatrixId>? mentions, string? threadRootId, string? threadFallbackEventId)
+    internal TimeProvider Time { get; set; } = TimeProvider.System;
+
+    /// <summary>
+    /// Tells the room whether the user is typing. Call it on every change of the input: typing ends by itself four
+    /// seconds after the last call with true, and calls that change nothing for the server send no request. Stop it
+    /// after sending the message or when the input is cleared.
+    /// </summary>
+    public Task SetTypingAsync(bool isTyping, CancellationToken cancellationToken = default)
     {
-        RoomMessageMention? roomMessageMention = null;
-        if (mentions != null)
+        var now = Time.GetTimestamp();
+        var sentAt = _typingSentAt;
+        if (isTyping)
         {
-            roomMessageMention = new RoomMessageMention { UserIds = mentions.Select(m => m.Full).ToList() };
+            if (sentAt is { } started && Time.GetElapsedTime(started, now) < TypingResendInterval)
+                return Task.CompletedTask;
+            _typingSentAt = now;
         }
-        RoomMessageRelatesTo? relatesTo = null;
-        if (threadRootId != null)
+        else
         {
-            relatesTo = new RoomMessageRelatesTo
+            _typingSentAt = null;
+            if (sentAt is not { } started || Time.GetElapsedTime(started, now) >= TypingTimeout)
+                return Task.CompletedTask;
+        }
+        return MatrixHelper.PutTypingAsync(Client.HttpClientParameters, RoomId, Client.CurrentUser.UserId, isTyping,
+            TypingTimeout, cancellationToken);
+    }
+
+    /// <summary>
+    /// Sends a message to the room.
+    /// </summary>
+    /// <param name="body">The plain text, also shown by clients that don't render <paramref name="html"/>.</param>
+    /// <param name="html">An HTML version of the body.</param>
+    /// <param name="notice">Sends an m.notice, which the spec recommends for bots: other bots don't answer notices.</param>
+    /// <param name="replyToId">The message this one replies to, shown as a quote.</param>
+    /// <param name="threadRootId">The first message of the thread to send to, or null for the main timeline.</param>
+    /// <param name="mentions">Users to notify.</param>
+    /// <returns>The event ID of the sent message</returns>
+    public Task<string> SendMessageAsync(string body, string? html = null, bool notice = false, string? replyToId = null,
+        string? threadRootId = null, IList<MatrixId>? mentions = null)
+        => SendMessageInternalAsync(notice ? "m.notice" : "m.text", body, html, replyToId, mentions, threadRootId, FindThreadFallbackId(threadRootId));
+
+    internal async Task<string> SendMessageInternalAsync(string msgType, string body, string? html,
+        string? replyToId, IList<MatrixId>? mentions, string? threadRootId, string? threadFallbackId)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(body);
+        var content = new RoomMessageContent
+        {
+            MsgType = msgType,
+            Body = body,
+            Mentions = ToMentions(mentions),
+            RelatesTo = CreateRelatesTo(replyToId, threadRootId, threadFallbackId),
+        };
+        if (html != null)
+        {
+            content.Format = HtmlFormat;
+            content.FormattedBody = html;
+        }
+        return await SendRoomEventAsync("m.room.message", content).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Uploads an image and sends it. The SDK doesn't change images: scale them down before, if needed.
+    /// In encrypted rooms, the image and its thumbnail are encrypted before they leave the client.
+    /// </summary>
+    /// <param name="content">The image, read from its current position. The stream stays open.</param>
+    /// <param name="mimeType">The image's type, like image/jpeg.</param>
+    /// <param name="fileName">The name others see and save it as.</param>
+    /// <param name="width">The width in pixels, so others can make room for the image before it loads.</param>
+    /// <param name="height">The height in pixels.</param>
+    /// <param name="thumbnail">
+    /// A smaller version, about 800×600. Servers make their own for unencrypted rooms; in encrypted rooms it's the only
+    /// preview others get.
+    /// </param>
+    /// <param name="caption">Plain text shown with the image.</param>
+    /// <param name="replyToId">The message this one replies to.</param>
+    /// <param name="threadRootId">The first message of the thread to send to, or null for the main timeline.</param>
+    /// <returns>The event ID of the sent message</returns>
+    /// <exception cref="MatrixResponseException">M_TOO_LARGE: the image is over <see cref="MatrixClient.MaxUploadSize"/>.</exception>
+    public Task<string> SendImageAsync(Stream content, string mimeType, string fileName, int? width = null, int? height = null,
+        ThumbnailUpload? thumbnail = null, string? caption = null, string? replyToId = null, string? threadRootId = null,
+        CancellationToken cancellationToken = default)
+        => SendAttachmentAsync("m.image", content, mimeType, fileName, width, height, thumbnail, caption, replyToId, threadRootId,
+            cancellationToken);
+
+    /// <summary>
+    /// Uploads a file and sends it. Use <see cref="SendImageAsync"/> for images, so others see them in the timeline.
+    /// In encrypted rooms, the file is encrypted before it leaves the client.
+    /// </summary>
+    /// <param name="content">The file, read from its current position. The stream stays open.</param>
+    /// <param name="mimeType">The file's type, like application/pdf, or application/octet-stream if unknown.</param>
+    /// <param name="fileName">The name others see and save it as.</param>
+    /// <param name="caption">Plain text shown with the file.</param>
+    /// <param name="replyToId">The message this one replies to.</param>
+    /// <param name="threadRootId">The first message of the thread to send to, or null for the main timeline.</param>
+    /// <returns>The event ID of the sent message</returns>
+    /// <exception cref="MatrixResponseException">M_TOO_LARGE: the file is over <see cref="MatrixClient.MaxUploadSize"/>.</exception>
+    public Task<string> SendFileAsync(Stream content, string mimeType, string fileName, string? caption = null,
+        string? replyToId = null, string? threadRootId = null, CancellationToken cancellationToken = default)
+        => SendAttachmentAsync("m.file", content, mimeType, fileName, null, null, null, caption, replyToId, threadRootId, cancellationToken);
+
+    private async Task<string> SendAttachmentAsync(string msgType, Stream content, string mimeType, string fileName, int? width, int? height,
+        ThumbnailUpload? thumbnail, string? caption, string? replyToId, string? threadRootId, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(content);
+        ArgumentException.ThrowIfNullOrEmpty(mimeType);
+        ArgumentException.ThrowIfNullOrEmpty(fileName);
+        var encrypt = FindRoomForEncryption() != null;
+        var http = Client.HttpClientParameters;
+        var (file, size) = await MediaHelper.UploadAsync(http, content, mimeType, fileName, encrypt, Client.MaxUploadSize, cancellationToken)
+            .ConfigureAwait(false);
+        var info = new MediaInfoContent { MimeType = mimeType, Size = size, Width = width, Height = height };
+        if (thumbnail != null)
+        {
+            using var thumbnailContent = new MemoryStream(thumbnail.Content, writable: false);
+            var (thumbnailFile, thumbnailSize) = await MediaHelper.UploadAsync(http, thumbnailContent, thumbnail.MimeType, null, encrypt,
+                Client.MaxUploadSize, cancellationToken).ConfigureAwait(false);
+            if (encrypt)
+                info.ThumbnailFile = thumbnailFile.ToEncryptedFileContent();
+            else
+                info.ThumbnailUrl = thumbnailFile.Uri.ToString();
+            info.ThumbnailInfo = new ThumbnailInfoContent
             {
-                RelType = "m.thread",
-                EventId = threadRootId,
-                IsFallingBack = inReplyTo == null
+                MimeType = thumbnail.MimeType, Size = thumbnailSize, Width = thumbnail.Width, Height = thumbnail.Height,
             };
         }
 
-        // A thread continuation uses the received event as its fallback, not as the thread root.
-        var replyTarget = inReplyTo ?? (threadRootId != null ? threadFallbackEventId : null);
-        if (replyTarget != null)
+        // The body is the caption; without one, it's the file name, which clients show as a message without a caption.
+        var messageContent = new RoomMessageContent
         {
-            relatesTo ??= new RoomMessageRelatesTo();
-            relatesTo.InReplyTo = new RoomMessageInReplyTo { EventId = replyTarget };
-        }
+            MsgType = msgType,
+            Body = string.IsNullOrEmpty(caption) ? fileName : caption,
+            FileName = fileName,
+            Info = info,
+            Mentions = ToMentions(null),
+            RelatesTo = CreateRelatesTo(replyToId, threadRootId, FindThreadFallbackId(threadRootId)),
+        };
+        if (encrypt)
+            messageContent.File = file.ToEncryptedFileContent();
+        else
+            messageContent.Url = file.Uri.ToString();
+        return await SendRoomEventAsync("m.room.message", messageContent, cancellationToken).ConfigureAwait(false);
+    }
 
-        var messageRequest = new MessageRequest { MsgType = msgType, Body = body, Mentions = roomMessageMention, RelatesTo = relatesTo };
-        if (formatted.HasValue)
+    /// <summary>Clients without threads show a thread message as a reply to the thread's latest message.</summary>
+    private string? FindThreadFallbackId(string? threadRootId)
+    {
+        if (threadRootId == null)
+            return null;
+        lock (TimelineLock)
+            return Cache.FindLatestInThread(threadRootId)?.EventId ?? threadRootId;
+    }
+
+    private static RelatesTo? CreateRelatesTo(string? replyToId, string? threadRootId, string? threadFallbackId)
+    {
+        RelatesTo? relatesTo = null;
+        if (threadRootId != null)
+            relatesTo = new RelatesTo { RelType = "m.thread", EventId = threadRootId, IsFallingBack = replyToId == null };
+
+        var inReplyTo = replyToId ?? (threadRootId != null ? threadFallbackId : null);
+        if (inReplyTo != null)
         {
-            messageRequest.Format = formatted.Value.Format;
-            messageRequest.FormattedBody = formatted.Value.FormattedBody;
+            relatesTo ??= new RelatesTo();
+            relatesTo.InReplyTo = new InReplyTo { EventId = inReplyTo };
         }
-        return await SendRoomEventAsync("m.room.message", messageRequest).ConfigureAwait(false);
+        return relatesTo;
     }
 
     /// <summary>
-    /// Edits a previously sent message with new text content.
-    /// Per the Matrix spec, the body is prefixed with "* " as a fallback for clients that don't support edits.
+    /// Edits a message we sent before. Clients without edit support show the new text with a "* " in front.
+    /// A notice or emote stays one when the client has the message in memory.
     /// </summary>
-    /// <param name="originalEventId">The event ID of the message to edit</param>
-    /// <param name="newBody">The new message body</param>
-    /// <param name="mentions">Optional user mentions for the edited message</param>
     /// <returns>The event ID of the edit event</returns>
-    public Task<string> EditMessageAsync(string originalEventId, string newBody, IList<MatrixId>? mentions = null)
-        => EditMessageInternalAsync(originalEventId, "m.text", newBody, null, mentions);
-
-    /// <summary>
-    /// Edits a previously sent message with new HTML content.
-    /// </summary>
-    public Task<string> EditHtmlMessageAsync(string originalEventId, string newBody, string newHtmlBody, IList<MatrixId>? mentions = null)
-        => EditMessageInternalAsync(originalEventId, "m.text", newBody, (Format: "org.matrix.custom.html", FormattedBody: newHtmlBody), mentions);
-
-    private async Task<string> EditMessageInternalAsync(string originalEventId, string msgType, string newBody,
-        (string Format, string FormattedBody)? formatted, IList<MatrixId>? mentions)
+    public Task<string> EditMessageAsync(string originalEventId, string newBody, string? newHtml = null, IList<MatrixId>? mentions = null)
     {
-        RoomMessageMention? roomMessageMention = null;
-        if (mentions != null)
-        {
-            roomMessageMention = new RoomMessageMention { UserIds = mentions.Select(m => m.Full).ToList() };
-        }
+        Message? original;
+        lock (TimelineLock)
+            original = Cache.FindMessage(originalEventId) is { } entry ? Cache.Build(entry) : null;
+        return EditMessageInternalAsync(originalEventId, original?.Kind ?? MessageKind.Text, newBody, newHtml, mentions, original?.Mentions);
+    }
 
-        var newContent = new MessageNewContent { MsgType = msgType, Body = newBody, Mentions = roomMessageMention };
-        if (formatted.HasValue)
-        {
-            newContent.Format = formatted.Value.Format;
-            newContent.FormattedBody = formatted.Value.FormattedBody;
-        }
-
-        var messageRequest = new MessageRequest
+    /// <param name="previousMentions">
+    /// The mentions of the current version, or null when unknown. Only users mentioned for the first time are notified again.
+    /// </param>
+    internal async Task<string> EditMessageInternalAsync(string originalEventId, MessageKind kind, string newBody, string? newHtml,
+        IList<MatrixId>? mentions, IReadOnlyList<RoomUser>? previousMentions)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(originalEventId);
+        ArgumentException.ThrowIfNullOrEmpty(newBody);
+        if (kind is MessageKind.Image or MessageKind.File or MessageKind.Audio or MessageKind.Video)
+            throw new NotSupportedException("Editing the caption of an attachment isn't supported yet.");
+        var msgType = kind switch { MessageKind.Notice => "m.notice", MessageKind.Emote => "m.emote", _ => "m.text" };
+        var newContent = new NewMessageContent { MsgType = msgType, Body = newBody, Mentions = ToMentions(mentions) };
+        var previous = previousMentions?.Select(user => user.User.UserId.Full).ToHashSet(StringComparer.Ordinal);
+        var content = new RoomMessageContent
         {
             MsgType = msgType,
             Body = $"* {newBody}",
-            Mentions = roomMessageMention,
+            Mentions = ToMentions(previous == null ? mentions : mentions?.Where(id => !previous.Contains(id.Full)).ToList()),
             NewContent = newContent,
-            RelatesTo = new RoomMessageRelatesTo
-            {
-                RelType = "m.replace",
-                EventId = originalEventId
-            }
+            RelatesTo = new RelatesTo { RelType = "m.replace", EventId = originalEventId }
         };
-
-        if (formatted.HasValue)
+        if (newHtml != null)
         {
-            messageRequest.Format = formatted.Value.Format;
-            messageRequest.FormattedBody = $"* {formatted.Value.FormattedBody}";
+            newContent.Format = content.Format = HtmlFormat;
+            newContent.FormattedBody = newHtml;
+            content.FormattedBody = $"* {newHtml}";
         }
+        return await SendRoomEventAsync("m.room.message", content).ConfigureAwait(false);
+    }
 
-        return await SendRoomEventAsync("m.room.message", messageRequest).ConfigureAwait(false);
+    private const string HtmlFormat = "org.matrix.custom.html";
+
+    /// <summary>
+    /// The spec recommends m.mentions on every message, empty without mentions, so servers don't fall back to finding
+    /// names in the body. Our own ID is left out, since a message can't notify its sender.
+    /// </summary>
+    private Mentions ToMentions(IList<MatrixId>? mentions)
+    {
+        var userIds = mentions?.Select(id => id.Full).Where(id => id != Client.CurrentUser.UserId.Full).Distinct(StringComparer.Ordinal).ToList();
+        return new Mentions { UserIds = userIds is { Count: > 0 } ? userIds : null };
     }
 
     /// <summary>
@@ -185,11 +437,109 @@ public class Room
     {
         ArgumentException.ThrowIfNullOrEmpty(eventId, nameof(eventId));
         ArgumentException.ThrowIfNullOrEmpty(key, nameof(key));
-        var reaction = new ReactionRequest
+        var reaction = new ReactionContent
         {
             RelatesTo = new ReactionRelatesTo { RelType = "m.annotation", EventId = eventId, Key = key }
         };
         return await SendRoomEventAsync("m.reaction", reaction).ConfigureAwait(false);
+    }
+
+    /// <summary>Invites a user to the room. The new member comes as <see cref="RoomChange.Members"/>.</summary>
+    /// <param name="reason">Shown to the invited user.</param>
+    public Task InviteAsync(MatrixId userId, string? reason = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(userId);
+        return MatrixHelper.PostMembershipActionAsync(Client.HttpClientParameters, RoomId, "invite", userId, reason, cancellationToken);
+    }
+
+    /// <summary>
+    /// Removes a member from the room, or withdraws their invite. They can join again unless the room needs an invite.
+    /// See <see cref="RoomPermissions.CanKick"/>. The change comes as <see cref="RoomChange.Members"/>.
+    /// </summary>
+    /// <param name="reason">Shown to the removed user.</param>
+    public Task KickAsync(MatrixId userId, string? reason = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(userId);
+        return MatrixHelper.PostMembershipActionAsync(Client.HttpClientParameters, RoomId, "kick", userId, reason, cancellationToken);
+    }
+
+    /// <summary>
+    /// Removes a user from the room and keeps them out until <see cref="UnbanAsync"/>. Works for people outside the
+    /// room too. See <see cref="RoomPermissions.CanBan"/>. The change comes as <see cref="RoomChange.Members"/>.
+    /// </summary>
+    /// <param name="reason">Shown to the banned user and in <see cref="RoomBan.Reason"/>.</param>
+    public Task BanAsync(MatrixId userId, string? reason = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(userId);
+        return MatrixHelper.PostMembershipActionAsync(Client.HttpClientParameters, RoomId, "ban", userId, reason, cancellationToken);
+    }
+
+    /// <summary>Lifts a ban, so the user can be invited or join again. See <see cref="RoomPermissions.CanUnban"/>.</summary>
+    public Task UnbanAsync(MatrixId userId, string? reason = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(userId);
+        return MatrixHelper.PostMembershipActionAsync(Client.HttpClientParameters, RoomId, "unban", userId, reason, cancellationToken);
+    }
+
+    /// <summary>
+    /// Set when someone else removed or banned the current user, so <see cref="IsJoined"/> became false. Null while
+    /// joined and after leaving by themselves.
+    /// </summary>
+    public RoomRemoval? Removal { get; internal set; }
+
+    /// <summary>
+    /// Leaves and forgets the room, and returns once the sync has delivered the leave, so <see cref="IsJoined"/> is false
+    /// by then. The room comes as <see cref="RoomChanged"/> like any other leave. Forgetting lets the server delete the
+    /// room once every member forgot it; the user can't read its history any more, but can join again if allowed.
+    /// </summary>
+    public async Task LeaveAsync(CancellationToken cancellationToken = default)
+    {
+        await MatrixHelper.PostLeaveRoomAsync(Client.HttpClientParameters, RoomId, cancellationToken: cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await MatrixHelper.PostForgetRoomAsync(Client.HttpClientParameters, RoomId, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // The leave went through, which is what the caller asked for.
+            Client.Logger.LogWarning(ex, "Couldn't forget room {RoomId} after leaving it.", RoomId.Full);
+        }
+        await Client.WaitForSyncAsync(() => !IsJoined, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Marks the room as favourite or low priority, or neither, and returns once the sync has the change, so
+    /// <see cref="Priority"/> holds the new value by then. Setting one removes the other, as other clients do.
+    /// </summary>
+    public async Task SetPriorityAsync(RoomPriority priority, CancellationToken cancellationToken = default)
+    {
+        var (favourite, lowPriority) = (priority == RoomPriority.Favourite, priority == RoomPriority.Low);
+        await SetTagAsync("m.favourite", favourite, HasFavouriteTag, cancellationToken).ConfigureAwait(false);
+        await SetTagAsync("m.lowpriority", lowPriority, HasLowPriorityTag, cancellationToken).ConfigureAwait(false);
+        await Client.WaitForSyncAsync(() => HasFavouriteTag == favourite && HasLowPriorityTag == lowPriority, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    private Task SetTagAsync(string tag, bool isWanted, bool isSet, CancellationToken cancellationToken)
+    {
+        if (isWanted == isSet)
+            return Task.CompletedTask;
+        var userId = Client.CurrentUser.UserId;
+        return isWanted
+            ? MatrixHelper.PutRoomTagAsync(Client.HttpClientParameters, userId, RoomId, tag, cancellationToken)
+            : MatrixHelper.DeleteRoomTagAsync(Client.HttpClientParameters, userId, RoomId, tag, cancellationToken);
+    }
+
+    /// <summary>
+    /// Saves the room's power levels, usually an edited copy of <see cref="PowerLevels"/>. The server refuses changes the
+    /// user may not make with M_FORBIDDEN, see <see cref="RoomPermissions.ChangePowerLevels"/>. The new levels come as
+    /// <see cref="RoomChange.PowerLevels"/>.
+    /// </summary>
+    public Task SetPowerLevelsAsync(RoomPowerLevels powerLevels, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(powerLevels);
+        return MatrixHelper.PutStateEventAsync(Client.HttpClientParameters, RoomId, "m.room.power_levels", "", powerLevels.ToContent(),
+            cancellationToken);
     }
 
     /// <summary>
@@ -205,115 +555,553 @@ public class Room
         return response.EventId ?? "";
     }
 
+    // Brings the member events of the page's senders, so their names and pictures are known.
+    private const string HistoryFilter = """{"lazy_load_members":true}""";
+
     /// <summary>
-    /// Fetches message history from the room.
+    /// Returns messages of the room, oldest first. Without <paramref name="before"/>, the newest ones; to continue,
+    /// pass the first message of the previous result. Fewer than <paramref name="limit"/> messages means the start
+    /// of the visible history. Thread replies are included, each with <see cref="Message.ThreadRootId"/>.
+    /// Recent messages come from memory; the client asks the server for the rest and keeps them for a while.
     /// </summary>
-    /// <param name="limit">Maximum number of messages to return (default 10)</param>
-    /// <param name="from">Pagination token to start from (null for most recent)</param>
-    /// <param name="direction">Direction to paginate: "b" for backwards (default), "f" for forwards</param>
-    /// <returns>A result containing messages and a pagination token for further fetching</returns>
-    public async Task<MessageHistoryResult> FetchMessagesAsync(int limit = 10, string? from = null, string direction = "b")
+    public Task<IReadOnlyList<Message>> GetMessagesAsync(int limit, Message? before = null, CancellationToken cancellationToken = default)
     {
-        var parameters = new MessagesParameters { Dir = direction, Limit = limit, From = from };
-        var response = await MatrixHelper.GetMessagesAsync(Client.HttpClientParameters, RoomId, parameters).ConfigureAwait(false);
+        if (before != null && !before.Room.RoomId.Equals(RoomId))
+            throw new ArgumentException("The message is from another room.", nameof(before));
+        return GetMessagesCoreAsync(limit, before?.Id, before?.HistoryToken, cancellationToken);
+    }
 
-        var messages = new List<ReceivedTextMessage>();
-        if (response.Chunk != null)
+    /// <summary>
+    /// Returns the messages before the message with this ID, oldest first. Works for any message of the room,
+    /// also ones the client hasn't loaded. See <see cref="GetMessagesAsync(int, Message?, CancellationToken)"/>.
+    /// </summary>
+    public Task<IReadOnlyList<Message>> GetMessagesAsync(int limit, string beforeId, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(beforeId);
+        return GetMessagesCoreAsync(limit, beforeId, null, cancellationToken);
+    }
+
+    private async Task<IReadOnlyList<Message>> GetMessagesCoreAsync(int limit, string? beforeId, string? beforeToken, CancellationToken cancellationToken)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit);
+        List<Message> messages; // newest first, like the pages
+        TimelineCache cache;
+        int generation;
+        string? cacheOldestId;
+        string? token;
+        string? startId;
+        lock (TimelineLock)
         {
-            foreach (var chunkEvent in response.Chunk)
+            Cache.MarkRead();
+            if (beforeId == null || Cache.Contains(beforeId))
             {
-                ClientEventWithoutRoomID? e = chunkEvent;
-                var isEncrypted = e.Type == "m.room.encrypted";
-                if (isEncrypted)
-                    e = Client.DecryptRoomEvent(this, e);
-                if (e?.Type != "m.room.message" || e.Content == null)
-                    continue;
-
-                var messageEvent = JsonSerializer.Deserialize<RoomMessageEvent>((JsonElement)e.Content);
-                if (messageEvent == null || (messageEvent.MsgType != "m.text" && messageEvent.MsgType != "m.notice"))
-                    continue;
-
-                if (!UserId.TryParse(e.Sender, out MatrixId? userId) || userId == null)
-                    continue;
-
-                var serverTs = DateTimeOffset.FromUnixTimeMilliseconds(e.OriginServerTs);
-                var user = Client.GetOrAddUser(userId);
-                var roomUser = Client.GetOrAddUser(user, this);
-
-                var threadId = (string?)null;
-                if (messageEvent.RelatesTo?.EventId != null && messageEvent.RelatesTo.RelType == "m.thread")
-                    threadId = messageEvent.RelatesTo.EventId;
-
-                var message = new ReceivedTextMessage(messageEvent.Body, this, roomUser, e.EventId, serverTs, threadId, messageEvent.MsgType, Client, isEncrypted);
-                messages.Add(message);
+                messages = Cache.TakeOlder(beforeId, limit);
+                if (messages.Count == limit || Cache.ReachedStart)
+                    return Chronological(messages);
+                cache = Cache;
+                token = Cache.OlderToken;
+                startId = Cache.OldestEventId;
             }
+            else
+            {
+                // Without the events after the starting point, messages may miss reactions.
+                messages = [];
+                cache = new TimelineCache(this, holdsNewest: false);
+                token = beforeToken;
+                startId = beforeId;
+            }
+            generation = cache.Generation;
+            cacheOldestId = cache.OldestEventId;
         }
 
-        return new MessageHistoryResult { Messages = messages, NextToken = response.End };
+        // Without a token, the server tells us the position before the event. Without an event, /messages starts at the newest one.
+        if (token == null && startId != null)
+        {
+            var context = await MatrixHelper.GetEventContextAsync(Client.HttpClientParameters, RoomId, startId, limit: 0, cancellationToken).ConfigureAwait(false);
+            if (context.Start is not { } start)
+                return Chronological(messages);
+            token = start;
+        }
+
+        // Pages also hold reactions, edits and state, so a page can have fewer messages than asked for.
+        while (messages.Count < limit)
+        {
+            var response = await MatrixHelper.GetMessagesAsync(Client.HttpClientParameters, RoomId,
+                new MessagesParameters { Dir = "b", From = token, Limit = limit - messages.Count, Filter = HistoryFilter }, cancellationToken).ConfigureAwait(false);
+            Client.AddLoadedMembers(this, response.State ?? [], isCurrentState: false);
+            // An empty page doesn't mean the start: the server may have hidden events and still gives a token to go on.
+            var reachedStart = response.End == null || response.End == token;
+            lock (TimelineLock)
+            {
+                // The sync may have cut the room's cache meanwhile, or another walk extended it.
+                if (cache.Generation != generation || cache.OldestEventId != cacheOldestId)
+                    cache = new TimelineCache(this, holdsNewest: false);
+                var entries = Client.ReadHistoryEntries(this, response.Chunk);
+                cache.Prepend(entries, response.End, reachedStart);
+                generation = cache.Generation;
+                cacheOldestId = cache.OldestEventId;
+                var page = entries.OfType<MessageEntry>().Select(cache.Build).ToList();
+                if (page.Count > 0 && !reachedStart)
+                    page[^1].HistoryToken = response.End;
+                messages.AddRange(page);
+            }
+            if (reachedStart)
+                break;
+            token = response.End;
+        }
+        return Chronological(messages);
+    }
+
+    /// <summary>
+    /// Returns the message with this ID, from memory or from the server. A message from the server may miss
+    /// reactions, see <see cref="Message.HasAllReactions"/>. Null if the server doesn't know the event,
+    /// we may not see it, or it isn't a message.
+    /// </summary>
+    public async Task<Message?> GetMessageAsync(string eventId, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(eventId);
+        lock (TimelineLock)
+        {
+            Cache.MarkRead();
+            if (Cache.FindMessage(eventId) is { } known)
+                return Cache.IsIgnored(known) ? null : Cache.Build(known);
+        }
+
+        RoomEvent e;
+        try
+        {
+            e = await MatrixHelper.GetRoomEventAsync(Client.HttpClientParameters, RoomId, eventId, cancellationToken).ConfigureAwait(false);
+        }
+        catch (MatrixResponseException ex) when (ex.ErrorCode == "M_NOT_FOUND")
+        {
+            return null;
+        }
+        lock (TimelineLock)
+        {
+            var cache = new TimelineCache(this, holdsNewest: false);
+            var entries = Client.ReadHistoryEntries(this, [e]);
+            cache.Prepend(entries, null, false);
+            return entries.OfType<MessageEntry>().Select(cache.Build).SingleOrDefault();
+        }
+    }
+
+    /// <summary>
+    /// Returns replies of a thread, oldest first, without the thread's first message. Paging works like
+    /// <see cref="GetMessagesAsync(int, Message?, CancellationToken)"/>: pass the first reply of the previous result
+    /// to continue.
+    /// </summary>
+    public async Task<IReadOnlyList<Message>> GetThreadMessagesAsync(string threadRootId, int limit, Message? before = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(threadRootId);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit);
+        // Replies are newer than their thread's first message, so the cache holds all of them if it holds that one.
+        lock (TimelineLock)
+        {
+            Cache.MarkRead();
+            if (Cache.FindMessage(threadRootId) != null)
+                return Chronological(Cache.TakeOlderInThread(threadRootId, before?.Id, limit));
+        }
+
+        List<Message> messages = []; // newest first, like the pages
+        var cache = new TimelineCache(this, holdsNewest: false);
+        var token = before?.ThreadHistoryToken;
+        // Without a token, walk from the newest reply and skip everything up to the one to continue from.
+        var skipUntilId = token == null ? before?.Id : null;
+        while (messages.Count < limit)
+        {
+            var response = await MatrixHelper.GetRelationsAsync(Client.HttpClientParameters, RoomId, threadRootId, "m.thread", token,
+                limit - messages.Count, cancellationToken).ConfigureAwait(false);
+            lock (TimelineLock)
+            {
+                var entries = Client.ReadHistoryEntries(this, response.Chunk);
+                cache.Prepend(entries, null, false);
+                var page = entries.OfType<MessageEntry>().Select(cache.Build).ToList();
+                if (skipUntilId != null)
+                {
+                    var skipped = page.FindIndex(m => m.Id == skipUntilId) + 1;
+                    page.RemoveRange(0, skipped > 0 ? skipped : page.Count);
+                    if (skipped > 0)
+                        skipUntilId = null;
+                }
+                if (page.Count > 0 && response.NextBatch != null)
+                    page[^1].ThreadHistoryToken = response.NextBatch;
+                messages.AddRange(page);
+            }
+            if (response.NextBatch == null || response.Chunk.Count == 0)
+                break;
+            token = response.NextBatch;
+        }
+        return Chronological(messages);
+    }
+
+    internal async Task<IReadOnlyList<Reaction>> GetReactionsAsync(string messageId, CancellationToken cancellationToken)
+    {
+        lock (TimelineLock)
+        {
+            if (Cache.FindMessage(messageId) is { } cached)
+                return Cache.Build(cached).Reactions;
+        }
+
+        List<ReactionEvent> reactions = []; // newest first, like the pages
+        await Client.ReactionRequests.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            string? token = null;
+            do
+            {
+                var response = await MatrixHelper.GetRelationsAsync(Client.HttpClientParameters, RoomId, messageId, "m.annotation", token,
+                    limit: 100, cancellationToken).ConfigureAwait(false);
+                lock (TimelineLock)
+                {
+                    reactions.AddRange(Client.ReadHistoryEntries(this, response.Chunk).OfType<ReactionEntry>()
+                        .Where(r => r.TargetId == messageId).Select(r => new ReactionEvent(r.EventId, r.Key, r.User)));
+                }
+                token = response.Chunk.Count == 0 ? null : response.NextBatch;
+            }
+            while (token != null);
+        }
+        finally
+        {
+            Client.ReactionRequests.Release();
+        }
+        reactions.Reverse();
+        return Message.ToReactions(reactions);
+    }
+
+    private static readonly JsonSerializerOptions SourceOptions = new() { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
+    internal async Task<string> GetEventSourceAsync(string eventId, CancellationToken cancellationToken)
+    {
+        var json = await MatrixHelper.GetRoomEventAsync<JsonElement>(Client.HttpClientParameters, RoomId, eventId, cancellationToken).ConfigureAwait(false);
+        var source = JsonNode.Parse(json.GetRawText())!.AsObject();
+        if (Client.Encryption is { } encryption && source["type"]?.GetValue<string>() == "m.room.encrypted" &&
+            json.Deserialize<RoomEvent>() is { } encrypted && encryption.DecryptRoomEvent(RoomId.Full, encrypted, out _) is { } decrypted)
+        {
+            source["type"] = decrypted.Type;
+            source["content"] = decrypted.Content is { } content ? JsonNode.Parse(content.GetRawText()) : null;
+        }
+        return source.ToJsonString(SourceOptions);
+    }
+
+    private static List<Message> Chronological(List<Message> newestFirst)
+    {
+        newestFirst.Reverse();
+        return newestFirst;
+    }
+
+    /// <summary>
+    /// Returns the first message from someone else in the main timeline after the user's read position: the later of
+    /// their read receipt and their own newest event. Null when nothing is unread. Apps draw a "New" line above it.
+    /// Usually answered from memory; when the receipt is further back than the recent events the client keeps, the
+    /// client asks the server. A message from the server may miss reactions, see <see cref="Message.HasAllReactions"/>.
+    /// </summary>
+    public async Task<Message?> GetFirstUnreadMessageAsync(CancellationToken cancellationToken = default)
+    {
+        bool isKnown;
+        string? firstUnreadId;
+        string? receiptId;
+        lock (TimelineLock)
+        {
+            isKnown = ReadState.TryFindFirstUnread(out firstUnreadId);
+            receiptId = ReadState.ReceiptEventId;
+        }
+        if (!isKnown)
+            return await FindFirstUnreadAfterAsync(receiptId!, cancellationToken).ConfigureAwait(false);
+        return firstUnreadId == null ? null : await GetMessageAsync(firstUnreadId, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Walks forward from the receipt to the first message from someone else in the main timeline.</summary>
+    private async Task<Message?> FindFirstUnreadAfterAsync(string receiptId, CancellationToken cancellationToken)
+    {
+        var context = await MatrixHelper.GetEventContextAsync(Client.HttpClientParameters, RoomId, receiptId, limit: 0, cancellationToken).ConfigureAwait(false);
+        var token = context.End;
+        while (token != null)
+        {
+            var response = await MatrixHelper.GetMessagesAsync(Client.HttpClientParameters, RoomId,
+                new MessagesParameters { Dir = "f", From = token, Limit = 50, Filter = HistoryFilter }, cancellationToken).ConfigureAwait(false);
+            Client.AddLoadedMembers(this, response.State ?? [], isCurrentState: false);
+            if (response.Chunk.Count == 0)
+                return null;
+            lock (TimelineLock)
+            {
+                // Our own events count as read up to there. Only those on the same page are seen, which covers the usual case.
+                MessageEntry? firstUnread = null;
+                foreach (var e in response.Chunk)
+                {
+                    if (e.Sender == Client.CurrentUser.UserId.Full)
+                        firstUnread = null;
+                    else if (firstUnread == null && Client.ReadHistoryEntries(this, [e]) is [MessageEntry { IsDeleted: false, ThreadRootId: null } entry])
+                        firstUnread = entry;
+                }
+                if (firstUnread != null)
+                {
+                    var cache = new TimelineCache(this, holdsNewest: false);
+                    cache.Prepend([firstUnread], null, false);
+                    return cache.Build(firstUnread);
+                }
+            }
+            token = response.End;
+        }
+        return null;
+    }
+
+    private readonly SemaphoreSlim _readMarkerRequest = new(1, 1);
+    // The newest event waiting to be marked as read, guarded by TimelineLock.
+    private string? _readMarkerTarget;
+
+    /// <summary>
+    /// Marks the room as read: puts the read receipt and the read marker on the newest event from someone else, of any
+    /// type, so the server's counts drop to zero. Call it when the user sees the newest message, for example for each
+    /// new message while the room is open and the window has focus. Calls are combined while a request runs.
+    /// </summary>
+    public Task MarkAsReadAsync(CancellationToken cancellationToken = default)
+    {
+        string? target;
+        lock (TimelineLock)
+            target = ReadState.NewestFromOthers;
+        return target == null ? Task.CompletedTask : SendReadMarkersAsync(target, cancellationToken);
+    }
+
+    internal Task MarkAsReadUpToAsync(Message message, CancellationToken cancellationToken)
+    {
+        string? target;
+        // The spec says not to send read receipts for our own events, so ours point at the newest one before it.
+        lock (TimelineLock)
+            target = message.IsOwn ? ReadState.FromOthersUpTo(message.Id) : message.Id;
+        return target == null ? Task.CompletedTask : SendReadMarkersAsync(target, cancellationToken);
+    }
+
+    private async Task SendReadMarkersAsync(string eventId, CancellationToken cancellationToken)
+    {
+        lock (TimelineLock)
+        {
+            // Receipts only move forward, past the one the user has and the one waiting to be sent.
+            if (ReadState.IsBefore(eventId, ReadState.ReceiptEventId) || ReadState.IsBefore(eventId, _readMarkerTarget))
+                return;
+            _readMarkerTarget = eventId;
+        }
+
+        await _readMarkerRequest.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            string? target;
+            lock (TimelineLock)
+            {
+                target = _readMarkerTarget;
+                _readMarkerTarget = null;
+                // The request before this one may have moved the receipt past it.
+                if (target == null || target == ReadState.ReceiptEventId || ReadState.IsBefore(target, ReadState.ReceiptEventId))
+                    return;
+            }
+            await MatrixHelper.PostReadMarkersAsync(Client.HttpClientParameters, RoomId, target, cancellationToken).ConfigureAwait(false);
+            bool changed;
+            lock (TimelineLock)
+                changed = ReadState.MarkAsRead(target);
+            if (changed)
+                Client.ReportRoomChange(this, RoomChange.Unread);
+        }
+        finally
+        {
+            _readMarkerRequest.Release();
+        }
     }
 
     private static readonly JsonSerializerOptions SendOptions = new() { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
 
-    private async Task<string> SendRoomEventAsync(string eventType, object content)
+    private async Task<string> SendRoomEventAsync(string eventType, object content, CancellationToken cancellationToken = default)
     {
         var json = JsonSerializer.SerializeToNode(content, SendOptions)!.AsObject();
-        // A caller can construct another Room wrapper; use the client's canonical room
-        // so that observed encryption state cannot be bypassed.
-        var room = Client.IsRoomEncrypted(RoomId) ? Client.GetOrAddRoom(RoomId) : this;
-        if (IsEncrypted || room.IsEncrypted)
+        if (FindRoomForEncryption() is { } room)
         {
-            if (Client.Encryption == null)
-                throw new NotSupportedException($"Cannot send plaintext messages to encrypted room {RoomId.Full}: " +
-                    "connect with an encryption store directory to enable end-to-end encryption.");
-            json = await Client.Encryption.EncryptRoomEventAsync(room, eventType, json).ConfigureAwait(false);
+            json = await Client.Encryption!.EncryptRoomEventAsync(room, eventType, json).ConfigureAwait(false);
             eventType = "m.room.encrypted";
         }
-        var response = await MatrixHelper.PutRoomEventAsync(Client.HttpClientParameters, RoomId, eventType, json).ConfigureAwait(false);
+        var response = await MatrixHelper.PutRoomEventAsync(Client.HttpClientParameters, RoomId, eventType, json, cancellationToken).ConfigureAwait(false);
         return response.EventId ?? "";
     }
 
-    public override string ToString()
+    /// <summary>The room to encrypt for, or null if this room isn't encrypted.</summary>
+    /// <exception cref="NotSupportedException">The room is encrypted, but the client has no encryption.</exception>
+    private Room? FindRoomForEncryption()
     {
-        return DisplayName ?? RoomId.Localpart.ToString();
+        // A caller can construct another Room wrapper; use the client's canonical room
+        // so that observed encryption state cannot be bypassed.
+        var room = Client.IsRoomEncrypted(RoomId) ? Client.GetOrAddRoom(RoomId) : this;
+        if (!IsEncrypted && !room.IsEncrypted)
+            return null;
+        if (Client.Encryption == null)
+            throw new NotSupportedException($"Cannot send plaintext messages to encrypted room {RoomId.Full}: " +
+                "log in with a store directory to enable end-to-end encryption.");
+        return room;
     }
-}
 
-/// <summary>
-/// Result of a message history fetch, containing messages and a pagination token.
-/// </summary>
-public class MessageHistoryResult
-{
-    public List<ReceivedTextMessage> Messages { get; internal init; } = [];
     /// <summary>
-    /// Token to pass as 'from' in the next FetchMessagesAsync call to continue paginating.
-    /// Null when there are no more messages to fetch.
+    /// The joined and invited members. The first call loads the full list from the server, later calls return
+    /// <see cref="Users"/>, which the sync keeps up to date.
     /// </summary>
-    public string? NextToken { get; internal init; }
+    public async Task<IReadOnlyList<RoomUser>> GetMembersAsync(CancellationToken cancellationToken = default)
+    {
+        await LoadAllMembersAsync(cancellationToken).ConfigureAwait(false);
+        return Users.Values.Where(u => u.Membership is Membership.Join or Membership.Invite).ToList();
+    }
+
+    /// <summary>The users banned from the room, with who banned them and why. Loads the member list like <see cref="GetMembersAsync"/>.</summary>
+    public async Task<IReadOnlyList<RoomBan>> GetBannedUsersAsync(CancellationToken cancellationToken = default)
+    {
+        await LoadAllMembersAsync(cancellationToken).ConfigureAwait(false);
+        var stateEvents = StateEvents;
+        List<RoomBan> bans = [];
+        foreach (var user in Users.Values.Where(u => u.Membership == Membership.Ban))
+        {
+            var memberEvent = stateEvents.GetValueOrDefault(("m.room.member", user.User.UserId.Full));
+            var bannedBy = memberEvent != null && UserId.TryParse(memberEvent.Sender, out var senderId) && senderId != null
+                ? Client.GetOrAddUser(Client.GetOrAddUser(senderId), this) : null;
+            bans.Add(new RoomBan(user, bannedBy, memberEvent == null ? null : ReadReason(memberEvent.Content)));
+        }
+        return bans;
+    }
+
+    internal static string? ReadReason(JsonElement memberContent)
+        => memberContent.ValueKind == JsonValueKind.Object && memberContent.TryGetProperty("reason", out var reason)
+            && reason.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(reason.GetString()) ? reason.GetString() : null;
+
+    private async Task LoadAllMembersAsync(CancellationToken cancellationToken)
+    {
+        if (_allMembersLoaded)
+            return;
+        var response = await MatrixHelper.GetMembersAsync(Client.HttpClientParameters, RoomId, cancellationToken).ConfigureAwait(false);
+        Client.AddLoadedMembers(this, response.Chunk ?? []);
+        _allMembersLoaded = true;
+    }
+
+    /// <summary>
+    /// The name to show for the room, following the spec: its name, its alias, or the names of a few members.
+    /// Composed names are in English, like "Alice, Bob and 3 others".
+    /// </summary>
+    public string DisplayName => ComposeDisplayName();
+
+    private string ComposeDisplayName()
+    {
+        if (!string.IsNullOrWhiteSpace(Name))
+            return Name;
+        if (CanonicalAlias != null)
+            return CanonicalAlias.Full;
+
+        var users = Users;
+        var names = Heroes.Select(id => users.TryGetValue(id, out var user) ? user.DisplayName : id).ToList();
+        var memberCount = JoinedMemberCount + InvitedMemberCount;
+        if (memberCount <= 1)
+            return names.Count == 0 ? "Empty room" : $"Empty room (was {JoinNames(names, 0)})";
+        if (names.Count == 0)
+            return RoomId.Full;
+        return JoinNames(names, memberCount - 1 - names.Count);
+    }
+
+    private int _memberNamesVersion;
+    private MemberNameCounts? _memberNameCounts;
+
+    private sealed record MemberNameCounts(int Version, Dictionary<string, int> Counts);
+
+    internal void InvalidateMemberNames() => Interlocked.Increment(ref _memberNamesVersion);
+
+    /// <summary>Whether another joined or invited member goes by the same name, ignoring case and invisible characters.</summary>
+    internal bool IsMemberNameShared(RoomUser member, string name)
+    {
+        var version = Volatile.Read(ref _memberNamesVersion);
+        var index = _memberNameCounts;
+        if (index == null || index.Version != version)
+        {
+            var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            foreach (var user in Users.Values)
+            {
+                if (user.Membership is Membership.Join or Membership.Invite)
+                {
+                    var key = ToComparableName(user.UndisambiguatedName);
+                    counts[key] = counts.GetValueOrDefault(key) + 1;
+                }
+            }
+            index = new MemberNameCounts(version, counts);
+            _memberNameCounts = index;
+        }
+        var others = index.Counts.GetValueOrDefault(ToComparableName(name));
+        if (member.Membership is Membership.Join or Membership.Invite)
+            others--;
+        return others > 0;
+    }
+
+    private static string ToComparableName(string name)
+    {
+        var visible = new StringBuilder(name.Length);
+        foreach (var c in name.Normalize(NormalizationForm.FormKC))
+        {
+            if (char.GetUnicodeCategory(c) != UnicodeCategory.Format)
+                visible.Append(c);
+        }
+        return visible.ToString().Trim();
+    }
+
+    private static string JoinNames(List<string> names, int others)
+    {
+        if (others > 0)
+            return $"{string.Join(", ", names)} and {others} {(others == 1 ? "other" : "others")}";
+        return names.Count == 1 ? names[0] : $"{string.Join(", ", names[..^1])} and {names[^1]}";
+    }
+
+    public override string ToString() => DisplayName;
 }
 
 public class RoomUser
 {
-    internal RoomUser(User user)
+    /// <param name="room">The room whose members are checked for the same name. Null for an inviter outside a joined room.</param>
+    internal RoomUser(User user, Room? room = null)
     {
         User = user;
+        _room = room;
     }
+
+    private readonly Room? _room;
+    private string? _roomName;
+    private Membership? _membership;
 
     public User User { get; }
-    public string? DisplayName { get; internal set; }
-    public Membership? Membership { get; internal set; }
+
+    /// <summary>The name the user set for this room, or null.</summary>
+    public string? RoomName
+    {
+        get => _roomName;
+        internal set { _roomName = value; _room?.InvalidateMemberNames(); }
+    }
 
     /// <summary>
-    /// RoomUser and User may have display names. This takes care of choosing the right one
+    /// The name to show: the name in this room, else the user ID without the server. When another joined or invited
+    /// member goes by the same name, the user ID follows in brackets, like "Bob (@bob:example.org)", so nobody can pose
+    /// as someone else.
     /// </summary>
-    public string GetDisplayName()
+    public string DisplayName
     {
-        return DisplayName ?? User.DisplayName ?? User.UserId.Localpart.ToString();
+        get
+        {
+            var name = UndisambiguatedName;
+            return _room != null && _room.IsMemberNameShared(this, name) ? $"{name} ({User.UserId.Full})" : name;
+        }
     }
 
-    public override string ToString()
+    internal string UndisambiguatedName => string.IsNullOrWhiteSpace(_roomName) ? User.UserId.Localpart.ToString() : _roomName;
+
+    /// <summary>The user's avatar in this room as an mxc:// URI.</summary>
+    public string? AvatarUrl { get; internal set; }
+
+    /// <summary>The user's role under the room's <see cref="Room.PowerLevels"/>.</summary>
+    public RoomRole Role => _room?.PowerLevels.GetRole(User.UserId.Full) ?? RoomRole.User;
+
+    public Membership? Membership
     {
-        return GetDisplayName();
+        get => _membership;
+        internal set { _membership = value; _room?.InvalidateMemberNames(); }
     }
+
+    public override string ToString() => DisplayName;
 }
 
 public class RoomEncryption
@@ -323,4 +1111,20 @@ public class RoomEncryption
     {
         Algorithm = algorithm ?? throw new ArgumentNullException(nameof(algorithm));
     }
+}
+
+/// <summary>A user banned from a room.</summary>
+/// <param name="BannedBy">Null if the client doesn't know the ban's event.</param>
+public sealed record RoomBan(RoomUser User, RoomUser? BannedBy, string? Reason);
+
+/// <summary>How someone else removed the current user from a room.</summary>
+/// <param name="IsBanned">Banned, so the user can't join again until someone lifts the ban.</param>
+public sealed record RoomRemoval(RoomUser RemovedBy, string? Reason, bool IsBanned);
+
+/// <summary>Where the user wants a room in their room list. Apps usually show favourites first and low priority rooms last.</summary>
+public enum RoomPriority
+{
+    Normal,
+    Favourite,
+    Low,
 }

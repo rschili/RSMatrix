@@ -89,49 +89,7 @@ internal class TypingRequest
     public required bool Typing { get; set; }
 
     [JsonPropertyName("timeout")]
-    public uint Timeout { get; set; }
-}
-
-internal class MessageRequest
-{
-    [JsonPropertyName("msgtype")]
-    public required string MsgType { get; set; }
-
-    [JsonPropertyName("body")]
-    public required string Body { get; set; }
-
-    [JsonPropertyName("format")]
-    public string? Format { get; set; }
-
-    [JsonPropertyName("formatted_body")]
-    public string? FormattedBody { get; set; }
-
-    [JsonPropertyName("m.mentions")]
-    public RoomMessageMention? Mentions { get; set; }
-
-    [JsonPropertyName("m.relates_to")]
-    public RoomMessageRelatesTo? RelatesTo { get; set; }
-
-    [JsonPropertyName("m.new_content")]
-    public MessageNewContent? NewContent { get; set; }
-}
-
-internal class MessageNewContent
-{
-    [JsonPropertyName("msgtype")]
-    public required string MsgType { get; set; }
-
-    [JsonPropertyName("body")]
-    public required string Body { get; set; }
-
-    [JsonPropertyName("format")]
-    public string? Format { get; set; }
-
-    [JsonPropertyName("formatted_body")]
-    public string? FormattedBody { get; set; }
-
-    [JsonPropertyName("m.mentions")]
-    public RoomMessageMention? Mentions { get; set; }
+    public uint? Timeout { get; set; }
 }
 
 internal class RedactionRequest
@@ -140,7 +98,8 @@ internal class RedactionRequest
     public string? Reason { get; set; }
 }
 
-internal class JoinRoomRequest
+/// <summary>The body of joining or leaving a room.</summary>
+internal class MembershipChangeRequest
 {
     [JsonPropertyName("reason")]
     public string? Reason { get; set; }

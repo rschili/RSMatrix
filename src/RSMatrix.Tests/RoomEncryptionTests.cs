@@ -12,25 +12,22 @@ public class RoomEncryptionTests
         using var context = new MatrixTestContext();
         await SetEncryption(context, """{"algorithm":"m.megolm.v1.aes-sha2"}""", timeline);
         var room = context.Room();
-        var sender = context.Client.GetOrAddUser(context.Client.CurrentUser);
-        var message = new ReceivedTextMessage("received", room, context.Client.GetOrAddUser(sender, room),
-            "$original", DateTimeOffset.UtcNow, "$thread", "m.text", context.Client);
+        var sender = context.Client.CurrentUser;
+        var message = new Message("$original", room, context.Client.GetOrAddUser(sender, room),
+            DateTimeOffset.UtcNow, true, false, null, "$thread",
+            new MessageContent(MessageKind.Text, "received", null, []));
 
         Func<Task>[] sends = [
-            () => room.SendTextMessageAsync("secret", null, null),
-            () => room.SendHtmlMessageAsync("secret", "<b>secret</b>", null, null),
-            () => room.SendNoticeAsync("secret", null, null),
-            () => room.SendHtmlNoticeAsync("secret", "<b>secret</b>", null, null),
-            () => room.EditMessageAsync("$original", "secret"),
-            () => room.EditHtmlMessageAsync("$original", "secret", "<b>secret</b>"),
-            () => message.SendResponseAsync("secret"),
-            () => message.SendHtmlResponseAsync("secret", "<b>secret</b>"),
-            () => message.SendNoticeResponseAsync("secret"),
-            () => message.SendHtmlNoticeResponseAsync("secret", "<b>secret</b>"),
-            () => message.EditAsync("secret"),
-            () => message.EditHtmlAsync("secret", "<b>secret</b>"),
+            () => room.SendMessageAsync("secret"),
+            () => room.SendMessageAsync("secret", "<b>secret</b>", notice: true, threadRootId: "$thread"),
+            () => room.EditMessageAsync("$original", "secret", "<b>secret</b>"),
+            () => message.ReplyAsync("secret"),
+            () => message.ReplyAsync("secret", "<b>secret</b>", notice: true, quote: false),
+            () => message.EditAsync("secret", "<b>secret</b>"),
             () => room.SendReactionAsync("$original", "🤫"),
-            () => message.SendReactionAsync("🤫")
+            () => message.SendReactionAsync("🤫"),
+            () => room.SendImageAsync(new MemoryStream([1]), "image/png", "secret.png"),
+            () => room.SendFileAsync(new MemoryStream([1]), "text/plain", "secret.txt")
         ];
         foreach (var send in sends)
         {
@@ -52,19 +49,18 @@ public class RoomEncryptionTests
         using var context = new MatrixTestContext();
         await SetEncryption(context, content);
         await Assert.That(context.Room().IsEncrypted).IsTrue();
-        await Assert.ThrowsAsync<NotSupportedException>(() => context.Room().SendTextMessageAsync("secret", null, null));
+        await Assert.ThrowsAsync<NotSupportedException>(() => context.Room().SendMessageAsync("secret"));
         await Assert.That(context.Requests.Count).IsEqualTo(0);
     }
 
     [Test]
     [Arguments(false)]
     [Arguments(true)]
-    public async Task InviteEncryption_IsRecordedBeforeJoining(bool autoJoin)
+    public async Task InviteEncryption_IsRecordedBeforeJoining(bool accept)
     {
         foreach (var content in new[] { "{\"algorithm\":\"m.megolm.v1.aes-sha2\"}", "{\"algorithm\":\"unknown\"}", "{}", "[]" })
         {
             using var context = new MatrixTestContext();
-            context.Client.AutoJoinOnInvite = autoJoin;
             context.Send = async (_, _) =>
             {
                 await Assert.That(context.Room("!invite:example.org").IsEncrypted).IsTrue();
@@ -72,12 +68,15 @@ public class RoomEncryptionTests
             };
             await context.Process("""
                 {"next_batch":"next","rooms":{"invite":{"!invite:example.org":{"invite_state":{"events":[
+                {"type":"m.room.member","state_key":"@bot:example.org","sender":"@admin:example.org","content":{"membership":"invite"}},
                 {"type":"m.room.encryption","state_key":"","sender":"@admin:example.org","content":CONTENT}]}}}}}
                 """.Replace("CONTENT", content));
+            if (accept)
+                await ((Request)context.ReadUpdates().Single().Value!).AcceptAsync();
             var room = context.Room("!invite:example.org");
             await Assert.That(room.IsEncrypted).IsTrue();
-            await Assert.ThrowsAsync<NotSupportedException>(() => room.SendTextMessageAsync("secret", null, null));
-            await Assert.That(context.Requests.Count).IsEqualTo(autoJoin ? 1 : 0);
+            await Assert.ThrowsAsync<NotSupportedException>(() => room.SendMessageAsync("secret"));
+            await Assert.That(context.Requests.Count).IsEqualTo(accept ? 1 : 0);
         }
     }
 
@@ -88,7 +87,7 @@ public class RoomEncryptionTests
         await SetEncryption(context, """{"algorithm":"m.megolm.v1.aes-sha2"}""");
         await SetEncryption(context, "{}", timeline: true);
         await Assert.That(context.Room().IsEncrypted).IsTrue();
-        await Assert.ThrowsAsync<NotSupportedException>(() => context.Room().SendNoticeAsync("secret", null, null));
+        await Assert.ThrowsAsync<NotSupportedException>(() => context.Room().SendMessageAsync("secret", notice: true));
     }
 
     [Test]
@@ -97,7 +96,7 @@ public class RoomEncryptionTests
         using var context = new MatrixTestContext();
         await SetEncryption(context, """{"algorithm":"m.megolm.v1.aes-sha2"}""");
         var another = new Room(context.Room().RoomId, context.Client);
-        await Assert.ThrowsAsync<NotSupportedException>(() => another.SendTextMessageAsync("secret", null, null));
+        await Assert.ThrowsAsync<NotSupportedException>(() => another.SendMessageAsync("secret"));
         await Assert.That(context.Requests.Count).IsEqualTo(0);
     }
 
@@ -105,10 +104,10 @@ public class RoomEncryptionTests
     public async Task PlainRoomStillSends_AndEncryptedRoomAllowsUnencryptedControlEvents()
     {
         using var context = new MatrixTestContext();
-        await Assert.That(await context.Room().SendTextMessageAsync("hello", null, null)).IsEqualTo("$sent");
+        await Assert.That(await context.Room().SendMessageAsync("hello")).IsEqualTo("$sent");
         await SetEncryption(context, """{"algorithm":"m.megolm.v1.aes-sha2"}""");
         await context.Room().RedactEventAsync("$event");
-        await context.Room().SendTypingNotificationAsync();
+        await context.Room().SetTypingAsync(true);
         await Assert.That(context.Requests.Count).IsEqualTo(3);
     }
 
@@ -116,7 +115,7 @@ public class RoomEncryptionTests
     public async Task WithoutEncryption_PlaintextIsMarkedUnencrypted_AndEncryptedEventsAreSkipped()
     {
         using var context = new MatrixTestContext();
-        await Assert.That(context.Client.IsEncryptionEnabled).IsFalse();
+        await Assert.That(context.Client.EncryptionState).IsEqualTo(EncryptionState.NoStore);
         await SetEncryption(context, """{"algorithm":"m.megolm.v1.aes-sha2"}""");
         await context.Process("""
         {"next_batch":"next","rooms":{"join":{"!room:example.org":{"timeline":{"events":[
@@ -125,11 +124,13 @@ public class RoomEncryptionTests
          {"type":"m.room.message","sender":"@a:example.org","event_id":"$plain","origin_server_ts":1700000000000,
           "content":{"msgtype":"m.text","body":"hello"}}]}}}}}
         """);
-        await Assert.That(context.Client.Messages.TryRead(out var message)).IsTrue();
-        await Assert.That(message!.EventId).IsEqualTo("$plain");
+        var updates = context.ReadUpdates().Where(update => update.Value is not RoomChanged).ToList();
+        await Assert.That(updates.Count).IsEqualTo(2);
+        await Assert.That(updates[0].Value is ClientIssue { Kind: ClientIssueKind.DecryptionFailed, EventId: "$encrypted" }).IsTrue();
+        var message = ((NewMessage)updates[1].Value!).Message;
+        await Assert.That(message.Id).IsEqualTo("$plain");
         await Assert.That(message.IsEncrypted).IsFalse();
         await Assert.That(message.Room.IsEncrypted).IsTrue();
-        await Assert.That(context.Client.Messages.TryRead(out _)).IsFalse();
     }
 
     private static Task SetEncryption(MatrixTestContext context, string content, bool timeline = false)

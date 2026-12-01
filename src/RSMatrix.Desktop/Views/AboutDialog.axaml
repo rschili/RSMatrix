@@ -1,0 +1,52 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:RSMatrix.Desktop.ViewModels"
+             xmlns:controls="using:RSMatrix.Desktop.Controls"
+             x:Class="RSMatrix.Desktop.Views.AboutDialog"
+             x:DataType="vm:AboutViewModel" Focusable="True">
+  <UserControl.Styles>
+    <Style Selector="TextBlock.label">
+      <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+  </UserControl.Styles>
+
+  <Panel Classes="dialogBackdrop">
+    <Border Classes="dialog" Width="480" Margin="24">
+      <DockPanel>
+        <Border DockPanel.Dock="Bottom" Classes="dialogButtons">
+          <Button MinWidth="88" HorizontalAlignment="Right" HorizontalContentAlignment="Center" Content="Close"
+                  Command="{Binding CloseCommand}" ToolTip.Tip="Esc" />
+        </Border>
+
+        <StackPanel Margin="24,22,24,24" Spacing="22">
+          <Grid ColumnDefinitions="Auto,*">
+            <Border Width="48" Height="48" CornerRadius="24" Background="{DynamicResource MentionBackgroundBrush}">
+              <Path Classes="icon" Width="24" Height="24" Data="{StaticResource InfoIcon}" Stroke="{DynamicResource MentionForegroundBrush}" />
+            </Border>
+            <StackPanel Grid.Column="1" Margin="14,0,0,0" VerticalAlignment="Center" Spacing="3">
+              <TextBlock Classes="title" Text="RSMatrix" />
+              <StackPanel Orientation="Horizontal" Spacing="2">
+                <SelectableTextBlock Classes="caption secondary" Text="{Binding VersionText, StringFormat='Version {0}'}" VerticalAlignment="Center" />
+                <controls:CopyButton Text="{Binding VersionText}" ToolTip.Tip="Copy version" />
+              </StackPanel>
+            </StackPanel>
+          </Grid>
+
+          <TextBlock Classes="secondary" TextWrapping="Wrap" Text="A Matrix chat client built on the RSMatrix SDK." />
+
+          <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto" ColumnSpacing="20" RowSpacing="6">
+            <TextBlock Classes="label" Text="Source code" />
+            <Button Grid.Column="1" Classes="link" HorizontalAlignment="Left" Content="github.com/rschili/RSMatrix"
+                    Tag="{x:Static vm:AboutViewModel.RepositoryUrl}" Click="OnLinkClick" />
+            <TextBlock Grid.Row="1" Classes="label" Text="Report a problem" />
+            <Button Grid.Row="1" Grid.Column="1" Classes="link" HorizontalAlignment="Left" Content="github.com/rschili/RSMatrix/issues"
+                    Tag="{x:Static vm:AboutViewModel.IssuesUrl}" Click="OnLinkClick" />
+          </Grid>
+
+          <TextBlock Classes="caption secondary" Text="MIT License · © Robert Schili" />
+        </StackPanel>
+      </DockPanel>
+    </Border>
+  </Panel>
+</UserControl>

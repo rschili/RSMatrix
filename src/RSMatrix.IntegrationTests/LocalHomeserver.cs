@@ -1,18 +1,26 @@
 using System.Collections.Concurrent;
 using System.Net.Http.Json;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using RSMatrix.Http;
+using RSMatrix.Models;
 
 namespace RSMatrix.IntegrationTests;
 
 /// <summary>Real HTTP fixture, restricted to the explicitly selected local server.</summary>
-internal sealed class LocalHomeserver : IHttpClientFactory, IAsyncDisposable
+internal sealed class LocalHomeserver : IAsyncDisposable
 {
     internal const string Password = "rsmatrix-test-password";
+    /// <summary>Matches registration_shared_secret in Homeserver/homeserver.yaml.</summary>
+    private const string RegistrationSharedSecret = "rsmatrix-local-test-registration-only";
     private readonly CancellationTokenSource _lifetime;
     private readonly ConcurrentBag<string> _tokens = [];
-    private readonly List<MatrixTextClient> _clients = [];
+    private readonly List<MatrixClient> _clients = [];
+    /// <summary>The recovery key of each user's cross-signing identity, by user localpart.</summary>
+    internal ConcurrentDictionary<string, string> RecoveryKeys { get; } = new();
     private readonly LocalTransport _transport;
     internal Uri BaseUri { get; }
     internal CancellationToken CancellationToken => _lifetime.Token;
@@ -43,7 +51,7 @@ internal sealed class LocalHomeserver : IHttpClientFactory, IAsyncDisposable
         return uri;
     }
 
-    public HttpClient CreateClient(string name) => new(_transport, disposeHandler: false)
+    private HttpClient CreateHttpClient() => new(_transport, disposeHandler: false)
     {
         // Synapse long-polls /sync for up to 60 seconds. The fixture's lifetime
         // token is the overall deadline; do not accidentally time out each poll.
@@ -51,30 +59,77 @@ internal sealed class LocalHomeserver : IHttpClientFactory, IAsyncDisposable
     };
 
     internal HttpClientParameters Parameters(string? token = null, CancellationToken? cancellationToken = null)
-        => new(this, BaseUri.AbsoluteUri.TrimEnd('/'), token, NullLogger.Instance,
+        => new(CreateHttpClient(), BaseUri.AbsoluteUri.TrimEnd('/'), token, NullLogger.Instance,
             cancellationToken ?? CancellationToken);
 
     internal async Task<HttpClientParameters> LoginAsync(string user)
     {
         var parameters = Parameters();
         var login = await MatrixHelper.PasswordLoginAsync(parameters, $"@{user}:localhost",
-            Password, $"RSMATRIX-{Guid.NewGuid():N}");
+            Password, $"RSMATRIX-{Guid.NewGuid():N}", null);
         parameters.BearerToken = login.AccessToken
             ?? throw new InvalidOperationException("Synapse returned no access token.");
         return parameters;
     }
 
-    internal Task<MatrixTextClient> ConnectAsync(string user)
-        => ConnectAsync(user, $"RSMATRIX-{Guid.NewGuid():N}", null, CancellationToken);
-
-    /// <summary>The lifetime token may end before the fixture's, to restart a client.</summary>
-    internal async Task<MatrixTextClient> ConnectAsync(string user, string deviceId,
-        string? encryptionStoreDirectory, CancellationToken lifetime, string? sessionStoreDirectory = null)
+    /// <summary>
+    /// Registers a new user with a unique name starting with <paramref name="prefix"/> and returns its localpart.
+    /// Encryption tests use new users, so cross-signing identities from earlier runs don't get in the way.
+    /// </summary>
+    internal async Task<string> RegisterUserAsync(string prefix)
     {
-        var client = await MatrixTextClient.ConnectAsync($"@{user}:localhost", Password,
-            deviceId, this, lifetime, encryptionStoreDirectory: encryptionStoreDirectory,
-            sessionStoreDirectory: sessionStoreDirectory);
+        var localpart = $"{prefix}-{Guid.NewGuid():N}"[..(prefix.Length + 9)];
+        var parameters = Parameters();
+        var nonce = (await RequestAsync(parameters, "/_synapse/admin/v1/register", HttpMethod.Get)).GetProperty("nonce").GetString()!;
+        var mac = HMACSHA1.HashData(Encoding.UTF8.GetBytes(RegistrationSharedSecret),
+            Encoding.UTF8.GetBytes($"{nonce}\0{localpart}\0{Password}\0notadmin"));
+        var registered = await RequestAsync(parameters, "/_synapse/admin/v1/register", HttpMethod.Post,
+            new { nonce, username = localpart, password = Password, admin = false, mac = Convert.ToHexStringLower(mac) });
+        if (registered.TryGetProperty("access_token", out var token) && token.GetString() is { } value)
+            _tokens.Add(value);
+        return localpart;
+    }
+
+    /// <summary>Logs in a client without a store, which the fixture disposes at the end.</summary>
+    internal Task<MatrixClient> LoginClientAsync(string user)
+        => LoginClientAsync(user, null, deviceId: $"RSMATRIX-{Guid.NewGuid():N}");
+
+    /// <summary>
+    /// Logs in a client, which the fixture disposes at the end. With a store and <paramref name="crossSign"/>, the device
+    /// gets signed: with the user's key from <see cref="RecoveryKeys"/>, or by setting up an identity for a user without one.
+    /// </summary>
+    internal async Task<MatrixClient> LoginClientAsync(string user, string? storeDirectory, string? deviceId = null,
+        bool crossSign = true, string? recoveryKey = null, OptionalUpdates optionalUpdates = OptionalUpdates.All)
+    {
+        if (crossSign)
+            recoveryKey ??= RecoveryKeys.GetValueOrDefault(user);
+        var client = await MatrixClient.LoginAsync($"@{user}:localhost", Password, CancellationToken, deviceId, null,
+            storeDirectory, BaseUri, CreateLogger(user, deviceId ?? "new"), recoveryKey, CreateHttpClient(),
+            (delay, token) => Task.Delay(delay, token), optionalUpdates);
+        return await TrackAsync(user, client, crossSign);
+    }
+
+    /// <summary>Resumes the user's session from the store. Signs the device like <see cref="LoginClientAsync(string, string?, string?, bool, string?)"/>.</summary>
+    internal async Task<MatrixClient> ResumeClientAsync(string user, string storeDirectory, bool crossSign = true,
+        string? recoveryKey = null, string? password = null)
+    {
+        if (crossSign)
+            recoveryKey ??= RecoveryKeys.GetValueOrDefault(user);
+        var session = MatrixClient.GetStoredSession(storeDirectory, $"@{user}:localhost")
+            ?? throw new InvalidOperationException($"{storeDirectory} holds no session of {user}.");
+        var client = await MatrixClient.ResumeAsync(session, CancellationToken, password,
+            CreateLogger(user, session.DeviceId), recoveryKey, CreateHttpClient(), (delay, token) => Task.Delay(delay, token));
+        return await TrackAsync(user, client, crossSign);
+    }
+
+    private static ILogger? CreateLogger(string user, string deviceId)
+        => TestLogger.Create($"{user}/{deviceId[..Math.Min(8, deviceId.Length)]}");
+
+    private async Task<MatrixClient> TrackAsync(string user, MatrixClient client, bool crossSign)
+    {
         _clients.Add(client);
+        if (crossSign && client.EncryptionState == EncryptionState.AccountNotSetUp)
+            RecoveryKeys[user] = await client.SetUpEncryptionAsync();
         return client;
     }
 
@@ -85,21 +140,19 @@ internal sealed class LocalHomeserver : IHttpClientFactory, IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        await _lifetime.CancelAsync();
-        // Cancellation stops sync but intentionally does not log out a real client.
-        // Drain buffered events so ChannelReader.Completion can actually complete.
+        // Disposing stops sync but intentionally does not log out a real client.
         foreach (var client in _clients)
         {
             try
             {
-                using var shutdown = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-                await foreach (var unused in client.Messages.ReadAllAsync(shutdown.Token)) { }
+                await client.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10));
             }
             catch (Exception ex)
             {
                 Console.Error.WriteLine($"Sync cleanup: {ex.GetType().Name}: {ex.Message}");
             }
         }
+        await _lifetime.CancelAsync();
         // Cleanup uses a new token, independent of the cancelled sync lifetime.
         foreach (var token in _tokens.Distinct())
         {
@@ -123,21 +176,28 @@ internal sealed class LocalHomeserver : IHttpClientFactory, IAsyncDisposable
         _lifetime.Dispose();
     }
 
+    /// <summary>Writes the client's log to stderr when RSMATRIX_TEST_LOG names a minimum level, like Warning or Debug.</summary>
+    private sealed class TestLogger(string name, LogLevel minimum) : ILogger
+    {
+        public static ILogger? Create(string name)
+            => Enum.TryParse<LogLevel>(Environment.GetEnvironmentVariable("RSMATRIX_TEST_LOG"), out var minimum)
+                ? new TestLogger(name, minimum) : null;
+
+        public bool IsEnabled(LogLevel logLevel) => logLevel >= minimum;
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            if (IsEnabled(logLevel))
+                Console.Error.WriteLine($"[{logLevel}] {name}: {formatter(state, exception)}{(exception == null ? "" : $" ({exception.Message})")}");
+        }
+    }
+
     internal sealed class LocalTransport(Uri baseUri, ConcurrentBag<string> tokens,
         HttpMessageHandler innerHandler) : DelegatingHandler(innerHandler)
     {
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,
             CancellationToken cancellationToken)
         {
-            // v1.4 has no explicit homeserver-URL overload and begins discovery at
-            // https://<user-domain>. Redirect ONLY that request to real Synapse;
-            // no API responses are faked and TLS verification is never disabled.
-            if (request.Method == HttpMethod.Get &&
-                request.RequestUri?.AbsoluteUri == "https://localhost/.well-known/matrix/client")
-            {
-                request.RequestUri = new Uri(baseUri, "/.well-known/matrix/client");
-            }
-
             if (request.RequestUri is not { } uri ||
                 uri.GetLeftPart(UriPartial.Authority) != baseUri.GetLeftPart(UriPartial.Authority))
                 throw new InvalidOperationException("Integration tests refuse non-fixture HTTP destinations.");

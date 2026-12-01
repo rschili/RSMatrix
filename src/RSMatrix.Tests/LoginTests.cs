@@ -3,21 +3,42 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.Logging.Abstractions;
 using RSMatrix.Http;
+using RSMatrix.Models;
 
 namespace RSMatrix.Tests;
 
 public class LoginTests
 {
     [Test]
+    [Arguments(OptionalUpdates.All, null, false)]
+    [Arguments(OptionalUpdates.None, "m.receipt\",\"m.typing", true)]
+    [Arguments(OptionalUpdates.Typing, "m.receipt", true)]
+    public async Task OptionalUpdates_LeaveThemOutOfTheFilter(OptionalUpdates optionalUpdates, string? ephemeralNotTypes, bool withoutPresence)
+    {
+        using var handler = new LoginHandler(failInitialization: false);
+        using var lifetime = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await using var client = await MatrixClient.LoginAsync("@bot:example.org", "test-password", lifetime.Token,
+            "fixed-device", null, null, null, NullLogger.Instance, null, new HttpClient(handler, disposeHandler: false),
+            (_, _) => Task.CompletedTask, optionalUpdates);
+
+        using var filter = JsonDocument.Parse(handler.FilterBody!);
+        var ephemeral = filter.RootElement.GetProperty("room").TryGetProperty("ephemeral", out var e) ? e.GetRawText() : null;
+        await Assert.That(ephemeral).IsEqualTo(ephemeralNotTypes == null ? null : $$"""{"not_types":["{{ephemeralNotTypes}}"]}""");
+        await Assert.That(filter.RootElement.TryGetProperty("presence", out _)).IsEqualTo(withoutPresence);
+        await Assert.That(handler.PresenceCount).IsEqualTo(withoutPresence ? 0 : 1);
+        await Assert.That(client.MaxUploadSize).IsEqualTo(1000L);
+    }
+
+    [Test]
     [Arguments(false)]
     [Arguments(true)]
-    public async Task Connect_RetriesWithinSession_AndLogsInAgainOnlyAfterSoftLogout(bool failInitialization)
+    public async Task Login_RetriesWithinSession_AndLogsInAgainOnlyAfterSoftLogout(bool failInitialization)
     {
         using var handler = new LoginHandler(failInitialization);
         using var lifetime = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var delays = new List<TimeSpan>();
-        var client = await MatrixTextClient.ConnectAsync("@bot:example.org", "test-password", "fixed-device",
-            new ClientFactory(handler), lifetime.Token, NullLogger.Instance, (delay, token) =>
+        await using var client = await MatrixClient.LoginAsync("@bot:example.org", "test-password", lifetime.Token,
+            "fixed-device", null, null, null, NullLogger.Instance, null, new HttpClient(handler, disposeHandler: false), (delay, token) =>
             {
                 token.ThrowIfCancellationRequested();
                 delays.Add(delay);
@@ -27,8 +48,10 @@ public class LoginTests
         // The fake server keeps answering sync with a soft logout. The client logs in once more
         // with the same device and sync position. A rejection right after that login is terminal
         // and must reach the channel, rather than looping on logins or leaving a background loop.
-        var error = await Assert.ThrowsAsync<MatrixResponseException>(() =>
-            client.Messages.Completion.WaitAsync(lifetime.Token));
+        var error = await Assert.ThrowsAsync<MatrixResponseException>(async () =>
+        {
+            await foreach (var _ in client.Updates.ReadAllAsync(lifetime.Token)) { }
+        });
         await Assert.That(error!.ErrorCode).IsEqualTo("M_UNKNOWN_TOKEN");
         await Assert.That(handler.LoginCount).IsEqualTo(2);
         await Assert.That(handler.CapabilitiesCount).IsEqualTo(failInitialization ? 2 : 1);
@@ -38,7 +61,7 @@ public class LoginTests
         await Assert.That(handler.SyncQueries[0].Contains("since=")).IsFalse();
         await Assert.That(handler.SyncQueries.Skip(1).All(q => q.Contains("since=cursor%26one"))).IsTrue();
         await Assert.That(handler.AuthenticatedTokens.All(t => t == "session-token")).IsTrue();
-        await Assert.That(client.IsSyncing).IsFalse();
+        await Assert.That(client.IsOnline).IsFalse();
         await Assert.That(client.HttpClientParameters.BearerToken).IsEqualTo("session-token");
         await Assert.That(client.Filter!.FilterId).IsEqualTo("filter1");
 
@@ -46,35 +69,76 @@ public class LoginTests
         await Assert.That(login.RootElement.GetProperty("type").GetString()).IsEqualTo("m.login.password");
         await Assert.That(login.RootElement.GetProperty("identifier").GetProperty("user").GetString()).IsEqualTo("@bot:example.org");
         await Assert.That(login.RootElement.GetProperty("device_id").GetString()).IsEqualTo("fixed-device");
+        await Assert.That(login.RootElement.GetProperty("initial_device_display_name").GetString()).IsEqualTo("RSMatrix");
     }
 
-    private sealed class ClientFactory(HttpMessageHandler handler) : IHttpClientFactory
+    [Test]
+    public async Task Discovery_TriesTheHost_WhenItHasNoWellKnownFile_AndSkipsUnknownVersions()
     {
-        public HttpClient CreateClient(string name) => new(handler, disposeHandler: false);
+        using var handler = new LoginHandler(failInitialization: false, wellKnownStatus: HttpStatusCode.NotFound,
+            versions: """["v1.12","totally-new-format"]""");
+        using var lifetime = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await using var client = await MatrixClient.LoginAsync("@bot:example.org:8448", "test-password", lifetime.Token,
+            "fixed-device", null, null, null, NullLogger.Instance, null, new HttpClient(handler, disposeHandler: false),
+            (_, _) => Task.CompletedTask);
+
+        await Assert.That(client.Homeserver).IsEqualTo(new Uri("https://example.org"));
+        await Assert.That(client.ServerSpecVersions).IsEquivalentTo(new[] { "v1.12" });
+        await Assert.That(handler.Requests.Take(2).ToList()).IsEquivalentTo(new[]
+        {
+            "https://example.org/.well-known/matrix/client",
+            "https://example.org/_matrix/client/versions",
+        });
     }
 
-    private sealed class LoginHandler(bool failInitialization) : HttpMessageHandler
+    [Test]
+    [Arguments(HttpStatusCode.OK, """{"m.homeserver":{"base_url":"https://matrix.example.org/"}}""", "https://matrix.example.org doesn't answer")]
+    [Arguments(HttpStatusCode.OK, """{"m.homeserver":{"base_url":"not a url"}}""", "names no valid homeserver address")]
+    [Arguments(HttpStatusCode.OK, "{}", "is broken")]
+    [Arguments(HttpStatusCode.Forbidden, "{}", "is broken")]
+    public async Task Discovery_FailsWithAClearMessage(HttpStatusCode status, string wellKnown, string expectedMessage)
     {
+        using var handler = new LoginHandler(failInitialization: false, wellKnownStatus: status, wellKnown: wellKnown, versionsHost: "example.org");
+        using var lifetime = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => MatrixClient.LoginAsync("@bot:example.org", "test-password",
+            lifetime.Token, "fixed-device", null, null, null, NullLogger.Instance, null, new HttpClient(handler, disposeHandler: false),
+            (_, _) => Task.CompletedTask));
+
+        await Assert.That(error!.Message).Contains(expectedMessage);
+        await Assert.That(handler.LoginCount).IsEqualTo(0);
+    }
+
+    private sealed class LoginHandler(bool failInitialization, HttpStatusCode wellKnownStatus = HttpStatusCode.OK,
+        string wellKnown = """{"m.homeserver":{"base_url":"https://example.org"}}""", string versions = """["v1.12"]""",
+        string? versionsHost = null) : HttpMessageHandler
+    {
+        public List<string> Requests { get; } = [];
         public int LoginCount { get; private set; }
         public int CapabilitiesCount { get; private set; }
         public int PresenceCount { get; private set; }
         public string? LoginBody { get; private set; }
         public List<string?> AuthenticatedTokens { get; } = [];
         public List<string> SyncQueries { get; } = [];
+        public string? FilterBody { get; private set; }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             var path = request.RequestUri!.AbsolutePath;
+            Requests.Add(request.RequestUri.AbsoluteUri);
             if (path == "/.well-known/matrix/client")
-                return Json("""{"m.homeserver":{"base_url":"https://example.org"}}""");
+                return Json(wellKnown, wellKnownStatus);
             if (path == "/_matrix/client/versions")
-                return Json("""{"versions":["v1.12"]}""");
+            {
+                if (versionsHost != null && request.RequestUri.Host != versionsHost)
+                    return new HttpResponseMessage(HttpStatusCode.NotFound) { Content = new StringContent("<html>Not found</html>") };
+                return Json($$"""{"versions":{{versions}}}""");
+            }
             if (path == "/_matrix/client/v3/login" && request.Method == HttpMethod.Get)
                 return Json("""{"flows":[{"type":"m.login.password"}]}""");
             if (path == "/_matrix/client/v3/login" && request.Method == HttpMethod.Post)
             {
                 LoginCount++;
-                LoginBody = await request.Content!.ReadAsStringAsync(cancellationToken);
+                LoginBody ??= await request.Content!.ReadAsStringAsync(cancellationToken);
                 return Json("""{"access_token":"session-token","device_id":"fixed-device","user_id":"@bot:example.org"}""");
             }
 
@@ -86,6 +150,8 @@ public class LoginTests
                     return Json("""{"errcode":"M_UNKNOWN","error":"Temporarily unavailable"}""", HttpStatusCode.ServiceUnavailable);
                 return Json("""{"capabilities":{}}""");
             }
+            if (path == "/_matrix/client/v1/media/config")
+                return Json("""{"m.upload.size":1000}""");
             if (path.EndsWith("/status", StringComparison.Ordinal))
             {
                 PresenceCount++;
@@ -93,8 +159,13 @@ public class LoginTests
                     throw new HttpRequestException("Temporary network failure after login");
                 return Json("{}");
             }
+            if (path.StartsWith("/_matrix/client/v3/profile/", StringComparison.Ordinal))
+                return Json("{}");
             if (path.EndsWith("/filter", StringComparison.Ordinal) && request.Method == HttpMethod.Post)
+            {
+                FilterBody = await request.Content!.ReadAsStringAsync(cancellationToken);
                 return Json("""{"filter_id":"filter1"}""");
+            }
             if (path.EndsWith("/filter/filter1", StringComparison.Ordinal))
                 return Json("{}");
             if (path == "/_matrix/client/v3/sync")

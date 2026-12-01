@@ -15,101 +15,171 @@ public class ThreadReplyTests
     private const string HtmlBody = "<p>Hello &lt;world&gt; &amp; <strong>friends</strong></p>";
 
     [Test]
-    [Arguments("text", true, false)]
-    [Arguments("text", true, true)]
-    [Arguments("html", true, false)]
-    [Arguments("html", true, true)]
-    [Arguments("notice", true, false)]
-    [Arguments("notice", true, true)]
-    [Arguments("htmlnotice", true, false)]
-    [Arguments("htmlnotice", true, true)]
-    [Arguments("text", false, false)]
-    [Arguments("text", false, true)]
-    [Arguments("html", false, false)]
-    [Arguments("html", false, true)]
-    [Arguments("notice", false, false)]
-    [Arguments("notice", false, true)]
-    [Arguments("htmlnotice", false, false)]
-    [Arguments("htmlnotice", false, true)]
-    public async Task Responses_PreserveThreadAndReplySemantics(string kind, bool threaded, bool isReply)
+    [Arguments(false, false)]
+    [Arguments(false, true)]
+    [Arguments(true, false)]
+    [Arguments(true, true)]
+    public async Task Reply_StaysInTheThread_AndQuotesOnlyWhenAsked(bool threaded, bool quote)
     {
         using var handler = new CaptureHandler();
         var message = CreateMessage(handler, threaded);
         var mentions = new List<MatrixId> { ParseUserId("@Alice:example.org"), ParseUserId("@bob:example.org") };
 
-        var eventId = await (kind switch
-        {
-            "text" => message.SendResponseAsync(Body, isReply, mentions),
-            "html" => message.SendHtmlResponseAsync(Body, HtmlBody, isReply, mentions),
-            "notice" => message.SendNoticeResponseAsync(Body, isReply, mentions),
-            "htmlnotice" => message.SendHtmlNoticeResponseAsync(Body, HtmlBody, isReply, mentions),
-            _ => throw new ArgumentOutOfRangeException(nameof(kind))
-        });
+        var eventId = await message.ReplyAsync(Body, quote: quote, mentions: mentions);
 
         await Assert.That(eventId).IsEqualTo("$sent");
         using var json = await ReadRequestAsync(handler);
-        await AssertMessageAsync(json.RootElement, kind, withMentions: true);
-        await AssertRelationAsync(json.RootElement, threaded, isReply);
+        await AssertMessageAsync(json.RootElement, "text", withMentions: true);
+        await AssertRelationAsync(json.RootElement, threaded, isReply: quote);
     }
 
     [Test]
-    [Arguments("text", true)]
-    [Arguments("html", true)]
-    [Arguments("notice", true)]
-    [Arguments("htmlnotice", true)]
-    [Arguments("text", false)]
-    [Arguments("html", false)]
-    [Arguments("notice", false)]
-    [Arguments("htmlnotice", false)]
-    public async Task DefaultResponses_KeepThreadWithoutAddingMentions(string kind, bool threaded)
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Reply_QuotesByDefault_WithoutMentions(bool threaded)
     {
         using var handler = new CaptureHandler();
         var message = CreateMessage(handler, threaded);
 
-        var eventId = await (kind switch
-        {
-            "text" => message.SendResponseAsync(Body),
-            "html" => message.SendHtmlResponseAsync(Body, HtmlBody),
-            "notice" => message.SendNoticeResponseAsync(Body),
-            "htmlnotice" => message.SendHtmlNoticeResponseAsync(Body, HtmlBody),
-            _ => throw new ArgumentOutOfRangeException(nameof(kind))
-        });
+        await message.ReplyAsync(Body);
 
-        await Assert.That(eventId).IsEqualTo("$sent");
         using var json = await ReadRequestAsync(handler);
-        await AssertMessageAsync(json.RootElement, kind, withMentions: false);
-        await AssertRelationAsync(json.RootElement, threaded, isReply: false);
+        await AssertMessageAsync(json.RootElement, "text", withMentions: false);
+        await AssertRelationAsync(json.RootElement, threaded, isReply: true);
     }
 
     [Test]
-    [Arguments("text", false)]
-    [Arguments("text", true)]
-    [Arguments("html", false)]
-    [Arguments("html", true)]
-    [Arguments("notice", false)]
-    [Arguments("notice", true)]
-    [Arguments("htmlnotice", false)]
-    [Arguments("htmlnotice", true)]
-    public async Task RoomSendMethods_DoNotTreatRichReplyTargetAsThreadRoot(string kind, bool isReply)
+    [Arguments("text")]
+    [Arguments("html")]
+    [Arguments("notice")]
+    [Arguments("htmlnotice")]
+    public async Task RoomSend_SetsTypeAndHtml(string kind)
+    {
+        using var handler = new CaptureHandler();
+        var room = CreateMessage(handler, threaded: false).Room;
+
+        var (html, notice) = Options(kind);
+        await room.SendMessageAsync(Body, html, notice);
+
+        using var json = await ReadRequestAsync(handler);
+        await AssertMessageAsync(json.RootElement, kind, withMentions: false);
+        await AssertRelationAsync(json.RootElement, threaded: false, isReply: false);
+    }
+
+    [Test]
+    public async Task RoomSend_WithReplyTarget_DoesNotTreatItAsThreadRoot()
     {
         using var handler = new CaptureHandler();
         var room = CreateMessage(handler, threaded: true).Room;
-        var inReplyTo = isReply ? ReceivedEvent : null;
 
-        var eventId = await (kind switch
-        {
-            "text" => room.SendTextMessageAsync(Body, inReplyTo, null),
-            "html" => room.SendHtmlMessageAsync(Body, HtmlBody, inReplyTo, null),
-            "notice" => room.SendNoticeAsync(Body, inReplyTo, null),
-            "htmlnotice" => room.SendHtmlNoticeAsync(Body, HtmlBody, inReplyTo, null),
-            _ => throw new ArgumentOutOfRangeException(nameof(kind))
-        });
+        await room.SendMessageAsync(Body, replyToId: ReceivedEvent);
 
-        await Assert.That(eventId).IsEqualTo("$sent");
         using var json = await ReadRequestAsync(handler);
-        await AssertMessageAsync(json.RootElement, kind, withMentions: false);
-        await AssertRelationAsync(json.RootElement, threaded: false, isReply: isReply);
+        await AssertRelationAsync(json.RootElement, threaded: false, isReply: true);
     }
+
+    [Test]
+    public async Task RoomSend_ToThread_FallsBackToTheRoot_WhenNoThreadMessageIsLoaded()
+    {
+        using var handler = new CaptureHandler();
+        var room = CreateMessage(handler, threaded: false).Room;
+
+        await room.SendMessageAsync(Body, threadRootId: ThreadRoot);
+
+        using var json = await ReadRequestAsync(handler);
+        var relation = json.RootElement.GetProperty("m.relates_to");
+        await Assert.That(relation.GetProperty("rel_type").GetString()).IsEqualTo("m.thread");
+        await Assert.That(relation.GetProperty("event_id").GetString()).IsEqualTo(ThreadRoot);
+        await Assert.That(relation.GetProperty("is_falling_back").GetBoolean()).IsTrue();
+        await Assert.That(relation.GetProperty("m.in_reply_to").GetProperty("event_id").GetString()).IsEqualTo(ThreadRoot);
+    }
+
+    [Test]
+    public async Task RoomSend_ToThread_FallsBackToTheLatestThreadMessage()
+    {
+        using var handler = new CaptureHandler();
+        var message = CreateMessage(handler, threaded: true);
+        message.Room.Cache.Append(new MessageEntry(message.Id, message.Sender, message.Timestamp, false, false, null, ThreadRoot,
+            new MessageContent(MessageKind.Text, "Incoming message", null, []), IsDeleted: false, BundledEdit: null, BundledThread: null));
+
+        await message.Room.SendMessageAsync(Body, threadRootId: ThreadRoot);
+
+        using var json = await ReadRequestAsync(handler);
+        await AssertRelationAsync(json.RootElement, threaded: true, isReply: false);
+    }
+
+    [Test]
+    [Arguments(MessageKind.Text, "m.text")]
+    [Arguments(MessageKind.Notice, "m.notice")]
+    [Arguments(MessageKind.Emote, "m.emote")]
+    public async Task Edit_KeepsTheMessageType(MessageKind kind, string msgType)
+    {
+        using var handler = new CaptureHandler();
+        var original = CreateMessage(handler, threaded: false);
+        var message = new Message(original.Id, original.Room, original.Sender, original.Timestamp, true, false, null, null,
+            new MessageContent(kind, "old", null, []));
+
+        await message.EditAsync("new", "<b>new</b>");
+
+        using var json = await ReadRequestAsync(handler);
+        await Assert.That(json.RootElement.GetProperty("msgtype").GetString()).IsEqualTo(msgType);
+        await Assert.That(json.RootElement.GetProperty("body").GetString()).IsEqualTo("* new");
+        await Assert.That(json.RootElement.GetProperty("formatted_body").GetString()).IsEqualTo("* <b>new</b>");
+        var newContent = json.RootElement.GetProperty("m.new_content");
+        await Assert.That(newContent.GetProperty("msgtype").GetString()).IsEqualTo(msgType);
+        await Assert.That(newContent.GetProperty("body").GetString()).IsEqualTo("new");
+        await Assert.That(newContent.GetProperty("formatted_body").GetString()).IsEqualTo("<b>new</b>");
+    }
+
+    [Test]
+    public async Task Mentions_LeaveOutOurOwnId()
+    {
+        using var handler = new CaptureHandler();
+        var message = CreateMessage(handler, threaded: false);
+
+        await message.Room.SendMessageAsync("hi", mentions: [ParseUserId("@bot:example.org"), ParseUserId("@bob:example.org")]);
+
+        using var json = await ReadRequestAsync(handler);
+        await Assert.That(json.RootElement.GetProperty("m.mentions").GetRawText()).IsEqualTo("""{"user_ids":["@bob:example.org"]}""");
+    }
+
+    [Test]
+    public async Task Edit_NotifiesOnlyNewlyMentionedUsers()
+    {
+        using var handler = new CaptureHandler();
+        var original = CreateMessage(handler, threaded: false);
+        var alice = new RoomUser(new User(ParseUserId("@alice:example.org")));
+        var message = new Message(original.Id, original.Room, original.Sender, original.Timestamp, true, false, null, null,
+            new MessageContent(MessageKind.Text, "Hello Alice", null, [alice]));
+
+        await message.EditAsync("Hello Alice and Bob", mentions: [ParseUserId("@alice:example.org"), ParseUserId("@bob:example.org")]);
+
+        using var json = await ReadRequestAsync(handler);
+        await Assert.That(json.RootElement.GetProperty("m.mentions").GetRawText()).IsEqualTo("""{"user_ids":["@bob:example.org"]}""");
+        await Assert.That(json.RootElement.GetProperty("m.new_content").GetProperty("m.mentions").GetRawText())
+            .IsEqualTo("""{"user_ids":["@alice:example.org","@bob:example.org"]}""");
+    }
+
+    [Test]
+    public async Task Edit_OfAnUnknownMessage_NotifiesEveryoneMentioned()
+    {
+        using var handler = new CaptureHandler();
+        var room = CreateMessage(handler, threaded: false).Room;
+
+        await room.EditMessageAsync("$unknown", "Hello Alice", mentions: [ParseUserId("@alice:example.org")]);
+
+        using var json = await ReadRequestAsync(handler);
+        await Assert.That(json.RootElement.GetProperty("m.mentions").GetRawText()).IsEqualTo("""{"user_ids":["@alice:example.org"]}""");
+    }
+
+    private static (string? Html, bool Notice) Options(string kind) => kind switch
+    {
+        "text" => (null, false),
+        "html" => (HtmlBody, false),
+        "notice" => (null, true),
+        "htmlnotice" => (HtmlBody, true),
+        _ => throw new ArgumentOutOfRangeException(nameof(kind))
+    };
 
     private static async Task AssertMessageAsync(JsonElement content, string kind, bool withMentions)
     {
@@ -137,7 +207,8 @@ public class ThreadReplyTests
         }
         else
         {
-            await Assert.That(content.TryGetProperty("m.mentions", out _)).IsFalse();
+            // Always present, so servers don't look for names in the body.
+            await Assert.That(content.GetProperty("m.mentions").GetRawText()).IsEqualTo("{}");
         }
     }
 
@@ -168,16 +239,16 @@ public class ThreadReplyTests
         }
     }
 
-    private static ReceivedTextMessage CreateMessage(HttpMessageHandler handler, bool threaded)
+    private static Message CreateMessage(HttpMessageHandler handler, bool threaded)
     {
-        var parameters = new HttpClientParameters(new Factory(handler), "https://example.org", "test-token",
+        var parameters = new HttpClientParameters(new HttpClient(handler, disposeHandler: false), "https://example.org", "test-token",
             NullLogger.Instance, CancellationToken.None);
-        var client = MatrixTextClient.CreateForTesting(parameters, ParseUserId("@bot:example.org"));
+        var client = MatrixClient.CreateForTesting(parameters, ParseUserId("@bot:example.org"));
         RoomId.TryParse("!room:example.org", out var roomId);
         var room = new Room(roomId!, client);
         var sender = new RoomUser(new User(ParseUserId("@sender:example.org")));
-        return new ReceivedTextMessage("Incoming message", room, sender, ReceivedEvent,
-            DateTimeOffset.UnixEpoch, threaded ? ThreadRoot : null, "m.text", client);
+        return new Message(ReceivedEvent, room, sender, DateTimeOffset.UnixEpoch, false, false, null,
+            threaded ? ThreadRoot : null, new MessageContent(MessageKind.Text, "Incoming message", null, []));
     }
 
     private static MatrixId ParseUserId(string value)
@@ -194,11 +265,6 @@ public class ThreadReplyTests
         await Assert.That(Uri.UnescapeDataString(request.Path).StartsWith(
             "/_matrix/client/v3/rooms/!room:example.org/send/m.room.message/", StringComparison.Ordinal)).IsTrue();
         return JsonDocument.Parse(request.Body);
-    }
-
-    private sealed class Factory(HttpMessageHandler handler) : IHttpClientFactory
-    {
-        public HttpClient CreateClient(string name) => new(handler, disposeHandler: false);
     }
 
     private sealed class CaptureHandler : HttpMessageHandler

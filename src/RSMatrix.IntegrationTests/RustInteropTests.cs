@@ -1,10 +1,12 @@
 using System.Diagnostics;
 using RSMatrix.Models;
+using static RSMatrix.IntegrationTests.UpdateReader;
 
 namespace RSMatrix.IntegrationTests;
 
 /// <summary>
 /// Talks to an independent implementation: a matrix-rust-sdk client (the SDK behind Element X).
+/// The peer only trusts cross-signed devices, so this also checks that our device is cross-signed.
 /// Opt-in: set RSMATRIX_RUST_PEER to the built rust-peer binary.
 /// </summary>
 public class RustInteropTests
@@ -18,18 +20,19 @@ public class RustInteropTests
         TUnit.Core.Skip.When(string.IsNullOrEmpty(peer), "Set RSMATRIX_RUST_PEER to run the matrix-rust-sdk interop test.");
 
         await using var server = new LocalHomeserver();
+        // New users: the peer creates its own cross-signing identity, which only works for a user without one.
+        var bobUser = await server.RegisterUserAsync("bob");
+        var peerUser = await server.RegisterUserAsync("rust");
         var storeRoot = Path.Combine(Path.GetTempPath(), $"rsmatrix-interop-{Guid.NewGuid():N}");
         try
         {
             var alice = await server.LoginAsync("alice");
-            var bob = await server.ConnectAsync("bob", $"BOB{Guid.NewGuid():N}",
-                Path.Combine(storeRoot, "bob"), server.CancellationToken);
-            bob.AutoJoinOnInvite = true;
+            var bob = await server.LoginClientAsync(bobUser, Path.Combine(storeRoot, "bob"));
 
             var created = await LocalHomeserver.RequestAsync(alice, "/_matrix/client/v3/createRoom", HttpMethod.Post, new
             {
                 preset = "private_chat",
-                invite = new[] { "@bob:localhost", "@carol:localhost" },
+                invite = new[] { $"@{bobUser}:localhost", $"@{peerUser}:localhost" },
                 initial_state = new[]
                 {
                     new { type = "m.room.encryption", state_key = "", content = new { algorithm = "m.megolm.v1.aes-sha2" } }
@@ -37,12 +40,12 @@ public class RustInteropTests
             });
             var roomId = created.GetProperty("room_id").GetString()!;
             var roomPath = $"/_matrix/client/v3/rooms/{Uri.EscapeDataString(roomId)}";
+            await AcceptInviteAsync(bob, roomId, server.CancellationToken);
 
             var marker = Guid.NewGuid().ToString("N");
-            // Other tests use carol too; only look at this room.
-            bool fromPeer(ReceivedTextMessage m) => m.Room.RoomId.Full == roomId && m.Sender.User.UserId.Full == "@carol:localhost";
+            bool fromPeer(Message m) => m.Room.RoomId.Full == roomId && m.Sender.User.UserId.Full == $"@{peerUser}:localhost";
             using var process = Process.Start(new ProcessStartInfo(peer!,
-                [server.BaseUri.AbsoluteUri.TrimEnd('/'), "carol", LocalHomeserver.Password, roomId, marker, mode])
+                [server.BaseUri.AbsoluteUri.TrimEnd('/'), peerUser, LocalHomeserver.Password, roomId, marker, mode])
             {
                 RedirectStandardOutput = true,
                 RedirectStandardError = true
@@ -58,17 +61,17 @@ public class RustInteropTests
                     // A plaintext ping hands bob the Room with its synced encryption state.
                     var ping = await LocalHomeserver.RequestAsync(alice, $"{roomPath}/send/m.room.message/{Guid.NewGuid():N}",
                         HttpMethod.Put, new { msgtype = "m.text", body = "ping" });
-                    var room = (await ReceiveAsync(bob, m => m.EventId == ping.GetProperty("event_id").GetString(), server.CancellationToken)).Room;
-                    await room.SendTextMessageAsync($"bob says {marker}", null, null);
+                    var room = (await ReceiveAsync(bob, m => m.Id == ping.GetProperty("event_id").GetString(), server.CancellationToken)).Room;
+                    await room.SendMessageAsync($"bob says {marker}");
                     var echo = await ReceiveAsync(bob, fromPeer, server.CancellationToken);
                     await Assert.That(echo.Body).IsEqualTo($"rust echo: bob says {marker}");
-                    await echo.SendResponseAsync($"bob ack {marker}");
+                    await echo.ReplyAsync($"bob ack {marker}", quote: false);
                 }
                 else
                 {
                     var hello = await ReceiveAsync(bob, fromPeer, server.CancellationToken);
                     await Assert.That(hello.Body).IsEqualTo($"rust says {marker}");
-                    await hello.SendResponseAsync($"bob ack {marker}");
+                    await hello.ReplyAsync($"bob ack {marker}", quote: false);
                 }
 
                 using var exitTimeout = CancellationTokenSource.CreateLinkedTokenSource(server.CancellationToken);
@@ -91,6 +94,72 @@ public class RustInteropTests
         }
     }
 
+    /// <summary>
+    /// The peer plays the verified device, the way Element X answers a new login: it accepts, starts the emoji
+    /// verification itself, confirms, and hands over the self-signing key.
+    /// </summary>
+    [Test]
+    public async Task DeviceVerification_WithMatrixRustSdk()
+    {
+        var peer = Environment.GetEnvironmentVariable("RSMATRIX_RUST_PEER");
+        TUnit.Core.Skip.When(string.IsNullOrEmpty(peer), "Set RSMATRIX_RUST_PEER to run the matrix-rust-sdk interop test.");
+
+        await using var server = new LocalHomeserver();
+        // A new user: the peer creates the account's identity and holds its private keys.
+        var user = await server.RegisterUserAsync("verify");
+        var storeRoot = Path.Combine(Path.GetTempPath(), $"rsmatrix-interop-{Guid.NewGuid():N}");
+        using var process = Process.Start(new ProcessStartInfo(peer!,
+            ["verify", server.BaseUri.AbsoluteUri.TrimEnd('/'), user, LocalHomeserver.Password])
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true
+        })!;
+        var output = new System.Collections.Concurrent.BlockingCollection<string>();
+        var errors = process.StandardError.ReadToEndAsync();
+        var reader = Task.Run(async () =>
+        {
+            while (await process.StandardOutput.ReadLineAsync() is { } line)
+            {
+                Console.WriteLine($"peer: {line}");
+                output.Add(line);
+            }
+            output.CompleteAdding();
+        });
+        string WaitForLine(string prefix)
+        {
+            foreach (var line in output.GetConsumingEnumerable(server.CancellationToken))
+                if (line.StartsWith(prefix, StringComparison.Ordinal))
+                    return line;
+            throw new InvalidOperationException($"The peer ended without printing \"{prefix}\".");
+        }
+        try
+        {
+            await Task.Run(() => WaitForLine("cross-signed device"));
+            var client = await server.LoginClientAsync(user, Path.Combine(storeRoot, "rsmatrix"), crossSign: false);
+            await Assert.That(client.EncryptionState).IsEqualTo(EncryptionState.DeviceNotVerified);
+            // matrix-rust-sdk ignores requests from devices it hasn't queried yet. A person takes a few seconds
+            // before asking; give the peer that time to see our new device.
+            await Task.Delay(TimeSpan.FromSeconds(3), server.CancellationToken);
+
+            await using var verification = await client.RequestDeviceVerificationAsync(server.CancellationToken);
+            var emojis = await verification.GetEmojisAsync(server.CancellationToken);
+            var peerEmojis = await Task.Run(() => WaitForLine("emojis: "));
+            await Assert.That(peerEmojis).IsEqualTo("emojis: " + string.Join(", ", emojis.Select(e => e.Name)));
+
+            await verification.ConfirmAsync(server.CancellationToken);
+            await Assert.That(client.EncryptionState).IsEqualTo(EncryptionState.Operational);
+        }
+        finally
+        {
+            if (!process.HasExited)
+                process.Kill();
+            await reader;
+            Console.Error.WriteLine(await errors);
+            if (Directory.Exists(storeRoot))
+                Directory.Delete(storeRoot, true);
+        }
+    }
+
     private static async Task WaitForJoinedMembersAsync(RSMatrix.Http.HttpClientParameters user, string roomPath, int count,
         CancellationToken cancellationToken)
     {
@@ -103,14 +172,4 @@ public class RustInteropTests
         }
     }
 
-    private static async Task<ReceivedTextMessage> ReceiveAsync(MatrixTextClient client, Func<ReceivedTextMessage, bool> match,
-        CancellationToken cancellationToken)
-    {
-        await foreach (var message in client.Messages.ReadAllAsync(cancellationToken))
-        {
-            if (match(message))
-                return message;
-        }
-        throw new InvalidOperationException("Sync ended before receiving the expected message.");
-    }
 }

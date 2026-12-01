@@ -1,0 +1,34 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:RSMatrix.Desktop.ViewModels"
+             xmlns:controls="using:RSMatrix.Desktop.Controls"
+             x:Class="RSMatrix.Desktop.Views.MessageSourceDialog"
+             x:DataType="vm:MessageSourceViewModel" Focusable="True">
+  <Panel Classes="dialogBackdrop">
+    <Border Classes="dialog" Width="680" MaxHeight="600" Margin="24">
+      <DockPanel>
+        <Border DockPanel.Dock="Bottom" Classes="dialogButtons">
+          <Button MinWidth="88" HorizontalAlignment="Right" HorizontalContentAlignment="Center" Content="Close"
+                  Command="{Binding CloseCommand}" ToolTip.Tip="Esc" />
+        </Border>
+        <StackPanel DockPanel.Dock="Top" Margin="20,16,20,0" Spacing="2">
+          <TextBlock Classes="title" Text="Message source" />
+          <StackPanel Orientation="Horizontal" Spacing="2">
+            <SelectableTextBlock Classes="secondary" Text="{Binding EventId}" VerticalAlignment="Center" />
+            <controls:CopyButton Text="{Binding EventId}" ToolTip.Tip="Copy message ID" />
+          </StackPanel>
+        </StackPanel>
+        <Border Margin="20,10,20,18" CornerRadius="8" Background="{DynamicResource CodeBackgroundBrush}">
+          <Grid>
+            <ScrollViewer>
+              <SelectableTextBlock Margin="14,12,40,12" Text="{Binding Source}" TextWrapping="Wrap"
+                                   FontFamily="{DynamicResource MonospaceFont}" FontSize="{DynamicResource FontSizeCompact}" />
+            </ScrollViewer>
+            <controls:CopyButton Text="{Binding Source}" ToolTip.Tip="Copy source" Margin="0,6,10,0"
+                                 HorizontalAlignment="Right" VerticalAlignment="Top" />
+          </Grid>
+        </Border>
+      </DockPanel>
+    </Border>
+  </Panel>
+</UserControl>

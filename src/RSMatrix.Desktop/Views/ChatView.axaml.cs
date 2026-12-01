@@ -1,0 +1,279 @@
+using System.ComponentModel;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Input.Platform;
+using Avalonia.Interactivity;
+using Avalonia.Media.Imaging;
+using Avalonia.Platform.Storage;
+using Avalonia.Reactive;
+using RSMatrix.Desktop.Controls;
+using RSMatrix.Desktop.ViewModels;
+
+namespace RSMatrix.Desktop.Views;
+
+public partial class ChatView : UserControl
+{
+    private ChatViewModel? _viewModel;
+
+    public ChatView()
+    {
+        InitializeComponent();
+        // Tunnel, so Enter sends before the text box turns it into a line break.
+        Composer.AddHandler(KeyDownEvent, OnComposerKeyDown, RoutingStrategies.Tunnel);
+        StatusBox.KeyDown += OnStatusBoxKeyDown;
+        // Any input in the app counts as activity for the presence, also when a control handled it.
+        AddHandler(PointerMovedEvent, OnActivity, RoutingStrategies.Tunnel, handledEventsToo: true);
+        AddHandler(PointerPressedEvent, OnActivity, RoutingStrategies.Tunnel, handledEventsToo: true);
+        AddHandler(PointerWheelChangedEvent, OnActivity, RoutingStrategies.Tunnel, handledEventsToo: true);
+        AddHandler(KeyDownEvent, OnActivity, RoutingStrategies.Tunnel, handledEventsToo: true);
+        AddHandler(MediaImageView.ViewRequestedEvent, OnImageViewRequested);
+        AddHandler(RichTextBlock.LinkClickedEvent, OnLinkClicked);
+        Composer.AddHandler(TextBox.PastingFromClipboardEvent, OnComposerPasting);
+        ConversationArea.AddHandler(DragDrop.DragOverEvent, OnDragOver);
+        ConversationArea.AddHandler(DragDrop.DropEvent, OnDrop);
+    }
+
+    private bool _isPastingText;
+
+    /// <summary>Files and pictures on the clipboard open the upload dialog; text is pasted as usual.</summary>
+    private async void OnComposerPasting(object? sender, RoutedEventArgs e)
+    {
+        if (_isPastingText || _viewModel is not { } chat || TopLevel.GetTopLevel(this)?.Clipboard is not { } clipboard)
+            return;
+        // Reading the clipboard takes a moment; the text is pasted afterwards if there's no file.
+        e.Handled = true;
+        UploadSource? upload = null;
+        try
+        {
+            upload = await ReadUploadAsync(clipboard);
+        }
+        catch (Exception ex)
+        {
+            chat.ReportIssue($"Couldn't read the clipboard: {ex.Message}");
+            return;
+        }
+        if (upload != null)
+        {
+            chat.OpenUpload(upload);
+            return;
+        }
+        _isPastingText = true;
+        try
+        {
+            Composer.Paste();
+        }
+        finally
+        {
+            _isPastingText = false;
+        }
+    }
+
+    private static async Task<UploadSource?> ReadUploadAsync(IClipboard clipboard)
+    {
+        if (await clipboard.TryGetFilesAsync() is { } items && items.OfType<IStorageFile>().FirstOrDefault() is { } file)
+            return await ToUploadAsync(file);
+        // Some apps put a picture next to copied text; the text is what the user meant then.
+        if (!string.IsNullOrEmpty(await clipboard.TryGetTextAsync()))
+            return null;
+        using var bitmap = await clipboard.TryGetBitmapAsync();
+        if (bitmap == null)
+            return null;
+        using var png = new MemoryStream();
+        bitmap.Save(png, new PngBitmapEncoderOptions());
+        var content = png.ToArray();
+        return new UploadSource("image.png", content.Length, () => new MemoryStream(content, writable: false));
+    }
+
+    /// <summary>Reads from the file's path when it has one, which keeps large files out of memory.</summary>
+    private static async Task<UploadSource> ToUploadAsync(IStorageFile file)
+    {
+        if (file.TryGetLocalPath() is { } path)
+            return new UploadSource(file.Name, new FileInfo(path).Length, () => File.OpenRead(path));
+        await using var stream = await file.OpenReadAsync();
+        using var memory = new MemoryStream();
+        await stream.CopyToAsync(memory);
+        var content = memory.ToArray();
+        return new UploadSource(file.Name, content.Length, () => new MemoryStream(content, writable: false));
+    }
+
+    private async void OnAttachClick(object? sender, RoutedEventArgs e)
+    {
+        if (_viewModel is not { } chat || TopLevel.GetTopLevel(this) is not { } topLevel)
+            return;
+        var files = await topLevel.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions { Title = "Send a file" });
+        if (files.Count > 0)
+            await OpenUploadAsync(chat, files[0]);
+    }
+
+    private void OnDragOver(object? sender, DragEventArgs e)
+        => e.DragEffects = _viewModel?.SelectedConversation != null && e.DataTransfer.Contains(DataFormat.File)
+            ? DragDropEffects.Copy : DragDropEffects.None;
+
+    /// <summary>Only the first of several dropped files is sent.</summary>
+    private async void OnDrop(object? sender, DragEventArgs e)
+    {
+        if (_viewModel is { } chat && e.DataTransfer.TryGetFiles()?.OfType<IStorageFile>().FirstOrDefault() is { } file)
+            await OpenUploadAsync(chat, file);
+    }
+
+    private static async Task OpenUploadAsync(ChatViewModel chat, IStorageFile file)
+    {
+        try
+        {
+            chat.OpenUpload(await ToUploadAsync(file));
+        }
+        catch (Exception ex)
+        {
+            chat.ReportIssue($"Couldn't read {file.Name}: {ex.Message}");
+        }
+    }
+
+    private void OnLinkClicked(object? sender, LinkClickedEventArgs e)
+    {
+        if (_viewModel?.OpenRoomLink(e.Link) == true)
+            e.Handled = true;
+    }
+
+    private void OnImageViewRequested(object? sender, RoutedEventArgs e)
+    {
+        if (e.Source is MediaImageView { Media: { } media } && MediaImageView.GetLoader(this) is { } loader)
+            Viewer.Open(media, loader);
+    }
+
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        if (TopLevel.GetTopLevel(this) is Window window)
+        {
+            window.Activated += OnWindowActivated;
+            window.Deactivated += OnWindowDeactivated;
+            _viewModel?.IsWindowActive = window.IsActive;
+        }
+        _defaultRoomListWidthSubscription = this.GetResourceObservable("SidebarWidth").Subscribe(new AnonymousObserver<object?>(value =>
+        {
+            if (value is double width)
+                _defaultRoomListWidth = width;
+            ApplyRoomListWidth();
+        }));
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnDetachedFromVisualTree(e);
+        if (TopLevel.GetTopLevel(this) is Window window)
+        {
+            window.Activated -= OnWindowActivated;
+            window.Deactivated -= OnWindowDeactivated;
+        }
+        _defaultRoomListWidthSubscription?.Dispose();
+        _defaultRoomListWidthSubscription = null;
+    }
+
+    private double _defaultRoomListWidth = 250;
+    private IDisposable? _defaultRoomListWidthSubscription;
+
+    private ColumnDefinition RoomListColumn => ChatLayout.ColumnDefinitions[1];
+
+    private void ApplyRoomListWidth()
+        => RoomListColumn.Width = new GridLength(_viewModel?.RoomListWidth ?? _defaultRoomListWidth);
+
+    private void OnRoomListResized(object? sender, VectorEventArgs e)
+    {
+        if (_viewModel != null)
+            _viewModel.RoomListWidth = Math.Round(RoomListColumn.ActualWidth);
+    }
+
+    private void OnWindowActivated(object? sender, EventArgs e)
+    {
+        _viewModel?.Presence.ReportActivity();
+        _viewModel?.IsWindowActive = true;
+    }
+
+    private void OnWindowDeactivated(object? sender, EventArgs e) => _viewModel?.IsWindowActive = false;
+
+    private void OnActivity(object? sender, RoutedEventArgs e) => _viewModel?.Presence.ReportActivity();
+
+    private void OnPresenceMenuOpening(object? sender, EventArgs e) => _viewModel?.Presence.BeginStatusEdit();
+
+    private void OnStatusBoxKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter || _viewModel is not { } chat)
+            return;
+        e.Handled = true;
+        chat.Presence.SaveStatusCommand.Execute(null);
+        PresenceButton.Flyout?.Hide();
+    }
+
+    protected override void OnDataContextChanged(EventArgs e)
+    {
+        base.OnDataContextChanged(e);
+        if (_viewModel != null)
+            _viewModel.ComposerFocusRequested -= OnComposerFocusRequested;
+        _viewModel = DataContext as ChatViewModel;
+        if (_viewModel != null)
+            _viewModel.ComposerFocusRequested += OnComposerFocusRequested;
+        if (TopLevel.GetTopLevel(this) is Window window)
+            _viewModel?.IsWindowActive = window.IsActive;
+        ApplyRoomListWidth();
+    }
+
+    /// <summary>The own entry in the member list has nothing to offer.</summary>
+    private void OnMemberMenuOpening(object? sender, CancelEventArgs e)
+    {
+        if (sender is ContextMenu { DataContext: MemberViewModel { HasMenu: false } })
+            e.Cancel = true;
+    }
+
+    /// <summary>While a settings dialog is open, the focus goes back there, so Esc still closes it.</summary>
+    private void OnComposerFocusRequested()
+    {
+        if ((RoomSettingsHost.Presenter?.Child ?? AccountSettingsHost.Presenter?.Child ?? ServerInfoHost.Presenter?.Child
+                ?? MessageSourceHost.Presenter?.Child) is { } dialog)
+            dialog.Focus();
+        else
+            Composer.Focus();
+    }
+
+    private void OnComposerKeyDown(object? sender, KeyEventArgs e)
+    {
+        var conversation = _viewModel?.SelectedConversation;
+        if (e.Key == Key.Escape && conversation is { IsEditing: true })
+        {
+            e.Handled = true;
+            conversation.CancelEditCommand.Execute(null);
+            return;
+        }
+        if (e.Key == Key.Escape && conversation is { IsReplying: true })
+        {
+            e.Handled = true;
+            conversation.CancelReplyCommand.Execute(null);
+            return;
+        }
+        if (e.Key == Key.Up && e.KeyModifiers == KeyModifiers.None && conversation is { IsEditing: false, Draft.Length: 0 })
+        {
+            e.Handled = true;
+            conversation.EditLastMessage();
+            return;
+        }
+        if (e.Key != Key.Enter || e.KeyModifiers != KeyModifiers.None)
+            return;
+        e.Handled = true;
+        if (conversation?.SendCommand.CanExecute(null) == true)
+            conversation.SendCommand.Execute(null);
+    }
+
+    private void OnMoreThreadsClick(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { DataContext: MoreThreadsViewModel more } button || _viewModel is not { } chat)
+            return;
+        var menu = new MenuFlyout { Placement = PlacementMode.RightEdgeAlignedTop };
+        foreach (var thread in more.Threads)
+        {
+            var item = new MenuItem { Header = thread.Title };
+            item.Click += (_, _) => chat.SelectedConversation = thread;
+            menu.Items.Add(item);
+        }
+        menu.ShowAt(button);
+    }
+}

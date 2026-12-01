@@ -1,0 +1,58 @@
+using RSMatrix.Models;
+using static RSMatrix.IntegrationTests.UpdateReader;
+
+namespace RSMatrix.IntegrationTests;
+
+public class DirectRoomTests
+{
+    [Test]
+    public async Task AcceptingADirectInvite_RecordsItInMDirect_ForEveryDevice()
+    {
+        await using var server = new LocalHomeserver();
+        var aliceName = await server.RegisterUserAsync("alice");
+        var bobName = await server.RegisterUserAsync("bob");
+        var alice = await server.LoginAsync(aliceName);
+        var bob = await server.LoginClientAsync(bobName);
+
+        var created = await LocalHomeserver.RequestAsync(alice, "/_matrix/client/v3/createRoom", HttpMethod.Post,
+            new { preset = "trusted_private_chat", is_direct = true, invite = new[] { $"@{bobName}:localhost" } });
+        var roomId = created.GetProperty("room_id").GetString()!;
+        await AcceptInviteAsync(bob, roomId, server.CancellationToken);
+        // The join and the m.direct change can come in one sync or two.
+        var room = (await ReceiveUpdateAsync<RoomChanged>(bob, c => c.Room.RoomId.Full == roomId && c.Room.IsDirect,
+            server.CancellationToken)).Room;
+
+        var bobRaw = await server.LoginAsync(bobName);
+        var directPath = $"/_matrix/client/v3/user/{Uri.EscapeDataString($"@{bobName}:localhost")}/account_data/m.direct";
+        var direct = await LocalHomeserver.RequestAsync(bobRaw, directPath, HttpMethod.Get);
+        await Assert.That(direct.GetProperty($"@{aliceName}:localhost")[0].GetString()).IsEqualTo(roomId);
+
+        var secondDevice = await server.LoginClientAsync(bobName);
+        await Assert.That(secondDevice.Rooms.Single().IsDirect).IsTrue();
+
+        await LocalHomeserver.RequestAsync(bobRaw, directPath, HttpMethod.Put, new { });
+        await ReceiveUpdateAsync<RoomChanged>(bob, c => c.Room == room && c.Change == RoomChange.Direct, server.CancellationToken);
+        await Assert.That(room.IsDirect).IsFalse();
+    }
+
+    [Test]
+    public async Task GetOrCreate_StartsAPlainDirectChat_AndFindsItAgain()
+    {
+        await using var server = new LocalHomeserver();
+        var aliceName = await server.RegisterUserAsync("alice");
+        var bobName = await server.RegisterUserAsync("bob");
+        var alice = await server.LoginClientAsync(aliceName);
+        var bob = await server.LoginClientAsync(bobName);
+        UserId.TryParse($"@{bobName}:localhost", out var bobId);
+
+        var room = await alice.GetOrCreateDirectRoomAsync(bobId!, server.CancellationToken);
+        await Assert.That(room.IsDirect).IsTrue();
+        await Assert.That(room.IsEncrypted).IsFalse();
+        await Assert.That(alice.Rooms).Contains(room);
+
+        var invite = await ReceiveUpdateAsync<Request>(bob, r => r.Value is RoomInvite i && i.RoomId.Full == room.RoomId.Full, server.CancellationToken);
+        await Assert.That(((RoomInvite)invite.Value!).IsDirect).IsTrue();
+
+        await Assert.That(await alice.GetOrCreateDirectRoomAsync(bobId!, server.CancellationToken)).IsEqualTo(room);
+    }
+}

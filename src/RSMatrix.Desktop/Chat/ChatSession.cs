@@ -1,0 +1,410 @@
+using RSMatrix.Desktop.Content;
+
+namespace RSMatrix.Desktop.Chat;
+
+/// <summary>
+/// What the UI needs from a Matrix connection. <see cref="Matrix.MatrixChatSession"/> implements it with RSMatrix; tests
+/// use fakes.
+/// </summary>
+public interface IChatSession : IAsyncDisposable
+{
+    /// <summary>The user's name and picture from their profile. Changes from other apps come as <see cref="ProfileChanged"/>.</summary>
+    ChatUser CurrentUser { get; }
+
+    /// <summary>What others see of the current user, or null while the server hasn't told. Changes come as <see cref="PresenceChanged"/>.</summary>
+    ChatPresence? CurrentUserPresence { get; }
+
+    string ServerName { get; }
+
+    /// <summary>The homeserver's address and the Matrix versions it supports, or null when unknown.</summary>
+    ChatServer? Server { get; }
+
+    /// <summary>Single reader. Completes when the session ends.</summary>
+    IAsyncEnumerable<ChatEvent> ReadEventsAsync(CancellationToken cancellationToken);
+
+    /// <summary>Returns the event ID of the sent message.</summary>
+    /// <param name="replyToEventId">The message this one replies to, or null.</param>
+    /// <param name="threadRootId">The thread to send to, or null for the room's main timeline.</param>
+    Task<string> SendTextAsync(string roomId, string text, string? replyToEventId, string? threadRootId,
+        CancellationToken cancellationToken);
+
+    /// <summary>The largest file in bytes the server accepts, or null when it doesn't say.</summary>
+    long? MaxUploadSize { get; }
+
+    /// <summary>Uploads a file or image and sends it. Returns the event ID of the sent message.</summary>
+    /// <param name="replyToEventId">The message this one replies to, or null.</param>
+    /// <param name="threadRootId">The thread to send to, or null for the room's main timeline.</param>
+    Task<string> SendFileAsync(string roomId, OutgoingFile file, string? replyToEventId, string? threadRootId,
+        CancellationToken cancellationToken);
+
+    /// <summary>Replaces the text of the current user's message. The change comes back as <see cref="MessageUpdated"/>.</summary>
+    Task EditMessageAsync(string roomId, string eventId, string text, CancellationToken cancellationToken);
+
+    /// <summary>Deletes a message. Others see that a message was there. Comes back as <see cref="MessageUpdated"/>.</summary>
+    Task DeleteMessageAsync(string roomId, string eventId, CancellationToken cancellationToken);
+
+    /// <summary>Reacts to a message. The reaction comes back as a <see cref="ReactionReceived"/> event.</summary>
+    Task SendReactionAsync(string roomId, string targetEventId, string key, CancellationToken cancellationToken);
+
+    /// <summary>Takes back the current user's reaction. Comes back as a <see cref="ReactionRemoved"/> event.</summary>
+    Task RemoveReactionAsync(string roomId, string targetEventId, string key, CancellationToken cancellationToken);
+
+    /// <param name="beforeEventId">The oldest message loaded so far, or null to start at the newest message.</param>
+    Task<HistoryPage> LoadHistoryAsync(string roomId, string? beforeEventId, int limit, CancellationToken cancellationToken);
+
+    /// <summary>One message, for reply previews and thread roots outside the loaded history. Null when it can't be loaded.</summary>
+    Task<ChatMessage?> GetMessageAsync(string roomId, string eventId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The first message from someone else in the room's main timeline that the user hasn't read, or null. Call it before
+    /// marking the room as read.
+    /// </summary>
+    Task<string?> GetFirstUnreadEventIdAsync(string roomId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Marks the room as read up to its newest message. The new counts come back as <see cref="RoomUpdated"/>.
+    /// Calls while one is under way are combined.
+    /// </summary>
+    Task MarkAsReadAsync(string roomId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Marks the room as read up to a message, for a user who scrolled up. Never moves the read state backwards. The new
+    /// counts come back as <see cref="RoomUpdated"/>.
+    /// </summary>
+    Task MarkAsReadUpToAsync(string roomId, string eventId, CancellationToken cancellationToken);
+
+    /// <summary>All reactions to a message, or null when the message can't be loaded.</summary>
+    Task<IReadOnlyList<ChatReaction>?> GetReactionsAsync(string roomId, string eventId, CancellationToken cancellationToken);
+
+    /// <summary>Joined and invited members of the room, in no particular order.</summary>
+    Task<IReadOnlyList<ChatMember>> GetMembersAsync(string roomId, CancellationToken cancellationToken);
+
+    /// <summary>The users banned from the room.</summary>
+    Task<IReadOnlyList<ChatBan>> GetBannedUsersAsync(string roomId, CancellationToken cancellationToken);
+
+    /// <summary>Removes a member from the room, or withdraws their invite.</summary>
+    Task KickAsync(string roomId, string userId, string? reason, CancellationToken cancellationToken);
+
+    /// <summary>Removes a user from the room and keeps them out until unbanned.</summary>
+    Task BanAsync(string roomId, string userId, string? reason, CancellationToken cancellationToken);
+
+    Task UnbanAsync(string roomId, string userId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The room's newest message the session holds, leaving out ignored users, or null when it holds none. The room list
+    /// reads it again after ignoring someone.
+    /// </summary>
+    ChatMessage? GetLatestMessage(string roomId);
+
+    /// <summary>The users the current user ignores, in every room. Changes from other apps come as <see cref="IgnoredUsersChanged"/>.</summary>
+    IReadOnlyList<ChatUser> IgnoredUsers { get; }
+
+    /// <summary>Hides the user's messages and reactions in every room. Loaded timelines need loading again.</summary>
+    Task IgnoreUserAsync(string userId, CancellationToken cancellationToken);
+
+    /// <summary>Shows the user's messages again, except those sent while they were ignored.</summary>
+    Task UnignoreUserAsync(string userId, CancellationToken cancellationToken);
+
+    /// <summary>Returns the whole file, or null when it is not available.</summary>
+    Task<byte[]?> DownloadMediaAsync(string mxcUri, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Writes the whole file into <paramref name="destination"/>, for files too large to hold in memory. Throws when
+    /// the file is not available or turns out damaged, possibly after writing part of it.
+    /// </summary>
+    Task DownloadMediaAsync(string mxcUri, Stream destination, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Returns a smaller version of an image for display, or null when there is none. It can be smaller or larger
+    /// than asked, for example when the sender made it.
+    /// </summary>
+    /// <param name="crop">Cuts the image to the aspect ratio of <paramref name="width"/> and <paramref name="height"/>, for avatars.</param>
+    Task<byte[]?> DownloadThumbnailAsync(string mxcUri, int width, int height, bool crop, CancellationToken cancellationToken);
+
+    /// <summary>Sets whether others see the current user online, away or offline. It stays until changed.</summary>
+    Task SetPresenceAsync(PresenceState state, CancellationToken cancellationToken);
+
+    /// <summary>Sets the text others see with the current user's presence. Null clears it.</summary>
+    Task SetStatusMessageAsync(string? statusMessage, CancellationToken cancellationToken);
+
+    /// <summary>Sets the name in the user's profile, which shows in every room.</summary>
+    Task SetDisplayNameAsync(string name, CancellationToken cancellationToken);
+
+    /// <summary>Uploads a picture and sets it in the user's profile, which shows in every room.</summary>
+    Task SetAvatarAsync(EncodedImage picture, CancellationToken cancellationToken);
+
+    /// <summary>Removes the picture from the user's profile.</summary>
+    Task RemoveAvatarAsync(CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Tells the room whether the user is typing. Call it on every change of the composer's text: typing ends by itself a
+    /// few seconds after the last call with true, and the session limits how often it tells the server.
+    /// </summary>
+    Task SetTypingAsync(string roomId, bool isTyping, CancellationToken cancellationToken);
+
+    /// <summary>Whether this login can take part in chats, or what the user has to do first. Changes come as <see cref="LoginSecurityChanged"/>.</summary>
+    LoginSecurity Security { get; }
+
+    /// <summary>Creates the account's encryption keys and confirms this login. Returns the recovery key.</summary>
+    Task<string> SetUpEncryptionAsync();
+
+    /// <summary>Confirms this login with the account's recovery key. Throws <see cref="ArgumentException"/> when the key is wrong.</summary>
+    Task ConfirmWithRecoveryKeyAsync(string recoveryKey);
+
+    /// <summary>Replaces the account's encryption keys and confirms this login. Returns the new recovery key.</summary>
+    Task<string> ResetEncryptionAsync(string password);
+
+    /// <summary>
+    /// Asks the user's other confirmed apps to confirm this login by comparing emojis. Returns once the request is out.
+    /// Failures throw with a message for the user.
+    /// </summary>
+    Task<IEmojiConfirmation> ConfirmFromOtherAppAsync(CancellationToken cancellationToken);
+
+    /// <summary>The room a link points at, or null when it isn't a link to a room.</summary>
+    ChatRoomLink? ReadRoomLink(string link);
+
+    /// <summary>
+    /// Joins a room by room ID, alias or link and returns the room's ID. The room comes as <see cref="RoomJoined"/>.
+    /// Throws <see cref="ArgumentException"/> for text that is no room.
+    /// </summary>
+    Task<string> JoinRoomAsync(string roomIdAliasOrLink, CancellationToken cancellationToken);
+
+    /// <summary>Creates a private room and returns its ID. The room comes as <see cref="RoomJoined"/>.</summary>
+    Task<string> CreateRoomAsync(string name, CancellationToken cancellationToken);
+
+    /// <summary>Leaves the room. It comes as <see cref="RoomLeft"/>.</summary>
+    Task LeaveRoomAsync(string roomId, CancellationToken cancellationToken);
+
+    /// <summary>Marks the room as favourite or takes that back. The change comes as <see cref="RoomUpdated"/>.</summary>
+    Task SetFavouriteAsync(string roomId, bool isFavourite, CancellationToken cancellationToken);
+
+    /// <summary>Invites a user. Throws <see cref="ArgumentException"/> when the text isn't a user ID.</summary>
+    Task InviteAsync(string roomId, string userId, CancellationToken cancellationToken);
+
+    /// <summary>Joins the room of an <see cref="InviteReceived"/>. The room comes as <see cref="RoomJoined"/>.</summary>
+    Task AcceptInviteAsync(string roomId, CancellationToken cancellationToken);
+
+    /// <summary>Rejects an <see cref="InviteReceived"/>. The inviter sees that.</summary>
+    Task DeclineInviteAsync(string roomId, CancellationToken cancellationToken);
+
+    /// <summary>Removes this login from the account. The session ends; dispose it afterwards.</summary>
+    Task SignOutAsync();
+}
+
+/// <summary>
+/// Confirming this login by comparing emojis with another app where the user is signed in. Failures throw with a message
+/// for the user. Disposing cancels it.
+/// </summary>
+public interface IEmojiConfirmation : IAsyncDisposable
+{
+    /// <summary>Waits until another app accepted, then returns the emojis both apps show.</summary>
+    Task<IReadOnlyList<ConfirmationEmoji>> GetEmojisAsync(CancellationToken cancellationToken);
+
+    /// <summary>The emojis match. Returns once the other app agreed as well and this login is confirmed.</summary>
+    Task ConfirmAsync(CancellationToken cancellationToken);
+}
+
+public sealed record ConfirmationEmoji(string Symbol, string Name);
+
+/// <summary>Whether this login can take part in chats.</summary>
+public enum LoginSecurity
+{
+    Confirmed,
+
+    /// <summary>The account has no encryption yet; the app sets it up and shows the recovery key.</summary>
+    EncryptionNotSetUp,
+
+    /// <summary>The account uses encryption, and this login isn't confirmed.</summary>
+    NotConfirmed,
+}
+
+/// <summary>A file to send.</summary>
+/// <param name="OpenContent">Opens the content for reading; called again when sending is retried.</param>
+/// <param name="Image">Set for images, which others see in the timeline.</param>
+public sealed record OutgoingFile(string FileName, string MimeType, long Size, Func<Stream> OpenContent, OutgoingImage? Image = null);
+
+/// <param name="Thumbnail">A smaller version for previews, or null when the image is small itself.</param>
+public sealed record OutgoingImage(int Width, int Height, EncodedImage? Thumbnail);
+
+/// <param name="AvatarUrl">The user's picture as an mxc:// URI, or null to show a letter.</param>
+public sealed record ChatUser(string UserId, string DisplayName, string? AvatarUrl = null);
+
+/// <param name="SpecVersions">The Matrix versions the server supports, oldest first, like "r0.6.1", "v1.1" … "v1.12".</param>
+public sealed record ChatServer(string Address, IReadOnlyList<string> SpecVersions);
+
+/// <param name="Presence">Null while the server hasn't told.</param>
+/// <param name="CanKick">The current user may remove the member, or withdraw their invite.</param>
+public sealed record ChatMember(ChatUser User, bool IsInvited, ChatPresence? Presence = null, ChatRole Role = ChatRole.User,
+    bool IsIgnored = false, bool CanKick = false, bool CanBan = false);
+
+/// <param name="BannedBy">Null when the session doesn't know.</param>
+public sealed record ChatBan(ChatUser User, ChatUser? BannedBy, string? Reason, bool CanUnban);
+
+/// <summary>Someone else removed or banned the current user from a room.</summary>
+public sealed record ChatRemoval(ChatUser By, string? Reason, bool IsBanned);
+
+/// <summary>A member's rank in a room.</summary>
+public enum ChatRole
+{
+    User,
+    /// <summary>May change room settings and usually delete messages of others.</summary>
+    Moderator,
+    /// <summary>May change who is a moderator or admin.</summary>
+    Admin,
+    /// <summary>Created the room. Ranks above admins and can't be demoted.</summary>
+    Creator,
+}
+
+/// <summary>What the current user may do in a room.</summary>
+public sealed record ChatRoomPermissions(bool SendMessages, bool SendReactions, bool Invite, bool DeleteOthersMessages)
+{
+    public static ChatRoomPermissions All { get; } = new(SendMessages: true, SendReactions: true, Invite: true, DeleteOthersMessages: true);
+}
+
+public enum PresenceState
+{
+    Online,
+    Away,
+    Offline,
+}
+
+/// <summary>A user's presence as the server reported it.</summary>
+/// <param name="StatusMessage">A text the user set, like "lunch".</param>
+/// <param name="LastActiveAt">When the user was last active, as of the report.</param>
+/// <param name="IsCurrentlyActive">The user is active right now, whatever <paramref name="LastActiveAt"/> says.</param>
+public sealed record ChatPresence(PresenceState State, string? StatusMessage = null, DateTimeOffset? LastActiveAt = null,
+    bool IsCurrentlyActive = false);
+
+/// <param name="Key">Usually an emoji. A user reacts at most once with the same key.</param>
+public sealed record ChatReaction(string Key, IReadOnlyList<ChatUser> Users);
+
+/// <param name="AvatarUrl">The room's picture as an mxc:// URI, or null to show a letter.</param>
+/// <param name="NotificationCount">Unread messages that notify the user, counted by the server.</param>
+/// <param name="MentionCount">Unread messages that mention the user, counted by the server.</param>
+/// <param name="HasUnread">Someone else wrote since the user read the room, also in rooms that don't notify.</param>
+/// <param name="JoinedMemberCount">As the server counts them, including the current user. Zero when unknown.</param>
+public sealed record ChatRoomInfo(string RoomId, string Name, bool IsEncrypted, bool IsDirect, string? AvatarUrl = null,
+    int NotificationCount = 0, int MentionCount = 0, bool HasUnread = false, int JoinedMemberCount = 0, int InvitedMemberCount = 0)
+{
+    public ChatRoomPermissions Permissions { get; init; } = ChatRoomPermissions.All;
+    /// <summary>Favourites come first in their group of the room list.</summary>
+    public bool IsFavourite { get; init; }
+}
+
+/// <summary>A link to a room.</summary>
+/// <param name="Name">The alias or room ID the link points at.</param>
+/// <param name="JoinedRoomId">The room's ID when the user is in it already.</param>
+public sealed record ChatRoomLink(string Name, string? JoinedRoomId);
+
+/// <param name="AvatarUrl">The space's picture as an mxc:// URI, or null to show a letter.</param>
+/// <param name="RoomIds">The joined rooms the space lists, in the space's order.</param>
+public sealed record ChatSpaceInfo(string SpaceId, string Name, string? AvatarUrl, IReadOnlyList<string> RoomIds);
+
+public enum ChatMessageKind
+{
+    Text,
+    Notice,
+    Emote,
+    Image,
+}
+
+/// <param name="Body">Plain text, used for previews and copying.</param>
+/// <param name="ThreadRootId">Event ID of the thread's first message when this is a reply in a thread.</param>
+/// <param name="ReplyToEventId">The message this one replies to.</param>
+/// <param name="Source">The event as JSON, when the session has it.</param>
+/// <param name="Reactions">The reactions when the session delivered the message. Later ones come as events.</param>
+/// <param name="IsEdited">The text is from an edit.</param>
+/// <param name="IsDeleted">The sender or a moderator deleted the message; its text and content are empty.</param>
+public sealed record ChatMessage(
+    string RoomId,
+    string EventId,
+    ChatUser Sender,
+    DateTimeOffset Timestamp,
+    ChatMessageKind Kind,
+    string Body,
+    MessageDocument Content,
+    bool IsEncrypted,
+    string? ThreadRootId = null,
+    string? ReplyToEventId = null,
+    string? Source = null,
+    IReadOnlyList<ChatReaction>? Reactions = null,
+    bool IsEdited = false,
+    bool IsDeleted = false);
+
+/// <param name="Messages">Oldest first.</param>
+/// <param name="HasMore">False when the page reached the start of the room.</param>
+public sealed record HistoryPage(IReadOnlyList<ChatMessage> Messages, bool HasMore);
+
+public enum ConnectionState
+{
+    Connecting,
+    Online,
+    Reconnecting,
+    Stopped,
+}
+
+public abstract record ChatEvent;
+
+/// <summary>The user is in this room: at the start of the session, or after joining.</summary>
+/// <param name="LatestMessage">The room's newest message, for the room list, or null when the session holds none.</param>
+public sealed record RoomJoined(ChatRoomInfo Room, ChatMessage? LatestMessage) : ChatEvent;
+
+public sealed record RoomUpdated(ChatRoomInfo Room) : ChatEvent;
+
+/// <summary>
+/// Someone invited the user to a room or space. It waits for an answer; an unanswered invite comes again in the next
+/// session.
+/// </summary>
+/// <param name="Name">The room's name, else its alias, else the inviter's name, since direct chats have no name.</param>
+public sealed record InviteReceived(string RoomId, string Name, ChatUser From, string? Topic, bool IsDirect, bool IsSpace) : ChatEvent;
+
+/// <summary>The user left the room, or was kicked or banned.</summary>
+/// <param name="Removal">Set when someone else removed the user.</param>
+public sealed record RoomLeft(string RoomId, ChatRemoval? Removal = null) : ChatEvent;
+
+/// <summary>The user's spaces in their order. Comes at the start and after any change to a space or its rooms.</summary>
+public sealed record SpacesChanged(IReadOnlyList<ChatSpaceInfo> Spaces) : ChatEvent;
+
+public sealed record MessageReceived(ChatRoomInfo Room, ChatMessage Message) : ChatEvent;
+
+/// <summary>
+/// The session missed messages in the room, usually after being offline for a while. The messages that follow come
+/// after a gap, so the room's loaded messages should be loaded again.
+/// </summary>
+public sealed record MessagesSkipped(string RoomId) : ChatEvent;
+
+/// <summary>A message was edited or deleted.</summary>
+/// <param name="Message">The message as it is now, or null when the session doesn't hold it.</param>
+public sealed record MessageUpdated(string RoomId, string EventId, ChatMessage? Message) : ChatEvent;
+
+/// <param name="Key">Usually an emoji. A user reacts at most once with the same key.</param>
+public sealed record ReactionReceived(string RoomId, string TargetEventId, string Key, ChatUser Sender) : ChatEvent;
+
+public sealed record ReactionRemoved(string RoomId, string TargetEventId, string Key, ChatUser Sender) : ChatEvent;
+
+/// <summary>The reactions of a message changed.</summary>
+/// <param name="Reactions">All reactions the message has now, or null when the session doesn't hold the message.</param>
+public sealed record ReactionsChanged(string RoomId, string TargetEventId, IReadOnlyList<ChatReaction>? Reactions) : ChatEvent;
+
+/// <summary>Who is typing in the room right now, without the current user. Replaces the earlier list.</summary>
+public sealed record TypingChanged(string RoomId, IReadOnlyList<ChatUser> Users) : ChatEvent;
+
+/// <summary>The user has read the room up to this event. Replaces the user's earlier receipt in the room.</summary>
+public sealed record ReceiptReceived(string RoomId, string EventId, ChatUser User) : ChatEvent;
+
+public sealed record ConnectionChanged(ConnectionState State, string? Detail) : ChatEvent;
+
+/// <summary>The current user ignored someone or stopped ignoring them in another app. Loaded timelines need loading again.</summary>
+public sealed record IgnoredUsersChanged : ChatEvent;
+
+/// <summary>The current user changed their name or picture in another app.</summary>
+public sealed record ProfileChanged(ChatUser User) : ChatEvent;
+
+/// <summary>A user's presence or status text changed. Comes for the current user too.</summary>
+public sealed record PresenceChanged(string UserId, ChatPresence Presence) : ChatEvent;
+
+/// <summary>Another app set up or reset the account's encryption, so this login needs to be confirmed again.</summary>
+public sealed record LoginSecurityChanged(LoginSecurity Security) : ChatEvent;
+
+/// <summary>A problem the session keeps running through, like a message that could not be decrypted.</summary>
+public sealed record IssueReported(string Message, string? RoomId) : ChatEvent;

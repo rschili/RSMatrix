@@ -1,0 +1,129 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:RSMatrix.Desktop.ViewModels"
+             x:Class="RSMatrix.Desktop.Views.SettingsDialog"
+             x:DataType="vm:SettingsViewModel" Focusable="True">
+  <UserControl.Resources>
+    <ResourceDictionary>
+      <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Light">
+          <ImageBrush x:Key="ComfortableLayoutPreview" Source="/Assets/LayoutPreviews/comfortable-light.png" />
+          <ImageBrush x:Key="ClassicLayoutPreview" Source="/Assets/LayoutPreviews/classic-light.png" />
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="Dark">
+          <ImageBrush x:Key="ComfortableLayoutPreview" Source="/Assets/LayoutPreviews/comfortable-dark.png" />
+          <ImageBrush x:Key="ClassicLayoutPreview" Source="/Assets/LayoutPreviews/classic-dark.png" />
+        </ResourceDictionary>
+      </ResourceDictionary.ThemeDictionaries>
+    </ResourceDictionary>
+  </UserControl.Resources>
+
+  <Panel Classes="dialogBackdrop">
+    <!-- Fills the window up to 760 by 500, so switching pages keeps its size. -->
+    <Border Classes="dialog" MaxWidth="760" MaxHeight="500" Margin="24" HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
+      <DockPanel>
+        <Border DockPanel.Dock="Bottom" Classes="dialogButtons">
+          <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+            <Button MinWidth="88" HorizontalContentAlignment="Center" Content="Cancel" Command="{Binding CancelCommand}"
+                    ToolTip.Tip="Esc" />
+            <Button MinWidth="88" HorizontalContentAlignment="Center" Classes="accent" Content="Save changes"
+                    Command="{Binding SaveCommand}" />
+          </StackPanel>
+        </Border>
+
+        <!-- Categories -->
+        <Border DockPanel.Dock="Left" Width="190" Background="{DynamicResource SidebarBackgroundBrush}">
+          <ListBox x:Name="Categories" Classes="sidebar" Margin="0,12" SelectedIndex="0">
+            <ListBoxItem Content="Appearance" />
+            <ListBoxItem Content="Text" />
+            <ListBoxItem Content="Room list" />
+            <ListBoxItem Content="Presence" />
+          </ListBox>
+        </Border>
+
+        <!-- One page per category, in the same order -->
+        <Carousel SelectedIndex="{Binding #Categories.SelectedIndex}">
+          <ScrollViewer>
+            <StackPanel Classes="settingsPage">
+              <TextBlock Classes="title" Text="Appearance" />
+              <StackPanel Spacing="6">
+                <TextBlock Text="Theme" />
+                <ComboBox Width="240" ItemsSource="{Binding Themes}" SelectedItem="{Binding Theme}">
+                  <ComboBox.ItemTemplate>
+                    <DataTemplate x:DataType="vm:ThemeOption">
+                      <TextBlock Text="{Binding Label}" />
+                    </DataTemplate>
+                  </ComboBox.ItemTemplate>
+                </ComboBox>
+              </StackPanel>
+              <StackPanel Spacing="6">
+                <TextBlock Text="Message layout" />
+                <StackPanel Orientation="Horizontal" Spacing="16">
+                  <RadioButton Classes="card" GroupName="MessageLayout" IsChecked="{Binding IsComfortableLayout}">
+                    <StackPanel Spacing="8">
+                      <Border Classes="layoutPreview" Background="{DynamicResource ComfortableLayoutPreview}" />
+                      <TextBlock Text="Comfortable" />
+                    </StackPanel>
+                  </RadioButton>
+                  <RadioButton Classes="card" GroupName="MessageLayout" IsChecked="{Binding IsClassicLayout}">
+                    <StackPanel Spacing="8">
+                      <Border Classes="layoutPreview" Background="{DynamicResource ClassicLayoutPreview}" />
+                      <TextBlock Text="Classic" />
+                    </StackPanel>
+                  </RadioButton>
+                </StackPanel>
+              </StackPanel>
+            </StackPanel>
+          </ScrollViewer>
+
+          <ScrollViewer>
+            <StackPanel Classes="settingsPage">
+              <TextBlock Classes="title" Text="Text" />
+              <Grid ColumnDefinitions="Auto,240" RowDefinitions="Auto,Auto" ColumnSpacing="16" RowSpacing="10" HorizontalAlignment="Left">
+                <TextBlock VerticalAlignment="Center" Text="Font" />
+                <ComboBox Grid.Column="1" HorizontalAlignment="Stretch" MaxDropDownHeight="360"
+                          ItemsSource="{Binding FontFamilies}" SelectedItem="{Binding FontFamily}" />
+
+                <TextBlock Grid.Row="1" VerticalAlignment="Center" Text="Text size" />
+                <ComboBox Grid.Row="1" Grid.Column="1" HorizontalAlignment="Stretch" MaxDropDownHeight="360"
+                          ItemsSource="{Binding FontSizes}" SelectedItem="{Binding FontSize}" />
+              </Grid>
+              <Border Classes="composer" Padding="14,10">
+                <TextBlock TextWrapping="Wrap" FontFamily="{Binding PreviewFontFamily}" FontSize="{Binding FontSize}"
+                           Text="The quick brown fox jumps over the lazy dog. 0123456789" />
+              </Border>
+            </StackPanel>
+          </ScrollViewer>
+
+          <ScrollViewer>
+            <StackPanel Classes="settingsPage">
+              <TextBlock Classes="title" Text="Room list" />
+              <StackPanel Spacing="2">
+                <CheckBox IsChecked="{Binding ShowRoomIcons}" Content="Show room icons" />
+                <CheckBox IsChecked="{Binding ShowRoomPreviews}" Content="Show the latest message below room names" />
+              </StackPanel>
+            </StackPanel>
+          </ScrollViewer>
+
+          <ScrollViewer>
+            <StackPanel Classes="settingsPage">
+              <TextBlock Classes="title" Text="Presence" />
+              <StackPanel Spacing="6">
+                <TextBlock Text="Show me as idle after" />
+                <ComboBox Width="240" ItemsSource="{Binding IdleTimes}" SelectedItem="{Binding IdleTime}">
+                  <ComboBox.ItemTemplate>
+                    <DataTemplate x:DataType="vm:IdleTimeOption">
+                      <TextBlock Text="{Binding Label}" />
+                    </DataTemplate>
+                  </ComboBox.ItemTemplate>
+                </ComboBox>
+                <TextBlock Classes="caption secondary" TextWrapping="Wrap" MaxWidth="460" HorizontalAlignment="Left"
+                           Text="Without mouse or keyboard input in the app for that long, others see you as away. You're back online with the next input. This only applies while your presence is set to Online." />
+              </StackPanel>
+            </StackPanel>
+          </ScrollViewer>
+        </Carousel>
+      </DockPanel>
+    </Border>
+  </Panel>
+</UserControl>

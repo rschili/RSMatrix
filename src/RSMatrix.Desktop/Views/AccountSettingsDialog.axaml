@@ -1,0 +1,42 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:RSMatrix.Desktop.ViewModels"
+             xmlns:views="using:RSMatrix.Desktop.Views"
+             x:Class="RSMatrix.Desktop.Views.AccountSettingsDialog"
+             x:DataType="vm:AccountSettingsViewModel" Focusable="True">
+  <Panel Classes="dialogBackdrop">
+    <Border Classes="dialog" MaxWidth="760" MaxHeight="500" Margin="24" HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
+      <DockPanel>
+        <Border DockPanel.Dock="Bottom" Classes="dialogButtons">
+          <Button MinWidth="88" HorizontalAlignment="Right" HorizontalContentAlignment="Center" Content="Close"
+                  Command="{Binding CloseCommand}" ToolTip.Tip="Esc" />
+        </Border>
+
+        <!-- Pages -->
+        <Border DockPanel.Dock="Left" Width="190" Background="{DynamicResource SidebarBackgroundBrush}">
+          <ListBox x:Name="Pages" Classes="sidebar" Margin="0,12" SelectedIndex="0">
+            <ListBoxItem Content="Profile" />
+            <ListBoxItem Content="Ignored users" />
+          </ListBox>
+        </Border>
+
+        <!-- One page per entry, in the same order -->
+        <Carousel SelectedIndex="{Binding #Pages.SelectedIndex}">
+          <ScrollViewer>
+            <views:ProfilePage DataContext="{Binding Profile}" />
+          </ScrollViewer>
+          <ScrollViewer>
+            <StackPanel Classes="settingsPage">
+              <TextBlock Classes="title" Text="Ignored users" />
+              <TextBlock Classes="secondary" TextWrapping="Wrap" IsVisible="{Binding HasNoIgnoredUsers}"
+                         Text="You don't ignore anyone. To ignore someone, right-click them in a room's member list." />
+              <TextBlock Classes="caption secondary" TextWrapping="Wrap" IsVisible="{Binding !HasNoIgnoredUsers}"
+                         Text="You don't see their messages, reactions or invites in any room." />
+              <ItemsControl ItemsSource="{Binding IgnoredUsers}" />
+            </StackPanel>
+          </ScrollViewer>
+        </Carousel>
+      </DockPanel>
+    </Border>
+  </Panel>
+</UserControl>

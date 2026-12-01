@@ -394,10 +394,14 @@ FodyWeavers.xsd
 *.msm
 *.msp
 
+# Rust build output of the interop test peer
+src/RSMatrix.IntegrationTests/RustPeer/target/
+
 # JetBrains Rider
 *.sln.iml
 .env
 temp/
+plans/
 
 # AI instructions
 AGENTS.md

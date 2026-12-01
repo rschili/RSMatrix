@@ -16,7 +16,6 @@ public class SyncResilienceTests
     public async Task MalformedEvents_DoNotDiscardOtherEventsOrRooms()
     {
         using var context = new MatrixTestContext();
-        context.Client.AutoJoinOnInvite = true;
         await context.Process("""
         {"next_batch":"next","account_data":{"events":[null]},"presence":{"events":[null,
           {"type":"m.presence","sender":"@alice:example.org","content":{"presence":"invalid"}},
@@ -31,51 +30,13 @@ public class SyncResilienceTests
              {"type":"m.room.member","state_key":"@bot:example.org","sender":"@alice:example.org","content":{"membership":"invite","is_direct":true}}]}}}}}
         """.Replace("{{Message}}", Message));
 
-        var messages = new List<Models.ReceivedTextMessage>();
-        while (context.Client.Messages.TryRead(out var message)) messages.Add(message);
+        var updates = context.ReadUpdates();
+        var messages = updates.Select(u => u.Value).OfType<Models.NewMessage>().Select(u => u.Message).ToList();
         await Assert.That(messages.Count).IsEqualTo(2);
         await Assert.That(messages[0].Sender.User.Presence).IsEqualTo(Models.Presence.Online);
-        await Assert.That(context.Room("!invite:example.org").IsDirect).IsTrue();
+        var invites = updates.Select(u => u.Value).OfType<Models.Request>().Select(r => (Models.RoomInvite)r.Value!).ToList();
+        await Assert.That(string.Join(",", invites.Select(i => $"{i.RoomId.Full}:{i.IsDirect}"))).IsEqualTo("!broken:example.org:False,!invite:example.org:True");
         await Assert.That(context.Logs.Any(l => l.Level == LogLevel.Error)).IsFalse();
-    }
-
-    [Test]
-    public async Task FailedOptionalRequests_DoNotDiscardMessages_OrStopLaterInvites()
-    {
-        using var context = new MatrixTestContext();
-        context.Client.AutoJoinOnInvite = true;
-        context.Send = (request, _) => Task.FromResult(
-            Uri.UnescapeDataString(request.RequestUri!.AbsolutePath).Contains("!broken:") || request.RequestUri.AbsolutePath.EndsWith("/read_markers")
-                ? MatrixTestContext.Json("""{"errcode":"M_FORBIDDEN"}""", HttpStatusCode.Forbidden)
-                : MatrixTestContext.Json("""{"room_id":"!invite:example.org"}"""));
-        await context.Process("""
-        {"next_batch":"next","rooms":{"join":{"!room:example.org":{"timeline":{"events":[{{Message}}]}}},
-        "invite":{"!broken:example.org":{},"!invite:example.org":{}}}}
-        """.Replace("{{Message}}", Message));
-        await Assert.That(context.Client.Messages.TryRead(out _)).IsTrue();
-        await Assert.That(context.Requests.Count(r => r.Path.EndsWith("/join"))).IsEqualTo(2);
-        await Assert.That(context.Requests.Any(r => r.Path.EndsWith("/read_markers"))).IsTrue();
-        await Assert.That(context.Room().LastReceiptEventId).IsNull();
-    }
-
-    [Test]
-    [Arguments(true)]
-    [Arguments(false)]
-    public async Task CallerCancellationDuringSideEffects_Propagates(bool invite)
-    {
-        using var context = new MatrixTestContext();
-        context.Client.AutoJoinOnInvite = invite;
-        context.Send = (_, _) =>
-        {
-            context.Lifetime.Cancel();
-            // Deliberately a plain OCE, not just TaskCanceledException.
-            throw new OperationCanceledException(context.Lifetime.Token);
-        };
-        var json = invite
-            ? """{"next_batch":"next","rooms":{"invite":{"!invite:example.org":{}}}}"""
-            : """{"next_batch":"next","rooms":{"join":{"!room:example.org":{"timeline":{"events":[{{Message}}]}}}}} """.Replace("{{Message}}", Message);
-        await Assert.ThrowsAsync<OperationCanceledException>(() => context.Process(json));
-        await Assert.That(context.Requests.Count).IsEqualTo(1);
     }
 
     [Test]
@@ -104,31 +65,93 @@ public class SyncResilienceTests
               """.Replace("{{Message}}", Message))
             : MatrixTestContext.Json("""{"errcode":"M_UNKNOWN_TOKEN"}""", HttpStatusCode.Unauthorized));
         await context.Client.SyncAsync();
-        await Assert.That(context.Client.Messages.TryRead(out _)).IsTrue();
+        // The first sync has no sync position, so its message only goes to the room's history.
+        await Assert.That(context.ReadMessages()).IsEmpty();
+        await Assert.That((await context.Room().GetMessagesAsync(1)).Single().Id).IsEqualTo("$message");
         var syncs = context.Requests.Where(r => r.Path.Contains("/sync")).ToList();
         await Assert.That(syncs.Count).IsEqualTo(2);
         await Assert.That(syncs[1].Path.Contains("since=after_bad_presence")).IsTrue();
     }
 
     [Test]
+    public async Task SyncWithoutPosition_KeepsMessagesInHistory_AndReportsOnlyLaterOnes()
+    {
+        using var context = new MatrixTestContext();
+        const string encrypted = """
+            {"type":"m.room.encrypted","sender":"@alice:example.org","event_id":"$encrypted","origin_server_ts":1700000000001,
+             "content":{"algorithm":"m.megolm.v1.aes-sha2","ciphertext":"x","session_id":"s"}}
+            """;
+        const string reaction = """
+            {"type":"m.reaction","sender":"@alice:example.org","event_id":"$reaction","origin_server_ts":1700000000002,
+             "content":{"m.relates_to":{"rel_type":"m.annotation","event_id":"$message","key":"👍"}}}
+            """;
+        const string invite = """
+            "invite":{"!invite:example.org":{"invite_state":{"events":[
+              {"type":"m.room.member","state_key":"@bot:example.org","sender":"@alice:example.org","content":{"membership":"invite"}}]}}}
+            """;
+        var syncCount = 0;
+        context.Send = (request, _) => Task.FromResult(!request.RequestUri!.AbsolutePath.EndsWith("/sync")
+            ? MatrixTestContext.Json("{}")
+            : ++syncCount switch
+            {
+                1 => MatrixTestContext.Json("""
+                    {"next_batch":"first","rooms":{"join":{"!room:example.org":{"timeline":{"events":[{{Message}},{{Encrypted}},{{Reaction}}]}}},
+                     {{Invite}}}}
+                    """.Replace("{{Message}}", Message).Replace("{{Encrypted}}", encrypted).Replace("{{Reaction}}", reaction).Replace("{{Invite}}", invite)),
+                2 => MatrixTestContext.Json("""
+                    {"next_batch":"second","rooms":{"join":{"!room:example.org":{"timeline":{"events":[{{Message}}]}}}}}
+                    """.Replace("{{Message}}", Message.Replace("$message", "$later"))),
+                _ => MatrixTestContext.Json("""{"errcode":"M_UNKNOWN_TOKEN"}""", HttpStatusCode.Unauthorized),
+            });
+        await context.Client.SyncAsync();
+
+        var updates = context.ReadUpdates().Select(u => u.Value).ToList();
+        await Assert.That(updates.OfType<Models.NewMessage>().Select(m => m.Message.Id)).IsEquivalentTo(["$later"]);
+        await Assert.That(updates.OfType<Models.MessageChanged>().Any()).IsFalse();
+        await Assert.That(updates.OfType<Models.ClientIssue>().Any(i => i.Kind == Models.ClientIssueKind.DecryptionFailed)).IsFalse();
+        await Assert.That(updates.OfType<Models.Request>().Count()).IsEqualTo(1);
+        var history = await context.Room().GetMessagesAsync(2);
+        await Assert.That(history.Select(m => m.Id)).IsEquivalentTo(["$message", "$later"]);
+        await Assert.That(history[0].Reactions.Count).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task LatestMessage_IsTheNewestMessageInTheCache()
+    {
+        using var context = new MatrixTestContext();
+        await Assert.That(context.Room().LatestMessage).IsNull();
+        const string reaction = """
+            {"type":"m.reaction","sender":"@alice:example.org","event_id":"$reaction","origin_server_ts":1700000000002,
+             "content":{"m.relates_to":{"rel_type":"m.annotation","event_id":"$later","key":"👍"}}}
+            """;
+        await context.Process("""
+            {"next_batch":"next","rooms":{"join":{"!room:example.org":{"timeline":{"events":[{{Message}},{{Later}},{{Reaction}}]}}}}}
+            """.Replace("{{Message}}", Message).Replace("{{Later}}", Message.Replace("$message", "$later")).Replace("{{Reaction}}", reaction));
+
+        var latest = context.Room().LatestMessage;
+        await Assert.That(latest!.Id).IsEqualTo("$later");
+        await Assert.That(latest.Reactions.Count).IsEqualTo(1);
+    }
+
+    [Test]
     public async Task UnexpectedProcessingFailure_FaultsSyncInsteadOfAdvancing()
     {
-        using var context = new MatrixTestContext(new ThrowOnAccountDataLogger());
+        using var context = new MatrixTestContext(new ThrowOnPresenceLogger());
         context.Send = (_, _) => Task.FromResult(MatrixTestContext.Json("""
-            {"next_batch":"must_not_advance","account_data":{"events":[{"type":"com.example.test","content":{}}]}}
+            {"next_batch":"must_not_advance","presence":{"events":[{"type":"m.presence","sender":"@alice:example.org"}]}}
             """));
         await context.Client.SyncAsync();
-        await Assert.ThrowsAsync<InvalidOperationException>(async () => await context.Client.Messages.Completion);
+        await Assert.ThrowsAsync<InvalidOperationException>(async () => await context.Client.Updates.Completion);
         await Assert.That(context.Requests.Count).IsEqualTo(1);
     }
 
-    private sealed class ThrowOnAccountDataLogger : ILogger
+    private sealed class ThrowOnPresenceLogger : ILogger
     {
         public bool IsEnabled(LogLevel level) => true;
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
         public void Log<TState>(LogLevel level, EventId id, TState state, Exception? error, Func<TState, Exception?, string> formatter)
         {
-            if (formatter(state, error).StartsWith("Received account data event:"))
+            if (formatter(state, error).StartsWith("Received presence event without object content"))
                 throw new InvalidOperationException("Simulated unexpected processing failure");
         }
     }

@@ -1,0 +1,175 @@
+using RSMatrix.Desktop.Chat;
+using RSMatrix.Desktop.Content;
+using RSMatrix.Desktop.ViewModels;
+
+namespace RSMatrix.Desktop.Tests;
+
+public class EditAndDeleteTests
+{
+    private static readonly DateTimeOffset Noon = new(2026, 11, 24, 12, 0, 0, TimeSpan.Zero);
+    private static readonly ChatRoomInfo Room = new("!room:example.org", "Room", IsEncrypted: false, IsDirect: false);
+    private static readonly ChatUser Me = new("@me:example.org", "Me");
+    private static readonly ChatUser Alice = new("@alice:example.org", "Alice");
+
+    [Test]
+    public async Task Editing_Shows_The_New_Text_And_Gives_Back_The_Draft()
+    {
+        var session = new EditSession();
+        await using var chat = Chat(session);
+        var room = chat.Rooms.Single();
+        var mine = Find(room, "$mine");
+        var other = Find(room, "$alice");
+        room.Draft = "half-written";
+        room.StartReplyCommand.Execute(other);
+        session.Calls.Clear();
+
+        room.StartEditCommand.Execute(mine);
+        await Assert.That(room.Draft).IsEqualTo("Hello");
+        await Assert.That(room.ReplyingTo).IsNull();
+        room.Draft = "Hello there";
+        await room.SendCommand.ExecuteAsync(null);
+
+        await Assert.That(mine.Body).IsEqualTo("Hello there");
+        await Assert.That(mine.IsEdited).IsTrue();
+        await Assert.That(room.IsEditing).IsFalse();
+        await Assert.That(room.Draft).IsEqualTo("half-written");
+        await Assert.That(room.ReplyingTo).IsEqualTo(other);
+        await Assert.That(room.Timeline.MessageCount).IsEqualTo(3);
+        // Typing only for the restored draft, never for the text being edited.
+        await Assert.That(string.Join(",", session.Calls)).IsEqualTo("typing True,edit $mine Hello there");
+    }
+
+    [Test]
+    public async Task A_Failed_Edit_Puts_The_Old_Text_Back()
+    {
+        var session = new EditSession { Fail = true };
+        await using var chat = Chat(session);
+        var room = chat.Rooms.Single();
+        var mine = Find(room, "$mine");
+
+        room.StartEditCommand.Execute(mine);
+        room.Draft = "Changed";
+        await room.SendCommand.ExecuteAsync(null);
+
+        await Assert.That(mine.Body).IsEqualTo("Hello");
+        await Assert.That(mine.IsEdited).IsFalse();
+        await Assert.That(room.Issue).IsEqualTo("The message could not be edited: Refused.");
+    }
+
+    [Test]
+    public async Task Only_Own_Text_Messages_Can_Be_Edited_And_Up_Picks_The_Newest()
+    {
+        await using var chat = Chat(new EditSession());
+        var room = chat.Rooms.Single();
+        await Assert.That(Find(room, "$alice").CanEdit).IsFalse();
+        await Assert.That(Find(room, "$file").CanEdit).IsFalse();
+        await Assert.That(room.CanDelete(Find(room, "$file"))).IsTrue();
+
+        // The newest own message is a file, so Up does nothing.
+        room.EditLastMessage();
+        await Assert.That(room.IsEditing).IsFalse();
+
+        chat.Apply(new MessageReceived(Room, Text("$later", Me, "Later")));
+        room.EditLastMessage();
+        await Assert.That(room.Editing).IsEqualTo(Find(room, "$later"));
+        room.CancelEditCommand.Execute(null);
+        await Assert.That(room.Draft).IsEqualTo("");
+    }
+
+    [Test]
+    public async Task Deleting_Asks_First_And_Shows_The_Message_As_Deleted()
+    {
+        var session = new EditSession();
+        await using var chat = Chat(session);
+        var room = chat.Rooms.Single();
+        var mine = Find(room, "$mine");
+
+        room.DeleteCommand.Execute(mine);
+        await Assert.That(chat.Question?.Quote).IsEqualTo("Hello");
+        await chat.AnswerCommand.ExecuteAsync(chat.Question!.Choices[0]);
+        await Assert.That(chat.Question).IsNull();
+        await Assert.That(session.Calls).IsEmpty();
+
+        room.DeleteCommand.Execute(mine);
+        await chat.AnswerCommand.ExecuteAsync(chat.Question!.Choices.Single(c => c.IsAccent));
+        await Assert.That(mine.IsDeleted).IsTrue();
+        await Assert.That(chat.Question).IsNull();
+        await Assert.That(string.Join(",", session.Calls)).IsEqualTo("delete $mine");
+    }
+
+    [Test]
+    public async Task Messages_Of_Others_Can_Be_Deleted_Only_With_Permission()
+    {
+        var session = new EditSession();
+        await using var chat = Chat(session);
+        var room = chat.Rooms.Single();
+        var alices = Find(room, "$alice");
+
+        room.DeleteCommand.Execute(alices);
+        await Assert.That(chat.Question?.Title).IsEqualTo("Delete Alice's message?");
+        await chat.AnswerCommand.ExecuteAsync(chat.Question!.Choices[0]);
+
+        chat.Apply(new RoomUpdated(Room with { Permissions = ChatRoomPermissions.All with { DeleteOthersMessages = false } }));
+        await Assert.That(room.CanDelete(alices)).IsFalse();
+        await Assert.That(room.CanDelete(Find(room, "$mine"))).IsTrue();
+        room.DeleteCommand.Execute(alices);
+        await Assert.That(chat.Question).IsNull();
+    }
+
+    [Test]
+    public async Task A_Failed_Deletion_Brings_The_Message_Back()
+    {
+        await using var chat = Chat(new EditSession { Fail = true });
+        var room = chat.Rooms.Single();
+        var mine = Find(room, "$mine");
+
+        room.DeleteCommand.Execute(mine);
+        await chat.AnswerCommand.ExecuteAsync(chat.Question!.Choices.Single(c => c.IsAccent));
+
+        await Assert.That(mine.IsDeleted).IsFalse();
+        await Assert.That(mine.Body).IsEqualTo("Hello");
+        await Assert.That(room.Issue).IsEqualTo("The message could not be deleted: Refused.");
+    }
+
+    private static ChatViewModel Chat(EditSession session)
+    {
+        var chat = new ChatViewModel(session, _ => { });
+        chat.Apply(new MessageReceived(Room, Text("$alice", Alice, "Hi")));
+        chat.Apply(new MessageReceived(Room, Text("$mine", Me, "Hello")));
+        chat.Apply(new MessageReceived(Room, Text("$file", Me, "notes.txt") with
+        {
+            Content = new MessageDocument([new FileBlock("mxc://example.org/notes", "notes.txt", 12)]),
+        }));
+        return chat;
+    }
+
+    private static MessageViewModel Find(RoomViewModel room, string eventId) => room.Timeline.Messages.Find(eventId)!;
+
+    private static ChatMessage Text(string eventId, ChatUser sender, string body)
+        => new(Room.RoomId, eventId, sender, Noon, ChatMessageKind.Text, body, PlainTextParser.Parse(body), IsEncrypted: false);
+
+    /// <summary>Records edits, deletions and typing; <see cref="Fail"/> makes edits and deletions throw.</summary>
+    private sealed class EditSession : TestChatSession
+    {
+        public bool Fail { get; init; }
+        public List<string> Calls { get; } = [];
+
+        public override Task EditMessageAsync(string roomId, string eventId, string text, CancellationToken cancellationToken)
+        {
+            Calls.Add($"edit {eventId} {text}");
+            return Fail ? Task.FromException(new InvalidOperationException("Refused.")) : Task.CompletedTask;
+        }
+
+        public override Task DeleteMessageAsync(string roomId, string eventId, CancellationToken cancellationToken)
+        {
+            Calls.Add($"delete {eventId}");
+            return Fail ? Task.FromException(new InvalidOperationException("Refused.")) : Task.CompletedTask;
+        }
+
+        public override Task SetTypingAsync(string roomId, bool isTyping, CancellationToken cancellationToken)
+        {
+            Calls.Add($"typing {isTyping}");
+            return Task.CompletedTask;
+        }
+    }
+}

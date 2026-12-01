@@ -82,7 +82,7 @@ public class StateEventTests
             Event("m.room.message", "", """{"msgtype":"m.text","body":"not a message"}"""),
             Event("m.space.child", "!child:example.org", """{"via":["example.org"]}""")
         ]));
-        await Assert.That(client.Messages.TryRead(out _)).IsFalse();
+        await Assert.That(client.Updates.TryRead(out _)).IsFalse();
         await Assert.That(RoomFor(client).StateEvents.Count).IsEqualTo(2);
     }
 
@@ -109,24 +109,26 @@ public class StateEventTests
             Event("m.room.message", null, "{}"),
             Event("m.room.message", null, """{"msgtype":"m.text","body":"hello"}""")
         ]));
-        await Assert.That(RoomFor(client).DisplayName).IsEqualTo("Valid name");
-        await Assert.That(client.Messages.TryRead(out var message)).IsTrue();
-        await Assert.That(message!.Body).IsEqualTo("hello");
+        await Assert.That(RoomFor(client).Name).IsEqualTo("Valid name");
+        await Assert.That(client.Updates.TryRead(out var update)).IsTrue();
+        await Assert.That(update!.Value is NewMessage).IsTrue();
+        var message = ((NewMessage)update.Value).Message;
+        await Assert.That(message.Body).IsEqualTo("hello");
         await Assert.That(log.Levels.Contains(LogLevel.Error)).IsFalse();
     }
 
-    private static ClientEventWithoutRoomID Event(string type, string? key, string content) => new()
+    private static RoomEvent Event(string type, string? key, string content) => new()
     {
         Type = type, StateKey = key, Content = JsonSerializer.Deserialize<JsonElement>(content),
         Sender = "@sender:example.org", EventId = "$event", OriginServerTs = 1700000000000
     };
 
-    private static SyncResponse Sync(List<ClientEventWithoutRoomID>? state = null, List<ClientEventWithoutRoomID>? timeline = null) => new()
+    private static SyncResponse Sync(List<RoomEvent>? state = null, List<RoomEvent>? timeline = null) => new()
     {
         NextBatch = "next",
-        Rooms = new RoomEvents
+        Rooms = new SyncRooms
         {
-            Joined = new Dictionary<string, JoinedRoomEvents>
+            Joined = new Dictionary<string, SyncJoinedRoom>
             {
                 ["!room:example.org"] = new()
                 {
@@ -136,26 +138,21 @@ public class StateEventTests
         }
     };
 
-    private static Room RoomFor(MatrixTextClient client)
+    private static Room RoomFor(MatrixClient client)
     {
         RoomId.TryParse("!room:example.org", out var id);
         return client.GetOrAddRoom(id!);
     }
 
-    private static (MatrixTextClient Client, RecordingLogger Log) CreateClient()
+    private static (MatrixClient Client, RecordingLogger Log) CreateClient()
     {
         var logger = new RecordingLogger();
         UserId.TryParse("@bot:example.org", out var user);
-        var parameters = new HttpClientParameters(new StubFactory(), "https://example.org", "token", logger, CancellationToken.None);
-        return (MatrixTextClient.CreateForTesting(parameters, user!), logger);
+        var parameters = new HttpClientParameters(new HttpClient(new StubHandler()), "https://example.org", "token", logger, CancellationToken.None);
+        return (MatrixClient.CreateForTesting(parameters, user!), logger);
     }
 
     // Receipts must never reach a real server during these tests.
-    private sealed class StubFactory : IHttpClientFactory
-    {
-        public HttpClient CreateClient(string name) => new(new StubHandler());
-    }
-
     private sealed class StubHandler : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)

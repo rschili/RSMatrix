@@ -1,0 +1,50 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:RSMatrix.Desktop.ViewModels"
+             x:Class="RSMatrix.Desktop.Views.RoomSettingsDialog"
+             x:DataType="vm:RoomSettingsViewModel" Focusable="True">
+  <Panel Classes="dialogBackdrop">
+    <Border Classes="dialog" MaxWidth="760" MaxHeight="500" Margin="24" HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
+      <DockPanel>
+        <Border DockPanel.Dock="Bottom" Classes="dialogButtons">
+          <Button MinWidth="88" HorizontalAlignment="Right" HorizontalContentAlignment="Center" Content="Close"
+                  Command="{Binding CloseCommand}" ToolTip.Tip="Esc" />
+        </Border>
+
+        <!-- Pages -->
+        <Border DockPanel.Dock="Left" Width="190" Background="{DynamicResource SidebarBackgroundBrush}">
+          <DockPanel Margin="0,12">
+            <TextBlock DockPanel.Dock="Top" Classes="caption secondary" Margin="20,4,16,8" Text="{Binding Room.Name}"
+                       TextTrimming="CharacterEllipsis" />
+            <ListBox x:Name="Pages" Classes="sidebar" SelectedIndex="0">
+              <ListBoxItem Content="Invited" />
+              <ListBoxItem Content="Banned" />
+            </ListBox>
+          </DockPanel>
+        </Border>
+
+        <!-- One page per entry, in the same order -->
+        <Carousel SelectedIndex="{Binding #Pages.SelectedIndex}">
+          <ScrollViewer>
+            <StackPanel Classes="settingsPage">
+              <TextBlock Classes="title" Text="Invited" />
+              <TextBlock Classes="secondary" Text="Nobody is invited." IsVisible="{Binding HasNoInvited}" />
+              <ItemsControl ItemsSource="{Binding Invited}" />
+              <TextBlock Text="{Binding ErrorText}" Foreground="{DynamicResource ErrorBrush}" TextWrapping="Wrap"
+                         IsVisible="{Binding ErrorText, Converter={x:Static ObjectConverters.IsNotNull}}" />
+            </StackPanel>
+          </ScrollViewer>
+          <ScrollViewer>
+            <StackPanel Classes="settingsPage">
+              <TextBlock Classes="title" Text="Banned" />
+              <TextBlock Classes="secondary" Text="Nobody is banned." IsVisible="{Binding HasNoBanned}" />
+              <ItemsControl ItemsSource="{Binding Banned}" />
+              <TextBlock Text="{Binding ErrorText}" Foreground="{DynamicResource ErrorBrush}" TextWrapping="Wrap"
+                         IsVisible="{Binding ErrorText, Converter={x:Static ObjectConverters.IsNotNull}}" />
+            </StackPanel>
+          </ScrollViewer>
+        </Carousel>
+      </DockPanel>
+    </Border>
+  </Panel>
+</UserControl>

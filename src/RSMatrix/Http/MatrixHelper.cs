@@ -13,7 +13,7 @@ internal static class MatrixHelper
 {
     /// <summary>
     /// Fetches the well-known URI from the server
-    /// This is a low level method, it is implicitly called by ConnectAsync
+    /// This is a low level method, it is implicitly called by LoginAsync
     /// </summary>
     public static async Task<WellKnownUriResponse> FetchWellKnownUriAsync(HttpClientParameters parameters)
     {
@@ -34,12 +34,14 @@ internal static class MatrixHelper
         return await HttpClientHelper.SendAsync<AuthFlowsResponse>(parameters, "/_matrix/client/v3/login").ConfigureAwait(false);
     }
 
-    public static async Task<LoginResponse> PasswordLoginAsync(HttpClientParameters parameters, string userId, string password, string deviceId)
+    /// <param name="deviceId">Null lets the server create a new device ID.</param>
+    /// <param name="deviceDisplayName">Only used when the login creates a new device.</param>
+    public static async Task<LoginResponse> PasswordLoginAsync(HttpClientParameters parameters, string userId, string password,
+        string? deviceId, string? deviceDisplayName)
     {
         ArgumentNullException.ThrowIfNull(parameters);
         ArgumentException.ThrowIfNullOrEmpty(userId, nameof(userId));
         ArgumentException.ThrowIfNullOrEmpty(password, nameof(password));
-        ArgumentException.ThrowIfNullOrEmpty(deviceId, nameof(deviceId));
         var request = new LoginRequest
         {
             Identifier = new Identifier
@@ -49,11 +51,18 @@ internal static class MatrixHelper
             },
             Password = password,
             DeviceId = deviceId,
-            InitialDeviceDisplayName = "RSMatrix Device",
+            InitialDeviceDisplayName = deviceDisplayName,
             Type = "m.login.password"
         };
-        var content = JsonContent.Create(request);
+        var content = JsonContent.Create(request, options: new JsonSerializerOptions { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull });
         return await HttpClientHelper.SendAsync<LoginResponse>(parameters, "/_matrix/client/v3/login", HttpMethod.Post, content).ConfigureAwait(false);
+    }
+
+    /// <summary>Invalidates the access token and deletes its device.</summary>
+    internal static Task LogoutAsync(HttpClientParameters parameters, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(parameters);
+        return HttpClientHelper.SendAsync(parameters, "/_matrix/client/v3/logout", HttpMethod.Post, cancellationToken: cancellationToken);
     }
 
     internal static async Task<WhoAmIResponse> GetWhoAmIAsync(HttpClientParameters parameters)
@@ -67,6 +76,9 @@ internal static class MatrixHelper
         ArgumentNullException.ThrowIfNull(parameters);
         return await HttpClientHelper.SendAsync<CapabilitiesResponse>(parameters, "/_matrix/client/v3/capabilities").ConfigureAwait(false);
     }
+
+    public static Task<MediaConfigResponse> FetchMediaConfigAsync(HttpClientParameters parameters)
+        => HttpClientHelper.SendAsync<MediaConfigResponse>(parameters, "/_matrix/client/v1/media/config");
 
     public static async Task<FilterResponse> PostFilterAsync(HttpClientParameters parameters, MatrixId user, Filter filter)
     {
@@ -88,7 +100,37 @@ internal static class MatrixHelper
         return await HttpClientHelper.SendAsync<PresenceResponse>(parameters, path).ConfigureAwait(false);
     }
 
-    public static async Task PutPresenceAsync(HttpClientParameters parameters, MatrixId userId, PresenceRequest presence)
+    public static async Task<ProfileResponse> GetProfileAsync(HttpClientParameters parameters, MatrixId userId,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(parameters);
+        ArgumentNullException.ThrowIfNull(userId);
+        var path = $"/_matrix/client/v3/profile/{Uri.EscapeDataString(userId.Full)}";
+        return await HttpClientHelper.SendAsync<ProfileResponse>(parameters, path, cancellationToken: cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <param name="key">A profile field like <c>displayname</c> or <c>avatar_url</c>.</param>
+    public static async Task PutProfileFieldAsync(HttpClientParameters parameters, MatrixId userId, string key, string value,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(parameters);
+        ArgumentNullException.ThrowIfNull(userId);
+        var content = JsonContent.Create(new JsonObject { [key] = value });
+        var path = $"/_matrix/client/v3/profile/{Uri.EscapeDataString(userId.Full)}/{Uri.EscapeDataString(key)}";
+        await HttpClientHelper.SendAsync(parameters, path, HttpMethod.Put, content, cancellationToken).ConfigureAwait(false);
+    }
+
+    public static async Task DeleteProfileFieldAsync(HttpClientParameters parameters, MatrixId userId, string key,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(parameters);
+        ArgumentNullException.ThrowIfNull(userId);
+        var path = $"/_matrix/client/v3/profile/{Uri.EscapeDataString(userId.Full)}/{Uri.EscapeDataString(key)}";
+        await HttpClientHelper.SendAsync(parameters, path, HttpMethod.Delete, cancellationToken: cancellationToken).ConfigureAwait(false);
+    }
+
+    public static async Task PutPresenceAsync(HttpClientParameters parameters, MatrixId userId, PresenceRequest presence,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(parameters);
         ArgumentNullException.ThrowIfNull(userId);
@@ -97,7 +139,7 @@ internal static class MatrixHelper
         var content = JsonContent.Create(
             presence, options: new JsonSerializerOptions { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull });
         string path = $"/_matrix/client/v3/presence/{Uri.EscapeDataString(userId.Full)}/status";
-        await HttpClientHelper.SendAsync(parameters, path, HttpMethod.Put, content).ConfigureAwait(false);
+        await HttpClientHelper.SendAsync(parameters, path, HttpMethod.Put, content, cancellationToken).ConfigureAwait(false);
     }
 
     public static async Task PostReceiptAsync(HttpClientParameters parameters, MatrixId room, string eventId, string? threadId)
@@ -112,19 +154,16 @@ internal static class MatrixHelper
         await HttpClientHelper.SendAsync(parameters, path, HttpMethod.Post, content).ConfigureAwait(false);
     }
 
-    public static async Task PostReadMarkersAsync(HttpClientParameters parameters, MatrixId room, string eventId, bool sendReceipt = false)
+    public static async Task PostReadMarkersAsync(HttpClientParameters parameters, MatrixId room, string eventId, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(parameters);
         ArgumentNullException.ThrowIfNull(room);
         ArgumentNullException.ThrowIfNull(eventId);
-        var request = new ReadMarkerRequest { FullyRead = eventId };
-        if(sendReceipt)
-         request.Read = eventId;
-
+        var request = new ReadMarkerRequest { FullyRead = eventId, Read = eventId };
         var content = JsonContent.Create(
             request, options: new JsonSerializerOptions { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull });
         string path = $"/_matrix/client/v3/rooms/{Uri.EscapeDataString(room.Full)}/read_markers";
-        await HttpClientHelper.SendAsync(parameters, path, HttpMethod.Post, content).ConfigureAwait(false);
+        await HttpClientHelper.SendAsync(parameters, path, HttpMethod.Post, content, cancellationToken).ConfigureAwait(false);
     }
 
 
@@ -147,25 +186,27 @@ internal static class MatrixHelper
 
         var path = HttpParameterHelper.AppendParameters("/_matrix/client/v3/sync", parameters.GetAsParameters());
 
-        return await HttpClientHelper.SendAsync<SyncResponse>(httpClientParameters, path, HttpMethod.Get,
-            ignoreRateLimit: true).ConfigureAwait(false);
+        return await HttpClientHelper.SendAsync<SyncResponse>(httpClientParameters, path, HttpMethod.Get).ConfigureAwait(false);
     }
 
-    internal static async Task PutTypingNotificationAsync(HttpClientParameters httpClientParameters, MatrixId roomId, MatrixId userId, uint? timeoutMS = null)
+    /// <param name="timeout">How long the server shows the user as typing. Ignored when <paramref name="isTyping"/> is false.</param>
+    internal static async Task PutTypingAsync(HttpClientParameters httpClientParameters, MatrixId roomId, MatrixId userId, bool isTyping,
+        TimeSpan timeout, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(httpClientParameters, nameof(httpClientParameters));
         ArgumentNullException.ThrowIfNull(roomId, nameof(roomId));
         ArgumentNullException.ThrowIfNull(userId, nameof(userId)); // UserId is provided here, but it only makes sense to provide the current user
 
-        var typingRequest = new TypingRequest { Typing = true, Timeout = timeoutMS ?? 2000 };
+        var typingRequest = new TypingRequest { Typing = isTyping, Timeout = isTyping ? (uint)timeout.TotalMilliseconds : null };
         var content = JsonContent.Create(
             typingRequest, options: new JsonSerializerOptions { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull });
 
         var path = $"/_matrix/client/v3/rooms/{Uri.EscapeDataString(roomId.Full)}/typing/{Uri.EscapeDataString(userId.Full)}";
-        await HttpClientHelper.SendAsync(httpClientParameters, path, HttpMethod.Put, content).ConfigureAwait(false);
+        await HttpClientHelper.SendAsync(httpClientParameters, path, HttpMethod.Put, content, cancellationToken).ConfigureAwait(false);
     }
 
-    internal static async Task<MessageResponse> PutRoomEventAsync(HttpClientParameters httpClientParameters, MatrixId roomId, string eventType, JsonObject content)
+    internal static async Task<EventIdResponse> PutRoomEventAsync(HttpClientParameters httpClientParameters, MatrixId roomId, string eventType, JsonObject content,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(httpClientParameters, nameof(httpClientParameters));
         ArgumentNullException.ThrowIfNull(roomId, nameof(roomId));
@@ -174,10 +215,19 @@ internal static class MatrixHelper
 
         var txnId = httpClientParameters.NextTransactionId();
         var path = $"/_matrix/client/v3/rooms/{Uri.EscapeDataString(roomId.Full)}/send/{Uri.EscapeDataString(eventType)}/{txnId}";
-        return await HttpClientHelper.SendAsync<MessageResponse>(httpClientParameters, path, HttpMethod.Put, JsonContent.Create(content)).ConfigureAwait(false);
+        return await HttpClientHelper.SendAsync<EventIdResponse>(httpClientParameters, path, HttpMethod.Put, JsonContent.Create(content),
+            cancellationToken).ConfigureAwait(false);
     }
 
-    internal static async Task<MessageResponse> PutRedactionAsync(HttpClientParameters httpClientParameters, MatrixId roomId, string eventId, string? reason)
+    internal static Task<EventIdResponse> PutStateEventAsync(HttpClientParameters httpClientParameters, MatrixId roomId, string eventType,
+        string stateKey, JsonObject content, CancellationToken cancellationToken)
+    {
+        var path = $"/_matrix/client/v3/rooms/{Uri.EscapeDataString(roomId.Full)}/state/{Uri.EscapeDataString(eventType)}/{Uri.EscapeDataString(stateKey)}";
+        return HttpClientHelper.SendAsync<EventIdResponse>(httpClientParameters, path, HttpMethod.Put, JsonContent.Create(content),
+            cancellationToken);
+    }
+
+    internal static async Task<EventIdResponse> PutRedactionAsync(HttpClientParameters httpClientParameters, MatrixId roomId, string eventId, string? reason)
     {
         ArgumentNullException.ThrowIfNull(httpClientParameters, nameof(httpClientParameters));
         ArgumentNullException.ThrowIfNull(roomId, nameof(roomId));
@@ -190,23 +240,102 @@ internal static class MatrixHelper
             request, options: new JsonSerializerOptions { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull });
 
         var path = $"/_matrix/client/v3/rooms/{Uri.EscapeDataString(roomId.Full)}/redact/{Uri.EscapeDataString(eventId)}/{txnId}";
-        return await HttpClientHelper.SendAsync<MessageResponse>(httpClientParameters, path, HttpMethod.Put, content).ConfigureAwait(false);
+        return await HttpClientHelper.SendAsync<EventIdResponse>(httpClientParameters, path, HttpMethod.Put, content).ConfigureAwait(false);
     }
 
-    internal static async Task<JoinRoomResponse> PostJoinRoomAsync(HttpClientParameters httpClientParameters, MatrixId roomId, string? reason = null)
+    /// <summary>
+    /// Creates a room. Only rate-limited requests are retried: after a lost response the room may exist already, and a
+    /// retry would create a second one.
+    /// </summary>
+    internal static Task<RoomIdResponse> PostCreateRoomAsync(HttpClientParameters httpClientParameters, JsonObject content,
+        CancellationToken cancellationToken)
+        => HttpClientHelper.SendAsync<RoomIdResponse>(httpClientParameters, "/_matrix/client/v3/createRoom", HttpMethod.Post,
+            JsonContent.Create(content), cancellationToken);
+
+    /// <summary>Reads the user's account data of a type, or null if there is none.</summary>
+    internal static async Task<JsonElement?> GetAccountDataAsync(HttpClientParameters httpClientParameters, MatrixId userId, string type,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await HttpClientHelper.SendAsync<JsonElement>(httpClientParameters, AccountDataPath(userId, type), HttpMethod.Get,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+        }
+        catch (MatrixResponseException ex) when (ex.ErrorCode == "M_NOT_FOUND")
+        {
+            return null;
+        }
+    }
+
+    internal static Task PutAccountDataAsync(HttpClientParameters httpClientParameters, MatrixId userId, string type, JsonObject content,
+        CancellationToken cancellationToken)
+        => HttpClientHelper.SendAsync(httpClientParameters, AccountDataPath(userId, type), HttpMethod.Put, JsonContent.Create(content),
+            cancellationToken);
+
+    internal static Task PutRoomTagAsync(HttpClientParameters httpClientParameters, MatrixId userId, MatrixId roomId, string tag,
+        CancellationToken cancellationToken)
+        => HttpClientHelper.SendAsync(httpClientParameters, RoomTagPath(userId, roomId, tag), HttpMethod.Put,
+            JsonContent.Create(new JsonObject()), cancellationToken);
+
+    internal static Task DeleteRoomTagAsync(HttpClientParameters httpClientParameters, MatrixId userId, MatrixId roomId, string tag,
+        CancellationToken cancellationToken)
+        => HttpClientHelper.SendAsync(httpClientParameters, RoomTagPath(userId, roomId, tag), HttpMethod.Delete,
+            cancellationToken: cancellationToken);
+
+    private static string RoomTagPath(MatrixId userId, MatrixId roomId, string tag)
+        => $"/_matrix/client/v3/user/{Uri.EscapeDataString(userId.Full)}/rooms/{Uri.EscapeDataString(roomId.Full)}/tags/{Uri.EscapeDataString(tag)}";
+
+    private static string AccountDataPath(MatrixId userId, string type)
+        => $"/_matrix/client/v3/user/{Uri.EscapeDataString(userId.Full)}/account_data/{Uri.EscapeDataString(type)}";
+
+    /// <param name="via">Servers to join through, for a room the user's server isn't in yet.</param>
+    internal static async Task<RoomIdResponse> PostJoinRoomAsync(HttpClientParameters httpClientParameters, MatrixId roomIdOrAlias,
+        IReadOnlyList<string>? via = null, string? reason = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(httpClientParameters, nameof(httpClientParameters));
+        ArgumentNullException.ThrowIfNull(roomIdOrAlias, nameof(roomIdOrAlias));
+
+        var query = via is { Count: > 0 } ? "?" + string.Join("&", via.Select(server => $"via={Uri.EscapeDataString(server)}")) : "";
+        var path = $"/_matrix/client/v3/join/{Uri.EscapeDataString(roomIdOrAlias.Full)}{query}";
+        return await HttpClientHelper.SendAsync<RoomIdResponse>(httpClientParameters, path, HttpMethod.Post, MembershipChangeContent(reason),
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Changes another user's membership in a room.</summary>
+    /// <param name="action">The endpoint: invite, kick, ban or unban.</param>
+    internal static Task PostMembershipActionAsync(HttpClientParameters httpClientParameters, MatrixId roomId, string action,
+        MatrixId userId, string? reason, CancellationToken cancellationToken)
+    {
+        var content = new JsonObject { ["user_id"] = userId.Full };
+        if (reason != null)
+            content["reason"] = reason;
+        return HttpClientHelper.SendAsync(httpClientParameters, $"/_matrix/client/v3/rooms/{Uri.EscapeDataString(roomId.Full)}/{action}",
+            HttpMethod.Post, JsonContent.Create(content), cancellationToken: cancellationToken);
+    }
+
+    /// <summary>Leaves a room, which also rejects an invite or withdraws a knock.</summary>
+    internal static async Task PostLeaveRoomAsync(HttpClientParameters httpClientParameters, MatrixId roomId, string? reason = null,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(httpClientParameters, nameof(httpClientParameters));
         ArgumentNullException.ThrowIfNull(roomId, nameof(roomId));
 
-        var request = new JoinRoomRequest { Reason = reason };
-        var content = JsonContent.Create(
-            request, options: new JsonSerializerOptions { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull });
-
-        var path = $"/_matrix/client/v3/rooms/{Uri.EscapeDataString(roomId.Full)}/join";
-        return await HttpClientHelper.SendAsync<JoinRoomResponse>(httpClientParameters, path, HttpMethod.Post, content).ConfigureAwait(false);
+        var path = $"/_matrix/client/v3/rooms/{Uri.EscapeDataString(roomId.Full)}/leave";
+        await HttpClientHelper.SendAsync<JsonElement>(httpClientParameters, path, HttpMethod.Post, MembershipChangeContent(reason),
+            cancellationToken: cancellationToken).ConfigureAwait(false);
     }
 
-    internal static async Task<MessagesResponse> GetMessagesAsync(HttpClientParameters httpClientParameters, MatrixId roomId, MessagesParameters parameters)
+    /// <summary>Forgets a room the user left, so the server can delete it once every member forgot it.</summary>
+    internal static Task PostForgetRoomAsync(HttpClientParameters httpClientParameters, MatrixId roomId, CancellationToken cancellationToken)
+        => HttpClientHelper.SendAsync(httpClientParameters, $"/_matrix/client/v3/rooms/{Uri.EscapeDataString(roomId.Full)}/forget",
+            HttpMethod.Post, JsonContent.Create(new JsonObject()), cancellationToken: cancellationToken);
+
+    private static JsonContent MembershipChangeContent(string? reason) => JsonContent.Create(
+        new MembershipChangeRequest { Reason = reason },
+        options: new JsonSerializerOptions { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull });
+
+    internal static async Task<RoomMessagesResponse> GetMessagesAsync(HttpClientParameters httpClientParameters, MatrixId roomId, MessagesParameters parameters,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(httpClientParameters, nameof(httpClientParameters));
         ArgumentNullException.ThrowIfNull(roomId, nameof(roomId));
@@ -216,6 +345,58 @@ internal static class MatrixHelper
             $"/_matrix/client/v3/rooms/{Uri.EscapeDataString(roomId.Full)}/messages",
             parameters.GetAsParameters());
 
-        return await HttpClientHelper.SendAsync<MessagesResponse>(httpClientParameters, path).ConfigureAwait(false);
+        return await HttpClientHelper.SendAsync<RoomMessagesResponse>(httpClientParameters, path, cancellationToken: cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>The room's members, without the ones who left.</summary>
+    internal static async Task<RoomMembersResponse> GetMembersAsync(HttpClientParameters httpClientParameters, MatrixId roomId,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(httpClientParameters, nameof(httpClientParameters));
+        ArgumentNullException.ThrowIfNull(roomId, nameof(roomId));
+
+        var path = $"/_matrix/client/v3/rooms/{Uri.EscapeDataString(roomId.Full)}/members?not_membership=leave";
+        return await HttpClientHelper.SendAsync<RoomMembersResponse>(httpClientParameters, path, cancellationToken: cancellationToken).ConfigureAwait(false);
+    }
+
+    internal static async Task<EventContextResponse> GetEventContextAsync(HttpClientParameters httpClientParameters, MatrixId roomId, string eventId, int limit,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(httpClientParameters, nameof(httpClientParameters));
+        ArgumentNullException.ThrowIfNull(roomId, nameof(roomId));
+        ArgumentException.ThrowIfNullOrEmpty(eventId, nameof(eventId));
+
+        var path = $"/_matrix/client/v3/rooms/{Uri.EscapeDataString(roomId.Full)}/context/{Uri.EscapeDataString(eventId)}?limit={limit}";
+        return await HttpClientHelper.SendAsync<EventContextResponse>(httpClientParameters, path, cancellationToken: cancellationToken).ConfigureAwait(false);
+    }
+
+    internal static Task<RoomEvent> GetRoomEventAsync(HttpClientParameters httpClientParameters, MatrixId roomId, string eventId,
+        CancellationToken cancellationToken = default)
+        => GetRoomEventAsync<RoomEvent>(httpClientParameters, roomId, eventId, cancellationToken);
+
+    /// <typeparam name="T">A model, or <see cref="JsonElement"/> for the event as the server sent it.</typeparam>
+    internal static async Task<T> GetRoomEventAsync<T>(HttpClientParameters httpClientParameters, MatrixId roomId, string eventId,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(httpClientParameters, nameof(httpClientParameters));
+        ArgumentNullException.ThrowIfNull(roomId, nameof(roomId));
+        ArgumentException.ThrowIfNullOrEmpty(eventId, nameof(eventId));
+
+        var path = $"/_matrix/client/v3/rooms/{Uri.EscapeDataString(roomId.Full)}/event/{Uri.EscapeDataString(eventId)}";
+        return await HttpClientHelper.SendAsync<T>(httpClientParameters, path, cancellationToken: cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Events that relate to an event with the given relation type, newest first.</summary>
+    internal static async Task<RelationsResponse> GetRelationsAsync(HttpClientParameters httpClientParameters, MatrixId roomId, string eventId, string relType,
+        string? from, int limit, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(httpClientParameters, nameof(httpClientParameters));
+        ArgumentNullException.ThrowIfNull(roomId, nameof(roomId));
+        ArgumentException.ThrowIfNullOrEmpty(eventId, nameof(eventId));
+
+        var path = $"/_matrix/client/v1/rooms/{Uri.EscapeDataString(roomId.Full)}/relations/{Uri.EscapeDataString(eventId)}/{Uri.EscapeDataString(relType)}?dir=b&limit={limit}";
+        if (from != null)
+            path += $"&from={Uri.EscapeDataString(from)}";
+        return await HttpClientHelper.SendAsync<RelationsResponse>(httpClientParameters, path, cancellationToken: cancellationToken).ConfigureAwait(false);
     }
 }

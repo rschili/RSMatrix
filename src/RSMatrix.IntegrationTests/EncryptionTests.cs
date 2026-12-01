@@ -1,6 +1,7 @@
 using System.Text.Json;
 using RSMatrix.Http;
 using RSMatrix.Models;
+using static RSMatrix.IntegrationTests.UpdateReader;
 
 namespace RSMatrix.IntegrationTests;
 
@@ -10,24 +11,20 @@ public class EncryptionTests
     public async Task EncryptedRoom_SendReceiveReplyEditReactionHistory_AndRestart()
     {
         await using var server = new LocalHomeserver();
+        var bobUser = await server.RegisterUserAsync("bob");
+        var carolUser = await server.RegisterUserAsync("carol");
         var storeRoot = Path.Combine(Path.GetTempPath(), $"rsmatrix-e2ee-{Guid.NewGuid():N}");
         try
         {
             var alice = await server.LoginAsync("alice");
-            var bob = await server.ConnectAsync("bob", $"BOB{Guid.NewGuid():N}",
-                Path.Combine(storeRoot, "bob"), server.CancellationToken);
-            var carolDevice = $"CAROL{Guid.NewGuid():N}";
+            var bob = await server.LoginClientAsync(bobUser, Path.Combine(storeRoot, "bob"));
             var carolStore = Path.Combine(storeRoot, "carol");
-            using var carolLifetime = CancellationTokenSource.CreateLinkedTokenSource(server.CancellationToken);
-            var carol = await server.ConnectAsync("carol", carolDevice, carolStore, carolLifetime.Token);
-            bob.AutoJoinOnInvite = true;
-            carol.AutoJoinOnInvite = true;
-
+            var carol = await server.LoginClientAsync(carolUser, carolStore);
             // Alice only sets up the room over plain HTTP; she has no encryption.
             var created = await LocalHomeserver.RequestAsync(alice, "/_matrix/client/v3/createRoom", HttpMethod.Post, new
             {
                 preset = "private_chat",
-                invite = new[] { "@bob:localhost", "@carol:localhost" },
+                invite = new[] { $"@{bobUser}:localhost", $"@{carolUser}:localhost" },
                 initial_state = new[]
                 {
                     new { type = "m.room.encryption", state_key = "", content = new { algorithm = "m.megolm.v1.aes-sha2" } }
@@ -35,6 +32,7 @@ public class EncryptionTests
             });
             var roomId = created.GetProperty("room_id").GetString()!;
             var roomPath = $"/_matrix/client/v3/rooms/{Uri.EscapeDataString(roomId)}";
+            await Task.WhenAll(AcceptInviteAsync(bob, roomId, server.CancellationToken), AcceptInviteAsync(carol, roomId, server.CancellationToken));
             await WaitForJoinedMembersAsync(alice, roomPath, 3, server.CancellationToken);
 
             // A plaintext ping hands each client its Room, with encryption state already synced.
@@ -44,20 +42,20 @@ public class EncryptionTests
             var bobPing = await ReceiveAsync(bob, pingId, server.CancellationToken);
             var bobRoom = bobPing.Room;
             await ReceiveAsync(carol, pingId, server.CancellationToken);
-            await Assert.That(bob.IsEncryptionEnabled).IsTrue();
+            await Assert.That(bob.EncryptionState).IsEqualTo(EncryptionState.Operational);
             await Assert.That(bobRoom.IsEncrypted).IsTrue();
             await Assert.That(bobPing.IsEncrypted).IsFalse();
 
-            var secretId = await bobRoom.SendTextMessageAsync("secret body", null, null);
+            var secretId = await bobRoom.SendMessageAsync("secret body");
             var secret = await ReceiveAsync(carol, secretId, server.CancellationToken);
             await Assert.That(secret.Body).IsEqualTo("secret body");
             await Assert.That(secret.IsEncrypted).IsTrue();
-            await Assert.That(secret.Sender.User.UserId.Full).IsEqualTo("@bob:localhost");
+            await Assert.That(secret.Sender.User.UserId.Full).IsEqualTo($"@{bobUser}:localhost");
             var rawSecret = await GetEventAsync(alice, roomPath, secretId);
             await Assert.That(rawSecret.GetProperty("type").GetString()).IsEqualTo("m.room.encrypted");
             await Assert.That(rawSecret.GetRawText().Contains("secret body")).IsFalse();
 
-            var replyId = await secret.SendResponseAsync("reply body", isReply: true);
+            var replyId = await secret.ReplyAsync("reply body");
             var reply = await ReceiveAsync(bob, replyId, server.CancellationToken);
             await Assert.That(reply.Body).IsEqualTo("reply body");
             var rawReply = await GetEventAsync(alice, roomPath, replyId);
@@ -70,27 +68,47 @@ public class EncryptionTests
             await Assert.That(rawReaction.GetProperty("type").GetString()).IsEqualTo("m.room.encrypted");
             await Assert.That(rawReaction.GetProperty("content").GetProperty("m.relates_to").GetProperty("rel_type")
                 .GetString()).IsEqualTo("m.annotation");
+            var reacted = await ReceiveUpdateAsync<MessageChanged>(carol,
+                u => u.Reference.Id == replyId && u.Change == MessageChange.Reactions, server.CancellationToken);
+            var reaction = reacted.Message!.Reactions.Single();
+            await Assert.That(reaction.Key).IsEqualTo("👍");
+            await Assert.That(reaction.Users.Single().User.UserId.Full).IsEqualTo($"@{bobUser}:localhost");
 
             var editId = await bobRoom.EditMessageAsync(secretId, "edited body");
-            var edit = await ReceiveAsync(carol, editId, server.CancellationToken);
-            await Assert.That(edit.Body).IsEqualTo("* edited body");
+            var edited = await ReceiveUpdateAsync<MessageChanged>(carol,
+                u => u.Reference.Id == secretId && u.Change == MessageChange.Edited, server.CancellationToken);
+            await Assert.That(edited.Message!.Body).IsEqualTo("edited body");
 
-            var history = await secret.Room.FetchMessagesAsync(limit: 20);
-            await Assert.That(history.Messages.Any(m => m.EventId == secretId && m.Body == "secret body" && m.IsEncrypted)).IsTrue();
-            await Assert.That(history.Messages.Any(m => m.EventId == pingId && !m.IsEncrypted)).IsTrue();
-            await Assert.That(history.Messages.Any(m => m.EventId == replyId && m.Body == "reply body")).IsTrue();
+            var history = await secret.Room.GetMessagesAsync(limit: 20);
+            await Assert.That(string.Join(",", history.Select(m => m.Id))).IsEqualTo($"{pingId},{secretId},{replyId}");
+            await Assert.That(history[1].Body).IsEqualTo("edited body");
+            await Assert.That(history[0].IsEncrypted).IsFalse();
+            var source = await secret.GetSourceAsync();
+            await Assert.That(source).Contains("\"type\": \"m.room.message\"");
+            await Assert.That(source).Contains("secret body");
 
             // Restart Carol with the same device and store: old sessions must still work both ways.
-            await carolLifetime.CancelAsync();
-            await foreach (var unused in carol.Messages.ReadAllAsync(server.CancellationToken)) { }
-            var restarted = await server.ConnectAsync("carol", carolDevice, carolStore, server.CancellationToken);
-            restarted.AutoJoinOnInvite = true;
+            await carol.DisposeAsync();
+            var restarted = await server.ResumeClientAsync(carolUser, carolStore);
 
-            var afterRestartId = await bobRoom.SendTextMessageAsync("after restart", null, null);
+            var afterRestartId = await bobRoom.SendMessageAsync("after restart");
             var afterRestart = await ReceiveAsync(restarted, afterRestartId, server.CancellationToken);
             await Assert.That(afterRestart.Body).IsEqualTo("after restart");
 
-            var answerId = await afterRestart.SendResponseAsync("answer after restart");
+            // The restarted cache starts after the restart, so the edit and the reaction come from history.
+            var loaded = await afterRestart.Room.GetMessageAsync(secretId);
+            await Assert.That(loaded!.Body).IsEqualTo("edited body");
+            await Assert.That(loaded.IsEncrypted).IsTrue();
+            var walked = await afterRestart.Room.GetMessagesAsync(limit: 20, before: afterRestart);
+            await Assert.That(string.Join(",", walked.Select(m => m.Id))).IsEqualTo($"{pingId},{secretId},{replyId}");
+            await Assert.That(walked.Any(m => m.Id == editId)).IsFalse();
+            await Assert.That(walked[1].Body).IsEqualTo("edited body");
+            await Assert.That(walked[2].Reactions.Single().Key).IsEqualTo("👍");
+            var walkedById = await afterRestart.Room.GetMessagesAsync(limit: 1, beforeId: replyId);
+            await Assert.That(walkedById.Single().Id).IsEqualTo(secretId);
+            await Assert.That(walkedById.Single().HasAllReactions).IsTrue();
+
+            var answerId = await afterRestart.ReplyAsync("answer after restart", quote: false);
             var answer = await ReceiveAsync(bob, answerId, server.CancellationToken);
             await Assert.That(answer.Body).IsEqualTo("answer after restart");
         }
@@ -102,20 +120,27 @@ public class EncryptionTests
     }
 
     [Test]
-    public async Task StoreForAnotherDevice_IsRejectedBeforeLogin()
+    public async Task LoginAgain_ReplacesStoredSession_AndLogsOutOldDevice()
     {
         await using var server = new LocalHomeserver();
+        var bobUser = await server.RegisterUserAsync("bob");
+        var bobId = $"@{bobUser}:localhost";
         var store = Path.Combine(Path.GetTempPath(), $"rsmatrix-e2ee-{Guid.NewGuid():N}");
         try
         {
-            using (var lifetime = CancellationTokenSource.CreateLinkedTokenSource(server.CancellationToken))
-            {
-                var first = await server.ConnectAsync("bob", $"BOB{Guid.NewGuid():N}", store, lifetime.Token);
-                await lifetime.CancelAsync();
-                await foreach (var unused in first.Messages.ReadAllAsync(server.CancellationToken)) { }
-            }
-            await Assert.ThrowsAsync<InvalidOperationException>(() =>
-                server.ConnectAsync("bob", $"BOB{Guid.NewGuid():N}", store, server.CancellationToken));
+            var observer = await server.LoginAsync("alice");
+            var first = await server.LoginClientAsync(bobUser, store);
+            await first.DisposeAsync();
+            var firstDevice = MatrixClient.GetStoredSession(store, bobId)!.DeviceId;
+
+            await server.LoginClientAsync(bobUser, store);
+            var secondDevice = MatrixClient.GetStoredSession(store, bobId)!.DeviceId;
+            await Assert.That(secondDevice).IsNotEqualTo(firstDevice);
+            var devices = (await LocalHomeserver.RequestAsync(observer, "/_matrix/client/v3/keys/query", HttpMethod.Post,
+                new Dictionary<string, object> { ["device_keys"] = new Dictionary<string, string[]> { [bobId] = [] } }))
+                .GetProperty("device_keys").GetProperty(bobId);
+            await Assert.That(devices.TryGetProperty(firstDevice, out _)).IsFalse();
+            await Assert.That(devices.TryGetProperty(secondDevice, out _)).IsTrue();
         }
         finally
         {
@@ -127,19 +152,21 @@ public class EncryptionTests
     public async Task RoomKey_RotatesAfterConfiguredMessageCount()
     {
         await using var server = new LocalHomeserver();
+        var bobUser = await server.RegisterUserAsync("bob");
+        var carolUser = await server.RegisterUserAsync("carol");
         var storeRoot = Path.Combine(Path.GetTempPath(), $"rsmatrix-e2ee-{Guid.NewGuid():N}");
         try
         {
             var alice = await server.LoginAsync("alice");
-            var bob = await server.ConnectAsync("bob", $"BOB{Guid.NewGuid():N}", Path.Combine(storeRoot, "bob"), server.CancellationToken);
-            var carol = await server.ConnectAsync("carol", $"CAROL{Guid.NewGuid():N}", Path.Combine(storeRoot, "carol"), server.CancellationToken);
+            var bob = await server.LoginClientAsync(bobUser, Path.Combine(storeRoot, "bob"));
+            var carol = await server.LoginClientAsync(carolUser, Path.Combine(storeRoot, "carol"));
             var (roomPath, bobRoom) = await CreateEncryptedRoomAsync(alice, bob, [carol],
                 new { algorithm = "m.megolm.v1.aes-sha2", rotation_period_msgs = 2 }, server.CancellationToken);
 
             var sessionIds = new List<string>();
             foreach (var body in new[] { "one", "two", "three" })
             {
-                var eventId = await bobRoom.SendTextMessageAsync(body, null, null);
+                var eventId = await bobRoom.SendMessageAsync(body);
                 await Assert.That((await ReceiveAsync(carol, eventId, server.CancellationToken)).Body).IsEqualTo(body);
                 sessionIds.Add(await GetSessionIdAsync(alice, roomPath, eventId));
             }
@@ -154,44 +181,47 @@ public class EncryptionTests
     }
 
     [Test]
-    public async Task NewDevice_ReceivesCurrentKey_ReportsOlderHistory_AndLeaveRotatesKey()
+    public async Task NewDevice_ReceivesCurrentKey_CantReadOlderHistory_AndLeaveRotatesKey()
     {
         await using var server = new LocalHomeserver();
+        var bobUser = await server.RegisterUserAsync("bob");
+        var carolUser = await server.RegisterUserAsync("carol");
         var storeRoot = Path.Combine(Path.GetTempPath(), $"rsmatrix-e2ee-{Guid.NewGuid():N}");
         try
         {
             var alice = await server.LoginAsync("alice");
-            var bob = await server.ConnectAsync("bob", $"BOB{Guid.NewGuid():N}", Path.Combine(storeRoot, "bob"), server.CancellationToken);
-            var carol = await server.ConnectAsync("carol", $"CAROL{Guid.NewGuid():N}", Path.Combine(storeRoot, "carol"), server.CancellationToken);
+            var bob = await server.LoginClientAsync(bobUser, Path.Combine(storeRoot, "bob"));
+            var carol = await server.LoginClientAsync(carolUser, Path.Combine(storeRoot, "carol"));
             var (roomPath, bobRoom) = await CreateEncryptedRoomAsync(alice, bob, [carol],
                 new { algorithm = "m.megolm.v1.aes-sha2" }, server.CancellationToken);
 
-            var beforeId = await bobRoom.SendTextMessageAsync("before the new device", null, null);
+            var beforeId = await bobRoom.SendMessageAsync("before the new device");
             await ReceiveAsync(carol, beforeId, server.CancellationToken);
             var firstSession = await GetSessionIdAsync(alice, roomPath, beforeId);
 
             // Carol adds a second device. A later plaintext ping shows that Bob has synced past its device list change.
-            var carolPhone = await server.ConnectAsync("carol", $"CAROL{Guid.NewGuid():N}", Path.Combine(storeRoot, "carol-phone"), server.CancellationToken);
+            var carolPhone = await server.LoginClientAsync(carolUser, Path.Combine(storeRoot, "carol-phone"));
             var pingId = await SendPlaintextAsync(alice, roomPath, "ping");
             await ReceiveAsync(bob, pingId, server.CancellationToken);
             await ReceiveAsync(carolPhone, pingId, server.CancellationToken);
 
-            var afterId = await bobRoom.SendTextMessageAsync("after the new device", null, null);
+            var afterId = await bobRoom.SendMessageAsync("after the new device");
             var after = await ReceiveAsync(carolPhone, afterId, server.CancellationToken);
             await Assert.That(after.Body).IsEqualTo("after the new device");
             await Assert.That(after.IsEncrypted).IsTrue();
             await Assert.That(await GetSessionIdAsync(alice, roomPath, afterId)).IsEqualTo(firstSession);
 
-            // The new device only got the key from its current index on, so older history stays unreadable.
-            var history = await after.Room.FetchMessagesAsync(limit: 20);
-            await Assert.That(history.Messages.Any(m => m.EventId == beforeId)).IsFalse();
-            await Assert.That(ReadIssues(carolPhone).Any(i => i.Kind == ClientIssueKind.DecryptionFailed && i.EventId == beforeId)).IsTrue();
+            // The new device only got the key from its current index on, so older history stays unreadable. The message
+            // came with the first sync after the login, so its decryption failure isn't reported either.
+            var history = await after.Room.GetMessagesAsync(limit: 20);
+            await Assert.That(history.Any(m => m.Id == beforeId)).IsFalse();
+            await Assert.That(ReadIssues(carolPhone).Any(i => i.Kind == ClientIssueKind.DecryptionFailed && i.EventId == beforeId)).IsFalse();
 
             // Once Bob has seen Carol leave, his next message uses a new key.
-            await LocalHomeserver.RequestAsync(alice, $"{roomPath}/kick", HttpMethod.Post, new { user_id = "@carol:localhost" });
-            await WaitUntilAsync(() => bobRoom.Users.TryGetValue("@carol:localhost", out var member) && member.Membership == Membership.Leave,
+            await LocalHomeserver.RequestAsync(alice, $"{roomPath}/kick", HttpMethod.Post, new { user_id = $"@{carolUser}:localhost" });
+            await WaitUntilAsync(() => bobRoom.Users.TryGetValue($"@{carolUser}:localhost", out var member) && member.Membership == Membership.Leave,
                 server.CancellationToken);
-            var afterLeaveId = await bobRoom.SendTextMessageAsync("after carol left", null, null);
+            var afterLeaveId = await bobRoom.SendMessageAsync("after carol left");
             await Assert.That(await GetSessionIdAsync(alice, roomPath, afterLeaveId)).IsNotEqualTo(firstSession);
         }
         finally
@@ -202,20 +232,21 @@ public class EncryptionTests
     }
 
     /// <summary>Alice creates the room over plain HTTP and invites everyone. Returns Bob's room once all clients have synced it.</summary>
-    private static async Task<(string RoomPath, Room BobRoom)> CreateEncryptedRoomAsync(HttpClientParameters alice,
-        MatrixTextClient bob, MatrixTextClient[] others, object encryption, CancellationToken cancellationToken)
+    internal static async Task<(string RoomPath, Room BobRoom)> CreateEncryptedRoomAsync(HttpClientParameters alice,
+        MatrixClient bob, MatrixClient[] others, object encryption, CancellationToken cancellationToken)
     {
-        MatrixTextClient[] clients = [bob, .. others];
-        foreach (var client in clients)
-            client.AutoJoinOnInvite = true;
+        MatrixClient[] clients = [bob, .. others];
         var created = await LocalHomeserver.RequestAsync(alice, "/_matrix/client/v3/createRoom", HttpMethod.Post, new
         {
             preset = "private_chat",
-            invite = clients.Select(c => c.CurrentUser.Full).ToArray(),
+            invite = clients.Select(c => c.CurrentUser.UserId.Full).Distinct().ToArray(),
             initial_state = new[] { new { type = "m.room.encryption", state_key = "", content = encryption } }
         });
-        var roomPath = $"/_matrix/client/v3/rooms/{Uri.EscapeDataString(created.GetProperty("room_id").GetString()!)}";
-        await WaitForJoinedMembersAsync(alice, roomPath, clients.Length + 1, cancellationToken);
+        var roomId = created.GetProperty("room_id").GetString()!;
+        var roomPath = $"/_matrix/client/v3/rooms/{Uri.EscapeDataString(roomId)}";
+        // One device per user accepts; the others may see the room joined before they see the invite.
+        await Task.WhenAll(clients.DistinctBy(c => c.CurrentUser.UserId.Full).Select(c => AcceptInviteAsync(c, roomId, cancellationToken)));
+        await WaitForJoinedMembersAsync(alice, roomPath, clients.Select(c => c.CurrentUser.UserId.Full).Distinct().Count() + 1, cancellationToken);
 
         var pingId = await SendPlaintextAsync(alice, roomPath, "ping");
         Room? bobRoom = null;
@@ -227,7 +258,7 @@ public class EncryptionTests
         return (roomPath, bobRoom!);
     }
 
-    private static async Task<string> SendPlaintextAsync(HttpClientParameters user, string roomPath, string body)
+    internal static async Task<string> SendPlaintextAsync(HttpClientParameters user, string roomPath, string body)
     {
         var sent = await LocalHomeserver.RequestAsync(user, $"{roomPath}/send/m.room.message/{Guid.NewGuid():N}",
             HttpMethod.Put, new { msgtype = "m.text", body });
@@ -237,13 +268,6 @@ public class EncryptionTests
     private static async Task<string> GetSessionIdAsync(HttpClientParameters user, string roomPath, string eventId)
         => (await GetEventAsync(user, roomPath, eventId)).GetProperty("content").GetProperty("session_id").GetString()!;
 
-    private static List<ClientIssue> ReadIssues(MatrixTextClient client)
-    {
-        var issues = new List<ClientIssue>();
-        while (client.Issues.TryRead(out var issue))
-            issues.Add(issue);
-        return issues;
-    }
 
     private static async Task WaitUntilAsync(Func<bool> condition, CancellationToken cancellationToken)
     {
@@ -251,7 +275,7 @@ public class EncryptionTests
             await Task.Delay(100, cancellationToken);
     }
 
-    private static async Task WaitForJoinedMembersAsync(HttpClientParameters user, string roomPath, int count,
+    internal static async Task WaitForJoinedMembersAsync(HttpClientParameters user, string roomPath, int count,
         CancellationToken cancellationToken)
     {
         while (true)
@@ -266,14 +290,4 @@ public class EncryptionTests
     private static Task<JsonElement> GetEventAsync(HttpClientParameters user, string roomPath, string eventId)
         => LocalHomeserver.RequestAsync(user, $"{roomPath}/event/{Uri.EscapeDataString(eventId)}", HttpMethod.Get);
 
-    private static async Task<ReceivedTextMessage> ReceiveAsync(MatrixTextClient client, string eventId,
-        CancellationToken cancellationToken)
-    {
-        await foreach (var message in client.Messages.ReadAllAsync(cancellationToken))
-        {
-            if (message.EventId == eventId)
-                return message;
-        }
-        throw new InvalidOperationException($"Sync ended before receiving event {eventId}.");
-    }
 }

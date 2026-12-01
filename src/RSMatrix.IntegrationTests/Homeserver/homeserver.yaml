@@ -1,6 +1,6 @@
 # Local, disposable integration-test server ONLY. Never deploy this configuration.
 server_name: localhost
-# The lifecycle script substitutes the actual loopback address/host port.
+# matrix-test-server.sh substitutes the actual loopback address/host port.
 public_baseurl: http://localhost:8008/
 serve_client_wellknown: true
 report_stats: false
@@ -23,7 +23,7 @@ media_store_path: /data/media_store
 signing_key_path: /data/localhost.signing.key
 pid_file: /data/homeserver.pid
 
-# No public signup: the lifecycle script provisions two non-admin test users.
+# No public signup: matrix-test-server.sh provisions three non-admin test users.
 enable_registration: false
 registration_shared_secret: rsmatrix-local-test-registration-only
 macaroon_secret_key: rsmatrix-local-test-macaroon-only
@@ -51,3 +51,4 @@ rc_invites:
   per_issuer: {per_second: 1000, burst_count: 1000}
 rc_presence:
   per_user: {per_second: 1000, burst_count: 1000}
+rc_room_creation: {per_second: 1000, burst_count: 1000}

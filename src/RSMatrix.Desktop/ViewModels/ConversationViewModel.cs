@@ -1,0 +1,370 @@
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using RSMatrix.Desktop.Chat;
+using RSMatrix.Desktop.Content;
+
+namespace RSMatrix.Desktop.ViewModels;
+
+/// <summary>A room's main timeline or one of its threads: messages with a composer below.</summary>
+public abstract partial class ConversationViewModel : ObservableObject
+{
+    protected ConversationViewModel(ChatViewModel chat, RoomMessages messages)
+    {
+        Chat = chat;
+        Timeline = new RoomTimeline(messages, chat.GetToday);
+    }
+
+    protected internal ChatViewModel Chat { get; }
+
+    public RoomTimeline Timeline { get; }
+
+    public abstract RoomViewModel Room { get; }
+
+    /// <summary>Null for a room's main timeline.</summary>
+    public abstract string? ThreadRootId { get; }
+
+    public bool IsThread => ThreadRootId != null;
+
+    /// <summary>The message that started the thread, shown above the replies.</summary>
+    public virtual MessageViewModel? ThreadRoot => null;
+
+    public bool IsThreadRootMissing => IsThread && ThreadRoot == null;
+
+    public abstract string Title { get; }
+
+    public abstract string ComposerPlaceholder { get; }
+
+    public RecentReactions RecentReactions => Chat.RecentReactions;
+
+    /// <summary>The number on the badge.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasBadge))]
+    public partial int UnreadCount { get; protected set; }
+
+    public bool HasBadge => UnreadCount > 0;
+
+    /// <summary>Someone else wrote since the user read it. The name shows in bold.</summary>
+    [ObservableProperty]
+    public partial bool HasUnread { get; protected set; }
+
+    /// <summary>An unread message mentions the user. The badge stands out.</summary>
+    [ObservableProperty]
+    public partial bool HasMention { get; protected set; }
+
+    /// <summary>The user sees the newest message, as far as the timeline view can tell. Set by the view.</summary>
+    [ObservableProperty]
+    public partial bool IsAtNewest { get; set; } = true;
+
+    partial void OnIsAtNewestChanged(bool value)
+    {
+        if (!value)
+            return;
+        NewBelowCount = 0;
+        Chat.MarkSelectedRoomAsReadIfSeen();
+    }
+
+    /// <summary>Messages from others that arrived while the user was scrolled up.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasNewBelow))]
+    public partial int NewBelowCount { get; private set; }
+
+    public bool HasNewBelow => NewBelowCount > 0;
+
+    /// <summary>The lowest message the user sees while scrolled up. Set by the view.</summary>
+    internal virtual void ReportSeen(MessageViewModel message)
+    {
+    }
+
+    /// <summary>Text in the composer, kept while switching.</summary>
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(SendCommand))]
+    public partial string Draft { get; set; } = "";
+
+    partial void OnDraftChanged(string value)
+    {
+        if (Editing == null)
+            _ = Chat.SetTypingAsync(Room, !string.IsNullOrWhiteSpace(value));
+    }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsReplying))]
+    public partial MessageViewModel? ReplyingTo { get; set; }
+
+    public bool IsReplying => ReplyingTo != null;
+
+    /// <summary>The message whose text is in the composer. Sending saves the new text.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsEditing))]
+    public partial MessageViewModel? Editing { get; private set; }
+
+    public bool IsEditing => Editing != null;
+
+    // The draft and reply the composer held before editing started; they come back afterwards.
+    private (string Draft, MessageViewModel? ReplyingTo) _beforeEditing;
+
+    [ObservableProperty]
+    public partial bool HasMoreHistory { get; protected set; }
+
+    [ObservableProperty]
+    public partial string? HistoryError { get; protected set; }
+
+    [RelayCommand(AllowConcurrentExecutions = false)]
+    private async Task LoadOlderMessagesAsync(CancellationToken cancellationToken)
+    {
+        if (!HasMoreHistory)
+            return;
+        try
+        {
+            await LoadOlderAsync(cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            HistoryError = ex.Message;
+        }
+    }
+
+    protected virtual Task LoadOlderAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    [RelayCommand(CanExecute = nameof(CanSend))]
+    private async Task SendAsync()
+    {
+        var text = NormalizeOutgoingText(Draft);
+        if (text.Length == 0)
+            return;
+        if (Editing is { } edited)
+        {
+            CancelEdit();
+            await SaveEditAsync(edited, text);
+            return;
+        }
+        Draft = "";
+        var replyTo = ReplyingTo?.EventId;
+        ReplyingTo = null;
+        var message = new ChatMessage(Room.RoomId, "", Chat.CurrentUser, DateTimeOffset.Now, ChatMessageKind.Text,
+            text, PlainTextParser.Parse(text), Room.IsEncrypted, ThreadRootId, replyTo);
+        var pending = CreateMessageViewModel(message);
+        pending.IsPending = true;
+        Timeline.Append(pending);
+        OnMessageAdded(message);
+        await DeliverAsync(pending);
+    }
+
+    private bool CanSend() => !string.IsNullOrWhiteSpace(Draft);
+
+    /// <summary>Sends a file or image. It shows in the timeline right away, from the local file.</summary>
+    internal async Task SendFileAsync(OutgoingFile file)
+    {
+        var replyTo = ReplyingTo?.EventId;
+        ReplyingTo = null;
+        var localUri = Chat.Media.AddLocalFile(file.OpenContent);
+        // Like received ones: images without a caption have an empty body, files show their name.
+        var message = file.Image is { } image
+            ? new ChatMessage(Room.RoomId, "", Chat.CurrentUser, DateTimeOffset.Now, ChatMessageKind.Image, "",
+                new MessageDocument([new ImageBlock(new MediaReference(localUri, file.FileName, image.Width, image.Height))]),
+                Room.IsEncrypted, ThreadRootId, replyTo)
+            : new ChatMessage(Room.RoomId, "", Chat.CurrentUser, DateTimeOffset.Now, ChatMessageKind.Text, file.FileName,
+                new MessageDocument([new FileBlock(localUri, file.FileName, file.Size)]), Room.IsEncrypted, ThreadRootId, replyTo);
+        var pending = CreateMessageViewModel(message);
+        pending.OutgoingFile = file;
+        pending.IsPending = true;
+        Timeline.Append(pending);
+        OnMessageAdded(message);
+        await DeliverAsync(pending);
+    }
+
+    [RelayCommand]
+    private Task RetryAsync(MessageViewModel? message)
+        => message is { SendError: not null } ? DeliverAsync(message) : Task.CompletedTask;
+
+    private async Task DeliverAsync(MessageViewModel pending)
+    {
+        pending.SendError = null;
+        pending.IsPending = true;
+        try
+        {
+            var eventId = pending.OutgoingFile is { } file
+                ? await Chat.Session.SendFileAsync(Room.RoomId, file, pending.ReplyToEventId, pending.ThreadRootId, CancellationToken.None)
+                : await Chat.Session.SendTextAsync(Room.RoomId, pending.Body, pending.ReplyToEventId, pending.ThreadRootId,
+                    CancellationToken.None);
+            Timeline.ConfirmSent(pending, eventId);
+        }
+        catch (Exception ex)
+        {
+            pending.IsPending = false;
+            pending.SendError = ex.Message;
+        }
+    }
+
+    [RelayCommand]
+    private void StartReply(MessageViewModel? message)
+    {
+        if (message is not { IsSent: true, IsDeleted: false })
+            return;
+        CancelEdit();
+        ReplyingTo = message;
+        Chat.RequestComposerFocus();
+    }
+
+    [RelayCommand]
+    private void CancelReply() => ReplyingTo = null;
+
+    [RelayCommand]
+    private void StartEdit(MessageViewModel? message)
+    {
+        if (message is not { CanEdit: true })
+            return;
+        if (Editing == null)
+            _beforeEditing = (Draft, ReplyingTo);
+        ReplyingTo = null;
+        Editing = message;
+        Draft = message.Body;
+        Chat.RequestComposerFocus();
+    }
+
+    /// <summary>Edits the user's newest message in this conversation, for the Up key in an empty composer.</summary>
+    internal void EditLastMessage()
+    {
+        if (Timeline.Items.OfType<MessageViewModel>().LastOrDefault(m => m.IsOwn && m.IsSent && !m.IsDeleted) is { CanEdit: true } last)
+            StartEdit(last);
+    }
+
+    [RelayCommand]
+    private void CancelEdit()
+    {
+        if (Editing == null)
+            return;
+        Editing = null;
+        (Draft, ReplyingTo) = _beforeEditing;
+        _beforeEditing = ("", null);
+    }
+
+    /// <summary>Shows the new text right away and puts the old one back when the server refuses it.</summary>
+    private async Task SaveEditAsync(MessageViewModel message, string text)
+    {
+        if (text == message.Body || !message.CanEdit)
+            return;
+        var original = message.Message;
+        Room.ApplyMessageUpdate(original with
+        {
+            EventId = message.EventId, Body = text, Content = PlainTextParser.Parse(text), IsEdited = true,
+        });
+        try
+        {
+            await Chat.Session.EditMessageAsync(Room.RoomId, message.EventId, text, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            Room.ApplyMessageUpdate(original with { EventId = message.EventId });
+            Chat.ReportIssue($"The message could not be edited: {ex.Message}", Room);
+        }
+    }
+
+    /// <summary>Own messages, and those of others when the user may delete them.</summary>
+    internal bool CanDelete(MessageViewModel message)
+        => message.IsSent && !message.IsDeleted && (message.IsOwn || Room.Permissions.DeleteOthersMessages);
+
+    [RelayCommand]
+    private void Delete(MessageViewModel? message)
+    {
+        if (message != null && CanDelete(message))
+            Chat.AskToDelete(this, message);
+    }
+
+    /// <summary>Shows the message as deleted right away and brings it back when the server refuses.</summary>
+    internal async Task DeleteAsync(MessageViewModel message)
+    {
+        if (!CanDelete(message))
+            return;
+        if (Editing == message)
+            CancelEdit();
+        if (ReplyingTo == message)
+            ReplyingTo = null;
+        var original = message.Message;
+        Room.ApplyMessageUpdate(original with
+        {
+            EventId = message.EventId, Body = "", Content = MessageDocument.Empty, IsDeleted = true,
+        });
+        try
+        {
+            await Chat.Session.DeleteMessageAsync(Room.RoomId, message.EventId, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            Room.ApplyMessageUpdate(original with { EventId = message.EventId });
+            Chat.ReportIssue($"The message could not be deleted: {ex.Message}", Room);
+        }
+    }
+
+    [RelayCommand]
+    private void OpenThread(MessageViewModel? message)
+    {
+        if (message is { IsSent: true, ThreadRootId: null })
+            Chat.SelectedConversation = Room.GetOrCreateThread(message.EventId);
+    }
+
+    [RelayCommand]
+    private void ShowRoom() => Chat.SelectedConversation = Room;
+
+    /// <summary>Adds a message from the live sync. Returns false for duplicates.</summary>
+    internal bool AddLiveMessage(ChatMessage message)
+    {
+        var viewModel = CreateMessageViewModel(message);
+        if (!Timeline.Append(viewModel))
+            return false;
+        if (!IsAtNewest && !viewModel.IsOwn)
+            NewBelowCount++;
+        OnMessageAdded(message);
+        OnMessageShown(viewModel);
+        return true;
+    }
+
+    /// <summary>Called for each message added to the timeline, sent or received.</summary>
+    protected virtual void OnMessageAdded(ChatMessage message)
+    {
+    }
+
+    /// <summary>Called for each received message once it is in the timeline.</summary>
+    protected virtual void OnMessageShown(MessageViewModel message)
+    {
+    }
+
+    internal MessageViewModel CreateMessageViewModel(ChatMessage message)
+        => new(message, Chat.CurrentUser.UserId, RetryCommand, ToggleReactionAsync);
+
+    // The change shows up once the session echoes it back.
+    private async Task ToggleReactionAsync(MessageViewModel message, string key)
+    {
+        try
+        {
+            if (message.HasReacted(key))
+            {
+                await Chat.Session.RemoveReactionAsync(Room.RoomId, message.EventId, key, CancellationToken.None);
+                return;
+            }
+            if (!Room.Permissions.SendReactions)
+                return;
+            Chat.RecentReactions.Use(key);
+            await Chat.Session.SendReactionAsync(Room.RoomId, message.EventId, key, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            Chat.ReportIssue(ex.Message, Room);
+        }
+    }
+
+    internal static string NormalizeOutgoingText(string text)
+        => text.ReplaceLineEndings("\n").Trim();
+
+    internal static string FormatActivity(DateTimeOffset timestamp, DateTimeOffset now)
+    {
+        if (timestamp == default)
+            return "";
+        var local = timestamp.ToLocalTime();
+        var localNow = now.ToLocalTime();
+        if (local.Date == localNow.Date)
+            return local.ToString("t");
+        if (local.Date > localNow.Date.AddDays(-7))
+            return local.ToString("ddd");
+        return local.ToString("d");
+    }
+}

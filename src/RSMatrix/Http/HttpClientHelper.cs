@@ -3,31 +3,36 @@ using Microsoft.Extensions.Logging;
 using System.Net;
 using System.Net.Mime;
 using System.Text.Json;
-using RSFlowControl;
 
 namespace RSMatrix.Http;
 internal record HttpClientParameters
 {
-    public IHttpClientFactory Factory { get; init; }
+    public HttpClient HttpClient { get; init; }
     public string BaseUri { get; set; }
     public string? BearerToken { get; set; }
     public ILogger Logger { get; init; }
-    public LeakyBucket? RateLimiter { get; set; }
 
     public CancellationToken CancellationToken { get; init; }
+
+    /// <summary>Set when the owning client is disposed; new requests throw <see cref="ObjectDisposedException"/>.</summary>
+    public bool IsDisposed { get; set; }
+
+    public MatrixDiagnostics Diagnostics { get; init; } = MatrixDiagnostics.Off;
 
     // Per-client test seam: production delays are cancellable, tests need not sleep.
     internal Func<TimeSpan, CancellationToken, Task> RetryDelayAsync { get; init; }
         = (delay, token) => Task.Delay(delay, token);
 
-    // Used as txnId when sending events, incremented for each event sent.
+    // Transaction IDs must be unique per device, also across restarts. A client restarted with the same
+    // device within the same second must not reuse an ID, or the server answers with the earlier result.
+    private readonly string _txnPrefix = Guid.NewGuid().ToString("N")[..12];
     internal uint _txnId = 0;
 
-    internal string NextTransactionId() => $"{DateTimeOffset.Now.ToUnixTimeSeconds()}-{Interlocked.Increment(ref _txnId)}";
+    internal string NextTransactionId() => $"{_txnPrefix}-{Interlocked.Increment(ref _txnId)}";
 
-    public HttpClientParameters(IHttpClientFactory factory, string baseUri, string? bearerToken, ILogger logger, CancellationToken cancellationToken)
+    public HttpClientParameters(HttpClient httpClient, string baseUri, string? bearerToken, ILogger logger, CancellationToken cancellationToken)
     {
-        Factory = factory ?? throw new ArgumentNullException(nameof(factory));
+        HttpClient = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
         BaseUri = baseUri ?? throw new ArgumentNullException(nameof(baseUri));
         Logger = logger ?? throw new ArgumentNullException(nameof(logger));
         CancellationToken = cancellationToken;
@@ -38,11 +43,50 @@ internal record HttpClientParameters
 
 internal static class HttpClientHelper
 {
-    public static async Task<TResponse> SendAsync<TResponse>(HttpClientParameters parameters, string path, HttpMethod? method = null, HttpContent? content = null, bool ignoreRateLimit = false)
+    /// <param name="cancellationToken">Cancels this request in addition to the client's own token.</param>
+    public static async Task<TResponse> SendAsync<TResponse>(HttpClientParameters parameters, string path, HttpMethod? method = null, HttpContent? content = null,
+        CancellationToken cancellationToken = default)
     {
-        using var response = await SendRequestAsync(parameters, path, method, content, ignoreRateLimit).ConfigureAwait(false);
-        using var contentStream = await response.Content.ReadAsStreamAsync(parameters.CancellationToken).ConfigureAwait(false);
-        var result = await JsonSerializer.DeserializeAsync<TResponse>(contentStream, cancellationToken: parameters.CancellationToken).ConfigureAwait(false);
+        using var linked = Link(parameters, cancellationToken);
+        cancellationToken = linked?.Token ?? parameters.CancellationToken;
+        using var response = await SendRequestAsync(parameters, path, method, content, cancellationToken).ConfigureAwait(false);
+        return await ReadJsonAsync<TResponse>(parameters, path, response, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Sends a body that is too large to hold in memory twice, like a file upload. <paramref name="createContent"/>
+    /// is called for each attempt, since a rate-limited request starts over.
+    /// </summary>
+    public static async Task<TResponse> SendStreamingAsync<TResponse>(HttpClientParameters parameters, string path, HttpMethod method,
+        Func<HttpContent> createContent, CancellationToken cancellationToken)
+    {
+        using var linked = Link(parameters, cancellationToken);
+        cancellationToken = linked?.Token ?? parameters.CancellationToken;
+        using var response = await SendRequestCoreAsync(parameters, path, method, createContent, cancellationToken, streamBody: false).ConfigureAwait(false);
+        return await ReadJsonAsync<TResponse>(parameters, path, response, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<TResponse> ReadJsonAsync<TResponse>(HttpClientParameters parameters, string path, HttpResponseMessage response,
+        CancellationToken cancellationToken)
+    {
+        TResponse? result;
+        var diagnostics = parameters.Diagnostics;
+        if (diagnostics.Mode == DiagnosticsMode.Off)
+        {
+            using var contentStream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+            result = await JsonSerializer.DeserializeAsync<TResponse>(contentStream, cancellationToken: cancellationToken).ConfigureAwait(false);
+        }
+        else
+        {
+            var body = await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
+            diagnostics.LogBody(parameters.Logger, "Response", path, body);
+            result = JsonSerializer.Deserialize<TResponse>(body);
+            if (result != null)
+            {
+                using var document = JsonDocument.Parse(body);
+                diagnostics.ReportUnknownFields<TResponse>(parameters.Logger, document.RootElement);
+            }
+        }
         if (result != null)
             return result;
 
@@ -50,49 +94,80 @@ internal static class HttpClientHelper
         throw new HttpRequestException($"Failed to deserialize response from {path}.");
     }
 
-    public static async Task SendAsync(HttpClientParameters parameters, string path, HttpMethod? method = null, HttpContent? content = null, bool ignoreRateLimit = false)
+    /// <param name="cancellationToken">Cancels this request in addition to the client's own token.</param>
+    public static async Task SendAsync(HttpClientParameters parameters, string path, HttpMethod? method = null, HttpContent? content = null,
+        CancellationToken cancellationToken = default)
     {
-        using var response = await SendRequestAsync(parameters, path, method, content, ignoreRateLimit).ConfigureAwait(false);
+        using var linked = Link(parameters, cancellationToken);
+        cancellationToken = linked?.Token ?? parameters.CancellationToken;
+        using var response = await SendRequestAsync(parameters, path, method, content, cancellationToken).ConfigureAwait(false);
+        if (parameters.Diagnostics.Mode == DiagnosticsMode.Verbose)
+        {
+            var body = await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
+            parameters.Diagnostics.LogBody(parameters.Logger, "Response", path, body);
+        }
     }
 
-    private static async Task<HttpResponseMessage> SendRequestAsync(HttpClientParameters parameters, string relativePath, HttpMethod? method, HttpContent? content, bool ignoreRateLimit)
+    /// <summary>
+    /// Sends a GET and returns as soon as the response headers arrived, for bodies that aren't JSON and may be large.
+    /// The caller reads the body and disposes the response. Pass a token from <see cref="Link"/>, since it must
+    /// stay valid while the body is read.
+    /// </summary>
+    public static Task<HttpResponseMessage> GetStreamingAsync(HttpClientParameters parameters, string path, CancellationToken cancellationToken)
+        => SendRequestAsync(parameters, path, HttpMethod.Get, null, cancellationToken, streamBody: true);
+
+    internal static CancellationTokenSource? Link(HttpClientParameters parameters, CancellationToken cancellationToken)
+        => cancellationToken.CanBeCanceled ? CancellationTokenSource.CreateLinkedTokenSource(parameters.CancellationToken, cancellationToken) : null;
+
+    private static async Task<HttpResponseMessage> SendRequestAsync(HttpClientParameters parameters, string relativePath, HttpMethod? method, HttpContent? content,
+        CancellationToken cancellationToken, bool streamBody = false)
     {
         ArgumentNullException.ThrowIfNull(parameters);
         ArgumentException.ThrowIfNullOrEmpty(relativePath);
-        var fullPath = string.Concat(parameters.BaseUri, relativePath);
-        var requestMethod = method ?? HttpMethod.Get;
-        var debugPath = $"{requestMethod} {fullPath}";
-        var cancellationToken = parameters.CancellationToken;
+        ObjectDisposedException.ThrowIf(parameters.IsDisposed, typeof(MatrixClient));
 
         // Each retry needs a fresh HttpRequestMessage, but exactly the same payload and
         // URL (including txnId). Never reconstruct a message via PutMessageAsync here.
         using var originalContent = content;
         var body = content == null ? null : await content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
         var contentHeaders = content?.Headers.Select(h => KeyValuePair.Create(h.Key, h.Value.ToArray())).ToArray();
-        using var client = parameters.Factory.CreateClient("MatrixClient");
-        client.MaxResponseContentBufferSize = 1024 * 1024 * 2; // 2 MB
+        if (body != null)
+            parameters.Diagnostics.LogBody(parameters.Logger, "Request", $"{method ?? HttpMethod.Get} {parameters.BaseUri}{relativePath}", body);
+        Func<HttpContent>? createContent = body == null ? null : () =>
+        {
+            var copy = new ByteArrayContent(body);
+            foreach (var header in contentHeaders!)
+                copy.Headers.TryAddWithoutValidation(header.Key, header.Value);
+            return copy;
+        };
+        return await SendRequestCoreAsync(parameters, relativePath, method, createContent, cancellationToken, streamBody).ConfigureAwait(false);
+    }
+
+    private static async Task<HttpResponseMessage> SendRequestCoreAsync(HttpClientParameters parameters, string relativePath, HttpMethod? method,
+        Func<HttpContent>? createContent, CancellationToken cancellationToken, bool streamBody)
+    {
+        ObjectDisposedException.ThrowIf(parameters.IsDisposed, typeof(MatrixClient));
+        var fullPath = string.Concat(parameters.BaseUri, relativePath);
+        var requestMethod = method ?? HttpMethod.Get;
+        var debugPath = $"{requestMethod} {fullPath}";
+        var client = parameters.HttpClient;
         var rateLimitCount = 0;
 
         while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            // Local throttling waits instead of turning a full bucket into a failed request.
-            while (!ignoreRateLimit && parameters.RateLimiter is { } limiter && !limiter.Leak())
-                await MatrixRetry.DelayAsync(parameters, TimeSpan.FromSeconds(1)).ConfigureAwait(false);
 
             using var request = new HttpRequestMessage(requestMethod, fullPath);
-            request.Headers.Accept.Add(new System.Net.Http.Headers.MediaTypeWithQualityHeaderValue(MediaTypeNames.Application.Json));
+            if (!streamBody)
+                request.Headers.Accept.Add(new System.Net.Http.Headers.MediaTypeWithQualityHeaderValue(MediaTypeNames.Application.Json));
             if (!string.IsNullOrWhiteSpace(parameters.BearerToken))
                 request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", parameters.BearerToken);
-            if (body != null)
-            {
-                request.Content = new ByteArrayContent(body);
-                foreach (var header in contentHeaders!)
-                    request.Content.Headers.TryAddWithoutValidation(header.Key, header.Value);
-            }
+            if (createContent != null)
+                request.Content = createContent();
 
             parameters.Logger.LogInformation("Sending request {Path}", debugPath);
-            var response = await client.SendAsync(request, cancellationToken).ConfigureAwait(false);
+            var response = await client.SendAsync(request,
+                streamBody ? HttpCompletionOption.ResponseHeadersRead : HttpCompletionOption.ResponseContentRead, cancellationToken).ConfigureAwait(false);
             parameters.Logger.LogInformation("Request '{Path}' completed with status code {Status}", debugPath, response.StatusCode);
             if (response.IsSuccessStatusCode)
                 return response; // caller owns/disposes successful responses, including empty ones
@@ -112,7 +187,9 @@ internal static class HttpClientHelper
                 continue;
             }
 
-            parameters.Logger.LogError("{Path} failed (HTTP {Status}): {ErrorCode}, {ErrorMessage}",
+            // Callers often expect "not found", for example for account data that isn't set.
+            parameters.Logger.Log(error.ErrorCode == "M_NOT_FOUND" ? LogLevel.Information : LogLevel.Error,
+                "{Path} failed (HTTP {Status}): {ErrorCode}, {ErrorMessage}",
                 debugPath, (int?)error.StatusCode, error.ErrorCode, error.ErrorMessage);
             throw error;
         }
@@ -150,7 +227,10 @@ internal static class HttpClientHelper
         return new MatrixResponseException(
             error?.ErrorCode ?? (response.StatusCode == HttpStatusCode.TooManyRequests ? "M_LIMIT_EXCEEDED" : "M_UNKNOWN"),
             error?.ErrorMessage ?? response.ReasonPhrase ?? "Matrix request failed.",
-            response.StatusCode, retryAfter, error?.SoftLogout ?? false);
+            response.StatusCode, retryAfter, error?.SoftLogout ?? false)
+        {
+            ResponseBody = text
+        };
     }
 }
 
@@ -165,6 +245,8 @@ public class MatrixResponseException : Exception
     /// <summary>Server-requested minimum wait. Retry-After takes precedence over retry_after_ms.</summary>
     public TimeSpan? RetryAfter { get; }
     public bool SoftLogout { get; }
+    /// <summary>The JSON error body, for answers that carry more than the error code, like authentication challenges.</summary>
+    internal string? ResponseBody { get; init; }
     public bool IsRateLimited => StatusCode == HttpStatusCode.TooManyRequests || ErrorCode == "M_LIMIT_EXCEEDED";
     public bool IsTransient => IsRateLimited || MatrixRetry.IsTransientStatus(StatusCode);
 

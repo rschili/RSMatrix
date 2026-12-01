@@ -1,94 +1,52 @@
 # RSMatrix
 
+A .NET library for the [Matrix](https://matrix.org) chat protocol, and a desktop chat app built on it.
+
 ## Scope
 
-For now this is just a little sideproject to support the matrix.org chat protocol in .NET.
-I tried several libraries and got none of them to work as they were all still in beta or abandoned.
+I tried to build a chatbot for matrix in C# late in 2024 and wasn't satisfied with any of the available libraries, they were either stale, abandoned, used old patterns or didn't work.
+So I looked at the spec and thought it would be a fun exercise to do this myself. The matrix protocol looks simple at first glance but has quite some complexity.
+I've been running a few matrix chatbots based on my own library since late 2024 which is the 1.x version range of the SDK.
 
-Implementing this using the [Client spec version 1.17](https://spec.matrix.org/v1.17/client-server-api/)
+I had done some exploring and prototyping into the missing features, especially end-to-end encryption, but the amount of work didn't seem worth it at the time since my bots needed none of it.
+In late 2026 at which point this project had used almost no AI, I did a quick experiment for a desktop application to see if I could replace Element for myself on my linux desktop with my own library.
+Grew to like it so much, I decided to evolve the SDK into a full client library and build the desktop app based on it. The only thing from the client spec that I chose to intentionally drop was audio/video - I wanted a pure text based experience.
 
-The first goal was to have a simple text client which can retrieve and send text messages for Chatbot development.
-It is slowly getting more comprehensive and moving towards a full client implementation.
+The SDK changes needed a major rework which is why I went with version 2.0 which is quite different in shape than 1.x but still uses the same core.
+The avalonia based desktop app has become my daily driver since then, its code is completely written by AI, but I guided it very closely throughout the development process.
 
-I'm trying to keep it as simple as possible without sacrificing essential features.
+At the time of writing, the desktop app has not been published as a binary, I aim for a linux AppImage first, but as I'm still testing it myself, I just run a local build for now.
+The SDK is available on NuGet and as of today supports the vast majority of the [Matrix Client-Server API spec version **1.19**](https://spec.matrix.org/v1.19/client-server-api/).
+**However:** I am a huge advocate of simple APIs and YAGNI, so I tried to simplify wherever I saw a chance, to make the library as pleasant for consumers as possible.
+Unlike Element and other clients mine does not use a local cache for messages, it loads everything on demand. For my purposes (I'm only on small self hosted servers with <10 rooms and ~20 users) this works perfectly fine.
+My SDK and app also have much less code than the others I checked without sacrificing essential functionality.
 
-RSMatrix is text-only. It does not support voice or video calls, and there are no plans to add them.
+## What's in here
 
-## Example
+I separated several documents from the base README when it grew too large.
 
-Check the github repository for a minimalistic [console example](https://github.com/rschili/RSMatrix/blob/main/src/RSMatrix.Console/Program.cs).
-Here is the basic usage:
+- [SDK](docs/sdk.md): Info and Examples for using the SDK.
+- [Encryption](docs/encryption.md): Dedicated page on end-to-end encryption.
+- [Desktop app](docs/desktop.md): a desktop chat client built with Avalonia.
+- [Changelog](CHANGELOG.md)
 
-```cs
-MatrixTextClient client = await MatrixTextClient.ConnectAsync(userid, password, device,
-    httpClientFactory, cancellationToken, logger);
-```
+For now I'm keeping the SDK and desktop app versions in sync.
 
-and to handle messages:
+## Repository layout
 
-```cs
-await foreach (var message in client.Messages.ReadAllAsync(cancellationToken))
-{
-    Console.WriteLine(message);
-    await message.Room.SendTypingNotificationAsync();
-    if(message.Body.Equals("ping", StringComparison.OrdinalIgnoreCase))
-        await message.SendResponseAsync("pong!");
-}
-```
-
-Room and user information is cached and updated on the client object. Associated rooms and users are included in the message given to the handler.
-
-## Reconnecting and resuming
-
-Once the client has logged in, it retries network errors, unavailable servers and rate limits until the cancellation token is cancelled. Before the first login, `ConnectAsync` throws on these errors instead, because they more likely point to a wrong configuration.
-
-Pass a directory for sessions to resume after a restart instead of logging in and syncing from scratch:
-
-```cs
-MatrixTextClient client = await MatrixTextClient.ConnectAsync(userid, password, device,
-    httpClientFactory, cancellationToken, logger,
-    sessionStoreDirectory: "/var/lib/mybot/matrix-session");
-```
-
-The directory keeps one session per user and device ID, with the access token and the sync position.
-The files contain the access token unencrypted, so protect the directory as necessary. It can be the same directory as the encryption store.
-
-## Issues and health
-
-`client.Issues` reports problems the client keeps running through: messages it could not decrypt, devices that can't read our encrypted messages, failed auto-joins and interrupted syncs. Reading it is optional. It keeps the latest 100 issues.
-
-```cs
-_ = Task.Run(async () =>
-{
-    await foreach (var issue in client.Issues.ReadAllAsync(cancellationToken))
-        logger.LogWarning("{Issue}", issue);
-});
-```
-
-## End-to-end encryption
-
-Pass a directory for encryption keys to enable encryption:
-
-```cs
-MatrixTextClient client = await MatrixTextClient.ConnectAsync(userid, password, device,
-    httpClientFactory, cancellationToken, logger,
-    encryptionStoreDirectory: "/var/lib/mybot/matrix-encryption");
-```
-
-> [!WARNING]
-> The encryption code was written by AI, from the Matrix specification. It has been tested locally against a synapse server, but I have not done any real-world testing yet.
+| Folder | Content |
+| --- | --- |
+| `src/RSMatrix` | The SDK |
+| `src/RSMatrix.Console` | A minimal bot, as an example |
+| `src/RSMatrix.Desktop` | The desktop app |
+| `src/RSMatrix.Tests`, `src/RSMatrix.Desktop.Tests` | Unit tests |
+| `src/RSMatrix.IntegrationTests` | Tests against a local Synapse server |
 
 ## Testing
 
-`make test` runs the server-free unit tests used by CI.
+`make test` runs server-free unit tests used by CI.
 
-For opt-in tests against a disposable local Synapse homeserver (requires Podman):
-
-```sh
-make test-integration-disposable  # start, test, and remove automatically
-```
-
-Or keep the server running while developing:
+I also have integration tests against a local Synapse homeserver (requires Podman):
 
 ```sh
 make matrix-up
@@ -96,7 +54,11 @@ make test-integration
 make matrix-down               # removes the server and all its data
 ```
 
-See [local homeserver notes](src/RSMatrix.IntegrationTests/Homeserver/README.md)
-for prerequisites and lifecycle caveats. The integration project is built with
-the solution, but CI still runs only the unit-test project. Live tests skip when
-`RSMATRIX_INTEGRATION_URL` is unset; the Make targets above set it automatically.
+See [local homeserver notes](src/RSMatrix.IntegrationTests/Homeserver/README.md) for details.
+
+Some optional encryption tests use a small peer app built on [matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk) (the SDK behind Element X).
+With Rust installed, the Make targets build it through cargo and run these tests too; without it they are skipped.
+
+## License
+
+MIT, see [LICENSE](LICENSE).

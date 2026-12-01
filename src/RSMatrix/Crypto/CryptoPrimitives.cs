@@ -78,7 +78,7 @@ internal static class CryptoPrimitives
 {
     public static byte[] Hkdf(byte[] inputKeyMaterial, byte[]? salt, string info, int length)
         => HKDF.DeriveKey(HashAlgorithmName.SHA256, inputKeyMaterial, length, salt,
-            System.Text.Encoding.ASCII.GetBytes(info));
+            System.Text.Encoding.UTF8.GetBytes(info));
 
     public static byte[] Hmac(byte[] key, ReadOnlySpan<byte> data) => HMACSHA256.HashData(key, data);
 
@@ -103,15 +103,86 @@ internal static class CryptoPrimitives
         return aes.DecryptCbc(ciphertext, iv, PaddingMode.PKCS7);
     }
 
+    /// <summary>AES-256-CTR with a 128-bit big-endian counter starting at <paramref name="iv"/>. Encrypts and decrypts.</summary>
+    public static byte[] AesCtr(byte[] key, byte[] iv, ReadOnlySpan<byte> input)
+    {
+        using var cipher = new AesCtrCipher(key, iv);
+        var output = new byte[input.Length];
+        cipher.Transform(input, output);
+        return output;
+    }
+
     /// <summary>Matrix encodes binary values as unpadded standard base64.</summary>
     public static string ToBase64(ReadOnlySpan<byte> data) => Convert.ToBase64String(data).TrimEnd('=');
 
-    /// <summary>Accepts padded and unpadded input. Throws <see cref="FormatException"/> on invalid data.</summary>
+    private const string Base64Alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+    /// <summary>
+    /// Accepts padded and unpadded input, and ignores unused bits in the last character like other
+    /// Matrix implementations do. Throws <see cref="FormatException"/> on invalid data.
+    /// </summary>
     public static byte[] FromBase64(string value)
     {
         var trimmed = value.TrimEnd('=');
+        var unusedBits = (trimmed.Length % 4) switch { 2 => 4, 3 => 2, _ => 0 };
+        if (unusedBits > 0 && Base64Alphabet.IndexOf(trimmed[^1]) is var index and >= 0)
+            trimmed = trimmed[..^1] + Base64Alphabet[index & ~((1 << unusedBits) - 1)];
         return Convert.FromBase64String(trimmed + new string('=', (4 - trimmed.Length % 4) % 4));
     }
+}
+
+/// <summary>
+/// AES-256-CTR with a 128-bit big-endian counter starting at the IV, for data that arrives in pieces.
+/// Encrypts and decrypts; each call continues where the previous one stopped.
+/// </summary>
+internal sealed class AesCtrCipher : IDisposable
+{
+    private const int BlockSize = 16;
+    private const int BlocksPerBatch = 256;
+    private readonly Aes _aes;
+    private readonly byte[] _counter;
+    private readonly byte[] _counterBlocks = new byte[BlockSize * BlocksPerBatch];
+    private readonly byte[] _keyStream = new byte[BlockSize * BlocksPerBatch];
+    private int _keyStreamPosition = BlockSize * BlocksPerBatch;
+
+    public AesCtrCipher(byte[] key, byte[] iv)
+    {
+        if (iv.Length != BlockSize)
+            throw new ArgumentException("The IV must be 16 bytes.", nameof(iv));
+        _aes = Aes.Create();
+        _aes.Key = key;
+        _counter = (byte[])iv.Clone();
+    }
+
+    public void Transform(ReadOnlySpan<byte> input, Span<byte> output)
+    {
+        if (output.Length < input.Length)
+            throw new ArgumentException("The output is shorter than the input.", nameof(output));
+        for (var i = 0; i < input.Length; i++)
+        {
+            if (_keyStreamPosition == _keyStream.Length)
+                FillKeyStream();
+            output[i] = (byte)(input[i] ^ _keyStream[_keyStreamPosition++]);
+        }
+    }
+
+    /// <summary>Encrypts a batch of counter blocks at once; one ECB call per block would be slow for large files.</summary>
+    private void FillKeyStream()
+    {
+        for (var block = 0; block < BlocksPerBatch; block++)
+        {
+            _counter.CopyTo(_counterBlocks, block * BlockSize);
+            for (var i = BlockSize - 1; i >= 0; i--)
+            {
+                if (++_counter[i] != 0)
+                    break;
+            }
+        }
+        _aes.EncryptEcb(_counterBlocks, _keyStream, PaddingMode.None);
+        _keyStreamPosition = 0;
+    }
+
+    public void Dispose() => _aes.Dispose();
 }
 
 /// <summary>

@@ -1,22 +1,18 @@
 # Changelog
 
-All notable changes to RSMatrix will be documented in this file.
-
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
-and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.0.0] - Unreleased
 
-### Added
-- Experimental end-to-end encryption, with Olm and Megolm implemented in C#. Pass `encryptionStoreDirectory` to `ConnectAsync` to enable it. Messages in encrypted rooms are then decrypted, and messages, replies, edits and reactions are encrypted automatically. Not supported: device verification, cross-signing, key backup, key requests and encrypted attachments.
-- `ReceivedTextMessage.IsEncrypted` and `MatrixTextClient.IsEncryptionEnabled`.
-- `MatrixTextClient.Issues`: a channel that reports problems the client keeps running through (`DecryptionFailed`, `RoomKeyNotShared`, `AutoJoinFailed`, `SyncInterrupted`). It keeps the latest 100 issues.
-- `sessionStoreDirectory` parameter on `ConnectAsync`. The client keeps its access token and sync position there and resumes on the next connect with the same user and device ID, including messages sent while it was offline. If the server rejects the stored sync position, the client syncs from scratch.
-- After a soft logout, the client logs in again with the same device and keeps its sync position, while running and when resuming. Applications no longer need their own reconnect loop.
+A major rework and a **breaking** release: RSMatrix grows from a library for chat bots into an SDK for full Matrix clients.
 
-### Changed
-- **Breaking:** the low-level HTTP and protocol types are internal.
-- After a hard logout (`M_UNKNOWN_TOKEN` without `soft_logout`), the client logs in again and syncs from scratch.
+The new shape:
+- Moved up to dotnet 11.0 because the new design relies on union types for the `Updates` channel.
+- `MatrixClient.LoginAsync` and `ResumeAsync` replace `MatrixTextClient.ConnectAsync`. I now recommend using a local directory which stores session data.
+- `MatrixClient` is now disposable.
+- One `Updates` channel replaces the `Messages` channel. It carries everything the client receives.
+
+New areas: end-to-end encryption with cross-signing and emoji verification, media upload and download, spaces, room management.
 
 ## [1.4.0] - 2026-09-30
 
@@ -65,7 +61,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Message editing**: `Room.EditMessageAsync` / `EditHtmlMessageAsync` and
   `ReceivedTextMessage.EditAsync` / `EditHtmlAsync` using `m.replace`.
 - **Redaction**: `Room.RedactEventAsync` and `ReceivedTextMessage.RedactAsync`.
-- **Auto-join on invite**: Set `MatrixTextClient.AutoJoinOnInvite = true` to automatically
+- **Auto-join on invite**: Set `MatrixClient.AutoJoinOnInvite = true` to automatically
   accept room invitations. Invite `is_direct` flag is detected and exposed via `Room.IsDirect`.
 - **Message history**: `Room.FetchMessagesAsync` fetches previous messages with pagination
   support via `MessageHistoryResult.NextToken`.

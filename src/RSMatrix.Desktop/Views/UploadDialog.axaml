@@ -1,0 +1,39 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:RSMatrix.Desktop.ViewModels"
+             xmlns:controls="using:RSMatrix.Desktop.Controls"
+             x:Class="RSMatrix.Desktop.Views.UploadDialog"
+             x:DataType="vm:UploadViewModel" Focusable="True">
+  <Panel Classes="dialogBackdrop">
+    <Border Classes="dialog" Width="460">
+      <DockPanel>
+        <Border DockPanel.Dock="Bottom" Classes="dialogButtons">
+          <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+            <Button MinWidth="88" HorizontalContentAlignment="Center" Content="Cancel" Command="{Binding CancelCommand}"
+                    ToolTip.Tip="Esc" />
+            <Button MinWidth="88" HorizontalContentAlignment="Center" Classes="accent" Content="Upload"
+                    Command="{Binding UploadCommand}" ToolTip.Tip="Enter" />
+          </StackPanel>
+        </Border>
+        <StackPanel Margin="20,16,20,18" Spacing="12">
+          <TextBlock Classes="title" Text="{Binding Title}" />
+          <Border Height="260" CornerRadius="6" Background="{DynamicResource CodeBackgroundBrush}" IsVisible="{Binding IsImage}">
+            <Image x:Name="Preview" Margin="8" Stretch="Uniform" RenderOptions.BitmapInterpolationMode="HighQuality" />
+          </Border>
+          <DockPanel>
+            <Path DockPanel.Dock="Left" Classes="icon" Width="28" Height="28" Margin="0,0,10,0" Data="{StaticResource FileIcon}"
+                  VerticalAlignment="Center" IsVisible="{Binding !IsImage}" />
+            <StackPanel VerticalAlignment="Center" Spacing="2">
+              <TextBlock Text="{Binding FileName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding FileName}" />
+              <TextBlock Classes="caption secondary" Text="{Binding DetailText}" />
+            </StackPanel>
+          </DockPanel>
+          <CheckBox IsVisible="{Binding CanShrink}" IsChecked="{Binding Shrink}" Content="Shrink to at most 2048 pixels" />
+          <controls:NoteView Text="{Binding LimitText}" IsWarning="True" IsVisible="{Binding IsOverLimit}" />
+          <TextBlock Text="{Binding ErrorText}" Foreground="{DynamicResource ErrorBrush}" TextWrapping="Wrap"
+                     IsVisible="{Binding ErrorText, Converter={x:Static ObjectConverters.IsNotNull}}" />
+        </StackPanel>
+      </DockPanel>
+    </Border>
+  </Panel>
+</UserControl>

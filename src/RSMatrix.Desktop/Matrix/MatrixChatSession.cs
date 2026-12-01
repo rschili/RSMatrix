@@ -1,0 +1,611 @@
+using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
+using System.Threading.Channels;
+using Microsoft.Extensions.Logging;
+using RSMatrix.Desktop.Chat;
+using RSMatrix.Desktop.Content;
+using RSMatrix.Desktop.Storage;
+using RSMatrix.Models;
+using ConnectionChanged = RSMatrix.Desktop.Chat.ConnectionChanged;
+using PresenceChanged = RSMatrix.Desktop.Chat.PresenceChanged;
+using ProfileChanged = RSMatrix.Desktop.Chat.ProfileChanged;
+
+namespace RSMatrix.Desktop.Matrix;
+
+/// <param name="Password">Needed to log in. Resuming a stored session only needs it after the server ended the session.</param>
+/// <param name="Homeserver">Only used to log in; a stored session knows its homeserver.</param>
+/// <param name="RecoveryKeyFile">
+/// For development: the recovery key is read from this file when signing in, and written to it after setting up or
+/// resetting encryption, so fresh test runs don't ask for it.
+/// </param>
+public sealed record MatrixLogin(string UserId, string? Password, Uri? Homeserver, string? RecoveryKeyFile = null);
+
+/// <summary>
+/// Connects the UI to a homeserver through <see cref="MatrixClient"/>.
+/// Workarounds for things RSMatrix does not offer yet are kept in this class.
+/// </summary>
+public sealed class MatrixChatSession : IChatSession
+{
+    private readonly MatrixClient _client;
+    private readonly CancellationTokenSource _lifetime = new();
+    private readonly ILogger _logger;
+    private readonly Channel<ChatEvent> _events = Channel.CreateUnbounded<ChatEvent>(new() { SingleReader = true });
+    private readonly Task _pumps;
+
+    private readonly ConcurrentDictionary<string, Room> _rooms = new(StringComparer.Ordinal);
+    // RSMatrix doesn't deliver reactions, so only the ones sent here are known, and only they can be taken back.
+    private readonly ConcurrentDictionary<(string RoomId, string TargetEventId, string Key), string> _sentReactionIds = new();
+    // The UI refers to media by mxc:// URI. Files of messages download through their attachment, which can decrypt them.
+    private readonly ConcurrentDictionary<string, Attachment> _attachmentsByUri = new(StringComparer.Ordinal);
+
+    private readonly string? _recoveryKeyFile;
+    private readonly ConcurrentDictionary<string, RoomInvite> _invitesByRoomId = new(StringComparer.Ordinal);
+    // The receipts forwarded last per room, so a change forwards only the ones that moved.
+    private readonly Dictionary<string, IReadOnlyList<ReadReceipt>> _forwardedReceipts = new(StringComparer.Ordinal);
+
+    private MatrixChatSession(MatrixClient client, ILogger logger, string? recoveryKeyFile)
+    {
+        _client = client;
+        _logger = logger;
+        _recoveryKeyFile = recoveryKeyFile;
+        ServerName = client.CurrentUser.UserId.Domain.ToString();
+        foreach (var room in client.Rooms)
+            AddRoom(room);
+        WriteSpaces();
+        _events.Writer.TryWrite(new ConnectionChanged(ConnectionState.Online, null));
+        _pumps = ForwardUpdatesAsync();
+    }
+
+    public ChatUser CurrentUser => new(_client.CurrentUser.UserId.Full, _client.CurrentUser.DisplayName, _client.CurrentUser.AvatarUrl);
+
+    public ChatPresence? CurrentUserPresence => ToChatPresence(_client.CurrentUser);
+
+    public string ServerName { get; }
+
+    public ChatServer Server => new(_client.Homeserver.AbsoluteUri.TrimEnd('/'), _client.ServerSpecVersions);
+
+    /// <summary>
+    /// Resumes the account's stored session, or logs in with the password if there is none or the server deleted
+    /// the device.
+    /// </summary>
+    public static async Task<MatrixChatSession> ConnectAsync(MatrixLogin login, LocalData localData,
+        ILoggerFactory loggerFactory, CancellationToken cancellationToken)
+    {
+        var recoveryKey = login.RecoveryKeyFile is { } recoveryKeyFile && File.Exists(recoveryKeyFile)
+            ? (await File.ReadAllTextAsync(recoveryKeyFile, cancellationToken).ConfigureAwait(false)).Trim()
+            : null;
+        var logger = loggerFactory.CreateLogger<MatrixClient>();
+        MatrixClient? client = null;
+        if (MatrixClient.GetStoredSession(localData.StoreDirectory, login.UserId) is { } stored)
+        {
+            try
+            {
+                client = await MatrixClient.ResumeAsync(stored, cancellationToken, login.Password, logger, recoveryKey).ConfigureAwait(false);
+            }
+            catch (SessionEndedException) when (login.Password != null)
+            {
+                // Logging in below creates a new device.
+            }
+        }
+        client ??= await MatrixClient.LoginAsync(login.UserId,
+            login.Password ?? throw new InvalidOperationException("Enter the password to sign in."), cancellationToken,
+            storeDirectory: localData.StoreDirectory, homeserver: login.Homeserver, logger: logger,
+            recoveryKey: recoveryKey).ConfigureAwait(false);
+        return new MatrixChatSession(client, loggerFactory.CreateLogger<MatrixChatSession>(), login.RecoveryKeyFile);
+    }
+
+    public IAsyncEnumerable<ChatEvent> ReadEventsAsync(CancellationToken cancellationToken)
+        => _events.Reader.ReadAllAsync(cancellationToken);
+
+    public Task<string> SendTextAsync(string roomId, string text, string? replyToEventId, string? threadRootId,
+        CancellationToken cancellationToken)
+        => GetRoom(roomId).SendMessageAsync(text, replyToId: replyToEventId, threadRootId: threadRootId).WaitAsync(cancellationToken);
+
+    public long? MaxUploadSize => _client.MaxUploadSize;
+
+    public async Task<string> SendFileAsync(string roomId, OutgoingFile file, string? replyToEventId, string? threadRootId,
+        CancellationToken cancellationToken)
+    {
+        var room = GetRoom(roomId);
+        await using var content = file.OpenContent();
+        if (file.Image is not { } image)
+        {
+            return await room.SendFileAsync(content, file.MimeType, file.FileName, replyToId: replyToEventId, threadRootId: threadRootId,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+        }
+        var thumbnail = image.Thumbnail is { } t ? new ThumbnailUpload(t.Content, t.MimeType, t.Width, t.Height) : null;
+        return await room.SendImageAsync(content, file.MimeType, file.FileName, image.Width, image.Height, thumbnail,
+            replyToId: replyToEventId, threadRootId: threadRootId, cancellationToken: cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<HistoryPage> LoadHistoryAsync(string roomId, string? beforeEventId, int limit, CancellationToken cancellationToken)
+    {
+        var room = GetRoom(roomId);
+        var messages = beforeEventId == null
+            ? await room.GetMessagesAsync(limit, cancellationToken: cancellationToken).ConfigureAwait(false)
+            : await room.GetMessagesAsync(limit, beforeEventId, cancellationToken).ConfigureAwait(false);
+        return new HistoryPage(messages.Select(ToChatMessage).ToList(), messages.Count == limit);
+    }
+
+    public Task EditMessageAsync(string roomId, string eventId, string text, CancellationToken cancellationToken)
+        => GetRoom(roomId).EditMessageAsync(eventId, text).WaitAsync(cancellationToken);
+
+    public Task DeleteMessageAsync(string roomId, string eventId, CancellationToken cancellationToken)
+        => GetRoom(roomId).RedactEventAsync(eventId).WaitAsync(cancellationToken);
+
+    public async Task SendReactionAsync(string roomId, string targetEventId, string key, CancellationToken cancellationToken)
+    {
+        var reactionId = await GetRoom(roomId).SendReactionAsync(targetEventId, key).WaitAsync(cancellationToken).ConfigureAwait(false);
+        _sentReactionIds[(roomId, targetEventId, key)] = reactionId;
+        _events.Writer.TryWrite(new ReactionReceived(roomId, targetEventId, key, CurrentUser));
+    }
+
+    public async Task RemoveReactionAsync(string roomId, string targetEventId, string key, CancellationToken cancellationToken)
+    {
+        if (!_sentReactionIds.TryGetValue((roomId, targetEventId, key), out var reactionId))
+            throw new InvalidOperationException("Only reactions sent in this session can be removed.");
+        await GetRoom(roomId).RedactEventAsync(reactionId).WaitAsync(cancellationToken).ConfigureAwait(false);
+        _sentReactionIds.TryRemove((roomId, targetEventId, key), out _);
+        _events.Writer.TryWrite(new ReactionRemoved(roomId, targetEventId, key, CurrentUser));
+    }
+
+    public async Task<ChatMessage?> GetMessageAsync(string roomId, string eventId, CancellationToken cancellationToken)
+        => await GetRoom(roomId).GetMessageAsync(eventId, cancellationToken).ConfigureAwait(false) is { } message
+            ? ToChatMessage(message)
+            : null;
+
+    public async Task<string?> GetFirstUnreadEventIdAsync(string roomId, CancellationToken cancellationToken)
+        => (await GetRoom(roomId).GetFirstUnreadMessageAsync(cancellationToken).ConfigureAwait(false))?.Id;
+
+    public Task MarkAsReadAsync(string roomId, CancellationToken cancellationToken)
+        => GetRoom(roomId).MarkAsReadAsync(cancellationToken);
+
+    public async Task MarkAsReadUpToAsync(string roomId, string eventId, CancellationToken cancellationToken)
+    {
+        if (await GetRoom(roomId).GetMessageAsync(eventId, cancellationToken).ConfigureAwait(false) is { } message)
+            await message.MarkAsReadAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<IReadOnlyList<ChatReaction>?> GetReactionsAsync(string roomId, string eventId, CancellationToken cancellationToken)
+    {
+        var message = await GetRoom(roomId).GetMessageAsync(eventId, cancellationToken).ConfigureAwait(false);
+        return message == null ? null : ToChatReactions(await message.GetReactionsAsync(cancellationToken).ConfigureAwait(false));
+    }
+
+    public async Task<IReadOnlyList<ChatMember>> GetMembersAsync(string roomId, CancellationToken cancellationToken)
+    {
+        var room = GetRoom(roomId);
+        var members = await room.GetMembersAsync(cancellationToken).ConfigureAwait(false);
+        var permissions = room.Permissions;
+        return members
+            .Select(u => new ChatMember(ToChatUser(u), u.Membership == Membership.Invite,
+                ToChatPresence(u.User), u.Role switch
+                {
+                    RoomRole.Creator => ChatRole.Creator,
+                    RoomRole.Admin => ChatRole.Admin,
+                    RoomRole.Moderator => ChatRole.Moderator,
+                    _ => ChatRole.User,
+                }, _client.IgnoredUsers.Contains(u.User.UserId), permissions.CanKick(u.User.UserId), permissions.CanBan(u.User.UserId)))
+            .ToList();
+    }
+
+    public async Task<IReadOnlyList<ChatBan>> GetBannedUsersAsync(string roomId, CancellationToken cancellationToken)
+    {
+        var room = GetRoom(roomId);
+        var bans = await room.GetBannedUsersAsync(cancellationToken).ConfigureAwait(false);
+        var permissions = room.Permissions;
+        return bans.Select(ban => new ChatBan(ToChatUser(ban.User), ban.BannedBy is { } by ? ToChatUser(by) : null, ban.Reason,
+            permissions.CanUnban(ban.User.User.UserId))).ToList();
+    }
+
+    public Task KickAsync(string roomId, string userId, string? reason, CancellationToken cancellationToken)
+        => GetRoom(roomId).KickAsync(ToUserId(userId), reason, cancellationToken);
+
+    public Task BanAsync(string roomId, string userId, string? reason, CancellationToken cancellationToken)
+        => GetRoom(roomId).BanAsync(ToUserId(userId), reason, cancellationToken);
+
+    public Task UnbanAsync(string roomId, string userId, CancellationToken cancellationToken)
+        => GetRoom(roomId).UnbanAsync(ToUserId(userId), cancellationToken: cancellationToken);
+
+    /// <summary>People the client knows show with their name; others with their ID.</summary>
+    public IReadOnlyList<ChatUser> IgnoredUsers => _client.IgnoredUsers
+        .Select(id => _client.Rooms.Select(room => room.Users.GetValueOrDefault(id.Full)).OfType<RoomUser>().FirstOrDefault() is { } known
+            ? new ChatUser(id.Full, known.User.DisplayName, known.User.AvatarUrl ?? known.AvatarUrl)
+            : new ChatUser(id.Full, id.Full))
+        .ToList();
+
+    public Task IgnoreUserAsync(string userId, CancellationToken cancellationToken)
+        => _client.IgnoreUserAsync(ToUserId(userId), cancellationToken);
+
+    public Task UnignoreUserAsync(string userId, CancellationToken cancellationToken)
+        => _client.UnignoreUserAsync(ToUserId(userId), cancellationToken);
+
+    private static MatrixId ToUserId(string userId)
+        => UserId.TryParse(userId.Trim(), out var id) && id != null
+            ? id : throw new ArgumentException($"\"{userId}\" isn't a Matrix ID like @alice:example.org.", nameof(userId));
+
+    public Task SetTypingAsync(string roomId, bool isTyping, CancellationToken cancellationToken)
+        => GetRoom(roomId).SetTypingAsync(isTyping, cancellationToken);
+
+    public Task SetPresenceAsync(PresenceState state, CancellationToken cancellationToken)
+        => _client.SetPresenceAsync(state switch
+        {
+            PresenceState.Away => Presence.Unavailable,
+            PresenceState.Offline => Presence.Offline,
+            _ => Presence.Online,
+        }, cancellationToken);
+
+    public Task SetStatusMessageAsync(string? statusMessage, CancellationToken cancellationToken)
+        => _client.SetStatusMessageAsync(statusMessage, cancellationToken);
+
+    public Task SetDisplayNameAsync(string name, CancellationToken cancellationToken)
+        => _client.SetDisplayNameAsync(name, cancellationToken);
+
+    public async Task SetAvatarAsync(EncodedImage picture, CancellationToken cancellationToken)
+    {
+        using var content = new MemoryStream(picture.Content, writable: false);
+        await _client.SetAvatarAsync(content, picture.MimeType, cancellationToken: cancellationToken).ConfigureAwait(false);
+    }
+
+    public Task RemoveAvatarAsync(CancellationToken cancellationToken)
+        => _client.RemoveAvatarAsync(cancellationToken);
+
+    public LoginSecurity Security => ToLoginSecurity(_client.EncryptionState);
+
+    public async Task<string> SetUpEncryptionAsync()
+        => await KeepRecoveryKeyAsync(await _client.SetUpEncryptionAsync().ConfigureAwait(false)).ConfigureAwait(false);
+
+    public async Task ConfirmWithRecoveryKeyAsync(string recoveryKey)
+    {
+        await _client.VerifyWithRecoveryKeyAsync(recoveryKey).ConfigureAwait(false);
+        await KeepRecoveryKeyAsync(recoveryKey).ConfigureAwait(false);
+    }
+
+    public async Task<string> ResetEncryptionAsync(string password)
+        => await KeepRecoveryKeyAsync(await _client.ResetEncryptionAsync(password).ConfigureAwait(false)).ConfigureAwait(false);
+
+    public async Task<IEmojiConfirmation> ConfirmFromOtherAppAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            return new EmojiConfirmation(await _client.RequestDeviceVerificationAsync(cancellationToken).ConfigureAwait(false));
+        }
+        catch (InvalidOperationException ex)
+        {
+            _logger.LogWarning(ex, "Could not ask other apps to confirm this login.");
+            throw new InvalidOperationException("No other app where you're signed in can confirm this login.", ex);
+        }
+    }
+
+    /// <summary>Puts the SDK's device verification into the app's words.</summary>
+    private sealed class EmojiConfirmation(DeviceVerification verification) : IEmojiConfirmation
+    {
+        public async Task<IReadOnlyList<ConfirmationEmoji>> GetEmojisAsync(CancellationToken cancellationToken)
+        {
+            try
+            {
+                var emojis = await verification.GetEmojisAsync(cancellationToken).ConfigureAwait(false);
+                return emojis.Select(e => new ConfirmationEmoji(e.Symbol, e.Name)).ToList();
+            }
+            catch (VerificationCancelledException ex)
+            {
+                throw Describe(ex);
+            }
+        }
+
+        public async Task ConfirmAsync(CancellationToken cancellationToken)
+        {
+            try
+            {
+                await verification.ConfirmAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (VerificationCancelledException ex)
+            {
+                throw Describe(ex);
+            }
+        }
+
+        public ValueTask DisposeAsync() => verification.DisposeAsync();
+
+        private static InvalidOperationException Describe(VerificationCancelledException ex) => new(ex.Code switch
+        {
+            "m.user" => "The other app cancelled.",
+            "m.timeout" => "The other app didn't answer in time.",
+            "m.mismatched_sas" => "The other app reported that the emojis don't match.",
+            _ => $"The other app stopped: {ex.Message}",
+        }, ex);
+    }
+
+    public Task SignOutAsync() => _client.LogoutAsync();
+
+    public ChatRoomLink? ReadRoomLink(string link)
+    {
+        if (!RoomLink.TryParse(link, out var roomLink))
+            return null;
+        var target = roomLink!.RoomIdOrAlias;
+        var joined = _rooms.Values.FirstOrDefault(room => room.RoomId.Equals(target) || target.Equals(room.CanonicalAlias)
+            || room.AltAliases?.Contains(target) == true);
+        return new ChatRoomLink(target.Full, joined?.RoomId.Full);
+    }
+
+    public async Task<string> JoinRoomAsync(string roomIdAliasOrLink, CancellationToken cancellationToken)
+        => (await _client.JoinRoomAsync(roomIdAliasOrLink, cancellationToken).ConfigureAwait(false)).RoomId.Full;
+
+    public async Task<string> CreateRoomAsync(string name, CancellationToken cancellationToken)
+        => (await _client.CreateRoomAsync(name, cancellationToken: cancellationToken).ConfigureAwait(false)).RoomId.Full;
+
+    public Task LeaveRoomAsync(string roomId, CancellationToken cancellationToken) => GetRoom(roomId).LeaveAsync(cancellationToken);
+
+    public Task SetFavouriteAsync(string roomId, bool isFavourite, CancellationToken cancellationToken)
+        => GetRoom(roomId).SetPriorityAsync(isFavourite ? RoomPriority.Favourite : RoomPriority.Normal, cancellationToken);
+
+    public Task InviteAsync(string roomId, string userId, CancellationToken cancellationToken)
+        => GetRoom(roomId).InviteAsync(ToUserId(userId), cancellationToken: cancellationToken);
+
+    public async Task AcceptInviteAsync(string roomId, CancellationToken cancellationToken)
+    {
+        await GetInvite(roomId).AcceptAsync(cancellationToken).ConfigureAwait(false);
+        _invitesByRoomId.TryRemove(roomId, out _);
+    }
+
+    public async Task DeclineInviteAsync(string roomId, CancellationToken cancellationToken)
+    {
+        await GetInvite(roomId).DeclineAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
+        _invitesByRoomId.TryRemove(roomId, out _);
+    }
+
+    private RoomInvite GetInvite(string roomId)
+        => _invitesByRoomId.TryGetValue(roomId, out var invite) ? invite : throw new InvalidOperationException($"No invite to {roomId}.");
+
+    /// <summary>Each kind of request becomes an event of its own; the request is kept to answer it later.</summary>
+    private ChatEvent ToChatEvent(Request request) => request switch
+    {
+        RoomInvite invite => KeepInvite(invite),
+    };
+
+    private InviteReceived KeepInvite(RoomInvite invite)
+    {
+        _invitesByRoomId[invite.RoomId.Full] = invite;
+        return new InviteReceived(invite.RoomId.Full, invite.DisplayName, ToChatUser(invite.From), invite.Topic, invite.IsDirect,
+            invite.IsSpace);
+    }
+
+    private async Task<string> KeepRecoveryKeyAsync(string recoveryKey)
+    {
+        if (_recoveryKeyFile != null)
+            await File.WriteAllTextAsync(_recoveryKeyFile, recoveryKey).ConfigureAwait(false);
+        return recoveryKey;
+    }
+
+    private static LoginSecurity ToLoginSecurity(EncryptionState state) => state switch
+    {
+        EncryptionState.AccountNotSetUp => LoginSecurity.EncryptionNotSetUp,
+        EncryptionState.DeviceNotVerified => LoginSecurity.NotConfirmed,
+        _ => LoginSecurity.Confirmed,
+    };
+
+    public async Task<byte[]?> DownloadMediaAsync(string mxcUri, CancellationToken cancellationToken)
+        => _attachmentsByUri.TryGetValue(mxcUri, out var attachment)
+            ? await attachment.DownloadAsync(cancellationToken).ConfigureAwait(false)
+            : (await _client.DownloadAsync(mxcUri, cancellationToken).ConfigureAwait(false))?.Content;
+
+    public async Task DownloadMediaAsync(string mxcUri, Stream destination, CancellationToken cancellationToken)
+    {
+        if (_attachmentsByUri.TryGetValue(mxcUri, out var attachment))
+        {
+            await attachment.DownloadAsync(destination, cancellationToken).ConfigureAwait(false);
+            return;
+        }
+        var file = await _client.DownloadAsync(mxcUri, cancellationToken).ConfigureAwait(false)
+            ?? throw new FileNotFoundException("The server doesn't have this file.");
+        await destination.WriteAsync(file.Content, cancellationToken).ConfigureAwait(false);
+    }
+
+    public Task<byte[]?> DownloadThumbnailAsync(string mxcUri, int width, int height, bool crop, CancellationToken cancellationToken)
+        => _attachmentsByUri.TryGetValue(mxcUri, out var attachment)
+            ? attachment.DownloadThumbnailAsync(width, height, cancellationToken)
+            : _client.DownloadThumbnailAsync(mxcUri, width, height, crop, cancellationToken);
+
+    public async ValueTask DisposeAsync()
+    {
+        await _client.DisposeAsync().ConfigureAwait(false);
+        await _lifetime.CancelAsync().ConfigureAwait(false);
+        try
+        {
+            await _pumps.ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        _lifetime.Dispose();
+    }
+
+    private Room GetRoom(string roomId)
+        => _rooms.TryGetValue(roomId, out var room) ? room : throw new InvalidOperationException($"Unknown room {roomId}.");
+
+    private async Task ForwardUpdatesAsync()
+    {
+        string? failure = null;
+        try
+        {
+            await foreach (var update in _client.Updates.ReadAllAsync(_lifetime.Token).ConfigureAwait(false))
+            {
+                switch (update.Value)
+                {
+                    case NewMessage { Message: var message } when !message.Room.IsReplaced:
+                        _events.Writer.TryWrite(new MessageReceived(ToRoomInfo(message.Room), ToChatMessage(message)));
+                        break;
+                    case Request request:
+                        _events.Writer.TryWrite(ToChatEvent(request));
+                        break;
+                    case ClientIssue issue:
+                        _logger.LogWarning("{Issue}", issue);
+                        var issueText = issue.Kind == ClientIssueKind.DecryptionFailed
+                            ? "Some messages couldn't be decrypted, so they aren't shown."
+                            : issue.Message;
+                        _events.Writer.TryWrite(new IssueReported(issueText, issue.Room?.RoomId.Full));
+                        break;
+                    case EncryptionChanged changed:
+                        _events.Writer.TryWrite(new LoginSecurityChanged(ToLoginSecurity(changed.State)));
+                        break;
+                    case Models.IgnoredUsersChanged:
+                        _events.Writer.TryWrite(new Chat.IgnoredUsersChanged());
+                        break;
+                    case Models.ProfileChanged:
+                        _events.Writer.TryWrite(new ProfileChanged(CurrentUser));
+                        break;
+                    case Models.ConnectionChanged changed:
+                        _events.Writer.TryWrite(new ConnectionChanged(
+                            changed.IsOnline ? ConnectionState.Online : ConnectionState.Reconnecting, changed.Error?.Message));
+                        break;
+                    case MessageChanged { Change: MessageChange.Reactions } changed:
+                        _events.Writer.TryWrite(new ReactionsChanged(changed.Reference.Room.RoomId.Full, changed.Reference.Id,
+                            changed.Message is { } current ? ToChatReactions(current.Reactions) : null));
+                        break;
+                    case MessageChanged { Change: MessageChange.Edited or MessageChange.Deleted } changed:
+                        _events.Writer.TryWrite(new MessageUpdated(changed.Reference.Room.RoomId.Full, changed.Reference.Id,
+                            changed.Message is { } edited ? ToChatMessage(edited) : null));
+                        break;
+                    case MessageChanged:
+                        // Thread summaries come from the thread replies themselves.
+                        break;
+                    case Models.PresenceChanged { User: var user } when ToChatPresence(user) is { } presence:
+                        _events.Writer.TryWrite(new PresenceChanged(user.UserId.Full, presence));
+                        break;
+                    case RoomChanged { Room: var room } when !room.IsJoined || room.IsReplaced:
+                        _forwardedReceipts.Remove(room.RoomId.Full);
+                        if (_rooms.TryRemove(room.RoomId.Full, out _))
+                        {
+                            _events.Writer.TryWrite(new RoomLeft(room.RoomId.Full, room.Removal is { } removal
+                                ? new ChatRemoval(ToChatUser(removal.RemovedBy), removal.Reason, removal.IsBanned) : null));
+                        }
+                        break;
+                    case RoomChanged { Room: var room } when !_rooms.ContainsKey(room.RoomId.Full):
+                        AddRoom(room);
+                        break;
+                    case RoomChanged { Room: var room, Change: RoomChange.MessagesSkipped }:
+                        _events.Writer.TryWrite(new MessagesSkipped(room.RoomId.Full));
+                        break;
+                    case RoomChanged { Room: var room, Change: RoomChange.Receipts }:
+                        ForwardReceipts(room);
+                        break;
+                    case RoomChanged { Room: var room, Change: RoomChange.Typing }:
+                        _events.Writer.TryWrite(new TypingChanged(room.RoomId.Full, room.TypingUsers.Select(ToChatUser).ToList()));
+                        break;
+                    case SpaceChanged or RoomChanged { Change: RoomChange.Spaces }:
+                        WriteSpaces();
+                        break;
+                    case RoomChanged { Room: var room }:
+                        _events.Writer.TryWrite(new RoomUpdated(ToRoomInfo(room)));
+                        break;
+                }
+            }
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            // The update channel faults when the sync ends with an error, like a revoked session.
+            _logger.LogError(ex, "Sync stopped.");
+            failure = ex.Message;
+        }
+        _events.Writer.TryWrite(new ConnectionChanged(ConnectionState.Stopped, failure));
+        _events.Writer.TryComplete();
+    }
+
+    public ChatMessage? GetLatestMessage(string roomId)
+        => _rooms.TryGetValue(roomId, out var room) ? GetLatestMessage(room) : null;
+
+    private ChatMessage? GetLatestMessage(Room room)
+        => room.LatestMessage is { IsDeleted: false } message ? ToChatMessage(message) : null;
+
+    private void AddRoom(Room room)
+    {
+        _rooms[room.RoomId.Full] = room;
+        _events.Writer.TryWrite(new RoomJoined(ToRoomInfo(room), GetLatestMessage(room)));
+        ForwardReceipts(room);
+    }
+
+    private void ForwardReceipts(Room room)
+    {
+        var receipts = room.ReadReceipts;
+        var forwarded = _forwardedReceipts.GetValueOrDefault(room.RoomId.Full) ?? [];
+        foreach (var receipt in receipts.Except(forwarded))
+            _events.Writer.TryWrite(new ReceiptReceived(room.RoomId.Full, receipt.MessageId, ToChatUser(receipt.User)));
+        _forwardedReceipts[room.RoomId.Full] = receipts;
+    }
+
+    private void WriteSpaces()
+        => _events.Writer.TryWrite(new SpacesChanged(_client.Spaces
+            .Select(space => new ChatSpaceInfo(space.RoomId.Full, space.DisplayName, space.AvatarUrl,
+                space.Rooms.Select(room => room.RoomId.Full).ToList()))
+            .ToList()));
+
+    private ChatRoomInfo ToRoomInfo(Room room)
+    {
+        var permissions = room.Permissions;
+        return new(room.RoomId.Full, room.DisplayName, room.IsEncrypted, room.IsDirect, GetRoomAvatarUrl(room),
+            room.NotificationCount, room.MentionCount, room.HasUnread, room.JoinedMemberCount, room.InvitedMemberCount)
+        {
+            Permissions = new ChatRoomPermissions(permissions.SendMessages, permissions.SendReactions, permissions.Invite,
+                permissions.DeleteOthersMessages),
+            IsFavourite = room.Priority == RoomPriority.Favourite,
+        };
+    }
+
+    /// <summary>Direct chats rarely have a picture of their own; like other clients, show the other person's instead.</summary>
+    private string? GetRoomAvatarUrl(Room room)
+    {
+        if (room.AvatarUrl != null || !room.IsDirect)
+            return room.AvatarUrl;
+        return room.Users.Values
+            .Where(u => u.Membership == Membership.Join && !u.User.UserId.Equals(_client.CurrentUser.UserId))
+            .Select(u => u.AvatarUrl)
+            .FirstOrDefault(url => url != null);
+    }
+
+    private ChatMessage ToChatMessage(Message message)
+    {
+        var sender = ToChatUser(message.Sender);
+        var kind = message.Kind switch
+        {
+            MessageKind.Notice => ChatMessageKind.Notice,
+            MessageKind.Emote => ChatMessageKind.Emote,
+            _ => ChatMessageKind.Text,
+        };
+        var content = message.Html is { } html ? MatrixHtmlParser.Parse(html) : PlainTextParser.Parse(message.Body);
+        var chatMessage = new ChatMessage(message.Room.RoomId.Full, message.Id, sender, message.Timestamp, kind,
+            message.Body, content, message.IsEncrypted, message.ThreadRootId, message.ReplyToId,
+            Reactions: ToChatReactions(message.Reactions), IsEdited: message.EditedAt != null, IsDeleted: message.IsDeleted);
+        if (message.Attachment is not { } attachment)
+            return chatMessage;
+        _attachmentsByUri[attachment.MxcUri] = attachment;
+        var caption = chatMessage.Content.Blocks;
+        if (message.Kind == MessageKind.Image)
+        {
+            var picture = new ImageBlock(new MediaReference(attachment.MxcUri, attachment.FileName, attachment.Width, attachment.Height));
+            return chatMessage with { Kind = ChatMessageKind.Image, Content = new MessageDocument([picture, .. caption]) };
+        }
+        // Files, audio and video. The file name stands in for a missing caption in previews.
+        return chatMessage with
+        {
+            Body = message.Body.Length > 0 ? message.Body : attachment.FileName,
+            Content = new MessageDocument([new FileBlock(attachment.MxcUri, attachment.FileName, attachment.Size), .. caption]),
+        };
+    }
+
+    private static List<ChatReaction> ToChatReactions(IReadOnlyList<Reaction> reactions)
+        => reactions.Select(r => new ChatReaction(r.Key, r.Users.Select(ToChatUser).ToList())).ToList();
+
+    private static ChatPresence? ToChatPresence(User user)
+        => user.Presence is not { } presence ? null : new ChatPresence(presence switch
+        {
+            Presence.Unavailable => PresenceState.Away,
+            Presence.Offline => PresenceState.Offline,
+            _ => PresenceState.Online,
+        }, user.StatusMessage, user.LastActiveAt, user.CurrentlyActive == true);
+
+    private static ChatUser ToChatUser(RoomUser user)
+        => new(user.User.UserId.Full, user.DisplayName, user.AvatarUrl);
+}

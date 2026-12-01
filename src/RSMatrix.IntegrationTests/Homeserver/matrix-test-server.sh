@@ -3,7 +3,6 @@
 set -euo pipefail
 
 HERE=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-PROJECT_DIR=$(cd -- "$HERE/.." && pwd)
 NAME=${MATRIX_CONTAINER_NAME:-rsmatrix-test-server}
 PORT=${MATRIX_PORT:-8008}
 IMAGE=${MATRIX_SYNAPSE_IMAGE:-docker.io/matrixdotorg/synapse:v1.162.0@sha256:6b84a7bbac36f080b2d2e51e0289cf1b08b349598ea44a558df38d558f2c2311}
@@ -16,12 +15,11 @@ fail() { printf '%s\n' "$*" >&2; exit 1; }
 
 usage() {
     printf '%s\n' \
-        "Usage: bash ${BASH_SOURCE[0]} {up|down|logs|status|test}" \
+        "Usage: bash ${BASH_SOURCE[0]} {up|down|logs|status}" \
         '  up      Start a fresh server and provision alice/bob/carol; fail if it exists.' \
         '  down    Remove this test container and all its data (idempotent).' \
         '  logs    Show server logs.' \
         '  status  Show container status.' \
-        '  test    Start fresh, run integration tests, always remove the server.' \
         'Overrides: MATRIX_PORT, MATRIX_CONTAINER_NAME, MATRIX_SYNAPSE_IMAGE.'
 }
 
@@ -114,7 +112,7 @@ up() {
 [[ $# == 1 ]] || { usage; exit 2; }
 case "$1" in
     -h|--help|help) usage; exit 0 ;;
-    up|down|logs|status|test) ;;
+    up|down|logs|status) ;;
     *) usage; exit 2 ;;
 esac
 [[ "$PORT" =~ ^[1-9][0-9]{0,4}$ ]] && (( PORT <= 65535 )) || fail 'MATRIX_PORT must be 1..65535.'
@@ -144,12 +142,5 @@ case "$1" in
         else
             podman inspect --format '{{.Name}}: {{.State.Status}}' "$NAME"
         fi
-        ;;
-    test)
-        command -v dotnet >/dev/null || fail 'The .NET SDK is required.'
-        up
-        RSMATRIX_INTEGRATION_URL="$URL" dotnet run --configuration Release \
-            --project "$PROJECT_DIR/RSMatrix.IntegrationTests.csproj" \
-            -- --report-trx
         ;;
 esac

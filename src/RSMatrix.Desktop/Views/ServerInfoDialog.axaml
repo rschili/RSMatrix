@@ -1,0 +1,92 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:RSMatrix.Desktop.ViewModels"
+             xmlns:controls="using:RSMatrix.Desktop.Controls"
+             x:Class="RSMatrix.Desktop.Views.ServerInfoDialog"
+             x:DataType="vm:ServerInfoViewModel" Focusable="True">
+  <UserControl.Styles>
+    <Style Selector="Border.specVersion">
+      <Setter Property="Background" Value="{DynamicResource MentionBackgroundBrush}" />
+      <Setter Property="CornerRadius" Value="11" />
+      <Setter Property="Padding" Value="9,2" />
+      <Setter Property="Margin" Value="0,0,6,6" />
+    </Style>
+    <Style Selector="Border.specVersion TextBlock">
+      <Setter Property="Foreground" Value="{DynamicResource MentionForegroundBrush}" />
+      <Setter Property="FontSize" Value="{DynamicResource FontSizeCaption}" />
+    </Style>
+    <Style Selector="Border.specVersion.newest">
+      <Setter Property="Background" Value="{DynamicResource UnreadBadgeBrush}" />
+    </Style>
+    <Style Selector="Border.specVersion.newest TextBlock">
+      <Setter Property="Foreground" Value="White" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+    <Style Selector="TextBlock.label">
+      <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+  </UserControl.Styles>
+
+  <Panel Classes="dialogBackdrop">
+    <Border Classes="dialog" Width="480" Margin="24">
+      <DockPanel>
+        <Border DockPanel.Dock="Bottom" Classes="dialogButtons">
+          <Button MinWidth="88" HorizontalAlignment="Right" HorizontalContentAlignment="Center" Content="Close"
+                  Command="{Binding CloseCommand}" ToolTip.Tip="Esc" />
+        </Border>
+
+        <StackPanel Margin="24,22,24,24" Spacing="22">
+          <!-- Header: the server and the connection -->
+          <Grid ColumnDefinitions="Auto,*">
+            <Border Width="48" Height="48" CornerRadius="24" Background="{DynamicResource MentionBackgroundBrush}">
+              <Path Classes="icon" Width="24" Height="24" Data="{StaticResource ServerIcon}" Stroke="{DynamicResource MentionForegroundBrush}" />
+            </Border>
+            <StackPanel Grid.Column="1" Margin="14,0,0,0" VerticalAlignment="Center" Spacing="3">
+              <TextBlock Classes="title" Text="{Binding HostName}" TextTrimming="CharacterEllipsis" />
+              <StackPanel Orientation="Horizontal" Spacing="6">
+                <Ellipse Width="8" Height="8" VerticalAlignment="Center" Fill="{DynamicResource TextTertiaryBrush}" IsVisible="{Binding !Chat.IsOnline}" />
+                <Ellipse Width="8" Height="8" VerticalAlignment="Center" Fill="{DynamicResource OnlineBrush}" IsVisible="{Binding Chat.IsOnline}" />
+                <TextBlock Classes="caption secondary" Text="{Binding Chat.ConnectionText}" />
+              </StackPanel>
+            </StackPanel>
+          </Grid>
+
+          <!-- Facts -->
+          <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto" ColumnSpacing="20" RowSpacing="6">
+            <TextBlock Classes="label" Text="Address" />
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2">
+              <SelectableTextBlock Text="{Binding Address}" VerticalAlignment="Center" />
+              <controls:CopyButton Text="{Binding Address}" ToolTip.Tip="Copy address" />
+            </StackPanel>
+            <TextBlock Grid.Row="1" Classes="label" Text="Upload limit" />
+            <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding UploadLimitText}" VerticalAlignment="Center" />
+          </Grid>
+
+          <!-- Matrix versions -->
+          <StackPanel Spacing="10">
+            <TextBlock Text="Supported Matrix versions" FontWeight="SemiBold" />
+            <ItemsControl ItemsSource="{Binding SpecVersions}">
+              <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                  <WrapPanel />
+                </ItemsPanelTemplate>
+              </ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:SpecVersionViewModel">
+                  <Border Classes="specVersion" Classes.newest="{Binding IsNewest}">
+                    <TextBlock Text="{Binding Text}" />
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            <TextBlock Classes="secondary" IsVisible="{Binding HasNoSpecVersions}" TextWrapping="Wrap"
+                       Text="The server lists no version RSMatrix knows." />
+          </StackPanel>
+
+          <controls:NoteView Text="{Binding TargetSpecVersionText}" />
+        </StackPanel>
+      </DockPanel>
+    </Border>
+  </Panel>
+</UserControl>

@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using RSMatrix.Http;
 using RSMatrix.Models;
+using static RSMatrix.IntegrationTests.UpdateReader;
 
 namespace RSMatrix.IntegrationTests;
 
@@ -13,7 +14,7 @@ public class HomeserverTests
         await using var server = new LocalHomeserver();
         var invalid = await Assert.ThrowsAsync<MatrixResponseException>(() =>
             MatrixHelper.PasswordLoginAsync(server.Parameters(), "@alice:localhost",
-                "not-the-test-password", $"RSMATRIX-{Guid.NewGuid():N}"));
+                "not-the-test-password", $"RSMATRIX-{Guid.NewGuid():N}", null));
         await Assert.That(invalid!.ErrorCode).IsEqualTo("M_FORBIDDEN");
         await Assert.That(invalid.StatusCode).IsEqualTo(HttpStatusCode.Forbidden);
 
@@ -21,9 +22,7 @@ public class HomeserverTests
         var who = await LocalHomeserver.RequestAsync(alice, "/_matrix/client/v3/account/whoami", HttpMethod.Get);
         await Assert.That(who.GetProperty("user_id").GetString()).IsEqualTo("@alice:localhost");
 
-        // No logout API exists in v1.4; use the public low-level HTTP helper.
-        await HttpClientHelper.SendAsync(alice, "/_matrix/client/v3/logout",
-            HttpMethod.Post, JsonContent.Create(new { }));
+        await MatrixHelper.LogoutAsync(alice);
         var revoked = await Assert.ThrowsAsync<MatrixResponseException>(() =>
             LocalHomeserver.RequestAsync(alice, "/_matrix/client/v3/account/whoami", HttpMethod.Get));
         await Assert.That(revoked!.ErrorCode).IsEqualTo("M_UNKNOWN_TOKEN");
@@ -31,12 +30,11 @@ public class HomeserverTests
     }
 
     [Test]
-    public async Task Invite_AutoJoin_Sync_TextReply_Notice_AndHistory()
+    public async Task Invite_Accept_Sync_TextReply_Notice_AndHistory()
     {
         await using var server = new LocalHomeserver();
         var alice = await server.LoginAsync("alice");
-        var bob = await server.ConnectAsync("bob");
-        bob.AutoJoinOnInvite = true;
+        var bob = await server.LoginClientAsync("bob");
 
         var marker = Guid.NewGuid().ToString("N");
         // Room creation/invites are fixture setup, not yet high-level library APIs.
@@ -54,6 +52,7 @@ public class HomeserverTests
             });
         var roomId = created.GetProperty("room_id").GetString()!;
         var roomPath = $"/_matrix/client/v3/rooms/{Uri.EscapeDataString(roomId)}";
+        await AcceptInviteAsync(bob, roomId, server.CancellationToken);
         var body = $"ping {marker} — Grüße 👋";
         var seed = await LocalHomeserver.RequestAsync(alice,
             $"{roomPath}/send/m.room.message/{Guid.NewGuid():N}", HttpMethod.Put,
@@ -69,7 +68,7 @@ public class HomeserverTests
         await Assert.That(received.Room.StateEvents.ContainsKey(("io.rsmatrix.test", ""))).IsTrue();
 
         var replyBody = $"pong {marker}";
-        var replyId = await received.SendResponseAsync(replyBody, isReply: true);
+        var replyId = await received.ReplyAsync(replyBody);
         var reply = await LocalHomeserver.RequestAsync(alice,
             $"{roomPath}/event/{Uri.EscapeDataString(replyId)}", HttpMethod.Get);
         await Assert.That(reply.GetProperty("sender").GetString()).IsEqualTo("@bob:localhost");
@@ -79,24 +78,14 @@ public class HomeserverTests
         await Assert.That(replyContent.GetProperty("m.relates_to").GetProperty("m.in_reply_to")
             .GetProperty("event_id").GetString()).IsEqualTo(seedId);
 
-        var noticeId = await received.Room.SendNoticeAsync($"notice {marker}", null, null);
+        var noticeId = await received.Room.SendMessageAsync($"notice {marker}", notice: true);
         var notice = await ReceiveAsync(bob, noticeId, server.CancellationToken);
-        await Assert.That(notice.MsgType).IsEqualTo("m.notice");
+        await Assert.That(notice.Kind).IsEqualTo(MessageKind.Notice);
         await Assert.That(notice.Body).IsEqualTo($"notice {marker}");
-        var history = await received.Room.FetchMessagesAsync(limit: 20);
-        await Assert.That(history.Messages.Any(message => message.EventId == replyId && message.Body == replyBody))
+        var history = await received.Room.GetMessagesAsync(limit: 20);
+        await Assert.That(history.Any(message => message.Id == replyId && message.Body == replyBody))
             .IsTrue();
-        await Assert.That(history.Messages.Any(message => message.EventId == noticeId)).IsTrue();
+        await Assert.That(history.Any(message => message.Id == noticeId)).IsTrue();
     }
 
-    private static async Task<ReceivedTextMessage> ReceiveAsync(MatrixTextClient client,
-        string eventId, CancellationToken cancellationToken)
-    {
-        await foreach (var message in client.Messages.ReadAllAsync(cancellationToken))
-        {
-            if (message.EventId == eventId)
-                return message;
-        }
-        throw new InvalidOperationException($"Sync ended before receiving event {eventId}.");
-    }
 }

@@ -3,7 +3,7 @@ using System.Text.Json.Serialization;
 
 namespace RSMatrix.Models;
 
-internal class MatrixEvent
+internal class BasicEvent
 {
     [JsonPropertyName("content")]
     public JsonElement? Content { get; set; }
@@ -16,7 +16,7 @@ internal class MatrixEvent
     public Dictionary<string, JsonElement>? AdditionalProps { get; set; }
 }
 
-internal class ClientEventWithoutRoomID
+internal class RoomEvent
 {
     [JsonPropertyName("content")]
     public required JsonElement? Content { get; set; }
@@ -42,17 +42,21 @@ internal class ClientEventWithoutRoomID
     [JsonPropertyName("unsigned")]
     public UnsignedData? Unsigned { get; set; }
 
+    [JsonPropertyName("room_id")]
+    public string? RoomId { get; set; }
+
+    /// <summary>
+    /// The redacted event, for redactions in rooms before version 11. Later versions put it into the content.
+    /// Servers set both for compatibility.
+    /// </summary>
+    [JsonPropertyName("redacts")]
+    public string? Redacts { get; set; }
+
     [JsonExtensionData]
     public Dictionary<string, JsonElement>? AdditionalProps { get; set; }
 }
 
-internal class ClientEvent : ClientEventWithoutRoomID
-{
-    [JsonPropertyName("room_id")]
-    public required string RoomId { get; set; }
-}
-
-internal class CanonicalAliasEvent
+internal class CanonicalAliasContent
 {
     [JsonPropertyName("alias")]
     public string? Alias { get; set; }
@@ -61,10 +65,29 @@ internal class CanonicalAliasEvent
     public List<string>? AltAliases { get; set; }
 }
 
-internal class RoomNameEvent
+internal class RoomNameContent
 {
     [JsonPropertyName("name")]
-    public required string Name { get; set; }
+    public string? Name { get; set; }
+}
+
+internal class RoomTopicContent
+{
+    [JsonPropertyName("topic")]
+    public string? Topic { get; set; }
+
+    /// <summary>The topic in several formats. We use the plain <see cref="Topic"/>.</summary>
+    [JsonPropertyName("m.topic")]
+    public JsonElement? RichTopic { get; set; }
+}
+
+internal class RoomAvatarContent
+{
+    [JsonPropertyName("url")]
+    public string? Url { get; set; }
+
+    [JsonPropertyName("info")]
+    public JsonElement? Info { get; set; }
 }
 
 public enum Presence
@@ -87,7 +110,7 @@ internal class PresenceRequest
     public string? StatusMsg { get; set; }
 }
 
-internal class PresenceEvent
+internal class PresenceContent
 {
     [JsonPropertyName("avatar_url")]
     public string? AvatarUrl { get; set; }
@@ -123,7 +146,7 @@ public enum Membership
     Ban
 }
 
-internal class RoomMemberEvent
+internal class RoomMemberContent
 {
     [JsonPropertyName("avatar_url")]
     public string? AvatarUrl { get; set; }
@@ -182,17 +205,45 @@ internal class UnsignedData
     /// </summary>
     [JsonPropertyName("transaction_id")]
     public string? TransactionId { get; set; }
+
+    /// <summary>Changes the server bundles into the event, in history and in cut-short syncs.</summary>
+    [JsonPropertyName("m.relations")]
+    public BundledRelations? Relations { get; set; }
+}
+
+internal class BundledRelations
+{
+    /// <summary>The edit that counts, still encrypted in encrypted rooms. The server doesn't apply it.</summary>
+    [JsonPropertyName("m.replace")]
+    public RoomEvent? Replace { get; set; }
+
+    [JsonPropertyName("m.thread")]
+    public BundledThread? Thread { get; set; }
+}
+
+internal class BundledThread
+{
+    [JsonPropertyName("latest_event")]
+    public RoomEvent? LatestEvent { get; set; }
+
+    [JsonPropertyName("count")]
+    public int Count { get; set; }
+
+    [JsonPropertyName("current_user_participated")]
+    public bool CurrentUserParticipated { get; set; }
 }
 
 
 
-internal class RoomMessageEvent
+/// <summary>The fields m.room.message shares with the m.new_content of an edit.</summary>
+internal class MessageBodyContent
 {
-    [JsonPropertyName("body")]
-    public required string Body { get; set; }
-
     [JsonPropertyName("msgtype")]
     public required string MsgType { get; set; }
+
+    /// <summary>The text. For attachments, the file name, or a caption when <see cref="FileName"/> is set and differs.</summary>
+    [JsonPropertyName("body")]
+    public required string Body { get; set; }
 
     /// <summary>
     /// The format used in the formatted_body. Currently only org.matrix.custom.html is supported.
@@ -202,15 +253,153 @@ internal class RoomMessageEvent
 
     [JsonPropertyName("formatted_body")]
     public string? FormattedBody { get; set; }
-    
-    [JsonPropertyName("m.mentions")]
-    public RoomMessageMention? Mentions { get; set; }
 
-    [JsonPropertyName("m.relates_to")]
-    public RoomMessageRelatesTo? RelatesTo { get; set; }
+    [JsonPropertyName("m.mentions")]
+    public Mentions? Mentions { get; set; }
+
+    [JsonPropertyName("filename")]
+    public string? FileName { get; set; }
+
+    /// <summary>The mxc:// URI of an unencrypted file.</summary>
+    [JsonPropertyName("url")]
+    public string? Url { get; set; }
+
+    /// <summary>Replaces <see cref="Url"/> for encrypted files.</summary>
+    [JsonPropertyName("file")]
+    public EncryptedFileContent? File { get; set; }
+
+    [JsonPropertyName("info")]
+    public MediaInfoContent? Info { get; set; }
 }
 
-internal class RoomMessageRelatesTo
+internal class RoomMessageContent : MessageBodyContent
+{
+    [JsonPropertyName("m.relates_to")]
+    public RelatesTo? RelatesTo { get; set; }
+
+    [JsonPropertyName("m.new_content")]
+    public NewMessageContent? NewContent { get; set; }
+}
+
+internal class NewMessageContent : MessageBodyContent;
+
+/// <summary>
+/// The info of m.image, m.file, m.audio and m.video. Numbers are read leniently: some clients send them as strings or
+/// with decimals, and a broken size shouldn't cost the whole message.
+/// </summary>
+internal class MediaInfoContent
+{
+    [JsonPropertyName("mimetype")]
+    public string? MimeType { get; set; }
+
+    [JsonPropertyName("size"), JsonConverter(typeof(LenientIntegerConverter))]
+    public long? Size { get; set; }
+
+    [JsonPropertyName("w"), JsonConverter(typeof(LenientIntegerConverter))]
+    public long? Width { get; set; }
+
+    [JsonPropertyName("h"), JsonConverter(typeof(LenientIntegerConverter))]
+    public long? Height { get; set; }
+
+    /// <summary>Milliseconds, for audio and video.</summary>
+    [JsonPropertyName("duration"), JsonConverter(typeof(LenientIntegerConverter))]
+    public long? Duration { get; set; }
+
+    [JsonPropertyName("thumbnail_url")]
+    public string? ThumbnailUrl { get; set; }
+
+    [JsonPropertyName("thumbnail_file")]
+    public EncryptedFileContent? ThumbnailFile { get; set; }
+
+    [JsonPropertyName("thumbnail_info")]
+    public ThumbnailInfoContent? ThumbnailInfo { get; set; }
+}
+
+internal class ThumbnailInfoContent
+{
+    [JsonPropertyName("mimetype")]
+    public string? MimeType { get; set; }
+
+    [JsonPropertyName("size"), JsonConverter(typeof(LenientIntegerConverter))]
+    public long? Size { get; set; }
+
+    [JsonPropertyName("w"), JsonConverter(typeof(LenientIntegerConverter))]
+    public long? Width { get; set; }
+
+    [JsonPropertyName("h"), JsonConverter(typeof(LenientIntegerConverter))]
+    public long? Height { get; set; }
+}
+
+/// <summary>An encrypted file: where it is, its AES-CTR key and IV, and the SHA-256 hash of the encrypted bytes.</summary>
+internal class EncryptedFileContent
+{
+    [JsonPropertyName("url")]
+    public string? Url { get; set; }
+
+    [JsonPropertyName("key")]
+    public JsonWebKeyContent? Key { get; set; }
+
+    [JsonPropertyName("iv")]
+    public string? Iv { get; set; }
+
+    [JsonPropertyName("hashes")]
+    public Dictionary<string, string>? Hashes { get; set; }
+
+    [JsonPropertyName("v")]
+    public string? Version { get; set; }
+}
+
+internal class JsonWebKeyContent
+{
+    [JsonPropertyName("kty")]
+    public string? KeyType { get; set; }
+
+    [JsonPropertyName("key_ops")]
+    public List<string>? KeyOperations { get; set; }
+
+    [JsonPropertyName("alg")]
+    public string? Algorithm { get; set; }
+
+    /// <summary>The key in URL-safe unpadded base64.</summary>
+    [JsonPropertyName("k")]
+    public string? Key { get; set; }
+
+    [JsonPropertyName("ext")]
+    public bool? Extractable { get; set; }
+}
+
+/// <summary>Reads integers that arrive as numbers with decimals or as strings, and anything else as null.</summary>
+internal sealed class LenientIntegerConverter : JsonConverter<long?>
+{
+    public override bool HandleNull => true;
+
+    public override long? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        switch (reader.TokenType)
+        {
+            case JsonTokenType.Number when reader.TryGetInt64(out var integer):
+                return integer;
+            case JsonTokenType.Number when reader.TryGetDouble(out var number) && double.IsFinite(number) && Math.Abs(number) < long.MaxValue:
+                return (long)Math.Round(number);
+            case JsonTokenType.String when long.TryParse(reader.GetString(), System.Globalization.NumberStyles.Integer,
+                System.Globalization.CultureInfo.InvariantCulture, out var parsed):
+                return parsed;
+            default:
+                reader.Skip();
+                return null;
+        }
+    }
+
+    public override void Write(Utf8JsonWriter writer, long? value, JsonSerializerOptions options)
+    {
+        if (value is { } integer)
+            writer.WriteNumberValue(integer);
+        else
+            writer.WriteNullValue();
+    }
+}
+
+internal class RelatesTo
 {
     [JsonPropertyName("event_id")]
     public string? EventId { get; set; }
@@ -219,26 +408,26 @@ internal class RoomMessageRelatesTo
     public string? RelType { get; set; }
 
     [JsonPropertyName("m.in_reply_to")] // Sometimes this is not 
-    public RoomMessageInReplyTo? InReplyTo { get; set; }
+    public InReplyTo? InReplyTo { get; set; }
 
     [JsonPropertyName("is_falling_back")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? IsFallingBack { get; set; }
 }
 
-internal class RoomMessageMention
+internal class Mentions
 {
     [JsonPropertyName("user_ids")]
     public List<string>? UserIds { get; set; }
 }
 
-internal class RoomMessageInReplyTo
+internal class InReplyTo
 {
     [JsonPropertyName("event_id")]
     public required string EventId { get; set; }
 }
 
-internal class RoomEncryptionEvent
+internal class RoomEncryptionContent
 {
     [JsonPropertyName("algorithm")]
     public required string Algorithm { get; set; }
@@ -264,27 +453,17 @@ internal class ReactionRelatesTo
     public required string Key { get; set; }
 }
 
-internal class ReactionRequest
+internal class ReactionContent
 {
     [JsonPropertyName("m.relates_to")]
     public required ReactionRelatesTo RelatesTo { get; set; }
 }
 
-internal class RoomEncryptedEvent
+internal class RedactionContent
 {
-    [JsonPropertyName("algorithm")]
-    public required string Algorithm { get; set; }
+    [JsonPropertyName("redacts")]
+    public string? Redacts { get; set; }
 
-    [JsonPropertyName("ciphertext")]
-    public required string Ciphertext { get; set; } // may also be a json element with a key of "body" and "type" (olm message type)
-
-    // These are deprecated
-    /*[JsonPropertyName("device_id")]
-    public required string DeviceId { get; set; }
-
-    [JsonPropertyName("sender_key")]
-    public required string SenderKey { get; set; }*/
-
-    [JsonPropertyName("session_id")]
-    public required string SessionId { get; set; }
+    [JsonPropertyName("reason")]
+    public string? Reason { get; set; }
 }
