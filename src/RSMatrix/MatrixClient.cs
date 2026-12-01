@@ -133,6 +133,8 @@ public sealed class MatrixClient : IAsyncDisposable
 
     internal void ReportEncryptionChanged(EncryptionState state) => _updates.Writer.TryWrite(new EncryptionChanged(state));
 
+    internal void ReportRequest(DeviceVerificationRequest request) => _updates.Writer.TryWrite((Request)request);
+
     private ConcurrentDictionary<string, Room> _rooms = new(StringComparer.Ordinal);
     /// <summary>The direct chats m.direct lists, room IDs by the user ID of the other person. See <see cref="Room.IsDirect"/>.</summary>
     private ImmutableDictionary<string, ImmutableList<string>> _directRooms = ImmutableDictionary<string, ImmutableList<string>>.Empty;

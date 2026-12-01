@@ -13,7 +13,9 @@ namespace RSMatrix.Crypto;
 
 /// <summary>A device's published keys, after checking its self-signature.</summary>
 /// <param name="IsCrossSigned">Whether the owner's self-signing key signed the device.</param>
-internal sealed record DeviceKeys(string UserId, string DeviceId, string Curve25519, string Ed25519, bool IsCrossSigned = false)
+/// <param name="DisplayName">The name the owner gave the device; the server only shows it to the owner.</param>
+internal sealed record DeviceKeys(string UserId, string DeviceId, string Curve25519, string Ed25519, bool IsCrossSigned = false,
+    string? DisplayName = null)
 {
     public string Id => $"{UserId}|{DeviceId}";
 }
@@ -48,6 +50,13 @@ internal sealed class EncryptionEngine
     private const int ToDeviceBatchSize = 100;
     private const int MaxWithheldSessions = 1000;
     private const string UnverifiedCode = "m.unverified";
+    private const int MaxDeferredSecretRequests = 10;
+    private static readonly string SelfSigningSecretName = CrossSigning.SecretName(CrossSigning.SelfSigning);
+    /// <summary>Requests older than this, or further in the future than the tolerance, are ignored, as the spec asks.</summary>
+    private static readonly TimeSpan VerificationRequestValidity = TimeSpan.FromMinutes(10);
+    private static readonly TimeSpan VerificationRequestFutureTolerance = TimeSpan.FromMinutes(5);
+    /// <summary>How long a request waits for the user's answer.</summary>
+    private static readonly TimeSpan VerificationRequestPromptTimeout = TimeSpan.FromMinutes(2);
 
     private readonly EncryptionStore _store;
     private readonly MatrixClient _client;
@@ -75,6 +84,11 @@ internal sealed class EncryptionEngine
     private JsonObject? _crossSignedDeviceKeys;
     private bool _accountHasIdentity;
     private DeviceVerification? _verification;
+    private DeviceVerificationRequest? _verificationRequest;
+    /// <summary>Own devices this device verified with emojis in this session, as <see cref="ApprovalKey"/>.</summary>
+    private readonly HashSet<string> _approvedDevices = [];
+    /// <summary>Secret requests from the device being verified, answered once the user confirmed it.</summary>
+    private readonly List<JsonElement> _deferredSecretRequests = [];
 
     private EncryptionEngine(EncryptionStore store, MatrixClient client)
     {
@@ -542,14 +556,20 @@ internal sealed class EncryptionEngine
     {
         // The signed object must match the published device keys, so sign the server's copy.
         var deviceKeys = ownDevice is { } published ? JsonNode.Parse(published.GetRawText())!.AsObject() : CreateDeviceKeys();
+        _crossSignedDeviceKeys = await UploadDeviceSignatureAsync(selfSigningKey, _deviceId, deviceKeys).ConfigureAwait(false);
+        Logger.LogInformation("Cross-signed device {DeviceId}.", _deviceId);
+    }
+
+    /// <summary>Signs one of the account's devices with the self-signing key. Returns the signed device keys.</summary>
+    private async Task<JsonObject> UploadDeviceSignatureAsync(Ed25519KeyPair selfSigningKey, string deviceId, JsonObject deviceKeys)
+    {
         deviceKeys.Remove("unsigned");
         CanonicalJson.Sign(deviceKeys, _userId, $"ed25519:{CryptoPrimitives.ToBase64(selfSigningKey.PublicKey)}", data => selfSigningKey.Sign(data));
-        var response = await RequestAsync("Uploading the device's cross-signing signature", "/_matrix/client/v3/keys/signatures/upload",
-            HttpMethod.Post, new JsonObject { [_userId] = new JsonObject { [_deviceId] = deviceKeys } }, retry: true).ConfigureAwait(false);
+        var response = await RequestAsync("Uploading a device's cross-signing signature", "/_matrix/client/v3/keys/signatures/upload",
+            HttpMethod.Post, new JsonObject { [_userId] = new JsonObject { [deviceId] = deviceKeys } }, retry: true).ConfigureAwait(false);
         if (response.TryGetProperty("failures", out var failures) && failures.ValueKind == JsonValueKind.Object && failures.EnumerateObject().Any())
-            throw new InvalidOperationException($"The server rejected the signature for device {_deviceId}: {failures.GetRawText()}");
-        _crossSignedDeviceKeys = deviceKeys;
-        Logger.LogInformation("Cross-signed device {DeviceId}.", _deviceId);
+            throw new InvalidOperationException($"The server rejected the signature for device {deviceId}: {failures.GetRawText()}");
+        return deviceKeys;
     }
 
     private void RememberCrossSignedDeviceKeys(JsonElement published)
@@ -617,7 +637,9 @@ internal sealed class EncryptionEngine
                 else if (ev.Type == "m.room_key.withheld")
                     HandleWithheld(ev.Sender, content);
                 else if (ev.Type?.StartsWith("m.key.verification.", StringComparison.Ordinal) == true)
-                    HandleVerificationMessage(ev.Sender, ev.Type, content);
+                    await HandleVerificationMessageAsync(ev.Sender, ev.Type, content).ConfigureAwait(false);
+                else if (ev.Type == "m.secret.request")
+                    await HandleSecretRequestAsync(ev.Sender, content).ConfigureAwait(false);
                 else
                     _http.Diagnostics.ReportUnhandled(Logger, UnhandledKind.ToDeviceEvent, ev.Type, ev);
             }
@@ -633,13 +655,236 @@ internal sealed class EncryptionEngine
         }
     }
 
-    /// <summary>Only verifications of this device by the account's other devices are supported so far.</summary>
-    private void HandleVerificationMessage(string? sender, string type, JsonElement content)
+    /// <summary>
+    /// Verification messages between the account's own devices: requests to verify another device, and the messages of
+    /// the running verification. Other users aren't verified.
+    /// </summary>
+    private async Task HandleVerificationMessageAsync(string? sender, string type, JsonElement content)
     {
-        if (sender == _userId && _verification is { } verification)
+        if (sender != _userId)
+            Logger.LogDebug("Ignoring {Type} from {Sender}: only the account's own devices are verified.", type, sender);
+        else if (_verification is { } verification)
             verification.Receive(type, content);
-        else
-            Logger.LogDebug("Ignoring {Type} from {Sender}: no verification of this device is running.", type, sender);
+        else if (type == "m.key.verification.request")
+            await OfferVerificationRequestAsync(content).ConfigureAwait(false);
+        else if (type == "m.key.verification.cancel" && _verificationRequest is { } request &&
+                 GetString(content, "transaction_id") == request.TransactionId)
+        {
+            Logger.LogInformation("Device {DeviceId} withdrew its verification request: {Code}.", request.DeviceId, GetString(content, "code"));
+            request.Expire();
+        }
+    }
+
+    /// <summary>Reports a request of another own device to verify it, if this device can verify it.</summary>
+    private async Task OfferVerificationRequestAsync(JsonElement content)
+    {
+        if (GetString(content, "from_device") is not { } deviceId || deviceId == _deviceId ||
+            GetString(content, "transaction_id") is not { } transactionId ||
+            !content.TryGetProperty("timestamp", out var timestampElement) || !timestampElement.TryGetInt64(out var timestamp) ||
+            timestamp is < 0 or > 253_402_300_799_999)
+            return;
+        var age = DateTimeOffset.UtcNow - DateTimeOffset.FromUnixTimeMilliseconds(timestamp);
+        if (age > VerificationRequestValidity || age < -VerificationRequestFutureTolerance)
+        {
+            Logger.LogInformation("Ignoring the verification request of device {DeviceId}: it was sent {Age} ago.", deviceId, age);
+            return;
+        }
+        if (_verificationRequest != null)
+        {
+            Logger.LogInformation("Ignoring the verification request of device {DeviceId}: another request waits for an answer.", deviceId);
+            return;
+        }
+        if (State != EncryptionState.Operational || !_store.Data.Secrets.ContainsKey(SelfSigningSecretName))
+        {
+            Logger.LogInformation("Device {DeviceId} asks to be verified, but this device can't verify others: it doesn't hold " +
+                "the account's self-signing key. Signing in again keeps it.", deviceId);
+            return;
+        }
+        if (!content.TryGetProperty("methods", out var methods) || methods.ValueKind != JsonValueKind.Array ||
+            !methods.EnumerateArray().Any(m => m.ValueKind == JsonValueKind.String && m.GetString() == DeviceVerification.SasMethod))
+        {
+            Logger.LogInformation("Ignoring the verification request of device {DeviceId}: it doesn't offer emoji verification.", deviceId);
+            return;
+        }
+
+        DeviceKeys? device;
+        try
+        {
+            device = await FindOwnDeviceAsync(deviceId).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is MatrixResponseException or HttpRequestException)
+        {
+            Logger.LogWarning(ex, "Ignoring the verification request of device {DeviceId}: its keys couldn't be read.", deviceId);
+            return;
+        }
+        if (device == null)
+        {
+            Logger.LogWarning("Ignoring the verification request of device {DeviceId}: the server has no valid keys for it.", deviceId);
+            return;
+        }
+
+        var lifetime = VerificationRequestValidity - age < VerificationRequestPromptTimeout ? VerificationRequestValidity - age
+            : VerificationRequestPromptTimeout;
+        var request = new DeviceVerificationRequest(this, new RoomUser(_client.CurrentUser), device, transactionId, lifetime,
+            _http.CancellationToken);
+        _verificationRequest = request;
+        request.Expired.Register(() => Interlocked.CompareExchange(ref _verificationRequest, null, request));
+        Logger.LogInformation("Device {DeviceId} asks to be verified.", deviceId);
+        _client.ReportRequest(request);
+    }
+
+    /// <summary>
+    /// The account's device with that ID. Asks the server again when it is unknown or not cross-signed, since our list
+    /// may be older than the device or its signature.
+    /// </summary>
+    private async Task<DeviceKeys?> FindOwnDeviceAsync(string deviceId)
+    {
+        var device = (await GetDevicesAsync([_userId], retry: false).ConfigureAwait(false)).FirstOrDefault(d => d.DeviceId == deviceId);
+        if (device is { IsCrossSigned: true })
+            return device;
+        ForgetDevices(_userId);
+        return (await GetDevicesAsync([_userId], retry: false).ConfigureAwait(false)).FirstOrDefault(d => d.DeviceId == deviceId);
+    }
+
+    internal async Task<DeviceVerification> AcceptVerificationRequestAsync(DeviceVerificationRequest request, CancellationToken cancellationToken)
+    {
+        DeviceVerification verification;
+        await _lock.WaitAsync(_http.CancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (request.Expired.IsCancellationRequested || _verificationRequest != request)
+                throw new InvalidOperationException("The verification request expired.");
+            if (_verification != null)
+                throw new InvalidOperationException("Another verification runs.");
+            var (identity, _, _) = await QueryOwnIdentityAsync().ConfigureAwait(false);
+            if (identity == null || !_store.Data.Secrets.TryGetValue(SelfSigningSecretName, out var selfSigningKey) ||
+                !CrossSigning.MatchesIdentity(identity, SelfSigningSecretName, selfSigningKey))
+                throw new InvalidOperationException("This device can no longer verify other devices: the account's keys changed.");
+            request.StopExpiry();
+            _verificationRequest = null;
+            _deferredSecretRequests.Clear();
+            verification = new DeviceVerification(this, identity, request.Device, request.TransactionId, _http.CancellationToken);
+            _verification = verification;
+        }
+        finally
+        {
+            _lock.Release();
+        }
+        try
+        {
+            await verification.RequestSent.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            await verification.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
+        return verification;
+    }
+
+    internal async Task DeclineVerificationRequestAsync(DeviceVerificationRequest request, string? reason, CancellationToken cancellationToken)
+    {
+        request.StopExpiry();
+        Interlocked.CompareExchange(ref _verificationRequest, null, request);
+        await SendToDeviceAsync("m.key.verification.cancel", [request.Device], new JsonObject
+        {
+            ["transaction_id"] = request.TransactionId,
+            ["code"] = "m.user",
+            ["reason"] = reason ?? "The user declined the verification."
+        }).WaitAsync(cancellationToken).ConfigureAwait(false);
+        Logger.LogInformation("Declined the verification request of device {DeviceId}.", request.DeviceId);
+    }
+
+    /// <summary>
+    /// After the user confirmed the emojis of another own device: signs it with the account's self-signing key and
+    /// answers the secret requests it sent meanwhile.
+    /// </summary>
+    internal async Task ApproveOwnDeviceAsync(DeviceKeys device)
+    {
+        await _lock.WaitAsync(_http.CancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (!_store.Data.Secrets.TryGetValue(SelfSigningSecretName, out var selfSigningKey))
+                throw new InvalidOperationException("This device no longer holds the account's self-signing key.");
+            var query = new JsonObject { ["device_keys"] = new JsonObject { [_userId] = new JsonArray(device.DeviceId) } };
+            var response = await RequestAsync("Querying device keys", "/_matrix/client/v3/keys/query", HttpMethod.Post, query, retry: true).ConfigureAwait(false);
+            if (!response.TryGetProperty("device_keys", out var users) || !users.TryGetProperty(_userId, out var devices) ||
+                !devices.TryGetProperty(device.DeviceId, out var published) ||
+                ParseDeviceKeys(published, _userId, device.DeviceId) is not { } keys ||
+                keys.Ed25519 != device.Ed25519 || keys.Curve25519 != device.Curve25519)
+                throw new InvalidOperationException($"Device {device.DeviceId} changed its keys during the verification.");
+
+            await UploadDeviceSignatureAsync(new Ed25519KeyPair(CryptoPrimitives.FromBase64(selfSigningKey)), device.DeviceId,
+                JsonNode.Parse(published.GetRawText())!.AsObject()).ConfigureAwait(false);
+            _approvedDevices.Add(ApprovalKey(device));
+            ForgetDevices(_userId);
+            Logger.LogInformation("Cross-signed device {DeviceId} after verifying it.", device.DeviceId);
+
+            var deferred = _deferredSecretRequests.ToList();
+            _deferredSecretRequests.Clear();
+            foreach (var content in deferred)
+                await HandleSecretRequestAsync(_userId, content).ConfigureAwait(false);
+        }
+        finally
+        {
+            _lock.Release();
+        }
+    }
+
+    private static string ApprovalKey(DeviceKeys device) => $"{device.Id}|{device.Ed25519}";
+
+    /// <summary>
+    /// Sends one of the secrets this device holds to another own device that asks for it, if the account's
+    /// self-signing key signed that device or this device verified it. Requests from the device being verified wait
+    /// until the user confirmed it.
+    /// </summary>
+    private async Task HandleSecretRequestAsync(string? sender, JsonElement content)
+    {
+        // Cancellations need nothing: requests are answered right away.
+        if (sender != _userId || GetString(content, "action") != "request" || GetString(content, "name") is not { } name ||
+            GetString(content, "request_id") is not { } requestId ||
+            GetString(content, "requesting_device_id") is not { } deviceId || deviceId == _deviceId)
+            return;
+        if (!_store.Data.Secrets.TryGetValue(name, out var secret))
+        {
+            Logger.LogDebug("Device {DeviceId} asks for {Secret}, which this device doesn't hold.", deviceId, name);
+            return;
+        }
+        try
+        {
+            var device = await FindOwnDeviceAsync(deviceId).ConfigureAwait(false);
+            if (device != null && (device.IsCrossSigned || _approvedDevices.Contains(ApprovalKey(device))))
+                await SendSecretAsync(device, name, requestId, secret).ConfigureAwait(false);
+            else if (_verification?.ApprovingDeviceId == deviceId)
+            {
+                if (_deferredSecretRequests.Count < MaxDeferredSecretRequests)
+                    _deferredSecretRequests.Add(content.Clone());
+            }
+            else
+                Logger.LogWarning("Not sending {Secret} to device {DeviceId}: it isn't verified.", name, deviceId);
+        }
+        catch (Exception ex) when (ex is MatrixResponseException or HttpRequestException)
+        {
+            Logger.LogWarning(ex, "Could not send {Secret} to device {DeviceId}.", name, deviceId);
+        }
+    }
+
+    private async Task SendSecretAsync(DeviceKeys device, string name, string requestId, string secret)
+    {
+        if (!_store.Data.OlmSessions.TryGetValue(device.Curve25519, out var sessions) || sessions.Count == 0)
+            await CreateOlmSessionsAsync([device]).ConfigureAwait(false);
+        var message = EncryptToDevice(device, "m.secret.send", new JsonObject { ["request_id"] = requestId, ["secret"] = secret },
+            _crossSignedDeviceKeys ?? CreateDeviceKeys());
+        if (message == null)
+        {
+            Logger.LogWarning("Could not send {Secret} to device {DeviceId}: no one-time key available.", name, device.DeviceId);
+            return;
+        }
+        // The advanced Olm session must be on disk before its message leaves.
+        _store.Save();
+        await RequestAsync("Sending a secret", $"/_matrix/client/v3/sendToDevice/m.room.encrypted/{_http.NextTransactionId()}",
+            HttpMethod.Put, CreateToDeviceBody([(device, message)]), retry: true).ConfigureAwait(false);
+        Logger.LogInformation("Sent {Secret} to device {DeviceId}.", name, device.DeviceId);
     }
 
     private void ForgetDevices(string userId)
@@ -808,7 +1053,9 @@ internal sealed class EncryptionEngine
             _verification?.ReceiveSecret(device, secret);
         else if (eventType?.StartsWith("m.key.verification.", StringComparison.Ordinal) == true &&
                  payload.TryGetProperty("content", out var verificationContent))
-            HandleVerificationMessage(sender, eventType, verificationContent);
+            await HandleVerificationMessageAsync(sender, eventType, verificationContent).ConfigureAwait(false);
+        else if (eventType == "m.secret.request" && payload.TryGetProperty("content", out var secretRequest))
+            await HandleSecretRequestAsync(sender, secretRequest).ConfigureAwait(false);
         else if (eventType != "m.dummy")
             _http.Diagnostics.ReportUnhandled(Logger, UnhandledKind.EncryptedToDeviceEvent, eventType);
         return true;
@@ -1138,7 +1385,7 @@ internal sealed class EncryptionEngine
         var messages = new List<(DeviceKeys Device, JsonObject Content)>();
         foreach (var device in recipients)
         {
-            if (!_store.Data.OlmSessions.TryGetValue(device.Curve25519, out var sessions) || sessions.Count == 0)
+            if (EncryptToDevice(device, "m.room_key", roomKey.DeepClone().AsObject(), ownDeviceKeys) is not { } message)
             {
                 Logger.LogWarning("Cannot share the room key for {RoomId} with device {DeviceId} of {UserId}: no one-time key available.",
                     roomId, device.DeviceId, device.UserId);
@@ -1151,24 +1398,7 @@ internal sealed class EncryptionEngine
                 }
                 continue;
             }
-            var payload = new JsonObject
-            {
-                ["type"] = "m.room_key",
-                ["content"] = roomKey.DeepClone(),
-                ["sender"] = _userId,
-                ["sender_device"] = _deviceId,
-                ["keys"] = new JsonObject { ["ed25519"] = SigningKey },
-                ["recipient"] = device.UserId,
-                ["recipient_keys"] = new JsonObject { ["ed25519"] = device.Ed25519 },
-                ["sender_device_keys"] = ownDeviceKeys.DeepClone()
-            };
-            var (type, body) = sessions.MaxBy(s => s.LastUsedAt)!.Encrypt(Encoding.UTF8.GetBytes(payload.ToJsonString()));
-            messages.Add((device, new JsonObject
-            {
-                ["algorithm"] = OlmAlgorithm,
-                ["sender_key"] = IdentityKey,
-                ["ciphertext"] = new JsonObject { [device.Curve25519] = new JsonObject { ["type"] = type, ["body"] = body } }
-            }));
+            messages.Add((device, message));
         }
         // Advanced Olm sessions must be on disk before their messages leave.
         _store.Save();
@@ -1220,6 +1450,31 @@ internal sealed class EncryptionEngine
                 Logger.LogWarning(ex, "Could not tell devices in {RoomId} why they don't get the room key.", roomId);
             }
         }
+    }
+
+    /// <summary>Encrypts a to-device event with our newest Olm session with the device, or returns null without one.</summary>
+    private JsonObject? EncryptToDevice(DeviceKeys device, string type, JsonObject content, JsonObject ownDeviceKeys)
+    {
+        if (!_store.Data.OlmSessions.TryGetValue(device.Curve25519, out var sessions) || sessions.Count == 0)
+            return null;
+        var payload = new JsonObject
+        {
+            ["type"] = type,
+            ["content"] = content,
+            ["sender"] = _userId,
+            ["sender_device"] = _deviceId,
+            ["keys"] = new JsonObject { ["ed25519"] = SigningKey },
+            ["recipient"] = device.UserId,
+            ["recipient_keys"] = new JsonObject { ["ed25519"] = device.Ed25519 },
+            ["sender_device_keys"] = ownDeviceKeys.DeepClone()
+        };
+        var (messageType, body) = sessions.MaxBy(s => s.LastUsedAt)!.Encrypt(Encoding.UTF8.GetBytes(payload.ToJsonString()));
+        return new JsonObject
+        {
+            ["algorithm"] = OlmAlgorithm,
+            ["sender_key"] = IdentityKey,
+            ["ciphertext"] = new JsonObject { [device.Curve25519] = new JsonObject { ["type"] = messageType, ["body"] = body } }
+        };
     }
 
     private static JsonObject CreateToDeviceBody(IEnumerable<(DeviceKeys Device, JsonObject Content)> messages)
@@ -1366,7 +1621,8 @@ internal sealed class EncryptionEngine
         {
             return null;
         }
-        return new DeviceKeys(userId, actualDeviceId, curve25519, ed25519);
+        var displayName = value.TryGetProperty("unsigned", out var unsignedData) ? GetString(unsignedData, "device_display_name") : null;
+        return new DeviceKeys(userId, actualDeviceId, curve25519, ed25519, DisplayName: displayName);
     }
 
     private Task<JsonElement> RequestAsync(string operation, string path, HttpMethod method, JsonNode? body, bool retry)

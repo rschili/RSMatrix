@@ -21,14 +21,15 @@ public sealed class VerificationCancelledException(string code, string message) 
 }
 
 /// <summary>
-/// Verifies this device by comparing emojis with another verified device of the account. Once both users confirmed
-/// that the emojis match, the other device hands over the account's private cross-signing keys and this device signs
-/// itself with the self-signing key.
+/// An emoji verification between two devices of the account. Either this device asked a verified device to verify it
+/// (<see cref="MatrixClient.RequestDeviceVerificationAsync"/>): once both users confirmed that the emojis match, the other
+/// device hands over the account's private cross-signing keys and this device signs itself. Or this device accepted a
+/// <see cref="DeviceVerificationRequest"/>: it signs the other device and hands over the keys.
 /// Disposing cancels a verification that hasn't finished.
 /// </summary>
 public sealed class DeviceVerification : IAsyncDisposable
 {
-    private const string SasMethod = "m.sas.v1";
+    internal const string SasMethod = "m.sas.v1";
     private static readonly string SelfSigningSecret = CrossSigning.SecretName(CrossSigning.SelfSigning);
     private static readonly TimeSpan Timeout = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan SecretTimeout = TimeSpan.FromSeconds(30);
@@ -37,7 +38,9 @@ public sealed class DeviceVerification : IAsyncDisposable
     private readonly EncryptionEngine _engine;
     private readonly UserIdentity _identity;
     private readonly List<DeviceKeys> _candidates;
-    private readonly string _transactionId = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
+    private readonly string _transactionId;
+    /// <summary>Whether this device verifies the other one, after accepting its request.</summary>
+    private readonly bool _approving;
     private readonly Channel<(string Type, JsonElement Content)> _messages = Channel.CreateUnbounded<(string, JsonElement)>();
     private readonly TaskCompletionSource _requestSent = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource<IReadOnlyList<VerificationEmoji>> _emojis = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -49,11 +52,28 @@ public sealed class DeviceVerification : IAsyncDisposable
     private volatile Dictionary<string, (string Name, TaskCompletionSource<string> Secret)>? _secretRequests;
     private volatile bool _cancelledByUser;
 
+    /// <summary>Asks the candidates to verify this device.</summary>
     internal DeviceVerification(EncryptionEngine engine, UserIdentity identity, List<DeviceKeys> candidates, CancellationToken clientLifetime)
+        : this(engine, identity, candidates, Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16)), approving: false, clientLifetime)
+    {
+    }
+
+    /// <summary>Verifies the other device, which asked for it.</summary>
+    internal DeviceVerification(EncryptionEngine engine, UserIdentity identity, DeviceKeys other, string transactionId, CancellationToken clientLifetime)
+        : this(engine, identity, [other], transactionId, approving: true, clientLifetime)
+    {
+    }
+
+    private DeviceVerification(EncryptionEngine engine, UserIdentity identity, List<DeviceKeys> candidates, string transactionId,
+        bool approving, CancellationToken clientLifetime)
     {
         _engine = engine;
         _identity = identity;
         _candidates = candidates;
+        _transactionId = transactionId;
+        _approving = approving;
+        if (approving)
+            _other = candidates[0];
         _lifetime = CancellationTokenSource.CreateLinkedTokenSource(clientLifetime);
         _lifetime.CancelAfter(Timeout);
         _run = Task.Run(RunAsync);
@@ -63,20 +83,25 @@ public sealed class DeviceVerification : IAsyncDisposable
 
     internal bool IsFinished => _run.IsCompleted;
 
+    /// <summary>The request was sent, or, when approving, the answer that this device takes part.</summary>
     internal Task RequestSent => _requestSent.Task;
+
+    /// <summary>The device this one verifies, after accepting its request.</summary>
+    internal string? ApprovingDeviceId => _approving ? _other?.DeviceId : null;
 
     private ILogger Logger => _engine.Logger;
 
     /// <summary>
-    /// Waits until another device accepted and both devices worked out the emojis. Show them and ask the user whether the
-    /// other device shows the same ones in the same order.
+    /// Waits until both devices worked out the emojis. Show them and ask the user whether the other device shows the same
+    /// ones in the same order.
     /// </summary>
     /// <exception cref="VerificationCancelledException">The other device cancelled, or nobody answered in time.</exception>
     public Task<IReadOnlyList<VerificationEmoji>> GetEmojisAsync(CancellationToken cancellationToken = default)
         => _emojis.Task.WaitAsync(cancellationToken);
 
     /// <summary>
-    /// Tells the other device that the emojis match, and returns once it confirmed as well and this device is verified.
+    /// Tells the other device that the emojis match, and returns once it confirmed as well and the verified device is
+    /// signed: this one, or the other one when approving it.
     /// </summary>
     /// <exception cref="VerificationCancelledException">The other device cancelled, or its keys didn't match.</exception>
     /// <exception cref="InvalidOperationException">The emojis aren't known yet, or this device couldn't be signed.</exception>
@@ -151,7 +176,7 @@ public sealed class DeviceVerification : IAsyncDisposable
         }
         catch (Exception ex)
         {
-            Logger.LogWarning(ex, "Verifying device {DeviceId} failed.", _engine.DeviceId);
+            Logger.LogWarning(ex, "The verification between device {DeviceId} and device {OtherDevice} failed.", _engine.DeviceId, _other?.DeviceId);
             await SendCancelAsync("m.invalid_message", "The verification failed on this device.").ConfigureAwait(false);
             Fail(ex);
             throw;
@@ -176,34 +201,7 @@ public sealed class DeviceVerification : IAsyncDisposable
     private async Task RunProtocolAsync()
     {
         var ownDevice = _engine.DeviceId;
-        await _engine.SendToDeviceAsync("m.key.verification.request", _candidates, new JsonObject
-        {
-            ["from_device"] = ownDevice,
-            ["methods"] = new JsonArray(SasMethod),
-            ["timestamp"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
-            ["transaction_id"] = _transactionId
-        }).ConfigureAwait(false);
-        _requestSent.TrySetResult();
-        Logger.LogInformation("Asked {Count} other devices to verify device {DeviceId}.", _candidates.Count, ownDevice);
-
-        var (_, ready) = await ReceiveAsync("m.key.verification.ready").ConfigureAwait(false);
-        var other = _candidates.FirstOrDefault(d => d.DeviceId == GetString(ready, "from_device"));
-        if (other == null)
-            throw await CancelAsync("m.invalid_message", "The answer came from an unknown device.").ConfigureAwait(false);
-        _other = other;
-        var others = _candidates.Where(d => d != other).ToList();
-        if (others.Count > 0)
-        {
-            await _engine.SendToDeviceAsync("m.key.verification.cancel", others, new JsonObject
-            {
-                ["transaction_id"] = _transactionId,
-                ["code"] = "m.accepted",
-                ["reason"] = "Another device accepted the verification."
-            }).ConfigureAwait(false);
-        }
-        if (!Contains(ready, "methods", SasMethod))
-            throw await CancelAsync("m.unknown_method", "The other device doesn't support emoji verification.").ConfigureAwait(false);
-        Logger.LogInformation("Device {OtherDevice} accepted to verify device {DeviceId}.", other.DeviceId, ownDevice);
+        var other = _approving ? await SendReadyAsync().ConfigureAwait(false) : await RequestAsync().ConfigureAwait(false);
 
         // Either side may start. When both do, the start of the device with the smaller ID counts.
         var ourStart = new JsonObject
@@ -294,15 +292,31 @@ public sealed class DeviceVerification : IAsyncDisposable
 
         var sendInfo = $"MATRIX_KEY_VERIFICATION_MAC{user}{ownDevice}{other.UserId}{other.DeviceId}{_transactionId}";
         var ownKeyId = $"ed25519:{ownDevice}";
+        var macs = new JsonObject { [ownKeyId] = sas.CalculateMac(_engine.SigningKey, sendInfo + ownKeyId) };
+        if (_approving)
+        {
+            // Vouches for the account's master key; matrix-rust-sdk only asks for the secrets after it saw this.
+            var masterKeyId = $"ed25519:{_identity.MasterKey}";
+            macs[masterKeyId] = sas.CalculateMac(_identity.MasterKey, sendInfo + masterKeyId);
+        }
+        var keyIds = string.Join(',', macs.Select(mac => mac.Key).OrderBy(id => id, StringComparer.Ordinal));
         await SendAsync("m.key.verification.mac", new JsonObject
         {
             ["transaction_id"] = _transactionId,
-            ["mac"] = new JsonObject { [ownKeyId] = sas.CalculateMac(_engine.SigningKey, sendInfo + ownKeyId) },
-            ["keys"] = sas.CalculateMac(ownKeyId, sendInfo + "KEY_IDS")
+            ["mac"] = macs,
+            ["keys"] = sas.CalculateMac(keyIds, sendInfo + "KEY_IDS")
         }).ConfigureAwait(false);
 
         var (_, theirMac) = await theirMacTask.ConfigureAwait(false);
         await VerifyMacAsync(sas, other, theirMac).ConfigureAwait(false);
+        if (_approving)
+        {
+            await _engine.ApproveOwnDeviceAsync(other).ConfigureAwait(false);
+            await SendAsync("m.key.verification.done", new JsonObject { ["transaction_id"] = _transactionId }).ConfigureAwait(false);
+            await ReceiveAsync("m.key.verification.done").ConfigureAwait(false);
+            Logger.LogInformation("Device {DeviceId} verified device {OtherDevice}.", ownDevice, other.DeviceId);
+            return;
+        }
         await SendAsync("m.key.verification.done", new JsonObject { ["transaction_id"] = _transactionId }).ConfigureAwait(false);
         await ReceiveAsync("m.key.verification.done").ConfigureAwait(false);
         Logger.LogInformation("Device {OtherDevice} and device {DeviceId} verified each other.", other.DeviceId, ownDevice);
@@ -310,6 +324,56 @@ public sealed class DeviceVerification : IAsyncDisposable
         // Sent after our done, so the other device trusts this one when it handles the requests.
         var secrets = await RequestSecretsAsync(other).ConfigureAwait(false);
         await _engine.CompleteOwnVerificationAsync(secrets).ConfigureAwait(false);
+    }
+
+    /// <summary>Asks the candidates to verify this device and returns the one that accepted.</summary>
+    private async Task<DeviceKeys> RequestAsync()
+    {
+        var ownDevice = _engine.DeviceId;
+        await _engine.SendToDeviceAsync("m.key.verification.request", _candidates, new JsonObject
+        {
+            ["from_device"] = ownDevice,
+            ["methods"] = new JsonArray(SasMethod),
+            ["timestamp"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+            ["transaction_id"] = _transactionId
+        }).ConfigureAwait(false);
+        _requestSent.TrySetResult();
+        Logger.LogInformation("Asked {Count} other devices to verify device {DeviceId}.", _candidates.Count, ownDevice);
+
+        var (_, ready) = await ReceiveAsync("m.key.verification.ready").ConfigureAwait(false);
+        var other = _candidates.FirstOrDefault(d => d.DeviceId == GetString(ready, "from_device"));
+        if (other == null)
+            throw await CancelAsync("m.invalid_message", "The answer came from an unknown device.").ConfigureAwait(false);
+        _other = other;
+        var others = _candidates.Where(d => d != other).ToList();
+        if (others.Count > 0)
+        {
+            await _engine.SendToDeviceAsync("m.key.verification.cancel", others, new JsonObject
+            {
+                ["transaction_id"] = _transactionId,
+                ["code"] = "m.accepted",
+                ["reason"] = "Another device accepted the verification."
+            }).ConfigureAwait(false);
+        }
+        if (!Contains(ready, "methods", SasMethod))
+            throw await CancelAsync("m.unknown_method", "The other device doesn't support emoji verification.").ConfigureAwait(false);
+        Logger.LogInformation("Device {OtherDevice} accepted to verify device {DeviceId}.", other.DeviceId, ownDevice);
+        return other;
+    }
+
+    /// <summary>Tells the device that asked that this one takes part.</summary>
+    private async Task<DeviceKeys> SendReadyAsync()
+    {
+        var other = _other!;
+        await SendAsync("m.key.verification.ready", new JsonObject
+        {
+            ["from_device"] = _engine.DeviceId,
+            ["methods"] = new JsonArray(SasMethod),
+            ["transaction_id"] = _transactionId
+        }).ConfigureAwait(false);
+        _requestSent.TrySetResult();
+        Logger.LogInformation("Accepted the request of device {OtherDevice} to verify it.", other.DeviceId);
+        return other;
     }
 
     /// <summary>Checks the MACs of the other device's key and, if included, the account's master key.</summary>

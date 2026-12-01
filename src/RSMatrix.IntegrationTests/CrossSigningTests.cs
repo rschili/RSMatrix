@@ -167,7 +167,7 @@ public class CrossSigningTests
         => CrossSigning.ReadIdentity(await QueryKeysAsync(observer, userId), userId)
            ?? throw new InvalidOperationException($"{userId} has no cross-signing identity.");
 
-    private static async Task<bool> IsCrossSignedAsync(HttpClientParameters observer, string userId, string deviceId)
+    internal static async Task<bool> IsCrossSignedAsync(HttpClientParameters observer, string userId, string deviceId)
     {
         var response = await QueryKeysAsync(observer, userId);
         var device = response.GetProperty("device_keys").GetProperty(userId).GetProperty(deviceId);

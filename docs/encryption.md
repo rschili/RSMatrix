@@ -37,6 +37,20 @@ IReadOnlyList<VerificationEmoji> emojis = await verification.GetEmojisAsync(canc
 await verification.ConfirmAsync(cancellationToken);
 ```
 
+## Verifying another device
+
+```cs
+case Request { Value: DeviceVerificationRequest request }:
+    // request.DeviceId, request.DeviceName; request.Expired fires when the question goes away unanswered
+    await using (DeviceVerification verification = await request.AcceptAsync(cancellationToken))
+    {
+        IReadOnlyList<VerificationEmoji> emojis = await verification.GetEmojisAsync(cancellationToken);
+        // Show the emojis; if the user says they match the other device's:
+        await verification.ConfirmAsync(cancellationToken);
+    }
+    break;
+```
+
 If the recovery key is lost and no verified device is left, `ResetEncryptionAsync(password)` replaces the account's keys and returns a new recovery key. Other devices then need to be verified again, and other users see that the keys changed.
 
 When another client sets up or resets the account's encryption, `client.Updates` reports `EncryptionChanged` with the new state.
@@ -48,4 +62,3 @@ When another client sets up or resets the account's encryption, `client.Updates`
 - A new device can't read messages from before it was verified (Key backup on the server is not supported).
 - Asking other devices for missing message keys.
 - Verifying other users. When someone's keys change, we report an issue through the Updates channel once.
-- Approving a new device from an RSMatrix client. The emoji verification today only works when logging in, not for approving others.

@@ -361,7 +361,32 @@ public sealed class MatrixChatSession : IChatSession
     private ChatEvent ToChatEvent(Request request) => request switch
     {
         RoomInvite invite => KeepInvite(invite),
+        DeviceVerificationRequest verification => new LoginApprovalRequested(new LoginApproval(verification)),
     };
+
+    /// <summary>Puts the SDK's verification request of another device into the app's words.</summary>
+    private sealed class LoginApproval(DeviceVerificationRequest request) : ILoginApproval
+    {
+        public string? LoginName => request.DeviceName;
+
+        public string LoginId => request.DeviceId;
+
+        public CancellationToken Expired => request.Expired;
+
+        public async Task<IEmojiConfirmation> AcceptAsync(CancellationToken cancellationToken)
+        {
+            try
+            {
+                return new EmojiConfirmation(await request.AcceptAsync(cancellationToken).ConfigureAwait(false));
+            }
+            catch (InvalidOperationException ex) when (request.Expired.IsCancellationRequested)
+            {
+                throw new InvalidOperationException("The other login stopped asking.", ex);
+            }
+        }
+
+        public Task DeclineAsync(CancellationToken cancellationToken) => request.DeclineAsync(cancellationToken: cancellationToken);
+    }
 
     private InviteReceived KeepInvite(RoomInvite invite)
     {

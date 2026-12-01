@@ -96,45 +96,22 @@ public class RustInteropTests
 
     /// <summary>
     /// The peer plays the verified device, the way Element X answers a new login: it accepts, starts the emoji
-    /// verification itself, confirms, and hands over the self-signing key.
+    /// verification itself, confirms, and hands over the account's private keys.
     /// </summary>
     [Test]
     public async Task DeviceVerification_WithMatrixRustSdk()
     {
-        var peer = Environment.GetEnvironmentVariable("RSMATRIX_RUST_PEER");
-        TUnit.Core.Skip.When(string.IsNullOrEmpty(peer), "Set RSMATRIX_RUST_PEER to run the matrix-rust-sdk interop test.");
+        var peerPath = Environment.GetEnvironmentVariable("RSMATRIX_RUST_PEER");
+        TUnit.Core.Skip.When(string.IsNullOrEmpty(peerPath), "Set RSMATRIX_RUST_PEER to run the matrix-rust-sdk interop test.");
 
         await using var server = new LocalHomeserver();
         // A new user: the peer creates the account's identity and holds its private keys.
         var user = await server.RegisterUserAsync("verify");
         var storeRoot = Path.Combine(Path.GetTempPath(), $"rsmatrix-interop-{Guid.NewGuid():N}");
-        using var process = Process.Start(new ProcessStartInfo(peer!,
-            ["verify", server.BaseUri.AbsoluteUri.TrimEnd('/'), user, LocalHomeserver.Password])
-        {
-            RedirectStandardOutput = true,
-            RedirectStandardError = true
-        })!;
-        var output = new System.Collections.Concurrent.BlockingCollection<string>();
-        var errors = process.StandardError.ReadToEndAsync();
-        var reader = Task.Run(async () =>
-        {
-            while (await process.StandardOutput.ReadLineAsync() is { } line)
-            {
-                Console.WriteLine($"peer: {line}");
-                output.Add(line);
-            }
-            output.CompleteAdding();
-        });
-        string WaitForLine(string prefix)
-        {
-            foreach (var line in output.GetConsumingEnumerable(server.CancellationToken))
-                if (line.StartsWith(prefix, StringComparison.Ordinal))
-                    return line;
-            throw new InvalidOperationException($"The peer ended without printing \"{prefix}\".");
-        }
+        await using var peer = new PeerProcess(peerPath!, ["verify", server.BaseUri.AbsoluteUri.TrimEnd('/'), user, LocalHomeserver.Password]);
         try
         {
-            await Task.Run(() => WaitForLine("cross-signed device"));
+            await peer.WaitForLineAsync("cross-signed device", server.CancellationToken);
             var client = await server.LoginClientAsync(user, Path.Combine(storeRoot, "rsmatrix"), crossSign: false);
             await Assert.That(client.EncryptionState).IsEqualTo(EncryptionState.DeviceNotVerified);
             // matrix-rust-sdk ignores requests from devices it hasn't queried yet. A person takes a few seconds
@@ -143,7 +120,7 @@ public class RustInteropTests
 
             await using var verification = await client.RequestDeviceVerificationAsync(server.CancellationToken);
             var emojis = await verification.GetEmojisAsync(server.CancellationToken);
-            var peerEmojis = await Task.Run(() => WaitForLine("emojis: "));
+            var peerEmojis = await peer.WaitForLineAsync("emojis: ", server.CancellationToken);
             await Assert.That(peerEmojis).IsEqualTo("emojis: " + string.Join(", ", emojis.Select(e => e.Name)));
 
             await verification.ConfirmAsync(server.CancellationToken);
@@ -151,12 +128,96 @@ public class RustInteropTests
         }
         finally
         {
-            if (!process.HasExited)
-                process.Kill();
-            await reader;
-            Console.Error.WriteLine(await errors);
             if (Directory.Exists(storeRoot))
                 Directory.Delete(storeRoot, true);
+        }
+    }
+
+    /// <summary>
+    /// The other direction: the peer is a new login asking our verified device, as Element X does after signing in. We
+    /// accept, compare emojis, sign the new login and hand over the account's private keys.
+    /// </summary>
+    [Test]
+    public async Task ApprovingANewLogin_WithMatrixRustSdk()
+    {
+        var peerPath = Environment.GetEnvironmentVariable("RSMATRIX_RUST_PEER");
+        TUnit.Core.Skip.When(string.IsNullOrEmpty(peerPath), "Set RSMATRIX_RUST_PEER to run the matrix-rust-sdk interop test.");
+
+        await using var server = new LocalHomeserver();
+        var user = await server.RegisterUserAsync("approve");
+        var storeRoot = Path.Combine(Path.GetTempPath(), $"rsmatrix-interop-{Guid.NewGuid():N}");
+        try
+        {
+            // Sets up the account's keys and keeps them.
+            var client = await server.LoginClientAsync(user, Path.Combine(storeRoot, "rsmatrix"));
+            await Assert.That(client.EncryptionState).IsEqualTo(EncryptionState.Operational);
+            await using var peer = new PeerProcess(peerPath!, ["request", server.BaseUri.AbsoluteUri.TrimEnd('/'), user, LocalHomeserver.Password]);
+
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(server.CancellationToken);
+            timeout.CancelAfter(TimeSpan.FromSeconds(60));
+            var request = (DeviceVerificationRequest)(await ReceiveUpdateAsync<Request>(client,
+                r => r.Value is DeviceVerificationRequest, timeout.Token)).Value!;
+            var peerDevice = (await peer.WaitForLineAsync("requested verification for device ", server.CancellationToken))
+                ["requested verification for device ".Length..];
+            await Assert.That(request.DeviceId).IsEqualTo(peerDevice);
+            await Assert.That(request.DeviceName).IsEqualTo("rust interop peer");
+
+            await using var verification = await request.AcceptAsync(server.CancellationToken);
+            var emojis = await verification.GetEmojisAsync(server.CancellationToken);
+            var peerEmojis = await peer.WaitForLineAsync("emojis: ", server.CancellationToken);
+            await Assert.That(peerEmojis).IsEqualTo("emojis: " + string.Join(", ", emojis.Select(e => e.Name)));
+
+            await verification.ConfirmAsync(server.CancellationToken);
+            await peer.WaitForLineAsync("VERIFIED", server.CancellationToken);
+            await peer.WaitForLineAsync("KEYS RECEIVED", server.CancellationToken);
+            var observer = await server.LoginAsync(await server.RegisterUserAsync("observer"));
+            await Assert.That(await CrossSigningTests.IsCrossSignedAsync(observer, $"@{user}:localhost", peerDevice)).IsTrue();
+        }
+        finally
+        {
+            if (Directory.Exists(storeRoot))
+                Directory.Delete(storeRoot, true);
+        }
+    }
+
+    /// <summary>The rust peer as a child process whose output lines the test waits for. Disposing kills it.</summary>
+    private sealed class PeerProcess : IAsyncDisposable
+    {
+        private readonly Process _process;
+        private readonly System.Collections.Concurrent.BlockingCollection<string> _output = new();
+        private readonly Task<string> _errors;
+        private readonly Task _reader;
+
+        public PeerProcess(string path, string[] arguments)
+        {
+            _process = Process.Start(new ProcessStartInfo(path, arguments) { RedirectStandardOutput = true, RedirectStandardError = true })!;
+            _errors = _process.StandardError.ReadToEndAsync();
+            _reader = Task.Run(async () =>
+            {
+                while (await _process.StandardOutput.ReadLineAsync() is { } line)
+                {
+                    Console.WriteLine($"peer: {line}");
+                    _output.Add(line);
+                }
+                _output.CompleteAdding();
+            });
+        }
+
+        public Task<string> WaitForLineAsync(string prefix, CancellationToken cancellationToken) => Task.Run(() =>
+        {
+            foreach (var line in _output.GetConsumingEnumerable(cancellationToken))
+                if (line.StartsWith(prefix, StringComparison.Ordinal))
+                    return line;
+            throw new InvalidOperationException($"The peer ended without printing \"{prefix}\".");
+        }, cancellationToken);
+
+        public async ValueTask DisposeAsync()
+        {
+            if (!_process.HasExited)
+                _process.Kill();
+            await _reader;
+            Console.Error.WriteLine(await _errors);
+            _process.Dispose();
         }
     }
 

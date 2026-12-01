@@ -192,16 +192,40 @@ public interface IChatSession : IAsyncDisposable
 }
 
 /// <summary>
-/// Confirming this login by comparing emojis with another app where the user is signed in. Failures throw with a message
-/// for the user. Disposing cancels it.
+/// Comparing emojis with another login of the user, to confirm this login or the other one. Failures throw with a
+/// message for the user. Disposing cancels it.
 /// </summary>
 public interface IEmojiConfirmation : IAsyncDisposable
 {
-    /// <summary>Waits until another app accepted, then returns the emojis both apps show.</summary>
+    /// <summary>Waits until both apps worked out the emojis, then returns them.</summary>
     Task<IReadOnlyList<ConfirmationEmoji>> GetEmojisAsync(CancellationToken cancellationToken);
 
-    /// <summary>The emojis match. Returns once the other app agreed as well and this login is confirmed.</summary>
+    /// <summary>The emojis match. Returns once the other app agreed as well and the login is confirmed.</summary>
     Task ConfirmAsync(CancellationToken cancellationToken);
+}
+
+/// <summary>
+/// Another login of the user, usually a new one, asks this login to confirm it by comparing emojis. Failures throw with
+/// a message for the user.
+/// </summary>
+public interface ILoginApproval
+{
+    /// <summary>The name the other login gave itself, or null.</summary>
+    string? LoginName { get; }
+
+    string LoginId { get; }
+
+    /// <summary>
+    /// Fires when the request is gone before an answer: the other login withdrew it, another app accepted it, or nobody
+    /// answered in time.
+    /// </summary>
+    CancellationToken Expired { get; }
+
+    /// <summary>Starts comparing emojis with the other login.</summary>
+    Task<IEmojiConfirmation> AcceptAsync(CancellationToken cancellationToken);
+
+    /// <summary>Tells the other login that the user declined.</summary>
+    Task DeclineAsync(CancellationToken cancellationToken);
 }
 
 public sealed record ConfirmationEmoji(string Symbol, string Name);
@@ -402,6 +426,9 @@ public sealed record ProfileChanged(ChatUser User) : ChatEvent;
 
 /// <summary>A user's presence or status text changed. Comes for the current user too.</summary>
 public sealed record PresenceChanged(string UserId, ChatPresence Presence) : ChatEvent;
+
+/// <summary>Another login of the user asks this one to confirm it. Ignoring it is fine; it expires.</summary>
+public sealed record LoginApprovalRequested(ILoginApproval Approval) : ChatEvent;
 
 /// <summary>Another app set up or reset the account's encryption, so this login needs to be confirmed again.</summary>
 public sealed record LoginSecurityChanged(LoginSecurity Security) : ChatEvent;

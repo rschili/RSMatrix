@@ -1,3 +1,4 @@
+using RSMatrix.Crypto;
 using RSMatrix.Http;
 
 namespace RSMatrix.Models;
@@ -7,7 +8,7 @@ namespace RSMatrix.Models;
 /// holds, like invites, come again with the first sync of the next session. Switch over the kinds in a method of its own;
 /// a switch expression over a request gets a compiler warning when a new kind is added.
 /// </summary>
-public union Request(RoomInvite)
+public union Request(RoomInvite, DeviceVerificationRequest)
 {
     public RoomUser From => Case.From;
 
@@ -78,4 +79,61 @@ public sealed class RoomInvite : IRequest
         => MatrixHelper.PostLeaveRoomAsync(_client.HttpClientParameters, RoomId, reason, cancellationToken);
 
     public override string ToString() => $"Invite to {DisplayName} from {From}";
+}
+
+/// <summary>
+/// Another device of the account, usually a new login, asks this one to verify it by comparing emojis. Once the user
+/// confirmed that the emojis match, this device signs the other one and hands it the account's private cross-signing
+/// keys. Only comes when this device holds those keys and no other verification runs.
+/// </summary>
+public sealed class DeviceVerificationRequest : IRequest
+{
+    private readonly EncryptionEngine _engine;
+    private readonly CancellationTokenSource _expiry;
+
+    internal DeviceVerificationRequest(EncryptionEngine engine, RoomUser from, DeviceKeys device, string transactionId,
+        TimeSpan lifetime, CancellationToken clientLifetime)
+    {
+        _engine = engine;
+        From = from;
+        Device = device;
+        TransactionId = transactionId;
+        _expiry = CancellationTokenSource.CreateLinkedTokenSource(clientLifetime);
+        _expiry.CancelAfter(lifetime);
+    }
+
+    /// <summary>The current user; the request comes from another of their devices.</summary>
+    public RoomUser From { get; }
+    public string DeviceId => Device.DeviceId;
+    /// <summary>The name the other device gave itself, if any.</summary>
+    public string? DeviceName => Device.DisplayName;
+
+    /// <summary>
+    /// Fires when the request can no longer be accepted: the other device withdrew it, another device of the account
+    /// accepted it, or nobody answered within two minutes. Hide the question then. Doesn't fire after an answer.
+    /// </summary>
+    public CancellationToken Expired => _expiry.Token;
+
+    internal DeviceKeys Device { get; }
+    internal string TransactionId { get; }
+
+    /// <summary>
+    /// Tells the other device that this one takes part, and returns the verification to compare the emojis with.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The request expired, or another verification runs.</exception>
+    public Task<DeviceVerification> AcceptAsync(CancellationToken cancellationToken = default)
+        => _engine.AcceptVerificationRequestAsync(this, cancellationToken);
+
+    /// <summary>Tells the other device that the user declined.</summary>
+    public Task DeclineAsync(string? reason = null, CancellationToken cancellationToken = default)
+        => _engine.DeclineVerificationRequestAsync(this, reason, cancellationToken);
+
+    Task IRequest.AcceptAsync(CancellationToken cancellationToken) => AcceptAsync(cancellationToken);
+
+    internal void Expire() => _expiry.Cancel();
+
+    /// <summary>After an answer, the request no longer expires.</summary>
+    internal void StopExpiry() => _expiry.CancelAfter(Timeout.InfiniteTimeSpan);
+
+    public override string ToString() => $"Verification request from device {DeviceId}";
 }

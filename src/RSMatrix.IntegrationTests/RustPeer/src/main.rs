@@ -6,6 +6,9 @@
 //! With `verify` as the first argument it plays an already verified device instead: it creates the account's
 //! cross-signing identity, waits for a verification request from another device of the same user, accepts it,
 //! starts SAS like Element X does, prints the emojis, confirms them and keeps syncing so it can hand over secrets.
+//! With `request` as the first argument it plays a new login of an existing account, as Element X does after signing
+//! in: it asks the account's verified devices to verify it, starts SAS once one accepted, prints the emojis, confirms
+//! them and waits until it received the account's private cross-signing keys.
 //! It follows the spec's recommendation strictly: it cross-signs itself (the user must be new), shares keys only
 //! with cross-signed devices and only decrypts messages from them. So bob's device must be cross-signed too.
 use std::{env, process::exit, time::Duration};
@@ -38,9 +41,13 @@ async fn main() -> anyhow::Result<()> {
     if args.len() == 5 && args[1] == "verify" {
         return verify(&args[2], &args[3], &args[4]).await;
     }
+    if args.len() == 5 && args[1] == "request" {
+        return request(&args[2], &args[3], &args[4]).await;
+    }
     if args.len() != 7 {
         eprintln!("usage: rust-peer <homeserver> <user> <password> <room_id> <marker> <rust-first|bob-first>");
         eprintln!("       rust-peer verify <homeserver> <user> <password>");
+        eprintln!("       rust-peer request <homeserver> <user> <password>");
         exit(2);
     }
     let (homeserver, user, password, marker, mode) =
@@ -221,5 +228,99 @@ async fn verify(homeserver: &str, user: &str, password: &str) -> anyhow::Result<
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     eprintln!("INTEROP FAILED: verification timeout");
+    exit(1)
+}
+
+/// Asks the account's verified devices to verify this new login, then waits for the account's private keys.
+async fn request(homeserver: &str, user: &str, password: &str) -> anyhow::Result<()> {
+    let client = Client::builder().homeserver_url(homeserver).build().await?;
+    client.matrix_auth().login_username(user, password).initial_device_display_name("rust interop peer").await?;
+    client.encryption().wait_for_e2ee_initialization_tasks().await;
+    let sync_client = client.clone();
+    tokio::spawn(async move { sync_client.sync(SyncSettings::default()).await });
+
+    // The request only goes to devices the SDK knows, so wait for the first key query of our own user.
+    let own_user = client.user_id().expect("logged in").to_owned();
+    let mut identity = None;
+    for _ in 0..100 {
+        identity = client.encryption().get_user_identity(&own_user).await?;
+        if identity.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let Some(identity) = identity else {
+        eprintln!("INTEROP FAILED: the account has no cross-signing identity");
+        exit(1);
+    };
+    let request = identity.request_verification().await?;
+    println!("requested verification for device {}", client.device_id().unwrap());
+
+    let flow_id = request.flow_id().to_owned();
+    let mut started = false;
+    let mut accepted = false;
+    let mut confirmed = false;
+    let mut verified = false;
+    let mut sas = None;
+    for _ in 0..600 {
+        if let Some(cancel) = request.cancel_info() {
+            eprintln!("INTEROP FAILED: verification cancelled: {} {}", cancel.cancel_code().as_str(), cancel.reason());
+            exit(1);
+        }
+        // A finished verification may be gone from the SDK's list, so the request's own state counts too.
+        if request.is_done() {
+            verified = true;
+            break;
+        }
+        // Like Element X: start SAS as soon as the other device accepted. Either side may start.
+        if request.is_ready() && !started {
+            started = true;
+            request.start_sas().await?;
+        }
+        // Looked up each time, since a double start may replace it.
+        if let Some(found) = client.encryption().get_verification(&own_user, &flow_id).await.and_then(|v| v.sas()) {
+            sas = Some(found);
+        }
+        if let Some(sas) = &sas {
+            match sas.state() {
+                SasState::Started { .. } if !accepted => {
+                    accepted = true;
+                    sas.accept().await?;
+                }
+                SasState::KeysExchanged { .. } if !confirmed => {
+                    let emojis = sas.emoji().expect("emoji SAS");
+                    let names: Vec<&str> = emojis.iter().map(|e| e.description).collect();
+                    println!("emojis: {}", names.join(", "));
+                    confirmed = true;
+                    sas.confirm().await?;
+                }
+                SasState::Done { .. } => {
+                    verified = true;
+                    break;
+                }
+                SasState::Cancelled(cancel) => {
+                    eprintln!("INTEROP FAILED: SAS cancelled: {} {}", cancel.cancel_code().as_str(), cancel.reason());
+                    exit(1);
+                }
+                _ => {}
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    if !verified {
+        eprintln!("INTEROP FAILED: verification timeout");
+        exit(1);
+    }
+    println!("VERIFIED");
+
+    // The SDK asks the verified device for the keys by itself.
+    for _ in 0..300 {
+        if client.encryption().cross_signing_status().await.is_some_and(|status| status.is_complete()) {
+            println!("KEYS RECEIVED");
+            return Ok(());
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    eprintln!("INTEROP FAILED: the account's private keys never arrived");
     exit(1)
 }

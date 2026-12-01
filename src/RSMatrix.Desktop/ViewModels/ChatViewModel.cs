@@ -369,6 +369,26 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         _ = settings.LoadAsync();
     }
 
+    /// <summary>The open dialog for another login that asks to be confirmed, if any.</summary>
+    [ObservableProperty]
+    public partial LoginApprovalViewModel? LoginApproval { get; private set; }
+
+    /// <summary>Requests that come while one is open are ignored; the other login can ask again.</summary>
+    private void AskAboutLoginApproval(ILoginApproval approval)
+    {
+        if (LoginApproval != null || approval.Expired.IsCancellationRequested)
+            return;
+        LoginApprovalViewModel? dialog = null;
+        dialog = new LoginApprovalViewModel(approval, () =>
+        {
+            if (LoginApproval != dialog)
+                return;
+            LoginApproval = null;
+            RequestComposerFocus();
+        });
+        LoginApproval = dialog;
+    }
+
     /// <summary>The question shown over the chat, if any. Further questions wait until it is answered.</summary>
     [ObservableProperty]
     public partial QuestionViewModel? Question { get; private set; }
@@ -731,6 +751,9 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
                 break;
             case InviteReceived invite:
                 AskAboutInvite(invite);
+                break;
+            case LoginApprovalRequested requested:
+                AskAboutLoginApproval(requested.Approval);
                 break;
             case RoomUpdated updated when _roomsById.TryGetValue(updated.Room.RoomId, out var room):
                 var (wasDirect, hadUnread, wasFavourite) = (room.IsDirect, room.HasUnread, room.IsFavourite);

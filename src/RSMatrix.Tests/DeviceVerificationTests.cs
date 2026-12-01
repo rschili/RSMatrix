@@ -149,6 +149,144 @@ public class DeviceVerificationTests
             .Throws<InvalidOperationException>().WithMessageContaining("no other verified device");
     }
 
+    [Test]
+    public async Task Approving_ComparesEmojis_SignsTheNewDevice_AndSendsItTheKeys()
+    {
+        using var server = await OwnDevicesServer.StartVerifiedAsync();
+        server.Context.ReadUpdates();
+        await server.DeliverRequestAsync("txn-approve");
+        var request = ReadVerificationRequest(server);
+        await Assert.That(request.DeviceId).IsEqualTo("PHONE");
+        await Assert.That(request.DeviceName).IsEqualTo("Element X on Pixel");
+
+        await using var verification = await request.AcceptAsync();
+        var ready = await server.NextAsync("m.key.verification.ready");
+        await Assert.That(ready.Recipient).IsEqualTo("PHONE");
+        await Assert.That(ready.Content.GetProperty("from_device").GetString()).IsEqualTo("BOT");
+        await Assert.That(ready.Content.GetProperty("transaction_id").GetString()).IsEqualTo("txn-approve");
+
+        // "BOT" sorts before "PHONE", so our start counts and the phone accepts it.
+        var start = await server.NextAsync("m.key.verification.start");
+        var phone = new SasKeyAgreement();
+        await server.DeliverAsync("m.key.verification.accept", new JsonObject
+        {
+            ["transaction_id"] = "txn-approve",
+            ["key_agreement_protocol"] = "curve25519-hkdf-sha256",
+            ["hash"] = "sha256",
+            ["message_authentication_code"] = "hkdf-hmac-sha256.v2",
+            ["short_authentication_string"] = new JsonArray("emoji", "decimal"),
+            ["commitment"] = SasKeyAgreement.CalculateCommitment(phone.PublicKey, start.Content)
+        });
+        var ourKey = (await server.NextAsync("m.key.verification.key")).Content.GetProperty("key").GetString()!;
+        phone.SetTheirKey(ourKey);
+        await server.DeliverAsync("m.key.verification.key", new JsonObject { ["transaction_id"] = "txn-approve", ["key"] = phone.PublicKey });
+        await Assert.That(await verification.GetEmojisAsync())
+            .IsEquivalentTo(phone.GetEmojis(User, "BOT", ourKey, User, "PHONE", phone.PublicKey, "txn-approve"));
+
+        var confirmed = verification.ConfirmAsync();
+        // Our MAC vouches for the master key too; matrix-rust-sdk only asks for the keys after it saw that.
+        var mac = (await server.NextAsync("m.key.verification.mac")).Content;
+        var ourInfo = $"MATRIX_KEY_VERIFICATION_MAC{User}BOT{User}PHONE{"txn-approve"}";
+        var masterKeyId = $"ed25519:{server.MasterKey}";
+        await Assert.That(mac.GetProperty("mac").GetProperty(masterKeyId).GetString())
+            .IsEqualTo(phone.CalculateMac(server.MasterKey, ourInfo + masterKeyId));
+        var keyIds = string.Join(',', new[] { "ed25519:BOT", masterKeyId }.OrderBy(id => id, StringComparer.Ordinal));
+        await Assert.That(mac.GetProperty("keys").GetString()).IsEqualTo(phone.CalculateMac(keyIds, ourInfo + "KEY_IDS"));
+
+        // A request that comes before this device checked the phone's MAC waits for it.
+        await server.DeliverSecretRequestAsync("m.cross_signing.self_signing", "request-self-signing");
+        await Assert.That(server.NothingSent).IsTrue();
+        await server.DeliverAsync("m.key.verification.mac", server.PhoneMac(phone, "txn-approve"));
+
+        var secret = server.DecryptForPhone((await server.NextAsync("m.room.encrypted")).Content);
+        await Assert.That(secret.GetProperty("type").GetString()).IsEqualTo("m.secret.send");
+        await Assert.That(secret.GetProperty("content").GetProperty("request_id").GetString()).IsEqualTo("request-self-signing");
+        await Assert.That(secret.GetProperty("content").GetProperty("secret").GetString()).IsEqualTo(server.Secrets["m.cross_signing.self_signing"]);
+        await server.NextAsync("m.key.verification.done");
+        await Assert.That(server.PhoneIsSignedByUs).IsTrue();
+        await server.DeliverAsync("m.key.verification.done", new JsonObject { ["transaction_id"] = "txn-approve" });
+        await confirmed;
+
+        // Later requests are answered right away, for secrets this device holds.
+        await server.DeliverSecretRequestAsync("m.megolm_backup.v1", "request-backup");
+        await Assert.That(server.NothingSent).IsTrue();
+        await server.DeliverSecretRequestAsync("m.cross_signing.master", "request-master");
+        var master = server.DecryptForPhone((await server.NextAsync("m.room.encrypted")).Content);
+        await Assert.That(master.GetProperty("content").GetProperty("secret").GetString()).IsEqualTo(server.Secrets["m.cross_signing.master"]);
+    }
+
+    [Test]
+    public async Task DecliningARequest_TellsTheOtherDevice()
+    {
+        using var server = await OwnDevicesServer.StartVerifiedAsync();
+        server.Context.ReadUpdates();
+        await server.DeliverRequestAsync("txn-decline");
+        var request = ReadVerificationRequest(server);
+
+        await request.DeclineAsync();
+
+        var cancel = await server.NextAsync("m.key.verification.cancel");
+        await Assert.That(cancel.Recipient).IsEqualTo("PHONE");
+        await Assert.That(cancel.Content.GetProperty("code").GetString()).IsEqualTo("m.user");
+        await Assert.That(request.Expired.IsCancellationRequested).IsFalse();
+    }
+
+    [Test]
+    public async Task WithdrawnRequest_Expires_AndCantBeAccepted()
+    {
+        using var server = await OwnDevicesServer.StartVerifiedAsync();
+        server.Context.ReadUpdates();
+        await server.DeliverRequestAsync("txn-withdrawn");
+        var request = ReadVerificationRequest(server);
+
+        // Another device of the account accepted it.
+        await server.DeliverAsync("m.key.verification.cancel",
+            new JsonObject { ["transaction_id"] = "txn-withdrawn", ["code"] = "m.accepted", ["reason"] = "Accepted elsewhere" });
+
+        await Assert.That(request.Expired.IsCancellationRequested).IsTrue();
+        await Assert.That(async () => await request.AcceptAsync()).Throws<InvalidOperationException>().WithMessageContaining("expired");
+        // The next request comes through.
+        await server.DeliverRequestAsync("txn-next");
+        await Assert.That(ReadVerificationRequest(server).TransactionId).IsEqualTo("txn-next");
+    }
+
+    [Test]
+    public async Task RequestsThatAreTooOld_OrWhileAnotherWaits_AreIgnored()
+    {
+        using var server = await OwnDevicesServer.StartVerifiedAsync();
+        server.Context.ReadUpdates();
+
+        await server.DeliverRequestAsync("txn-old", DateTimeOffset.UtcNow.AddMinutes(-11));
+        await Assert.That(server.Context.ReadUpdates()).IsEmpty();
+
+        await server.DeliverRequestAsync("txn-first");
+        await server.DeliverRequestAsync("txn-second");
+        var requests = server.Context.ReadUpdates().Select(u => u.Value).OfType<Request>().ToList();
+        await Assert.That(requests.Count).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task DeviceWithoutTheAccountsKeys_GetsNoRequest()
+    {
+        using var server = await OwnDevicesServer.StartAsync("PHONE", phoneCrossSigned: false);
+        server.Context.ReadUpdates();
+        await server.DeliverRequestAsync("txn-unverified");
+        await Assert.That(server.Context.ReadUpdates().Select(u => u.Value).OfType<Request>()).IsEmpty();
+        await Assert.That(server.NothingSent).IsTrue();
+    }
+
+    [Test]
+    public async Task SecretRequestFromADeviceThatIsntVerified_IsNotAnswered()
+    {
+        using var server = await OwnDevicesServer.StartVerifiedAsync();
+        await server.DeliverSecretRequestAsync("m.cross_signing.self_signing", "request-unverified");
+        await Assert.That(server.NothingSent).IsTrue();
+    }
+
+    private static DeviceVerificationRequest ReadVerificationRequest(OwnDevicesServer server)
+        => server.Context.ReadUpdates().Select(u => u.Value is Request { Value: DeviceVerificationRequest request } ? request : null)
+            .OfType<DeviceVerificationRequest>().Single();
+
     /// <summary>A server with our account's identity and a second, cross-signed device the test speaks for.</summary>
     private sealed class OwnDevicesServer : IDisposable
     {
@@ -164,13 +302,85 @@ public class DeviceVerificationTests
         private readonly object _lock = new();
         private JsonObject? _ownDeviceKeys;
         private readonly List<string> _ownOneTimeKeys = [];
+        /// <summary>The phone's device keys with our signature, once this device signed it.</summary>
+        private JsonObject? _phoneSignedByUs;
+        private readonly Dictionary<string, string> _accountData = [];
 
         private OwnDevicesServer(string phoneId, bool phoneCrossSigned)
         {
             _phoneId = phoneId;
             _phoneCrossSigned = phoneCrossSigned;
+            _phone.GenerateOneTimeKeys(1);
             Context.Send = (request, _) => Task.FromResult(Respond(request));
         }
+
+        public string PhoneId => _phoneId;
+        public string MasterKey => CryptoPrimitives.ToBase64(_master.PublicKey);
+
+        public bool PhoneIsSignedByUs
+        {
+            get
+            {
+                lock (_lock)
+                    return _phoneSignedByUs != null &&
+                        CrossSigning.IsSignedBy(JsonSerializer.SerializeToElement(_phoneSignedByUs), User, CryptoPrimitives.ToBase64(_selfSigning.PublicKey));
+            }
+        }
+
+        /// <summary>
+        /// A server where this device is verified with the recovery key and holds the account's keys, and the phone is a
+        /// new login that isn't cross-signed yet.
+        /// </summary>
+        public static async Task<OwnDevicesServer> StartVerifiedAsync(string phoneId = "PHONE")
+        {
+            var server = await StartAsync(phoneId, phoneCrossSigned: false);
+            var recoveryKey = SecretStorage.CreateRecoveryKey();
+            var key = SecretStorage.DecodeRecoveryKey(recoveryKey);
+            server._accountData[SecretStorage.DefaultKeyType] = new JsonObject { ["key"] = "testkey" }.ToJsonString();
+            server._accountData[SecretStorage.KeyType("testkey")] = SecretStorage.CreateKeyDescription(key).ToJsonString();
+            foreach (var (name, secret) in server.Secrets)
+                server._accountData[name] = new JsonObject { ["encrypted"] = new JsonObject { ["testkey"] = SecretStorage.Encrypt(key, name, secret) } }.ToJsonString();
+            await server.Client.VerifyWithRecoveryKeyAsync(recoveryKey);
+            await Assert.That(server.Client.EncryptionState).IsEqualTo(EncryptionState.Operational);
+            return server;
+        }
+
+        /// <summary>The phone's request to verify it, as Element X sends it.</summary>
+        public Task DeliverRequestAsync(string transactionId, DateTimeOffset? sentAt = null)
+            => DeliverAsync("m.key.verification.request", new JsonObject
+            {
+                ["from_device"] = _phoneId,
+                ["methods"] = new JsonArray("m.sas.v1"),
+                ["timestamp"] = (sentAt ?? DateTimeOffset.UtcNow).ToUnixTimeMilliseconds(),
+                ["transaction_id"] = transactionId
+            });
+
+        public Task DeliverSecretRequestAsync(string name, string requestId)
+            => DeliverAsync("m.secret.request", new JsonObject
+            {
+                ["name"] = name,
+                ["action"] = "request",
+                ["requesting_device_id"] = _phoneId,
+                ["request_id"] = requestId
+            });
+
+        /// <summary>Decrypts a message we sent to the phone over Olm and returns its payload.</summary>
+        public JsonElement DecryptForPhone(JsonElement encrypted)
+        {
+            var ciphertext = encrypted.GetProperty("ciphertext").GetProperty(CryptoPrimitives.ToBase64(_phone.IdentityKey));
+            var body = ciphertext.GetProperty("body").GetString()!;
+            byte[] plaintext;
+            if (_phoneSession == null)
+                (_phoneSession, plaintext) = _phone.CreateInboundSession(CryptoPrimitives.FromBase64(encrypted.GetProperty("sender_key").GetString()!), body);
+            else
+                plaintext = _phoneSession.Decrypt(ciphertext.GetProperty("type").GetInt32(), body);
+            return JsonSerializer.Deserialize<JsonElement>(plaintext);
+        }
+
+        private OlmSession? _phoneSession;
+
+        /// <summary>Whether this device sent nothing to other devices since the last read.</summary>
+        public bool NothingSent => !_toDevice.Reader.TryPeek(out _);
 
         public MatrixTestContext Context { get; } = new();
         public MatrixClient Client => Context.Client;
@@ -297,8 +507,27 @@ public class DeviceVerificationTests
             }
             if (path.EndsWith("/keys/signatures/upload"))
             {
+                var signed = JsonNode.Parse(body)![User]!.AsObject();
                 lock (_lock)
-                    _ownDeviceKeys = JsonNode.Parse(body)![User]!["BOT"]!.DeepClone().AsObject();
+                {
+                    if (signed["BOT"] is JsonObject own)
+                        _ownDeviceKeys = own.DeepClone().AsObject();
+                    if (signed[_phoneId] is JsonObject phone)
+                        _phoneSignedByUs = phone.DeepClone().AsObject();
+                }
+            }
+            if (path.EndsWith("/keys/claim"))
+            {
+                var (keyId, publicKey) = _phone.UnpublishedOneTimeKeys().First();
+                var oneTimeKey = new JsonObject { ["key"] = CryptoPrimitives.ToBase64(publicKey) };
+                CanonicalJson.Sign(oneTimeKey, User, $"ed25519:{_phoneId}", data => _phone.Sign(data));
+                return MatrixTestContext.Json(new JsonObject
+                {
+                    ["one_time_keys"] = new JsonObject
+                    {
+                        [User] = new JsonObject { [_phoneId] = new JsonObject { [$"signed_curve25519:{keyId}"] = oneTimeKey } }
+                    }
+                }.ToJsonString());
             }
             if (path.Contains("/sendToDevice/"))
             {
@@ -307,7 +536,12 @@ public class DeviceVerificationTests
                     _toDevice.Writer.TryWrite((type, recipient, JsonSerializer.SerializeToElement(content)));
             }
             if (path.Contains("/account_data/"))
-                return MatrixTestContext.Json("""{"errcode":"M_NOT_FOUND","error":"Not found"}""", System.Net.HttpStatusCode.NotFound);
+            {
+                var accountDataType = Uri.UnescapeDataString(path[(path.LastIndexOf('/') + 1)..]);
+                return _accountData.TryGetValue(accountDataType, out var accountData)
+                    ? MatrixTestContext.Json(accountData)
+                    : MatrixTestContext.Json("""{"errcode":"M_NOT_FOUND","error":"Not found"}""", System.Net.HttpStatusCode.NotFound);
+            }
             return MatrixTestContext.Json("{}");
         }
 
@@ -327,6 +561,12 @@ public class DeviceVerificationTests
             CanonicalJson.Sign(phoneKeys, User, $"ed25519:{_phoneId}", data => _phone.Sign(data));
             if (_phoneCrossSigned)
                 CanonicalJson.Sign(phoneKeys, User, $"ed25519:{CryptoPrimitives.ToBase64(_selfSigning.PublicKey)}", data => _selfSigning.Sign(data));
+            lock (_lock)
+            {
+                if (_phoneSignedByUs != null)
+                    phoneKeys = _phoneSignedByUs.DeepClone().AsObject();
+            }
+            phoneKeys["unsigned"] = new JsonObject { ["device_display_name"] = "Element X on Pixel" };
 
             var devices = new JsonObject { [_phoneId] = phoneKeys };
             lock (_lock)

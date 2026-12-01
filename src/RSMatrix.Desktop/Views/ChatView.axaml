@@ -353,6 +353,7 @@
     <ContentControl x:Name="AccountSettingsHost" Grid.ColumnSpan="4" Content="{Binding AccountSettings}" />
     <ContentControl x:Name="ServerInfoHost" Grid.ColumnSpan="4" Content="{Binding ServerInfo}" />
     <ContentControl x:Name="MessageSourceHost" Grid.ColumnSpan="4" Content="{Binding MessageSource}" />
+    <ContentControl x:Name="LoginApprovalHost" Grid.ColumnSpan="4" Content="{Binding LoginApproval}" />
     <Panel Grid.ColumnSpan="4" IsVisible="{Binding Question, Converter={x:Static ObjectConverters.IsNotNull}}">
       <views:QuestionDialog />
     </Panel>
