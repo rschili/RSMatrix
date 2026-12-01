@@ -185,7 +185,34 @@ internal sealed class EncryptionEngine
             else
                 Logger.LogInformation("Device {DeviceId} is not verified with the account's keys.", _deviceId);
         }
+        ForgetStaleSecrets(identity);
         return new OwnKeys(identity, ownDevice);
+    }
+
+    /// <summary>Drops the private cross-signing keys that no longer match the published ones, after a reset in another app.</summary>
+    private void ForgetStaleSecrets(UserIdentity? identity)
+    {
+        var stale = CrossSigning.SecretNames.Where(name => _store.Data.Secrets.TryGetValue(name, out var secret) &&
+            (identity == null || !CrossSigning.MatchesIdentity(identity, name, secret))).ToList();
+        if (stale.Count == 0)
+            return;
+        foreach (var name in stale)
+            _store.Data.Secrets.Remove(name);
+        _store.Save();
+        Logger.LogInformation("Dropped {Secrets}: they no longer match the account's published keys.", string.Join(", ", stale));
+    }
+
+    /// <summary>Keeps the secrets that match the account's published keys, so this device can verify new devices.</summary>
+    private void KeepSecrets(UserIdentity identity, IReadOnlyDictionary<string, string> secrets)
+    {
+        var kept = secrets.Where(s => CrossSigning.MatchesIdentity(identity, s.Key, s.Value)).ToList();
+        foreach (var (name, secret) in kept)
+            _store.Data.Secrets[name] = secret;
+        if (kept.Count > 0)
+            _store.Save();
+        var missing = CrossSigning.SecretNames.Where(name => !_store.Data.Secrets.ContainsKey(name)).ToList();
+        if (missing.Count > 0)
+            Logger.LogWarning("Device {DeviceId} doesn't hold {Secrets}.", _deviceId, string.Join(", ", missing));
     }
 
     /// <summary>
@@ -277,18 +304,24 @@ internal sealed class EncryptionEngine
     internal void EndVerification(DeviceVerification verification) => Interlocked.CompareExchange(ref _verification, null, verification);
 
     /// <summary>
-    /// After an emoji verification: signs this device with the self-signing key the other device sent, unless that device
-    /// signed this one already.
+    /// After an emoji verification: keeps the private cross-signing keys the other device sent, and signs this device with
+    /// the self-signing key, unless the other device signed this one already.
     /// </summary>
-    internal async Task CompleteOwnVerificationAsync(Ed25519KeyPair? selfSigningKey)
+    internal async Task CompleteOwnVerificationAsync(IReadOnlyDictionary<string, string> secrets)
     {
         await _lock.WaitAsync(_http.CancellationToken).ConfigureAwait(false);
         try
         {
             var ownKeys = await ReadOwnKeysAsync().ConfigureAwait(false);
-            if (_crossSignedDeviceKeys == null && selfSigningKey != null &&
-                ownKeys.Identity?.SelfSigningKey == CryptoPrimitives.ToBase64(selfSigningKey.PublicKey))
-                await SignOwnDeviceAsync(selfSigningKey, ownKeys.OwnDevice).ConfigureAwait(false);
+            var selfSigningName = CrossSigning.SecretName(CrossSigning.SelfSigning);
+            if (ownKeys.Identity is { } identity)
+            {
+                if (_crossSignedDeviceKeys == null && secrets.TryGetValue(selfSigningName, out var selfSigningKey) &&
+                    CrossSigning.MatchesIdentity(identity, selfSigningName, selfSigningKey))
+                    await SignOwnDeviceAsync(new Ed25519KeyPair(CryptoPrimitives.FromBase64(selfSigningKey)), ownKeys.OwnDevice).ConfigureAwait(false);
+                if (_crossSignedDeviceKeys != null)
+                    KeepSecrets(identity, secrets);
+            }
             if (State != EncryptionState.Operational)
                 throw new InvalidOperationException("The other device verified this one, but neither signed it nor sent the account's " +
                     "self-signing key.");
@@ -315,26 +348,34 @@ internal sealed class EncryptionEngine
         {
             throw new ArgumentException($"The recovery key is invalid: {ex.Message}", "recoveryKey", ex);
         }
-        if (await ReadStoredSelfSigningKeyAsync().ConfigureAwait(false) is not { } stored)
+        var selfSigningName = CrossSigning.SecretName(CrossSigning.SelfSigning);
+        var stored = await ReadStoredSecretsAsync().ConfigureAwait(false);
+        if (stored == null || !stored.Secrets.ContainsKey(selfSigningName))
             throw new InvalidOperationException("The account's keys aren't stored under a recovery key, so a recovery key can't " +
                 "verify this device. Another client may have created them without one.");
         if (!SecretStorage.MatchesKeyDescription(recoveryKey, stored.KeyDescription))
             throw new ArgumentException("The recovery key does not belong to the account.", "recoveryKey");
 
-        Ed25519KeyPair selfSigningKey;
-        try
+        var secrets = new Dictionary<string, string>();
+        foreach (var (name, encrypted) in stored.Secrets)
         {
-            selfSigningKey = new Ed25519KeyPair(CryptoPrimitives.FromBase64(SecretStorage.Decrypt(recoveryKey, stored.SecretName, stored.Secret)));
+            try
+            {
+                secrets[name] = SecretStorage.Decrypt(recoveryKey, name, encrypted);
+            }
+            catch (Exception ex) when (ex is CryptographicException or FormatException or ArgumentException)
+            {
+                if (name == selfSigningName)
+                    throw new InvalidOperationException("The account's self-signing key can't be read with this recovery key.", ex);
+                Logger.LogWarning(ex, "{Secret} can't be read with the recovery key.", name);
+            }
         }
-        catch (Exception ex) when (ex is CryptographicException or FormatException or ArgumentException)
-        {
-            throw new InvalidOperationException("The account's self-signing key can't be read with this recovery key.", ex);
-        }
-        if (CryptoPrimitives.ToBase64(selfSigningKey.PublicKey) != identity.SelfSigningKey)
+        if (!CrossSigning.MatchesIdentity(identity, selfSigningName, secrets[selfSigningName]))
             throw new InvalidOperationException("The signing keys stored under the recovery key don't match the account's published " +
                 "keys. MatrixClient.ResetEncryptionAsync replaces them.");
         await EnsureDeviceKeysPublishedAsync().ConfigureAwait(false);
-        await SignOwnDeviceAsync(selfSigningKey, ownDevice).ConfigureAwait(false);
+        await SignOwnDeviceAsync(new Ed25519KeyPair(CryptoPrimitives.FromBase64(secrets[selfSigningName])), ownDevice).ConfigureAwait(false);
+        KeepSecrets(identity, secrets);
     }
 
     /// <summary>Creates the account's first keys and a recovery key, and signs this device. Returns the recovery key.</summary>
@@ -411,6 +452,10 @@ internal sealed class EncryptionEngine
         };
         await UploadCrossSigningKeysAsync(body, password).ConfigureAwait(false);
         _accountHasIdentity = true;
+        _store.Data.Secrets.Clear();
+        _store.Data.Secrets[CrossSigning.SecretName(CrossSigning.Master)] = CryptoPrimitives.ToBase64(master.Seed);
+        _store.Data.Secrets[CrossSigning.SecretName(CrossSigning.SelfSigning)] = CryptoPrimitives.ToBase64(selfSigning.Seed);
+        _store.Data.Secrets[CrossSigning.SecretName(CrossSigning.UserSigning)] = CryptoPrimitives.ToBase64(userSigning.Seed);
         // We created this identity, so a change of the pinned key is expected and not reported.
         _store.Data.PinnedMasterKeys[_userId] = CryptoPrimitives.ToBase64(master.PublicKey);
         _store.Save();
@@ -470,20 +515,27 @@ internal sealed class EncryptionEngine
         await RequestAsync("Uploading cross-signing keys with the password", path, HttpMethod.Post, body, retry: true).ConfigureAwait(false);
     }
 
-    private sealed record StoredSecret(JsonElement KeyDescription, string SecretName, JsonElement Secret);
+    private sealed record StoredSecrets(JsonElement KeyDescription, Dictionary<string, JsonElement> Secrets);
 
-    /// <summary>The encrypted self-signing key under the default secret storage key, or null if there is none.</summary>
-    private async Task<StoredSecret?> ReadStoredSelfSigningKeyAsync()
+    /// <summary>
+    /// The private cross-signing keys stored under the default secret storage key, still encrypted, or null if there is
+    /// no default key.
+    /// </summary>
+    private async Task<StoredSecrets?> ReadStoredSecretsAsync()
     {
-        var name = CrossSigning.SecretName(CrossSigning.SelfSigning);
         if (await GetAccountDataAsync(SecretStorage.DefaultKeyType).ConfigureAwait(false) is not { } defaultKey ||
             GetString(defaultKey, "key") is not { } keyId ||
-            await GetAccountDataAsync(SecretStorage.KeyType(keyId)).ConfigureAwait(false) is not { } description ||
-            await GetAccountDataAsync(name).ConfigureAwait(false) is not { } secret ||
-            !secret.TryGetProperty("encrypted", out var encrypted) || encrypted.ValueKind != JsonValueKind.Object ||
-            !encrypted.TryGetProperty(keyId, out var encryptedSecret))
+            await GetAccountDataAsync(SecretStorage.KeyType(keyId)).ConfigureAwait(false) is not { } description)
             return null;
-        return new StoredSecret(description, name, encryptedSecret);
+        var secrets = new Dictionary<string, JsonElement>();
+        foreach (var name in CrossSigning.SecretNames)
+        {
+            if (await GetAccountDataAsync(name).ConfigureAwait(false) is { } secret &&
+                secret.TryGetProperty("encrypted", out var encrypted) && encrypted.ValueKind == JsonValueKind.Object &&
+                encrypted.TryGetProperty(keyId, out var encryptedSecret))
+                secrets[name] = encryptedSecret;
+        }
+        return new StoredSecrets(description, secrets);
     }
 
     private async Task SignOwnDeviceAsync(Ed25519KeyPair selfSigningKey, JsonElement? ownDevice)

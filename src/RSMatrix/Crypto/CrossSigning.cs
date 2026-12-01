@@ -3,9 +3,10 @@ using System.Text.Json.Nodes;
 
 namespace RSMatrix.Crypto;
 
-/// <summary>A user's published cross-signing keys, after checking that the master key signed the self-signing key.</summary>
+/// <summary>A user's published cross-signing keys, after checking that the master key signed the others.</summary>
 /// <param name="SelfSigningKey">Null when the user has none, or its signature does not check out.</param>
-internal sealed record UserIdentity(string MasterKey, string? SelfSigningKey);
+/// <param name="UserSigningKey">Only published to the user themselves. Null when missing or its signature does not check out.</param>
+internal sealed record UserIdentity(string MasterKey, string? SelfSigningKey, string? UserSigningKey = null);
 
 /// <summary>The cross-signing key format and the checks for "is this device cross-signed by its owner".</summary>
 internal static class CrossSigning
@@ -16,6 +17,27 @@ internal static class CrossSigning
 
     /// <summary>Secret names in secret storage. The values are the unpadded base64 private keys.</summary>
     public static string SecretName(string usage) => $"m.cross_signing.{usage}";
+
+    public static readonly string[] SecretNames = [SecretName(Master), SecretName(SelfSigning), SecretName(UserSigning)];
+
+    /// <summary>Whether a secret is the private half of one of the identity's published keys.</summary>
+    public static bool MatchesIdentity(UserIdentity identity, string secretName, string secret)
+    {
+        var publicKey = secretName == SecretName(Master) ? identity.MasterKey
+            : secretName == SecretName(SelfSigning) ? identity.SelfSigningKey
+            : secretName == SecretName(UserSigning) ? identity.UserSigningKey
+            : null;
+        if (publicKey == null)
+            return false;
+        try
+        {
+            return CryptoPrimitives.ToBase64(new Ed25519KeyPair(CryptoPrimitives.FromBase64(secret)).PublicKey) == publicKey;
+        }
+        catch (Exception ex) when (ex is FormatException or ArgumentException)
+        {
+            return false;
+        }
+    }
 
     public static JsonObject CreateKey(string userId, string usage, Ed25519KeyPair key, Ed25519KeyPair? signedBy)
     {
@@ -38,16 +60,14 @@ internal static class CrossSigning
             !masterKeys.TryGetProperty(userId, out var masterKey) || ReadPublicKey(masterKey, userId, Master) is not { } master)
             return null;
 
-        string? selfSigning = null;
-        if (queryResponse.TryGetProperty("self_signing_keys", out var selfSigningKeys) && selfSigningKeys.ValueKind == JsonValueKind.Object &&
-            selfSigningKeys.TryGetProperty(userId, out var selfSigningKey) &&
-            ReadPublicKey(selfSigningKey, userId, SelfSigning) is { } candidate &&
-            IsSignedBy(selfSigningKey, userId, master))
-        {
-            selfSigning = candidate;
-        }
-        return new UserIdentity(master, selfSigning);
+        return new UserIdentity(master, ReadSignedKey(queryResponse, "self_signing_keys", userId, SelfSigning, master),
+            ReadSignedKey(queryResponse, "user_signing_keys", userId, UserSigning, master));
     }
+
+    private static string? ReadSignedKey(JsonElement queryResponse, string property, string userId, string usage, string master)
+        => queryResponse.TryGetProperty(property, out var keys) && keys.ValueKind == JsonValueKind.Object &&
+           keys.TryGetProperty(userId, out var key) && ReadPublicKey(key, userId, usage) is { } publicKey &&
+           IsSignedBy(key, userId, master) ? publicKey : null;
 
     /// <summary>Whether the user's self-signing key signed these device keys.</summary>
     public static bool IsDeviceCrossSigned(JsonElement deviceKeys, string userId, string deviceId, UserIdentity? identity)

@@ -20,6 +20,12 @@ internal sealed class EncryptionStoreData
     public ConcurrentDictionary<string, InboundGroupSession> InboundGroupSessions { get; init; } = new();
     /// <summary>The master cross-signing key we last saw for each user, so we notice when it changes.</summary>
     public Dictionary<string, string> PinnedMasterKeys { get; init; } = [];
+    /// <summary>
+    /// The account's secrets this device holds, by secret name, as secret storage and secret sharing carry them: the
+    /// private cross-signing keys (<c>m.cross_signing.*</c>, unpadded base64 seeds). Only on a verified device, and
+    /// only those that match the account's published keys.
+    /// </summary>
+    public Dictionary<string, string> Secrets { get; init; } = [];
 }
 
 /// <summary>A received Megolm session and who it came from.</summary>

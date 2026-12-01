@@ -22,15 +22,17 @@ public sealed class VerificationCancelledException(string code, string message) 
 
 /// <summary>
 /// Verifies this device by comparing emojis with another verified device of the account. Once both users confirmed
-/// that the emojis match, the other device hands over the account's self-signing key and this device signs itself.
+/// that the emojis match, the other device hands over the account's private cross-signing keys and this device signs
+/// itself with the self-signing key.
 /// Disposing cancels a verification that hasn't finished.
 /// </summary>
 public sealed class DeviceVerification : IAsyncDisposable
 {
     private const string SasMethod = "m.sas.v1";
-    private const string SelfSigningSecret = "m.cross_signing.self_signing";
+    private static readonly string SelfSigningSecret = CrossSigning.SecretName(CrossSigning.SelfSigning);
     private static readonly TimeSpan Timeout = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan SecretTimeout = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan OtherSecretsTimeout = TimeSpan.FromSeconds(5);
 
     private readonly EncryptionEngine _engine;
     private readonly UserIdentity _identity;
@@ -40,11 +42,11 @@ public sealed class DeviceVerification : IAsyncDisposable
     private readonly TaskCompletionSource _requestSent = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource<IReadOnlyList<VerificationEmoji>> _emojis = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource _confirmed = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    private readonly TaskCompletionSource<JsonElement> _secret = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly CancellationTokenSource _lifetime;
     private readonly Task _run;
     private volatile DeviceKeys? _other;
-    private volatile string? _secretRequestId;
+    /// <summary>Our secret requests by request ID, once sent.</summary>
+    private volatile Dictionary<string, (string Name, TaskCompletionSource<string> Secret)>? _secretRequests;
     private volatile bool _cancelledByUser;
 
     internal DeviceVerification(EncryptionEngine engine, UserIdentity identity, List<DeviceKeys> candidates, CancellationToken clientLifetime)
@@ -115,9 +117,10 @@ public sealed class DeviceVerification : IAsyncDisposable
     /// <summary>A decrypted <c>m.secret.send</c>, accepted only from the device this verification verified.</summary>
     internal void ReceiveSecret(DeviceKeys sender, JsonElement content)
     {
-        if (_secretRequestId is { } requestId && GetString(content, "request_id") == requestId && _other is { } other &&
+        if (_secretRequests is { } requests && GetString(content, "request_id") is { } requestId &&
+            requests.TryGetValue(requestId, out var request) && GetString(content, "secret") is { } secret && _other is { } other &&
             sender.UserId == other.UserId && sender.DeviceId == other.DeviceId && sender.Curve25519 == other.Curve25519)
-            _secret.TrySetResult(content.Clone());
+            request.Secret.TrySetResult(secret);
     }
 
     private async Task RunAsync()
@@ -304,9 +307,9 @@ public sealed class DeviceVerification : IAsyncDisposable
         await ReceiveAsync("m.key.verification.done").ConfigureAwait(false);
         Logger.LogInformation("Device {OtherDevice} and device {DeviceId} verified each other.", other.DeviceId, ownDevice);
 
-        // Sent after our done, so the other device trusts this one when it handles the request.
-        var selfSigningKey = await RequestSelfSigningKeyAsync(other).ConfigureAwait(false);
-        await _engine.CompleteOwnVerificationAsync(selfSigningKey).ConfigureAwait(false);
+        // Sent after our done, so the other device trusts this one when it handles the requests.
+        var secrets = await RequestSecretsAsync(other).ConfigureAwait(false);
+        await _engine.CompleteOwnVerificationAsync(secrets).ConfigureAwait(false);
     }
 
     /// <summary>Checks the MACs of the other device's key and, if included, the account's master key.</summary>
@@ -336,44 +339,41 @@ public sealed class DeviceVerification : IAsyncDisposable
     }
 
     /// <summary>
-    /// Asks the verified device for the account's self-signing key. Returns null when it doesn't come; the other device
-    /// may have signed this one itself.
+    /// Asks the verified device for the account's private cross-signing keys. Waits up to 30 seconds for the self-signing
+    /// key and a few seconds more for the others. Returns what came; the other device may lack some keys, or may have
+    /// signed this one itself. The engine checks them against the published keys.
     /// </summary>
-    private async Task<Ed25519KeyPair?> RequestSelfSigningKeyAsync(DeviceKeys other)
+    private async Task<Dictionary<string, string>> RequestSecretsAsync(DeviceKeys other)
     {
         if (_identity.SelfSigningKey == null)
-            return null;
-        var requestId = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
-        _secretRequestId = requestId;
-        await _engine.SendToDeviceAsync("m.secret.request", [other], new JsonObject
+            return [];
+        var requests = CrossSigning.SecretNames.ToDictionary(_ => Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16)),
+            name => (Name: name, Secret: new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously)));
+        _secretRequests = requests;
+        foreach (var (requestId, request) in requests)
         {
-            ["name"] = SelfSigningSecret,
-            ["action"] = "request",
-            ["requesting_device_id"] = _engine.DeviceId,
-            ["request_id"] = requestId
-        }).ConfigureAwait(false);
+            await _engine.SendToDeviceAsync("m.secret.request", [other], new JsonObject
+            {
+                ["name"] = request.Name,
+                ["action"] = "request",
+                ["requesting_device_id"] = _engine.DeviceId,
+                ["request_id"] = requestId
+            }).ConfigureAwait(false);
+        }
 
-        JsonElement content;
         try
         {
-            content = await _secret.Task.WaitAsync(SecretTimeout, _lifetime.Token).ConfigureAwait(false);
+            await requests.Values.First(r => r.Name == SelfSigningSecret).Secret.Task.WaitAsync(SecretTimeout, _lifetime.Token).ConfigureAwait(false);
+            await Task.WhenAll(requests.Values.Select(r => r.Secret.Task)).WaitAsync(OtherSecretsTimeout, _lifetime.Token).ConfigureAwait(false);
         }
         catch (TimeoutException)
         {
-            Logger.LogWarning("Device {OtherDevice} didn't send the account's self-signing key.", other.DeviceId);
-            return null;
         }
-        try
-        {
-            var key = new Ed25519KeyPair(CryptoPrimitives.FromBase64(GetString(content, "secret") ?? ""));
-            if (CryptoPrimitives.ToBase64(key.PublicKey) == _identity.SelfSigningKey)
-                return key;
-        }
-        catch (Exception ex) when (ex is FormatException or ArgumentException)
-        {
-        }
-        Logger.LogWarning("Device {OtherDevice} sent a self-signing key that doesn't match the account's.", other.DeviceId);
-        return null;
+        var secrets = requests.Values.Where(r => r.Secret.Task.IsCompletedSuccessfully).ToDictionary(r => r.Name, r => r.Secret.Task.Result);
+        var missing = requests.Values.Select(r => r.Name).Where(name => !secrets.ContainsKey(name)).ToList();
+        if (missing.Count > 0)
+            Logger.LogWarning("Device {OtherDevice} didn't send {Secrets}.", other.DeviceId, string.Join(", ", missing));
+        return secrets;
     }
 
     private Task SendKeyAsync(SasKeyAgreement sas)

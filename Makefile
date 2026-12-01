@@ -79,8 +79,9 @@ appimage:
 desktop-release: appimage
 	@git diff --quiet HEAD || { echo "Uncommitted changes, commit them first."; exit 1; }
 	@test -n "$$(git branch -r --contains HEAD)" || { echo "HEAD is not pushed yet."; exit 1; }
-	gh release create desktop-v$(DESKTOP_VERSION) $(APPIMAGE) --prerelease --target $$(git rev-parse HEAD) \
-		--title "RSMatrix Desktop $(DESKTOP_VERSION)" --notes "Preview build of the desktop app for x86-64 Linux."
+	printf 'Preview build of the desktop app for x86-64 Linux.\n\n![Chat with replies, reactions, a thread and code](https://raw.githubusercontent.com/rschili/RSMatrix/desktop-v$(DESKTOP_VERSION)/docs/images/desktop-chat.png)\n' \
+		| gh release create desktop-v$(DESKTOP_VERSION) $(APPIMAGE) --prerelease --target $$(git rev-parse HEAD) \
+			--title "RSMatrix Desktop $(DESKTOP_VERSION)" --notes-file -
 
 # The interop tests against matrix-rust-sdk run when the peer is built; without cargo they are skipped.
 rust-peer:

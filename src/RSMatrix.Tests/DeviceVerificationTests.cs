@@ -9,7 +9,7 @@ namespace RSMatrix.Tests;
 
 /// <summary>
 /// Emoji verification of this device by another device of the account. The test plays the other device, the way
-/// Element X does it: it accepts the request, may start the verification itself, and sends the self-signing key at the end.
+/// Element X does it: it accepts the request, may start the verification itself, and sends the account's private keys at the end.
 /// </summary>
 public class DeviceVerificationTests
 {
@@ -69,13 +69,21 @@ public class DeviceVerificationTests
         await server.NextAsync("m.key.verification.done");
         await server.DeliverAsync("m.key.verification.done", new JsonObject { ["transaction_id"] = transactionId });
 
-        var secretRequest = (await server.NextAsync("m.secret.request")).Content;
-        await Assert.That(secretRequest.GetProperty("name").GetString()).IsEqualTo("m.cross_signing.self_signing");
-        await server.DeliverSecretAsync(secretRequest.GetProperty("request_id").GetString()!);
+        var secretRequests = new Dictionary<string, string>();
+        for (var i = 0; i < 3; i++)
+        {
+            var secretRequest = (await server.NextAsync("m.secret.request")).Content;
+            await Assert.That(secretRequest.GetProperty("action").GetString()).IsEqualTo("request");
+            secretRequests[secretRequest.GetProperty("name").GetString()!] = secretRequest.GetProperty("request_id").GetString()!;
+        }
+        await Assert.That(secretRequests.Keys).IsEquivalentTo(["m.cross_signing.master", "m.cross_signing.self_signing", "m.cross_signing.user_signing"]);
+        await server.DeliverSecretsAsync(secretRequests);
 
         await confirmed;
         await Assert.That(server.Client.EncryptionState).IsEqualTo(EncryptionState.Operational);
         await Assert.That(server.OwnDeviceIsCrossSigned).IsTrue();
+        // Kept to verify new devices later.
+        await Assert.That(server.Store.Data.Secrets).IsEquivalentTo(server.Secrets);
         // Our own call: no EncryptionChanged.
         await Assert.That(server.Context.ReadUpdates().Any(u => u.Value is EncryptionChanged)).IsFalse();
     }
@@ -146,6 +154,7 @@ public class DeviceVerificationTests
     {
         private readonly Ed25519KeyPair _master = Ed25519KeyPair.Generate();
         private readonly Ed25519KeyPair _selfSigning = Ed25519KeyPair.Generate();
+        private readonly Ed25519KeyPair _userSigning = Ed25519KeyPair.Generate();
         private readonly OlmAccount _phone = OlmAccount.Create();
         private readonly string _phoneId;
         private readonly bool _phoneCrossSigned;
@@ -165,6 +174,15 @@ public class DeviceVerificationTests
 
         public MatrixTestContext Context { get; } = new();
         public MatrixClient Client => Context.Client;
+        public EncryptionStore Store { get; private set; } = null!;
+
+        /// <summary>The account's private cross-signing keys by secret name.</summary>
+        public Dictionary<string, string> Secrets => new()
+        {
+            ["m.cross_signing.master"] = CryptoPrimitives.ToBase64(_master.Seed),
+            ["m.cross_signing.self_signing"] = CryptoPrimitives.ToBase64(_selfSigning.Seed),
+            ["m.cross_signing.user_signing"] = CryptoPrimitives.ToBase64(_userSigning.Seed)
+        };
 
         public string OwnSigningKey
         {
@@ -183,8 +201,8 @@ public class DeviceVerificationTests
         public static async Task<OwnDevicesServer> StartAsync(string phoneId, bool phoneCrossSigned = true)
         {
             var server = new OwnDevicesServer(phoneId, phoneCrossSigned);
-            var store = EncryptionStore.Open(server._directory, User, "BOT");
-            server.Client.Encryption = await EncryptionEngine.StartAsync(store, server.Client, recoveryKey: null);
+            server.Store = EncryptionStore.Open(server._directory, User, "BOT");
+            server.Client.Encryption = await EncryptionEngine.StartAsync(server.Store, server.Client, recoveryKey: null);
             await Assert.That(server.Client.EncryptionState).IsEqualTo(EncryptionState.DeviceNotVerified);
             return server;
         }
@@ -226,8 +244,8 @@ public class DeviceVerificationTests
             };
         }
 
-        /// <summary>Sends the self-signing key over a new Olm session, like the phone answering the secret request.</summary>
-        public Task DeliverSecretAsync(string requestId)
+        /// <summary>Sends the requested secrets over a new Olm session, like the phone answering the secret requests.</summary>
+        public async Task DeliverSecretsAsync(Dictionary<string, string> requestIdsByName)
         {
             string identityKey, oneTimeKey, signingKey;
             lock (_lock)
@@ -237,23 +255,26 @@ public class DeviceVerificationTests
                 oneTimeKey = _ownOneTimeKeys[^1];
             }
             var session = _phone.CreateOutboundSession(CryptoPrimitives.FromBase64(identityKey), CryptoPrimitives.FromBase64(oneTimeKey));
-            var payload = new JsonObject
+            foreach (var (name, requestId) in requestIdsByName)
             {
-                ["type"] = "m.secret.send",
-                ["content"] = new JsonObject { ["request_id"] = requestId, ["secret"] = CryptoPrimitives.ToBase64(_selfSigning.Seed) },
-                ["sender"] = User,
-                ["sender_device"] = _phoneId,
-                ["keys"] = new JsonObject { ["ed25519"] = CryptoPrimitives.ToBase64(_phone.SigningKey) },
-                ["recipient"] = User,
-                ["recipient_keys"] = new JsonObject { ["ed25519"] = signingKey }
-            };
-            var (type, body) = session.Encrypt(Encoding.UTF8.GetBytes(payload.ToJsonString()));
-            return DeliverAsync("m.room.encrypted", new JsonObject
-            {
-                ["algorithm"] = EncryptionEngine.OlmAlgorithm,
-                ["sender_key"] = CryptoPrimitives.ToBase64(_phone.IdentityKey),
-                ["ciphertext"] = new JsonObject { [identityKey] = new JsonObject { ["type"] = type, ["body"] = body } }
-            });
+                var payload = new JsonObject
+                {
+                    ["type"] = "m.secret.send",
+                    ["content"] = new JsonObject { ["request_id"] = requestId, ["secret"] = Secrets[name] },
+                    ["sender"] = User,
+                    ["sender_device"] = _phoneId,
+                    ["keys"] = new JsonObject { ["ed25519"] = CryptoPrimitives.ToBase64(_phone.SigningKey) },
+                    ["recipient"] = User,
+                    ["recipient_keys"] = new JsonObject { ["ed25519"] = signingKey }
+                };
+                var (type, body) = session.Encrypt(Encoding.UTF8.GetBytes(payload.ToJsonString()));
+                await DeliverAsync("m.room.encrypted", new JsonObject
+                {
+                    ["algorithm"] = EncryptionEngine.OlmAlgorithm,
+                    ["sender_key"] = CryptoPrimitives.ToBase64(_phone.IdentityKey),
+                    ["ciphertext"] = new JsonObject { [identityKey] = new JsonObject { ["type"] = type, ["body"] = body } }
+                });
+            }
         }
 
         private HttpResponseMessage Respond(HttpRequestMessage request)
@@ -317,7 +338,8 @@ public class DeviceVerificationTests
             {
                 ["device_keys"] = new JsonObject { [User] = devices },
                 ["master_keys"] = new JsonObject { [User] = CrossSigning.CreateKey(User, CrossSigning.Master, _master, null) },
-                ["self_signing_keys"] = new JsonObject { [User] = CrossSigning.CreateKey(User, CrossSigning.SelfSigning, _selfSigning, _master) }
+                ["self_signing_keys"] = new JsonObject { [User] = CrossSigning.CreateKey(User, CrossSigning.SelfSigning, _selfSigning, _master) },
+                ["user_signing_keys"] = new JsonObject { [User] = CrossSigning.CreateKey(User, CrossSigning.UserSigning, _userSigning, _master) }
             };
         }
 

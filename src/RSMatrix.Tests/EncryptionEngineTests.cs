@@ -89,6 +89,8 @@ public class EncryptionEngineTests
             var secret = JsonSerializer.Deserialize<JsonElement>(fixture.AccountData[name]).GetProperty("encrypted").GetProperty(keyId);
             var privateKey = new Ed25519KeyPair(CryptoPrimitives.FromBase64(SecretStorage.Decrypt(recoveryKey, name, secret)));
             await Assert.That(CryptoPrimitives.ToBase64(privateKey.PublicKey)).IsEqualTo(SingleKey(upload[property]!));
+            // This device keeps them too, to verify new devices.
+            await Assert.That(fixture.Store.Data.Secrets[name]).IsEqualTo(CryptoPrimitives.ToBase64(privateKey.Seed));
         }
         // Secrets change only after the server accepted the keys, so a refused password leaves secret storage as it was.
         var secretIndex = fixture.Context.Requests.FindIndex(r => r.Path.EndsWith("/account_data/m.cross_signing.master"));
@@ -199,6 +201,7 @@ public class EncryptionEngineTests
         await fixture.Context.Process("""{"next_batch":"next","device_lists":{"changed":["@bot:example.org"]}}""");
         await Assert.That(fixture.Context.ReadUpdates()).IsEmpty();
         await Assert.That(fixture.Context.Client.EncryptionState).IsEqualTo(EncryptionState.Operational);
+        await Assert.That(fixture.Store.Data.Secrets.Count).IsEqualTo(3);
 
         fixture.OwnIdentity = new TestIdentity();
         await fixture.Context.Process("""{"next_batch":"next2","device_lists":{"changed":["@bot:example.org"]}}""");
@@ -209,6 +212,30 @@ public class EncryptionEngineTests
         await Assert.That(fixture.Context.Client.EncryptionState).IsEqualTo(EncryptionState.DeviceNotVerified);
         await Assert.That(fixture.Store.Data.PinnedMasterKeys[BotUser])
             .IsEqualTo(CryptoPrimitives.ToBase64(fixture.OwnIdentity.Master.PublicKey));
+        // The kept private keys belong to the replaced identity.
+        await Assert.That(fixture.Store.Data.Secrets).IsEmpty();
+    }
+
+    [Test]
+    public async Task VerifyWithRecoveryKey_KeepsTheSigningKeysThatMatchThePublishedOnes()
+    {
+        var recoveryKey = SecretStorage.CreateRecoveryKey();
+        var identity = new TestIdentity();
+        using var fixture = await EncryptedRoomFixture.StartAsync(f =>
+        {
+            f.OwnIdentity = identity;
+            identity.StoreAllSecrets(f, recoveryKey);
+            // A stale user-signing key from an earlier identity.
+            f.StoreSecret(SecretStorage.DecodeRecoveryKey(recoveryKey), "m.cross_signing.user_signing",
+                CryptoPrimitives.ToBase64(Ed25519KeyPair.Generate().Seed));
+        });
+
+        await fixture.Context.Client.VerifyWithRecoveryKeyAsync(recoveryKey);
+
+        await Assert.That(fixture.Context.Client.EncryptionState).IsEqualTo(EncryptionState.Operational);
+        await Assert.That(fixture.Store.Data.Secrets.Keys).IsEquivalentTo(["m.cross_signing.master", "m.cross_signing.self_signing"]);
+        await Assert.That(fixture.Store.Data.Secrets["m.cross_signing.master"]).IsEqualTo(CryptoPrimitives.ToBase64(identity.Master.Seed));
+        await Assert.That(fixture.Store.Data.Secrets["m.cross_signing.self_signing"]).IsEqualTo(CryptoPrimitives.ToBase64(identity.SelfSigning.Seed));
     }
 
     [Test]
@@ -407,11 +434,19 @@ public class EncryptionEngineTests
     {
         public Ed25519KeyPair Master { get; } = Ed25519KeyPair.Generate();
         public Ed25519KeyPair SelfSigning { get; } = Ed25519KeyPair.Generate();
+        public Ed25519KeyPair UserSigning { get; } = Ed25519KeyPair.Generate();
 
         public void AddTo(JsonObject response, string userId)
         {
             AddKey(response, "master_keys", userId, CrossSigning.CreateKey(userId, CrossSigning.Master, Master, null));
             AddKey(response, "self_signing_keys", userId, CrossSigning.CreateKey(userId, CrossSigning.SelfSigning, SelfSigning, Master));
+            AddKey(response, "user_signing_keys", userId, CrossSigning.CreateKey(userId, CrossSigning.UserSigning, UserSigning, Master));
+        }
+
+        public void StoreAllSecrets(EncryptedRoomFixture fixture, string recoveryKey)
+        {
+            foreach (var (usage, key) in new[] { ("master", Master), ("self_signing", SelfSigning), ("user_signing", UserSigning) })
+                fixture.StoreSecret(SecretStorage.DecodeRecoveryKey(recoveryKey), $"m.cross_signing.{usage}", CryptoPrimitives.ToBase64(key.Seed));
         }
 
         public static void AddKey(JsonObject response, string property, string userId, JsonObject key)
@@ -566,6 +601,7 @@ public class EncryptionEngineTests
                 {
                     TestIdentity.AddKey(response, "master_keys", BotUser, _uploadedSigningKeys["master_key"]!.DeepClone().AsObject());
                     TestIdentity.AddKey(response, "self_signing_keys", BotUser, _uploadedSigningKeys["self_signing_key"]!.DeepClone().AsObject());
+                    TestIdentity.AddKey(response, "user_signing_keys", BotUser, _uploadedSigningKeys["user_signing_key"]!.DeepClone().AsObject());
                 }
             }
             return response;
