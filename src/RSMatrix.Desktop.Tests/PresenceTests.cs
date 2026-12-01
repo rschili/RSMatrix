@@ -1,5 +1,4 @@
 using RSMatrix.Desktop.Chat;
-using RSMatrix.Desktop.Sample;
 using RSMatrix.Desktop.Storage;
 using RSMatrix.Desktop.ViewModels;
 
@@ -91,17 +90,25 @@ public class PresenceTests
     [Test]
     public async Task Members_Follow_Presence_Changes()
     {
-        await using var chat = new ChatViewModel(new SampleChatSession(Noon), _ => { }, getNow: () => Noon);
-        chat.Apply(new RoomJoined(new ChatRoomInfo("!general:sample.local", "General", false, false), null));
+        var session = new PresenceSession
+        {
+            Members =
+            [
+                new(new ChatUser("@dave:example.org", "Dave"), IsInvited: false, new ChatPresence(PresenceState.Offline, LastActiveAt: Noon.AddDays(-1))),
+                new(new ChatUser("@frank:example.org", "Frank"), IsInvited: true),
+            ],
+        };
+        await using var chat = new ChatViewModel(session, _ => { }, getNow: () => Noon);
+        chat.Apply(new RoomJoined(new ChatRoomInfo("!general:example.org", "General", false, false), null));
         chat.SelectedConversation = chat.Rooms.Single();
         chat.ToggleMemberListCommand.Execute(null);
         await WaitUntil(() => chat.Members.Count > 0);
 
         var dave = chat.Members.Single(m => m.User.DisplayName == "Dave");
         await Assert.That(dave.IsOffline).IsTrue();
-        await Assert.That(dave.ToolTipText).IsEqualTo("@dave:sample.local\nOffline, last seen yesterday");
+        await Assert.That(dave.ToolTipText).IsEqualTo("@dave:example.org\nOffline, last seen yesterday");
 
-        chat.Apply(new PresenceChanged("@dave:sample.local", new ChatPresence(PresenceState.Online, "back")));
+        chat.Apply(new PresenceChanged("@dave:example.org", new ChatPresence(PresenceState.Online, "back")));
         await Assert.That(dave.IsOnline).IsTrue();
         await Assert.That(dave.StatusMessage).IsEqualTo("back");
         await Assert.That(chat.Members.Single(m => m.User.DisplayName == "Frank").HasPresence).IsFalse();
@@ -113,56 +120,26 @@ public class PresenceTests
             await Task.Delay(20);
     }
 
-    /// <summary>Records what the app sets; nothing else is used.</summary>
-    private sealed class PresenceSession : IChatSession
+    /// <summary>Records what the app sets.</summary>
+    private sealed class PresenceSession : TestChatSession
     {
         public List<PresenceState> SentStates { get; } = [];
         public List<string?> SentStatusMessages { get; } = [];
-        public ChatUser CurrentUser { get; } = new("@me:example.org", "Me");
-        public ChatPresence? CurrentUserPresence => null;
-        public string ServerName => "example.org";
+        public IReadOnlyList<ChatMember> Members { get; init; } = [];
 
-        public Task SetPresenceAsync(PresenceState state, CancellationToken cancellationToken)
+        public override Task<IReadOnlyList<ChatMember>> GetMembersAsync(string roomId, CancellationToken cancellationToken)
+            => Task.FromResult(Members);
+
+        public override Task SetPresenceAsync(PresenceState state, CancellationToken cancellationToken)
         {
             SentStates.Add(state);
             return Task.CompletedTask;
         }
 
-        public Task SetStatusMessageAsync(string? statusMessage, CancellationToken cancellationToken)
+        public override Task SetStatusMessageAsync(string? statusMessage, CancellationToken cancellationToken)
         {
             SentStatusMessages.Add(statusMessage);
             return Task.CompletedTask;
         }
-
-        public IAsyncEnumerable<ChatEvent> ReadEventsAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
-        public Task<string> SendTextAsync(string roomId, string text, string? replyToEventId, string? threadRootId,
-            CancellationToken cancellationToken) => throw new NotSupportedException();
-        public long? MaxUploadSize => null;
-        public Task<string> SendFileAsync(string roomId, OutgoingFile file, string? replyToEventId, string? threadRootId,
-            CancellationToken cancellationToken) => throw new NotSupportedException();
-        public Task MarkAsReadUpToAsync(string roomId, string eventId, CancellationToken cancellationToken)
-            => throw new NotSupportedException();
-        public Task EditMessageAsync(string roomId, string eventId, string text, CancellationToken cancellationToken)
-            => throw new NotSupportedException();
-        public Task DeleteMessageAsync(string roomId, string eventId, CancellationToken cancellationToken)
-            => throw new NotSupportedException();
-        public Task SendReactionAsync(string roomId, string targetEventId, string key, CancellationToken cancellationToken)
-            => throw new NotSupportedException();
-        public Task RemoveReactionAsync(string roomId, string targetEventId, string key, CancellationToken cancellationToken)
-            => throw new NotSupportedException();
-        public Task<HistoryPage> LoadHistoryAsync(string roomId, string? beforeEventId, int limit, CancellationToken cancellationToken)
-            => throw new NotSupportedException();
-        public Task MarkAsReadAsync(string roomId, CancellationToken cancellationToken) => throw new NotSupportedException();
-        public Task<ChatMessage?> GetMessageAsync(string roomId, string eventId, CancellationToken cancellationToken)
-            => throw new NotSupportedException();
-        public Task<IReadOnlyList<ChatReaction>?> GetReactionsAsync(string roomId, string eventId, CancellationToken cancellationToken)
-            => throw new NotSupportedException();
-        public Task<IReadOnlyList<ChatMember>> GetMembersAsync(string roomId, CancellationToken cancellationToken)
-            => throw new NotSupportedException();
-        public Task<byte[]?> DownloadMediaAsync(string mxcUri, CancellationToken cancellationToken) => throw new NotSupportedException();
-        public Task<byte[]?> DownloadThumbnailAsync(string mxcUri, int width, int height, bool crop, CancellationToken cancellationToken)
-            => throw new NotSupportedException();
-        public Task DownloadMediaAsync(string mxcUri, Stream destination, CancellationToken cancellationToken) => throw new NotSupportedException();
-        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 }

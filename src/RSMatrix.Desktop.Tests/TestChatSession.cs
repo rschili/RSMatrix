@@ -1,0 +1,87 @@
+using RSMatrix.Desktop.Chat;
+using RSMatrix.Desktop.Content;
+
+namespace RSMatrix.Desktop.Tests;
+
+/// <summary>
+/// A session without a server for view model tests. Actions succeed and change nothing, queries find nothing. Tests
+/// override what they look at. Events come from the tests through <see cref="ViewModels.ChatViewModel.Apply"/>.
+/// </summary>
+internal class TestChatSession : IChatSession
+{
+    public virtual ChatUser CurrentUser { get; protected set; } = new("@me:example.org", "Me");
+    public virtual ChatPresence? CurrentUserPresence => null;
+    public string ServerName => "example.org";
+    public virtual ChatServer? Server => null;
+    public virtual long? MaxUploadSize => null;
+    public virtual LoginSecurity Security => LoginSecurity.Confirmed;
+    public virtual IReadOnlyList<ChatUser> IgnoredUsers => [];
+
+    public virtual IAsyncEnumerable<ChatEvent> ReadEventsAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    public virtual Task<string> SendTextAsync(string roomId, string text, string? replyToEventId, string? threadRootId,
+        CancellationToken cancellationToken) => Task.FromResult($"$sent-{Guid.NewGuid():N}");
+    public virtual Task<string> SendFileAsync(string roomId, OutgoingFile file, string? replyToEventId, string? threadRootId,
+        CancellationToken cancellationToken) => Task.FromResult($"$sent-{Guid.NewGuid():N}");
+    public virtual Task EditMessageAsync(string roomId, string eventId, string text, CancellationToken cancellationToken) => Task.CompletedTask;
+    public virtual Task DeleteMessageAsync(string roomId, string eventId, CancellationToken cancellationToken) => Task.CompletedTask;
+    public virtual Task SendReactionAsync(string roomId, string targetEventId, string key, CancellationToken cancellationToken)
+        => Task.CompletedTask;
+    public virtual Task RemoveReactionAsync(string roomId, string targetEventId, string key, CancellationToken cancellationToken)
+        => Task.CompletedTask;
+
+    public virtual Task<HistoryPage> LoadHistoryAsync(string roomId, string? beforeEventId, int limit, CancellationToken cancellationToken)
+        => Task.FromResult(new HistoryPage([], HasMore: false));
+    public virtual Task<ChatMessage?> GetMessageAsync(string roomId, string eventId, CancellationToken cancellationToken)
+        => Task.FromResult<ChatMessage?>(null);
+    public virtual ChatMessage? GetLatestMessage(string roomId) => null;
+    public virtual Task<IReadOnlyList<ChatReaction>?> GetReactionsAsync(string roomId, string eventId, CancellationToken cancellationToken)
+        => Task.FromResult<IReadOnlyList<ChatReaction>?>(null);
+    public virtual Task<string?> GetFirstUnreadEventIdAsync(string roomId, CancellationToken cancellationToken)
+        => Task.FromResult<string?>(null);
+    public virtual Task MarkAsReadAsync(string roomId, CancellationToken cancellationToken) => Task.CompletedTask;
+    public virtual Task MarkAsReadUpToAsync(string roomId, string eventId, CancellationToken cancellationToken) => Task.CompletedTask;
+    public virtual Task SetTypingAsync(string roomId, bool isTyping, CancellationToken cancellationToken) => Task.CompletedTask;
+
+    public virtual Task<IReadOnlyList<ChatMember>> GetMembersAsync(string roomId, CancellationToken cancellationToken)
+        => Task.FromResult<IReadOnlyList<ChatMember>>([]);
+    public virtual Task<IReadOnlyList<ChatBan>> GetBannedUsersAsync(string roomId, CancellationToken cancellationToken)
+        => Task.FromResult<IReadOnlyList<ChatBan>>([]);
+    public virtual Task KickAsync(string roomId, string userId, string? reason, CancellationToken cancellationToken) => Task.CompletedTask;
+    public virtual Task BanAsync(string roomId, string userId, string? reason, CancellationToken cancellationToken) => Task.CompletedTask;
+    public virtual Task UnbanAsync(string roomId, string userId, CancellationToken cancellationToken) => Task.CompletedTask;
+    public virtual Task IgnoreUserAsync(string userId, CancellationToken cancellationToken) => Task.CompletedTask;
+    public virtual Task UnignoreUserAsync(string userId, CancellationToken cancellationToken) => Task.CompletedTask;
+
+    public virtual Task<byte[]?> DownloadMediaAsync(string mxcUri, CancellationToken cancellationToken) => Task.FromResult<byte[]?>(null);
+    public virtual Task DownloadMediaAsync(string mxcUri, Stream destination, CancellationToken cancellationToken) => Task.CompletedTask;
+    public virtual Task<byte[]?> DownloadThumbnailAsync(string mxcUri, int width, int height, bool crop, CancellationToken cancellationToken)
+        => Task.FromResult<byte[]?>(null);
+
+    public virtual Task SetPresenceAsync(PresenceState state, CancellationToken cancellationToken) => Task.CompletedTask;
+    public virtual Task SetStatusMessageAsync(string? statusMessage, CancellationToken cancellationToken) => Task.CompletedTask;
+    public virtual Task SetDisplayNameAsync(string name, CancellationToken cancellationToken)
+    {
+        CurrentUser = CurrentUser with { DisplayName = name };
+        return Task.CompletedTask;
+    }
+    public virtual Task SetAvatarAsync(EncodedImage picture, CancellationToken cancellationToken) => Task.CompletedTask;
+    public virtual Task RemoveAvatarAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    public virtual Task<string> SetUpEncryptionAsync() => throw new NotSupportedException();
+    public virtual Task ConfirmWithRecoveryKeyAsync(string recoveryKey) => throw new NotSupportedException();
+    public virtual Task<string> ResetEncryptionAsync(string password) => throw new NotSupportedException();
+    public virtual Task<IEmojiConfirmation> ConfirmFromOtherAppAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    public virtual ChatRoomLink? ReadRoomLink(string link) => null;
+    public virtual Task<string> JoinRoomAsync(string roomIdAliasOrLink, CancellationToken cancellationToken) => throw new NotSupportedException();
+    public virtual Task<string> CreateRoomAsync(string name, CancellationToken cancellationToken) => throw new NotSupportedException();
+    public virtual Task LeaveRoomAsync(string roomId, CancellationToken cancellationToken) => Task.CompletedTask;
+    public virtual Task SetFavouriteAsync(string roomId, bool isFavourite, CancellationToken cancellationToken) => Task.CompletedTask;
+    public virtual Task InviteAsync(string roomId, string userId, CancellationToken cancellationToken) => Task.CompletedTask;
+    public virtual Task AcceptInviteAsync(string roomId, CancellationToken cancellationToken) => Task.CompletedTask;
+    public virtual Task DeclineInviteAsync(string roomId, CancellationToken cancellationToken) => Task.CompletedTask;
+    public virtual Task SignOutAsync() => Task.CompletedTask;
+
+    public virtual ValueTask DisposeAsync() => ValueTask.CompletedTask;
+}

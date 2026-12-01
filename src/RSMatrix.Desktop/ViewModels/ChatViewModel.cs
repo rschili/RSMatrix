@@ -11,6 +11,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     private readonly IChatSession _session;
     private readonly Action<string?> _onSessionEnded;
     private readonly Action? _onSettingsRequested;
+    private readonly Action? _onAboutRequested;
     private readonly Func<DateTimeOffset> _getNow;
     private readonly Dictionary<string, RoomViewModel> _roomsById = new(StringComparer.Ordinal);
     private readonly CancellationTokenSource _lifetime = new();
@@ -23,11 +24,12 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
 
     /// <param name="onSessionEnded">Called with an error message, or null when the user signed out.</param>
     public ChatViewModel(IChatSession session, Action<string?> onSessionEnded, Action? onSettingsRequested = null,
-        Func<DateTimeOffset>? getNow = null)
+        Action? onAboutRequested = null, Func<DateTimeOffset>? getNow = null)
     {
         _session = session;
         _onSessionEnded = onSessionEnded;
         _onSettingsRequested = onSettingsRequested;
+        _onAboutRequested = onAboutRequested;
         _getNow = getNow ?? (() => DateTimeOffset.Now);
         Media = new MediaLoader(session);
         Presence = new OwnPresenceViewModel(session, _getNow, message => ReportIssue(message), _lifetime.Token);
@@ -1023,6 +1025,9 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
 
     [RelayCommand]
     private void OpenSettings() => _onSettingsRequested?.Invoke();
+
+    [RelayCommand]
+    private void OpenAbout() => _onAboutRequested?.Invoke();
 
     [RelayCommand]
     private async Task ReturnToLoginAsync()

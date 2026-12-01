@@ -1,4 +1,3 @@
-using RSMatrix.Desktop.Sample;
 using RSMatrix.Desktop.ViewModels;
 
 namespace RSMatrix.Desktop.Tests;
@@ -8,7 +7,7 @@ public class ProfileTests
     [Test]
     public async Task Saving_A_New_Name_Updates_The_Badge_And_Starts_The_Page_Over()
     {
-        await using var chat = new ChatViewModel(new SampleChatSession(), _ => { });
+        await using var chat = new ChatViewModel(new TestChatSession(), _ => { });
         chat.OpenAccountSettingsCommand.Execute(null);
         var profile = chat.AccountSettings!.Profile;
         await Assert.That(profile.SaveCommand.CanExecute(null)).IsFalse();
@@ -25,7 +24,7 @@ public class ProfileTests
     [Test]
     public async Task A_File_That_Isnt_A_Picture_Shows_An_Error()
     {
-        await using var chat = new ChatViewModel(new SampleChatSession(), _ => { });
+        await using var chat = new ChatViewModel(new TestChatSession(), _ => { });
         chat.OpenAccountSettingsCommand.Execute(null);
         var profile = chat.AccountSettings!.Profile;
 

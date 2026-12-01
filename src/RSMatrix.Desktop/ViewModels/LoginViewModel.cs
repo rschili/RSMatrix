@@ -3,7 +3,6 @@ using CommunityToolkit.Mvvm.Input;
 using Microsoft.Extensions.Logging;
 using RSMatrix.Desktop.Chat;
 using RSMatrix.Desktop.Matrix;
-using RSMatrix.Desktop.Sample;
 using RSMatrix.Desktop.Storage;
 
 namespace RSMatrix.Desktop.ViewModels;
@@ -15,13 +14,16 @@ public sealed partial class LoginViewModel : ObservableObject
     private readonly ILoggerFactory _loggerFactory;
     private readonly Action<IChatSession> _onConnected;
     private readonly Action _onSettingsRequested;
+    private readonly Action _onAboutRequested;
 
-    public LoginViewModel(LocalData localData, ILoggerFactory loggerFactory, Action<IChatSession> onConnected, Action onSettingsRequested)
+    public LoginViewModel(LocalData localData, ILoggerFactory loggerFactory, Action<IChatSession> onConnected, Action onSettingsRequested,
+        Action onAboutRequested)
     {
         _localData = localData;
         _loggerFactory = loggerFactory;
         _onConnected = onConnected;
         _onSettingsRequested = onSettingsRequested;
+        _onAboutRequested = onAboutRequested;
         var settings = localData.LoadSettings();
         UserId = settings.LastUserId ?? "";
         Homeserver = settings.LastHomeserver ?? "";
@@ -131,10 +133,10 @@ public sealed partial class LoginViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private void OpenSample() => _onConnected(new SampleChatSession());
+    private void OpenSettings() => _onSettingsRequested();
 
     [RelayCommand]
-    private void OpenSettings() => _onSettingsRequested();
+    private void OpenAbout() => _onAboutRequested();
 
     /// <summary>Stops a running sign-in or resume.</summary>
     [RelayCommand]

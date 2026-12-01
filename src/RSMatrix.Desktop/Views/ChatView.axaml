@@ -127,6 +127,7 @@
                   <MenuItem Header="Account settings…" Command="{Binding OpenAccountSettingsCommand}" />
                   <MenuItem Header="App settings…" Command="{Binding OpenSettingsCommand}" />
                   <MenuItem Header="Server info…" Command="{Binding OpenServerInfoCommand}" />
+                  <MenuItem Header="About RSMatrix…" Command="{Binding OpenAboutCommand}" />
                   <MenuItem Header="Sign out…" Command="{Binding AskToSignOutCommand}" />
                 </MenuFlyout>
               </Button.Flyout>

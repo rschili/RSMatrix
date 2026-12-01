@@ -26,6 +26,9 @@
     <DataTemplate DataType="vm:AccountSettingsViewModel">
       <views:AccountSettingsDialog />
     </DataTemplate>
+    <DataTemplate DataType="vm:AboutViewModel">
+      <views:AboutDialog />
+    </DataTemplate>
     <DataTemplate DataType="vm:ServerInfoViewModel">
       <views:ServerInfoDialog />
     </DataTemplate>

@@ -4,12 +4,11 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.Extensions.Logging;
 using RSMatrix.Desktop.Chat;
-using RSMatrix.Desktop.Sample;
 using RSMatrix.Desktop.Storage;
 
 namespace RSMatrix.Desktop.ViewModels;
 
-/// <summary>Holds the connected session, or the sign-in screen while there is none, and the settings dialog.</summary>
+/// <summary>Holds the connected session, or the sign-in screen while there is none, and the settings and About dialogs.</summary>
 public sealed partial class MainWindowViewModel : ObservableObject
 {
     public const string DefaultWindowTitle = "Matrix";
@@ -41,17 +40,15 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [ObservableProperty]
     public partial SettingsViewModel? Settings { get; private set; }
 
+    [ObservableProperty]
+    public partial AboutViewModel? About { get; private set; }
+
     /// <summary>
-    /// Applies command line options: sample mode, or a prefilled login that signs in right away. Otherwise resumes the
+    /// Applies command line options: a prefilled login that signs in right away. Otherwise resumes the
     /// stored session of the last user, and asks to sign in when there is none.
     /// </summary>
     public void Start(StartupOptions options)
     {
-        if (options.UseSample)
-        {
-            OpenSession(new SampleChatSession());
-            return;
-        }
         var login = CreateLogin();
         if (options.UserId != null)
             login.UserId = options.UserId;
@@ -87,7 +84,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     {
         Login = null;
         var settings = _localData.LoadSettings();
-        Chat = new ChatViewModel(session, OnSessionEnded, OpenSettings)
+        Chat = new ChatViewModel(session, OnSessionEnded, OpenSettings, OpenAbout)
         {
             IsMemberListOpen = settings.IsMemberListOpen,
             RoomListWidth = settings.RoomListWidth,
@@ -109,6 +106,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
         var settings = _localData.LoadSettings();
         Settings ??= new SettingsViewModel(settings.Appearance, settings.Presence.IdleMinutes, Appearance.GetFontFamilies(), CloseSettings);
     }
+
+    private void OpenAbout() => About ??= new AboutViewModel(() => About = null);
 
     private void CloseSettings(SettingsDialogResult? result)
     {
@@ -193,5 +192,5 @@ public sealed partial class MainWindowViewModel : ObservableObject
             Login.ShowError(error);
     }
 
-    private LoginViewModel CreateLogin() => new(_localData, _loggerFactory, OpenSession, OpenSettings);
+    private LoginViewModel CreateLogin() => new(_localData, _loggerFactory, OpenSession, OpenSettings, OpenAbout);
 }

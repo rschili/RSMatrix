@@ -3,8 +3,8 @@ using RSMatrix.Desktop.Content;
 namespace RSMatrix.Desktop.Chat;
 
 /// <summary>
-/// What the UI needs from a Matrix connection. <see cref="Matrix.MatrixChatSession"/> talks to a homeserver
-/// through RSMatrix, <see cref="Sample.SampleChatSession"/> serves built-in sample data.
+/// What the UI needs from a Matrix connection. <see cref="Matrix.MatrixChatSession"/> implements it with RSMatrix; tests
+/// use fakes.
 /// </summary>
 public interface IChatSession : IAsyncDisposable
 {
@@ -17,7 +17,7 @@ public interface IChatSession : IAsyncDisposable
     string ServerName { get; }
 
     /// <summary>The homeserver's address and the Matrix versions it supports, or null when unknown.</summary>
-    ChatServer? Server => null;
+    ChatServer? Server { get; }
 
     /// <summary>Single reader. Completes when the session ends.</summary>
     IAsyncEnumerable<ChatEvent> ReadEventsAsync(CancellationToken cancellationToken);
@@ -59,7 +59,7 @@ public interface IChatSession : IAsyncDisposable
     /// The first message from someone else in the room's main timeline that the user hasn't read, or null. Call it before
     /// marking the room as read.
     /// </summary>
-    Task<string?> GetFirstUnreadEventIdAsync(string roomId, CancellationToken cancellationToken) => Task.FromResult<string?>(null);
+    Task<string?> GetFirstUnreadEventIdAsync(string roomId, CancellationToken cancellationToken);
 
     /// <summary>
     /// Marks the room as read up to its newest message. The new counts come back as <see cref="RoomUpdated"/>.
@@ -80,31 +80,30 @@ public interface IChatSession : IAsyncDisposable
     Task<IReadOnlyList<ChatMember>> GetMembersAsync(string roomId, CancellationToken cancellationToken);
 
     /// <summary>The users banned from the room.</summary>
-    Task<IReadOnlyList<ChatBan>> GetBannedUsersAsync(string roomId, CancellationToken cancellationToken)
-        => Task.FromResult<IReadOnlyList<ChatBan>>([]);
+    Task<IReadOnlyList<ChatBan>> GetBannedUsersAsync(string roomId, CancellationToken cancellationToken);
 
     /// <summary>Removes a member from the room, or withdraws their invite.</summary>
-    Task KickAsync(string roomId, string userId, string? reason, CancellationToken cancellationToken) => throw new NotSupportedException();
+    Task KickAsync(string roomId, string userId, string? reason, CancellationToken cancellationToken);
 
     /// <summary>Removes a user from the room and keeps them out until unbanned.</summary>
-    Task BanAsync(string roomId, string userId, string? reason, CancellationToken cancellationToken) => throw new NotSupportedException();
+    Task BanAsync(string roomId, string userId, string? reason, CancellationToken cancellationToken);
 
-    Task UnbanAsync(string roomId, string userId, CancellationToken cancellationToken) => throw new NotSupportedException();
+    Task UnbanAsync(string roomId, string userId, CancellationToken cancellationToken);
 
     /// <summary>
     /// The room's newest message the session holds, leaving out ignored users, or null when it holds none. The room list
     /// reads it again after ignoring someone.
     /// </summary>
-    ChatMessage? GetLatestMessage(string roomId) => null;
+    ChatMessage? GetLatestMessage(string roomId);
 
     /// <summary>The users the current user ignores, in every room. Changes from other apps come as <see cref="IgnoredUsersChanged"/>.</summary>
-    IReadOnlyList<ChatUser> IgnoredUsers => [];
+    IReadOnlyList<ChatUser> IgnoredUsers { get; }
 
     /// <summary>Hides the user's messages and reactions in every room. Loaded timelines need loading again.</summary>
-    Task IgnoreUserAsync(string userId, CancellationToken cancellationToken) => throw new NotSupportedException();
+    Task IgnoreUserAsync(string userId, CancellationToken cancellationToken);
 
     /// <summary>Shows the user's messages again, except those sent while they were ignored.</summary>
-    Task UnignoreUserAsync(string userId, CancellationToken cancellationToken) => throw new NotSupportedException();
+    Task UnignoreUserAsync(string userId, CancellationToken cancellationToken);
 
     /// <summary>Returns the whole file, or null when it is not available.</summary>
     Task<byte[]?> DownloadMediaAsync(string mxcUri, CancellationToken cancellationToken);
@@ -129,67 +128,67 @@ public interface IChatSession : IAsyncDisposable
     Task SetStatusMessageAsync(string? statusMessage, CancellationToken cancellationToken);
 
     /// <summary>Sets the name in the user's profile, which shows in every room.</summary>
-    Task SetDisplayNameAsync(string name, CancellationToken cancellationToken) => throw new NotSupportedException();
+    Task SetDisplayNameAsync(string name, CancellationToken cancellationToken);
 
     /// <summary>Uploads a picture and sets it in the user's profile, which shows in every room.</summary>
-    Task SetAvatarAsync(EncodedImage picture, CancellationToken cancellationToken) => throw new NotSupportedException();
+    Task SetAvatarAsync(EncodedImage picture, CancellationToken cancellationToken);
 
     /// <summary>Removes the picture from the user's profile.</summary>
-    Task RemoveAvatarAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
+    Task RemoveAvatarAsync(CancellationToken cancellationToken);
 
     /// <summary>
     /// Tells the room whether the user is typing. Call it on every change of the composer's text: typing ends by itself a
     /// few seconds after the last call with true, and the session limits how often it tells the server.
     /// </summary>
-    Task SetTypingAsync(string roomId, bool isTyping, CancellationToken cancellationToken) => Task.CompletedTask;
+    Task SetTypingAsync(string roomId, bool isTyping, CancellationToken cancellationToken);
 
     /// <summary>Whether this login can take part in chats, or what the user has to do first. Changes come as <see cref="LoginSecurityChanged"/>.</summary>
-    LoginSecurity Security => LoginSecurity.Confirmed;
+    LoginSecurity Security { get; }
 
     /// <summary>Creates the account's encryption keys and confirms this login. Returns the recovery key.</summary>
-    Task<string> SetUpEncryptionAsync() => throw new NotSupportedException();
+    Task<string> SetUpEncryptionAsync();
 
     /// <summary>Confirms this login with the account's recovery key. Throws <see cref="ArgumentException"/> when the key is wrong.</summary>
-    Task ConfirmWithRecoveryKeyAsync(string recoveryKey) => throw new NotSupportedException();
+    Task ConfirmWithRecoveryKeyAsync(string recoveryKey);
 
     /// <summary>Replaces the account's encryption keys and confirms this login. Returns the new recovery key.</summary>
-    Task<string> ResetEncryptionAsync(string password) => throw new NotSupportedException();
+    Task<string> ResetEncryptionAsync(string password);
 
     /// <summary>
     /// Asks the user's other confirmed apps to confirm this login by comparing emojis. Returns once the request is out.
     /// Failures throw with a message for the user.
     /// </summary>
-    Task<IEmojiConfirmation> ConfirmFromOtherAppAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
+    Task<IEmojiConfirmation> ConfirmFromOtherAppAsync(CancellationToken cancellationToken);
 
     /// <summary>The room a link points at, or null when it isn't a link to a room.</summary>
-    ChatRoomLink? ReadRoomLink(string link) => null;
+    ChatRoomLink? ReadRoomLink(string link);
 
     /// <summary>
     /// Joins a room by room ID, alias or link and returns the room's ID. The room comes as <see cref="RoomJoined"/>.
     /// Throws <see cref="ArgumentException"/> for text that is no room.
     /// </summary>
-    Task<string> JoinRoomAsync(string roomIdAliasOrLink, CancellationToken cancellationToken) => throw new NotSupportedException();
+    Task<string> JoinRoomAsync(string roomIdAliasOrLink, CancellationToken cancellationToken);
 
     /// <summary>Creates a private room and returns its ID. The room comes as <see cref="RoomJoined"/>.</summary>
-    Task<string> CreateRoomAsync(string name, CancellationToken cancellationToken) => throw new NotSupportedException();
+    Task<string> CreateRoomAsync(string name, CancellationToken cancellationToken);
 
     /// <summary>Leaves the room. It comes as <see cref="RoomLeft"/>.</summary>
-    Task LeaveRoomAsync(string roomId, CancellationToken cancellationToken) => throw new NotSupportedException();
+    Task LeaveRoomAsync(string roomId, CancellationToken cancellationToken);
 
     /// <summary>Marks the room as favourite or takes that back. The change comes as <see cref="RoomUpdated"/>.</summary>
-    Task SetFavouriteAsync(string roomId, bool isFavourite, CancellationToken cancellationToken) => throw new NotSupportedException();
+    Task SetFavouriteAsync(string roomId, bool isFavourite, CancellationToken cancellationToken);
 
     /// <summary>Invites a user. Throws <see cref="ArgumentException"/> when the text isn't a user ID.</summary>
-    Task InviteAsync(string roomId, string userId, CancellationToken cancellationToken) => throw new NotSupportedException();
+    Task InviteAsync(string roomId, string userId, CancellationToken cancellationToken);
 
     /// <summary>Joins the room of an <see cref="InviteReceived"/>. The room comes as <see cref="RoomJoined"/>.</summary>
-    Task AcceptInviteAsync(string roomId, CancellationToken cancellationToken) => throw new NotSupportedException();
+    Task AcceptInviteAsync(string roomId, CancellationToken cancellationToken);
 
     /// <summary>Rejects an <see cref="InviteReceived"/>. The inviter sees that.</summary>
-    Task DeclineInviteAsync(string roomId, CancellationToken cancellationToken) => throw new NotSupportedException();
+    Task DeclineInviteAsync(string roomId, CancellationToken cancellationToken);
 
     /// <summary>Removes this login from the account. The session ends; dispose it afterwards.</summary>
-    Task SignOutAsync() => Task.CompletedTask;
+    Task SignOutAsync();
 }
 
 /// <summary>

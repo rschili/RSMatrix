@@ -29,9 +29,9 @@
                  Foreground="{DynamicResource ErrorBrush}" TextWrapping="Wrap" />
 
       <Grid ColumnDefinitions="*,Auto" Margin="0,6,0,0">
-        <StackPanel Orientation="Horizontal" Spacing="18" VerticalAlignment="Center">
-          <Button Classes="link" Content="Look around with sample data" Command="{Binding OpenSampleCommand}" />
+        <StackPanel Orientation="Horizontal" Spacing="16" VerticalAlignment="Center">
           <Button Classes="link" Content="Settings…" Command="{Binding OpenSettingsCommand}" />
+          <Button Classes="link" Content="About…" Command="{Binding OpenAboutCommand}" />
         </StackPanel>
         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
           <Button MinWidth="88" HorizontalContentAlignment="Center" Content="Cancel" Command="{Binding CancelCommand}"

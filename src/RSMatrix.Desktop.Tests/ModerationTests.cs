@@ -1,17 +1,16 @@
 using RSMatrix.Desktop.Chat;
-using RSMatrix.Desktop.Sample;
 using RSMatrix.Desktop.ViewModels;
 
 namespace RSMatrix.Desktop.Tests;
 
 public class ModerationTests
 {
-    private static readonly ChatRoomInfo General = new("!general:sample.local", "General", IsEncrypted: false, IsDirect: false);
-    private static readonly ChatRoomInfo AliceDirect = new("!alice:sample.local", "Alice", IsEncrypted: true, IsDirect: true);
+    private static readonly ChatRoomInfo General = new("!general:example.org", "General", IsEncrypted: false, IsDirect: false);
+    private static readonly ChatRoomInfo AliceDirect = new("!alice:example.org", "Alice", IsEncrypted: true, IsDirect: true);
 
-    private static async Task<ChatViewModel> OpenMemberListAsync(ChatRoomInfo room, SampleChatSession? session = null)
+    private static async Task<ChatViewModel> OpenMemberListAsync(ChatRoomInfo room, ModerationSession? session = null)
     {
-        var chat = new ChatViewModel(session ?? new SampleChatSession(), _ => { });
+        var chat = new ChatViewModel(session ?? new ModerationSession(), _ => { });
         chat.Apply(new RoomJoined(room, null));
         chat.SelectedConversation = chat.Rooms.Single();
         chat.ToggleMemberListCommand.Execute(null);
@@ -30,7 +29,7 @@ public class ModerationTests
 
         await Assert.That((Member(chat, "Dave").CanIgnore, Member(chat, "Dave").CanKick, Member(chat, "Dave").CanBan)).IsEqualTo((true, true, true));
         await Assert.That((Member(chat, "Alice").CanKick, Member(chat, "Alice").CanBan)).IsEqualTo((false, false));
-        await Assert.That(Member(chat, "Rob").HasMenu).IsFalse();
+        await Assert.That(Member(chat, "Me").HasMenu).IsFalse();
         await Assert.That(Member(chat, "Frank").KickText).IsEqualTo("Cancel invite…");
     }
 
@@ -57,7 +56,7 @@ public class ModerationTests
         var settings = chat.RoomSettings!;
         await WaitUntil(() => !settings.IsLoading);
         await Assert.That(settings.Banned.Select(b => $"{b.User.DisplayName}, {b.Detail}"))
-            .IsEquivalentTo(["Dave, Banned by Rob: Spam links", "Mallory, Banned by Alice: Spam links"]);
+            .IsEquivalentTo(["Dave, Banned by Me: Spam links", "Mallory, Banned by Alice: Spam links"]);
         await Assert.That(settings.Invited.Select(i => i.User.DisplayName)).IsEquivalentTo(["Frank"]);
     }
 
@@ -85,7 +84,7 @@ public class ModerationTests
     [Test]
     public async Task Ignoring_Asks_First_And_Account_Settings_Can_Undo_It()
     {
-        var session = new SampleChatSession();
+        var session = new ModerationSession();
         await using var chat = await OpenMemberListAsync(General, session);
 
         Member(chat, "Erin").ToggleIgnoreCommand.Execute(null);
@@ -99,7 +98,7 @@ public class ModerationTests
         settings.IgnoredUsers.Single(u => u.User.DisplayName == "Erin").ActCommand.Execute(null);
         await WaitUntil(() => settings.IgnoredUsers.Count == 1);
 
-        await Assert.That(session.IgnoredUsers.Select(u => u.UserId)).IsEquivalentTo(["@deals:spam.example"]);
+        await Assert.That(session.IgnoredUsers.Select(u => u.UserId)).IsEquivalentTo(["@deals:example.org"]);
         await WaitUntil(() => !Member(chat, "Erin").IsIgnored);
         await Assert.That(Member(chat, "Erin").IsIgnored).IsFalse();
     }
@@ -107,12 +106,11 @@ public class ModerationTests
     [Test]
     public async Task Being_Removed_Takes_The_Room_Away_And_Says_Who_Did_It()
     {
-        var session = new SampleChatSession();
-        await using var chat = new ChatViewModel(session, _ => { });
+        await using var chat = new ChatViewModel(new TestChatSession(), _ => { });
         chat.Apply(new RoomJoined(General, null));
         chat.OpenRoomSettings(chat.Rooms.Single());
 
-        chat.Apply(new RoomLeft(General.RoomId, new ChatRemoval(new ChatUser("@alice:sample.local", "Alice"), "Off topic", IsBanned: true)));
+        chat.Apply(new RoomLeft(General.RoomId, new ChatRemoval(new ChatUser("@alice:example.org", "Alice"), "Off topic", IsBanned: true)));
 
         await Assert.That(chat.Rooms).IsEmpty();
         await Assert.That(chat.RoomSettings).IsNull();
@@ -123,5 +121,77 @@ public class ModerationTests
     {
         for (var i = 0; i < 100 && !condition(); i++)
             await Task.Delay(20);
+    }
+
+    /// <summary>
+    /// General has two admins (the user and Alice), Dave and Erin, and an invite for Frank; Mallory is banned. Removing,
+    /// banning and ignoring change what the session returns afterwards.
+    /// </summary>
+    private sealed class ModerationSession : TestChatSession
+    {
+        private static readonly ChatUser Alice = new("@alice:example.org", "Alice");
+        private static readonly ChatUser Dave = new("@dave:example.org", "Dave");
+        private static readonly ChatUser Erin = new("@erin:example.org", "Erin");
+        private static readonly ChatUser Frank = new("@frank:example.org", "Frank");
+        private static readonly ChatUser Mallory = new("@mallory:example.org", "Mallory");
+
+        private readonly List<ChatUser> _joined = [Alice, Dave, Erin];
+        private readonly List<ChatUser> _invited = [Frank];
+        private readonly List<ChatBan> _banned = [new(Mallory, Alice, "Spam links", CanUnban: true)];
+        private readonly List<ChatUser> _ignored = [new("@deals:example.org", "Best Deals")];
+
+        public override IReadOnlyList<ChatUser> IgnoredUsers => [.. _ignored];
+
+        public override Task<IReadOnlyList<ChatMember>> GetMembersAsync(string roomId, CancellationToken cancellationToken)
+        {
+            IReadOnlyList<ChatMember> members = roomId == General.RoomId
+                ? [Member(CurrentUser, ChatRole.Admin), .. _joined.Select(u => Member(u, u == Alice ? ChatRole.Admin : ChatRole.User)),
+                    .. _invited.Select(u => Member(u, ChatRole.User, isInvited: true))]
+                : [Member(CurrentUser, ChatRole.User), Member(Alice, ChatRole.User)];
+            return Task.FromResult(members);
+
+            ChatMember Member(ChatUser user, ChatRole role, bool isInvited = false)
+            {
+                var canRemove = roomId == General.RoomId && role < ChatRole.Admin;
+                return new(user, isInvited, Role: role, IsIgnored: _ignored.Any(u => u.UserId == user.UserId),
+                    CanKick: canRemove, CanBan: canRemove);
+            }
+        }
+
+        public override Task<IReadOnlyList<ChatBan>> GetBannedUsersAsync(string roomId, CancellationToken cancellationToken)
+            => Task.FromResult<IReadOnlyList<ChatBan>>([.. _banned]);
+
+        public override Task KickAsync(string roomId, string userId, string? reason, CancellationToken cancellationToken)
+        {
+            _joined.RemoveAll(u => u.UserId == userId);
+            _invited.RemoveAll(u => u.UserId == userId);
+            return Task.CompletedTask;
+        }
+
+        public override Task BanAsync(string roomId, string userId, string? reason, CancellationToken cancellationToken)
+        {
+            _banned.Add(new ChatBan(Find(userId), CurrentUser, reason, CanUnban: true));
+            return KickAsync(roomId, userId, reason, cancellationToken);
+        }
+
+        public override Task UnbanAsync(string roomId, string userId, CancellationToken cancellationToken)
+        {
+            _banned.RemoveAll(ban => ban.User.UserId == userId);
+            return Task.CompletedTask;
+        }
+
+        public override Task IgnoreUserAsync(string userId, CancellationToken cancellationToken)
+        {
+            _ignored.Add(Find(userId));
+            return Task.CompletedTask;
+        }
+
+        public override Task UnignoreUserAsync(string userId, CancellationToken cancellationToken)
+        {
+            _ignored.RemoveAll(u => u.UserId == userId);
+            return Task.CompletedTask;
+        }
+
+        private static ChatUser Find(string userId) => new[] { Alice, Dave, Erin, Frank }.Single(u => u.UserId == userId);
     }
 }

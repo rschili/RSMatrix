@@ -1,44 +1,18 @@
 # Changelog
 
-All notable changes to RSMatrix will be documented in this file.
-
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
-and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.0.0] - Unreleased
 
-### Added
-- `Room.LatestMessage`: the newest message the client holds for a room, for room lists.
-- Room upgrades: `MatrixClient.Rooms` leaves out a room once the user joined the room that replaces it. `Room.IsReplaced` tells, and `RoomChange.Replaced` reports when it changes.
-- Own profile: `CurrentUser` holds the name and avatar from the profile. `SetDisplayNameAsync`, `SetAvatarAsync` and `RemoveAvatarAsync` change it; `ProfileChanged` reports changes made in another app.
-- `RoomChange.MessagesSkipped`: the server left out messages since the previous sync, usually after the client was offline for a while. It comes before the room's new messages, so a consumer knows to load the messages in between again.
-- `MatrixClient.LoginAsync`, `GetStoredSession` and `ResumeAsync`. With a store directory, the client keeps its access token, sync position and encryption keys there, one session per user, and a restarted client resumes, including messages sent while it was offline. If the server rejects the stored sync position, the client syncs from scratch. With a store, the server can create the device ID. A new login replaces the stored session and logs out its device.
-- Experimental end-to-end encryption, with Olm and Megolm implemented in C#. It needs a store directory, and a device takes part once it sets up or verifies encryption; logging in publishes no keys. Messages in encrypted rooms are then decrypted, and messages, replies, edits and reactions are encrypted automatically. Not supported: verifying other users, key backup and key requests.
-- Cross-signing: `MatrixClient.EncryptionState` (`NoStore`, `AccountNotSetUp`, `DeviceNotVerified`, `Operational`) shows where the client stands. `SetUpEncryptionAsync` creates the account's keys and returns the recovery key, `VerifyWithRecoveryKeyAsync` (or `recoveryKey` when logging in) verifies a new device, `ResetEncryptionAsync` replaces lost keys. `EncryptionChanged` updates report when another client sets up or resets the account's encryption.
-- Emoji verification of a new device from another verified device of the account: `MatrixClient.RequestDeviceVerificationAsync` returns a `DeviceVerification` with `GetEmojisAsync`, `ConfirmAsync` and `CancelAsync`. Afterwards the other device hands over the account's self-signing key and the new device signs itself.
-- `ReceivedTextMessage.IsEncrypted`.
-- `MatrixClient.Issues`: a channel that reports problems the client keeps running through (`DecryptionFailed`, `RoomKeyNotShared`, `AutoJoinFailed`, `IdentityChanged`). It keeps the latest 100 issues.
-- `MatrixClient.LogoutAsync`: logs out the device, deletes the stored session and keys, and disposes the client.
-- `ConnectionChanged` updates and `MatrixClient.IsOnline`, for when the sync fails and when it works again.
-- `OptionalUpdates` on `LoginAsync` and `ResumeAsync`: bots can leave receipts, typing and presence out of the sync.
-- `Room.TypingUsers`, reported as `RoomChange.Typing`.
-- Media: `Message.Attachment` for images, files, audio and video, with downloads and thumbnails; `MatrixClient.DownloadAsync` and `DownloadThumbnailAsync` for avatars and other mxc URIs. `Room.SendImageAsync` and `Room.SendFileAsync` upload and send, checked against `MatrixClient.MaxUploadSize`. Encrypted rooms encrypt and decrypt files automatically.
-- Presence: `PresenceChanged` updates, `User.StatusMessage`, `User.LastActiveAt`, and `MatrixClient.SetPresenceAsync` and `SetStatusMessageAsync`. The chosen presence goes with every sync, so it stays until changed, and a resumed session starts with it.
-- Read state: `Room.NotificationCount`, `Room.MentionCount` and `Room.HasUnread`, reported as `RoomChange.Unread`. `Room.MarkAsReadAsync()` marks the whole room as read.
-- After a soft logout, the client logs in again with the same device and keeps its sync position, while running and when resuming. Without a password it reports `PasswordRequiredException`.
-- After a hard logout, the store discards the session and the client reports `SessionEndedException`.
-- The environment variable `RSMATRIX_DIAGNOSTICS` (`Unhandled`, `Verbose`) logs what the client receives but doesn't handle, and optionally every request and response body.
+A major rework and a **breaking** release: RSMatrix grows from a library for chat bots into an SDK for full Matrix clients.
 
-### Changed
-- **Breaking:** `ConnectAsync` is replaced by `LoginAsync` and `ResumeAsync`. The client owns its `HttpClient` instead of taking an `IHttpClientFactory`, and is `IAsyncDisposable`: disposing stops the sync.
-- **Breaking:** the low-level HTTP and protocol types are internal.
-- **Breaking:** `IsSyncing` is replaced by `IsOnline`.
-- **Breaking:** `MatrixClient.CurrentUser` is a `User`, holding our own presence as others see it; the ID is `CurrentUser.UserId`.
-- **Breaking:** `Room.SendTypingNotificationAsync` is replaced by `Room.SetTypingAsync(bool)`, which can also stop typing.
-- Responses are no longer limited to 2 MB, so a large first sync works.
-- Requests no longer wait for a local rate limiter; the client relies on the server's rate limits.
-- `Message.MarkAsReadAsync()` on our own message puts the receipt on the newest event from someone else before it, and never moves the receipt backwards.
-- **Breaking:** `LoginAsync` and `ResumeAsync` return after the first sync, with `MatrixClient.Rooms` filled. After a login, messages from the first sync aren't reported as updates; they are in the rooms' history.
+The new shape:
+- Moved up to dotnet 11.0 because the new design relies on union types for the `Updates` channel.
+- `MatrixClient.LoginAsync` and `ResumeAsync` replace `MatrixTextClient.ConnectAsync`. I now recommend using a local directory which stores session data.
+- `MatrixClient` is now disposable.
+- One `Updates` channel replaces the `Messages` channel. It carries everything the client receives.
+
+New areas: end-to-end encryption with cross-signing and emoji verification, media upload and download, spaces, room management.
 
 ## [1.4.0] - 2026-09-30
 

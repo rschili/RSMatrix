@@ -140,39 +140,35 @@ public class MembershipTests
         await Assert.That(chat.Question).IsNull();
     }
 
-    private sealed class MembershipSession : IChatSession
+    private sealed class MembershipSession : TestChatSession
     {
         public List<string> Answers { get; } = [];
         public bool Fail { get; init; }
-        public ChatUser CurrentUser { get; } = new("@me:example.org", "Me");
-        public ChatPresence? CurrentUserPresence => null;
-        public string ServerName => "example.org";
-        public long? MaxUploadSize => null;
 
-        public ChatRoomLink? ReadRoomLink(string link)
+        public override ChatRoomLink? ReadRoomLink(string link)
             => link.StartsWith("https://matrix.to/#/", StringComparison.Ordinal)
                 ? new ChatRoomLink(link[20..], link.EndsWith("#lounge:example.org", StringComparison.Ordinal) ? Lounge.RoomId : null)
                 : null;
 
-        public async Task<string> JoinRoomAsync(string roomIdAliasOrLink, CancellationToken cancellationToken)
+        public override async Task<string> JoinRoomAsync(string roomIdAliasOrLink, CancellationToken cancellationToken)
         {
             await Answer($"join {roomIdAliasOrLink}");
             return roomIdAliasOrLink.Contains("lounge", StringComparison.Ordinal) ? Lounge.RoomId : Design.RoomId;
         }
 
-        public async Task<string> CreateRoomAsync(string name, CancellationToken cancellationToken)
+        public override async Task<string> CreateRoomAsync(string name, CancellationToken cancellationToken)
         {
             await Answer($"create {name}");
             return Lounge.RoomId;
         }
 
-        public Task LeaveRoomAsync(string roomId, CancellationToken cancellationToken) => Answer($"leave {roomId}");
+        public override Task LeaveRoomAsync(string roomId, CancellationToken cancellationToken) => Answer($"leave {roomId}");
 
-        public Task InviteAsync(string roomId, string userId, CancellationToken cancellationToken) => Answer($"invite {roomId} {userId}");
+        public override Task InviteAsync(string roomId, string userId, CancellationToken cancellationToken) => Answer($"invite {roomId} {userId}");
 
-        public Task AcceptInviteAsync(string roomId, CancellationToken cancellationToken) => Answer($"accept {roomId}");
+        public override Task AcceptInviteAsync(string roomId, CancellationToken cancellationToken) => Answer($"accept {roomId}");
 
-        public Task DeclineInviteAsync(string roomId, CancellationToken cancellationToken) => Answer($"decline {roomId}");
+        public override Task DeclineInviteAsync(string roomId, CancellationToken cancellationToken) => Answer($"decline {roomId}");
 
         private Task Answer(string answer)
         {
@@ -181,36 +177,5 @@ public class MembershipTests
             Answers.Add(answer);
             return Task.CompletedTask;
         }
-
-        public Task MarkAsReadAsync(string roomId, CancellationToken cancellationToken) => Task.CompletedTask;
-        public Task MarkAsReadUpToAsync(string roomId, string eventId, CancellationToken cancellationToken) => Task.CompletedTask;
-        public Task<HistoryPage> LoadHistoryAsync(string roomId, string? beforeEventId, int limit, CancellationToken cancellationToken)
-            => Task.FromResult(new HistoryPage([], false));
-        public Task<ChatMessage?> GetMessageAsync(string roomId, string eventId, CancellationToken cancellationToken)
-            => Task.FromResult<ChatMessage?>(null);
-        public IAsyncEnumerable<ChatEvent> ReadEventsAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
-        public Task<string> SendTextAsync(string roomId, string text, string? replyToEventId, string? threadRootId,
-            CancellationToken cancellationToken) => throw new NotSupportedException();
-        public Task<string> SendFileAsync(string roomId, OutgoingFile file, string? replyToEventId, string? threadRootId,
-            CancellationToken cancellationToken) => throw new NotSupportedException();
-        public Task EditMessageAsync(string roomId, string eventId, string text, CancellationToken cancellationToken)
-            => throw new NotSupportedException();
-        public Task DeleteMessageAsync(string roomId, string eventId, CancellationToken cancellationToken)
-            => throw new NotSupportedException();
-        public Task SendReactionAsync(string roomId, string targetEventId, string key, CancellationToken cancellationToken)
-            => throw new NotSupportedException();
-        public Task RemoveReactionAsync(string roomId, string targetEventId, string key, CancellationToken cancellationToken)
-            => throw new NotSupportedException();
-        public Task<IReadOnlyList<ChatReaction>?> GetReactionsAsync(string roomId, string eventId, CancellationToken cancellationToken)
-            => throw new NotSupportedException();
-        public Task<IReadOnlyList<ChatMember>> GetMembersAsync(string roomId, CancellationToken cancellationToken)
-            => throw new NotSupportedException();
-        public Task<byte[]?> DownloadMediaAsync(string mxcUri, CancellationToken cancellationToken) => throw new NotSupportedException();
-        public Task<byte[]?> DownloadThumbnailAsync(string mxcUri, int width, int height, bool crop, CancellationToken cancellationToken)
-            => throw new NotSupportedException();
-        public Task DownloadMediaAsync(string mxcUri, Stream destination, CancellationToken cancellationToken) => throw new NotSupportedException();
-        public Task SetPresenceAsync(PresenceState state, CancellationToken cancellationToken) => throw new NotSupportedException();
-        public Task SetStatusMessageAsync(string? statusMessage, CancellationToken cancellationToken) => throw new NotSupportedException();
-        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 }

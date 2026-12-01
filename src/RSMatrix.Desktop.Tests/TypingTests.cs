@@ -62,52 +62,14 @@ public class TypingTests
     }
 
     /// <summary>Records typing calls; sending succeeds, everything else finds nothing.</summary>
-    private sealed class TypingSession : IChatSession
+    private sealed class TypingSession : TestChatSession
     {
         public List<bool> TypingCalls { get; } = [];
-        public ChatUser CurrentUser { get; } = new("@me:example.org", "Me");
-        public ChatPresence? CurrentUserPresence => null;
-        public string ServerName => "example.org";
-        public long? MaxUploadSize => null;
 
-        public Task SetTypingAsync(string roomId, bool isTyping, CancellationToken cancellationToken)
+        public override Task SetTypingAsync(string roomId, bool isTyping, CancellationToken cancellationToken)
         {
             TypingCalls.Add(isTyping);
             return Task.CompletedTask;
         }
-
-        public Task<string> SendTextAsync(string roomId, string text, string? replyToEventId, string? threadRootId,
-            CancellationToken cancellationToken) => Task.FromResult("$sent");
-
-        public Task MarkAsReadAsync(string roomId, CancellationToken cancellationToken) => Task.CompletedTask;
-        public Task<HistoryPage> LoadHistoryAsync(string roomId, string? beforeEventId, int limit, CancellationToken cancellationToken)
-            => Task.FromResult(new HistoryPage([], false));
-        public Task<ChatMessage?> GetMessageAsync(string roomId, string eventId, CancellationToken cancellationToken)
-            => Task.FromResult<ChatMessage?>(null);
-
-        public IAsyncEnumerable<ChatEvent> ReadEventsAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
-        public Task<string> SendFileAsync(string roomId, OutgoingFile file, string? replyToEventId, string? threadRootId,
-            CancellationToken cancellationToken) => throw new NotSupportedException();
-        public Task MarkAsReadUpToAsync(string roomId, string eventId, CancellationToken cancellationToken)
-            => throw new NotSupportedException();
-        public Task EditMessageAsync(string roomId, string eventId, string text, CancellationToken cancellationToken)
-            => throw new NotSupportedException();
-        public Task DeleteMessageAsync(string roomId, string eventId, CancellationToken cancellationToken)
-            => throw new NotSupportedException();
-        public Task SendReactionAsync(string roomId, string targetEventId, string key, CancellationToken cancellationToken)
-            => throw new NotSupportedException();
-        public Task RemoveReactionAsync(string roomId, string targetEventId, string key, CancellationToken cancellationToken)
-            => throw new NotSupportedException();
-        public Task<IReadOnlyList<ChatReaction>?> GetReactionsAsync(string roomId, string eventId, CancellationToken cancellationToken)
-            => throw new NotSupportedException();
-        public Task<IReadOnlyList<ChatMember>> GetMembersAsync(string roomId, CancellationToken cancellationToken)
-            => throw new NotSupportedException();
-        public Task<byte[]?> DownloadMediaAsync(string mxcUri, CancellationToken cancellationToken) => throw new NotSupportedException();
-        public Task<byte[]?> DownloadThumbnailAsync(string mxcUri, int width, int height, bool crop, CancellationToken cancellationToken)
-            => throw new NotSupportedException();
-        public Task DownloadMediaAsync(string mxcUri, Stream destination, CancellationToken cancellationToken) => throw new NotSupportedException();
-        public Task SetPresenceAsync(PresenceState state, CancellationToken cancellationToken) => throw new NotSupportedException();
-        public Task SetStatusMessageAsync(string? statusMessage, CancellationToken cancellationToken) => throw new NotSupportedException();
-        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 }

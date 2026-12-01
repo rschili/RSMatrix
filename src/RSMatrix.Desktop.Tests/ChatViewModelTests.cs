@@ -1,7 +1,6 @@
 using System.Collections.ObjectModel;
 using RSMatrix.Desktop.Chat;
 using RSMatrix.Desktop.Content;
-using RSMatrix.Desktop.Sample;
 using RSMatrix.Desktop.ViewModels;
 
 namespace RSMatrix.Desktop.Tests;
@@ -67,7 +66,7 @@ public class ChatViewModelTests
     public async Task The_Window_Title_Shows_The_Selected_Room_Or_The_Server()
     {
         await using var chat = CreateChat();
-        await Assert.That(chat.WindowTitle).IsEqualTo("sample.local");
+        await Assert.That(chat.WindowTitle).IsEqualTo("example.org");
 
         chat.Apply(new MessageReceived(Room, Message("$root", Noon, "Root")));
         chat.Apply(new MessageReceived(Room, Message("$reply", Noon.AddMinutes(1), "Reply", threadRootId: "$root")));
@@ -83,7 +82,7 @@ public class ChatViewModelTests
     public async Task A_Room_Issue_Shows_Only_In_Its_Room()
     {
         await using var chat = CreateChat();
-        var general = Room with { RoomId = "!general:sample.local", Name = "General" };
+        var general = Room with { RoomId = "!general:example.org", Name = "General" };
         chat.Apply(new MessageReceived(general, Message("$1", Noon, "Hi")));
         chat.Apply(new MessageReceived(Room, Message("$2", Noon, "Hello")));
         var room = chat.Rooms.First(r => r.RoomId == Room.RoomId);
@@ -102,9 +101,17 @@ public class ChatViewModelTests
     [Test]
     public async Task The_Member_List_Follows_The_Selected_Room()
     {
-        await using var chat = CreateChat();
-        var general = Room with { RoomId = "!general:sample.local", Name = "General" };
-        var builds = Room with { RoomId = "!builds:sample.local", Name = "Builds" };
+        var general = Room with { RoomId = "!general:example.org", Name = "General" };
+        var builds = Room with { RoomId = "!builds:example.org", Name = "Builds" };
+        var session = new MembersSession
+        {
+            Members =
+            {
+                [general.RoomId] = [Joined("Me"), Joined("Bob"), Joined("Alice"), new(User("Frank"), IsInvited: true)],
+                [builds.RoomId] = [Joined("Build Bot"), Joined("Me"), Joined("Bob")],
+            },
+        };
+        await using var chat = new ChatViewModel(session, _ => { });
         chat.Apply(new MessageReceived(general, Message("$1", Noon, "Hi")));
         chat.Apply(new MessageReceived(builds, Message("$2", Noon, "Build passed")));
         chat.SelectedConversation = chat.Rooms.First(r => r.Name == "General");
@@ -112,12 +119,12 @@ public class ChatViewModelTests
         chat.ToggleMemberListCommand.Execute(null);
         await WaitUntil(() => chat.Members.Count > 0);
         await Assert.That(string.Join(",", chat.Members.Select(m => m.User.DisplayName)))
-            .IsEqualTo("Alice,Bob,Carol,Dave,Erin,Rob,Frank");
+            .IsEqualTo("Alice,Bob,Me,Frank");
         await Assert.That(chat.Members[^1].IsInvited).IsTrue();
 
         chat.SelectedConversation = chat.Rooms.First(r => r.Name == "Builds");
         await WaitUntil(() => chat.Members.Count == 3);
-        await Assert.That(string.Join(",", chat.Members.Select(m => m.User.DisplayName))).IsEqualTo("Bob,Build Bot,Rob");
+        await Assert.That(string.Join(",", chat.Members.Select(m => m.User.DisplayName))).IsEqualTo("Bob,Build Bot,Me");
 
         chat.ToggleMemberListCommand.Execute(null);
         await Assert.That(chat.Members.Count).IsEqualTo(0);
@@ -303,7 +310,19 @@ public class ChatViewModelTests
     }
 
     private static ChatViewModel CreateChat(string? roomIdToOpenAtStart = null)
-        => new(new SampleChatSession(Noon), _ => { }, getNow: () => Noon) { RoomIdToOpenAtStart = roomIdToOpenAtStart };
+        => new(new TestChatSession(), _ => { }, getNow: () => Noon) { RoomIdToOpenAtStart = roomIdToOpenAtStart };
+
+    private static ChatUser User(string name) => new($"@{name.ToLowerInvariant().Replace(' ', '-')}:example.org", name);
+
+    private static ChatMember Joined(string name) => new(User(name), IsInvited: false);
+
+    private sealed class MembersSession : TestChatSession
+    {
+        public Dictionary<string, IReadOnlyList<ChatMember>> Members { get; } = [];
+
+        public override Task<IReadOnlyList<ChatMember>> GetMembersAsync(string roomId, CancellationToken cancellationToken)
+            => Task.FromResult(Members.GetValueOrDefault(roomId, []));
+    }
 
     private static ChatMessage Message(string eventId, DateTimeOffset timestamp, string body, string? threadRootId = null)
         => new(Room.RoomId, eventId, Alice, timestamp, ChatMessageKind.Text, body, PlainTextParser.Parse(body),

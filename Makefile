@@ -1,4 +1,4 @@
-.PHONY: default build test ide clean-release publish matrix-up matrix-down matrix-logs matrix-status matrix-seed test-integration rust-peer desktop desktop-bob desktop-real desktop-sample desktop-snapshots desktop-layout-previews test-desktop
+.PHONY: default build test ide clean-release publish matrix-up matrix-down matrix-logs matrix-status matrix-seed test-integration rust-peer desktop desktop-bob desktop-real test-desktop
 
 MATRIX_PORT ?= 8008
 export MATRIX_PORT
@@ -36,9 +36,10 @@ matrix-logs:
 matrix-status:
 	bash $(HOMESERVER_DIR)/matrix-test-server.sh status
 
-# Rooms and messages for alice, bob and carol on a fresh server.
+# Rooms and messages for alice, bob and carol, and a showcase team chat for sam, on a fresh server.
 matrix-seed:
 	python3 $(HOMESERVER_DIR)/seed-rooms.py
+	python3 $(HOMESERVER_DIR)/seed-showcase.py
 
 # Signs in to the local server as DESKTOP_USER (make desktop DESKTOP_USER=bob).
 # Local data starts fresh, because a recreated server no longer knows the old device.
@@ -56,16 +57,6 @@ desktop-real:
 	dotnet run --project $(DESKTOP_PROJECT) -- --data-dir $(DESKTOP_REAL_DATA) 2>&1 | tee temp/desktop-real.log
 desktop-real-release:
 	dotnet run --configuration Release --project $(DESKTOP_PROJECT) -- --data-dir $(DESKTOP_REAL_DATA) 2>&1 | tee temp/desktop-real.log
-
-desktop-sample:
-	dotnet run --project $(DESKTOP_PROJECT) -- --sample
-
-# Renders the app with sample data into PNG files, without a display.
-desktop-snapshots:
-	dotnet run --project src/RSMatrix.Desktop.Snapshots -- temp/snapshots
-
-desktop-layout-previews:
-	dotnet run --project src/RSMatrix.Desktop.Snapshots -- --layout-previews src/RSMatrix.Desktop/Assets/LayoutPreviews
 
 test-desktop:
 	dotnet run --project src/RSMatrix.Desktop.Tests

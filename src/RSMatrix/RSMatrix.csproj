@@ -5,19 +5,18 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
 
-    <Version>1.4.0</Version>
     <Authors>Robert.Schili</Authors>
-    <Description>Simple text client implementation for the matrix.org chat protocol.</Description>
+    <Description>Client SDK implementation for the matrix.org chat protocol.</Description>
     <PackageTags>matrix.org chat client</PackageTags>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <RepositoryUrl>https://github.com/rschili/RSMatrix</RepositoryUrl>
-    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageReadmeFile>sdk.md</PackageReadmeFile>
   </PropertyGroup>
 
   <ItemGroup>
     <InternalsVisibleTo Include="RSMatrix.Tests" />
     <InternalsVisibleTo Include="RSMatrix.IntegrationTests" />
-    <None Include="../../README.md" Pack="true" PackagePath="\" />
+    <None Include="../../docs/sdk.md" Pack="true" PackagePath="\" />
   </ItemGroup>
 
   <ItemGroup>

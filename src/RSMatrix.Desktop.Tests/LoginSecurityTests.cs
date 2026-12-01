@@ -207,23 +207,24 @@ public class LoginSecurityTests
         await Assert.That(ended).IsTrue();
     }
 
-    private sealed class SecuritySession(LoginSecurity security) : IChatSession
+    private sealed class SecuritySession(LoginSecurity security) : TestChatSession
     {
-        public LoginSecurity Security { get; } = security;
+        public override LoginSecurity Security { get; } = security;
         public int SetUpCount { get; private set; }
         public Exception? SetUpFailure { get; set; }
         public string? ConfirmedWith { get; private set; }
         public string? ResetWith { get; private set; }
         public bool SignedOut { get; private set; }
         public bool Disposed { get; private set; }
+        public FakeEmojiConfirmation Confirmation { get; } = new();
 
-        public Task<string> SetUpEncryptionAsync()
+        public override Task<string> SetUpEncryptionAsync()
         {
             SetUpCount++;
             return SetUpFailure != null ? Task.FromException<string>(SetUpFailure) : Task.FromResult("NEW KEY");
         }
 
-        public Task ConfirmWithRecoveryKeyAsync(string recoveryKey)
+        public override Task ConfirmWithRecoveryKeyAsync(string recoveryKey)
         {
             if (recoveryKey != "RIGHT KEY")
                 return Task.FromException(new ArgumentException("The recovery key does not belong to the account."));
@@ -231,64 +232,26 @@ public class LoginSecurityTests
             return Task.CompletedTask;
         }
 
-        public Task<string> ResetEncryptionAsync(string password)
+        public override Task<string> ResetEncryptionAsync(string password)
         {
             ResetWith = password;
             return Task.FromResult("RESET KEY");
         }
 
-        public FakeEmojiConfirmation Confirmation { get; } = new();
-
-        public Task<IEmojiConfirmation> ConfirmFromOtherAppAsync(CancellationToken cancellationToken)
+        public override Task<IEmojiConfirmation> ConfirmFromOtherAppAsync(CancellationToken cancellationToken)
             => Task.FromResult<IEmojiConfirmation>(Confirmation);
 
-        public Task SignOutAsync()
+        public override Task SignOutAsync()
         {
             SignedOut = true;
             return Task.CompletedTask;
         }
 
-        public ValueTask DisposeAsync()
+        public override ValueTask DisposeAsync()
         {
             Disposed = true;
             return ValueTask.CompletedTask;
         }
-
-        public ChatUser CurrentUser { get; } = new("@me:example.org", "Me");
-        public ChatPresence? CurrentUserPresence => null;
-        public string ServerName => "example.org";
-        public long? MaxUploadSize => null;
-        public IAsyncEnumerable<ChatEvent> ReadEventsAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
-        public Task<string> SendTextAsync(string roomId, string text, string? replyToEventId, string? threadRootId,
-            CancellationToken cancellationToken) => throw new NotSupportedException();
-        public Task<string> SendFileAsync(string roomId, OutgoingFile file, string? replyToEventId, string? threadRootId,
-            CancellationToken cancellationToken) => throw new NotSupportedException();
-        public Task MarkAsReadUpToAsync(string roomId, string eventId, CancellationToken cancellationToken)
-            => throw new NotSupportedException();
-        public Task EditMessageAsync(string roomId, string eventId, string text, CancellationToken cancellationToken)
-            => throw new NotSupportedException();
-        public Task DeleteMessageAsync(string roomId, string eventId, CancellationToken cancellationToken)
-            => throw new NotSupportedException();
-        public Task SendReactionAsync(string roomId, string targetEventId, string key, CancellationToken cancellationToken)
-            => throw new NotSupportedException();
-        public Task RemoveReactionAsync(string roomId, string targetEventId, string key, CancellationToken cancellationToken)
-            => throw new NotSupportedException();
-        public Task<HistoryPage> LoadHistoryAsync(string roomId, string? beforeEventId, int limit, CancellationToken cancellationToken)
-            => throw new NotSupportedException();
-        public Task<ChatMessage?> GetMessageAsync(string roomId, string eventId, CancellationToken cancellationToken)
-            => throw new NotSupportedException();
-        public Task MarkAsReadAsync(string roomId, CancellationToken cancellationToken) => throw new NotSupportedException();
-        public Task<IReadOnlyList<ChatReaction>?> GetReactionsAsync(string roomId, string eventId, CancellationToken cancellationToken)
-            => throw new NotSupportedException();
-        public Task<IReadOnlyList<ChatMember>> GetMembersAsync(string roomId, CancellationToken cancellationToken)
-            => throw new NotSupportedException();
-        public Task<byte[]?> DownloadMediaAsync(string mxcUri, CancellationToken cancellationToken) => throw new NotSupportedException();
-        public Task DownloadMediaAsync(string mxcUri, Stream destination, CancellationToken cancellationToken)
-            => throw new NotSupportedException();
-        public Task<byte[]?> DownloadThumbnailAsync(string mxcUri, int width, int height, bool crop, CancellationToken cancellationToken)
-            => throw new NotSupportedException();
-        public Task SetPresenceAsync(PresenceState state, CancellationToken cancellationToken) => Task.CompletedTask;
-        public Task SetStatusMessageAsync(string? statusMessage, CancellationToken cancellationToken) => Task.CompletedTask;
     }
 
     private sealed class FakeEmojiConfirmation : IEmojiConfirmation

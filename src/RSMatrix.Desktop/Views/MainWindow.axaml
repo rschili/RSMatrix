@@ -23,5 +23,6 @@
     </StackPanel>
     <ContentControl Content="{Binding Login}" />
     <ContentControl Content="{Binding Settings}" />
+    <ContentControl Content="{Binding About}" />
   </Panel>
 </Window>
