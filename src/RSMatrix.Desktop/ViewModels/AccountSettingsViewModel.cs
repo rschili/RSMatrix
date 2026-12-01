@@ -3,7 +3,7 @@ using CommunityToolkit.Mvvm.Input;
 
 namespace RSMatrix.Desktop.ViewModels;
 
-/// <summary>Account settings: the user's profile and the people they ignore.</summary>
+/// <summary>Account settings: the user's profile, the people they ignore and their devices.</summary>
 public sealed partial class AccountSettingsViewModel : ObservableObject
 {
     private readonly ChatViewModel _chat;
@@ -15,7 +15,10 @@ public sealed partial class AccountSettingsViewModel : ObservableObject
         _close = close;
         Profile = CreateProfile();
         RefreshIgnoredUsers();
+        Devices = new DevicesViewModel(chat);
     }
+
+    public DevicesViewModel Devices { get; }
 
     /// <summary>Replaced by a fresh one after saving, so Save is off until the next change.</summary>
     [ObservableProperty]

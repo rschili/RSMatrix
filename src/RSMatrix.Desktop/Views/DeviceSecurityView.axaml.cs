@@ -8,11 +8,11 @@ using RSMatrix.Desktop.ViewModels;
 
 namespace RSMatrix.Desktop.Views;
 
-public partial class LoginSecurityView : UserControl
+public partial class DeviceSecurityView : UserControl
 {
-    private LoginSecurityViewModel? _viewModel;
+    private DeviceSecurityViewModel? _viewModel;
 
-    public LoginSecurityView()
+    public DeviceSecurityView()
     {
         InitializeComponent();
     }
@@ -22,7 +22,7 @@ public partial class LoginSecurityView : UserControl
         base.OnDataContextChanged(e);
         if (_viewModel != null)
             _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
-        _viewModel = DataContext as LoginSecurityViewModel;
+        _viewModel = DataContext as DeviceSecurityViewModel;
         if (_viewModel != null)
             _viewModel.PropertyChanged += OnViewModelPropertyChanged;
         FocusInput();
@@ -36,7 +36,7 @@ public partial class LoginSecurityView : UserControl
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(LoginSecurityViewModel.Page))
+        if (e.PropertyName == nameof(DeviceSecurityViewModel.Page))
             FocusInput();
     }
 
@@ -44,8 +44,8 @@ public partial class LoginSecurityView : UserControl
     {
         var input = _viewModel?.Page switch
         {
-            LoginSecurityPage.Confirm => RecoveryKeyBox,
-            LoginSecurityPage.Reset => PasswordBox,
+            DeviceSecurityPage.Verify => RecoveryKeyBox,
+            DeviceSecurityPage.Reset => PasswordBox,
             _ => null,
         };
         if (input != null)

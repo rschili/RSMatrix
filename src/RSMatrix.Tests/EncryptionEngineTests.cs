@@ -315,7 +315,7 @@ public class EncryptionEngineTests
         var accountDataBefore = new Dictionary<string, string>(fixture.AccountData);
 
         await Assert.That(async () => await fixture.Context.Client.ResetEncryptionAsync("wrong-password"))
-            .Throws<MatrixResponseException>();
+            .Throws<ArgumentException>().WithMessageContaining("The password is wrong.");
 
         await Assert.That(fixture.AccountData).IsEquivalentTo(accountDataBefore);
         await Assert.That(fixture.Context.Client.EncryptionState).IsEqualTo(EncryptionState.DeviceNotVerified);

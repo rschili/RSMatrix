@@ -11,8 +11,8 @@
     <DataTemplate DataType="vm:ChatViewModel">
       <views:ChatView />
     </DataTemplate>
-    <DataTemplate DataType="vm:LoginSecurityViewModel">
-      <views:LoginSecurityView />
+    <DataTemplate DataType="vm:DeviceSecurityViewModel">
+      <views:DeviceSecurityView />
     </DataTemplate>
     <DataTemplate DataType="vm:LoginViewModel">
       <views:LoginView />
@@ -35,8 +35,8 @@
     <DataTemplate DataType="vm:MessageSourceViewModel">
       <views:MessageSourceDialog />
     </DataTemplate>
-    <DataTemplate DataType="vm:LoginApprovalViewModel">
-      <views:LoginApprovalDialog />
+    <DataTemplate DataType="vm:DeviceVerificationRequestViewModel">
+      <views:DeviceVerificationRequestDialog />
     </DataTemplate>
     <!-- A person in a settings list, with one action -->
     <DataTemplate DataType="vm:PersonRowViewModel">

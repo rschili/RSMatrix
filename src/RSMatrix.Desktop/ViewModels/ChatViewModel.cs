@@ -37,37 +37,37 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         ShowSecurityScreen(null);
     }
 
-    private LoginSecurity _security;
+    private DeviceSecurity _security;
 
-    /// <summary>Covers the chats until this login can take part in them. Null when it can.</summary>
+    /// <summary>Covers the chats until this device can take part in them. Null when it can.</summary>
     [ObservableProperty]
-    public partial LoginSecurityViewModel? SecurityScreen { get; private set; }
+    public partial DeviceSecurityViewModel? SecurityScreen { get; private set; }
 
     private void ShowSecurityScreen(string? notice)
     {
-        if (_security == LoginSecurity.Confirmed)
+        if (_security == DeviceSecurity.Verified)
         {
-            if (SecurityScreen?.Page != LoginSecurityPage.RecoveryKey)
+            if (SecurityScreen?.Page != DeviceSecurityPage.RecoveryKey)
                 CloseSecurityScreen();
             return;
         }
         CloseSecurityScreen();
-        LoginSecurityViewModel? screen = null;
-        screen = new LoginSecurityViewModel(_session, _security, notice, () =>
+        DeviceSecurityViewModel? screen = null;
+        screen = new DeviceSecurityViewModel(_session, _security, notice, () =>
         {
             if (SecurityScreen != screen)
                 return;
-            _security = LoginSecurity.Confirmed;
+            _security = DeviceSecurity.Verified;
             SecurityScreen = null;
         }, SignOutAsync);
         SecurityScreen = screen;
-        if (_security == LoginSecurity.EncryptionNotSetUp)
+        if (_security == DeviceSecurity.EncryptionNotSetUp)
             screen.SetUpCommand.Execute(null);
     }
 
     private void CloseSecurityScreen()
     {
-        _ = SecurityScreen?.StopEmojiConfirmationAsync();
+        _ = SecurityScreen?.StopEmojiVerificationAsync();
         SecurityScreen = null;
     }
 
@@ -313,6 +313,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             RequestComposerFocus();
         });
         AccountSettings = settings;
+        _ = settings.Devices.LoadAsync();
     }
 
     /// <summary>The open Server info dialog, if any.</summary>
@@ -369,24 +370,24 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         _ = settings.LoadAsync();
     }
 
-    /// <summary>The open dialog for another login that asks to be confirmed, if any.</summary>
+    /// <summary>The open dialog for another device that asks to be verified, if any.</summary>
     [ObservableProperty]
-    public partial LoginApprovalViewModel? LoginApproval { get; private set; }
+    public partial DeviceVerificationRequestViewModel? DeviceVerificationRequest { get; private set; }
 
-    /// <summary>Requests that come while one is open are ignored; the other login can ask again.</summary>
-    private void AskAboutLoginApproval(ILoginApproval approval)
+    /// <summary>Requests that come while one is open are ignored; the other device can ask again.</summary>
+    private void AskAboutDeviceVerification(IDeviceVerificationRequest request)
     {
-        if (LoginApproval != null || approval.Expired.IsCancellationRequested)
+        if (DeviceVerificationRequest != null || request.Expired.IsCancellationRequested)
             return;
-        LoginApprovalViewModel? dialog = null;
-        dialog = new LoginApprovalViewModel(approval, () =>
+        DeviceVerificationRequestViewModel? dialog = null;
+        dialog = new DeviceVerificationRequestViewModel(request, () =>
         {
-            if (LoginApproval != dialog)
+            if (DeviceVerificationRequest != dialog)
                 return;
-            LoginApproval = null;
+            DeviceVerificationRequest = null;
             RequestComposerFocus();
         });
-        LoginApproval = dialog;
+        DeviceVerificationRequest = dialog;
     }
 
     /// <summary>The question shown over the chat, if any. Further questions wait until it is answered.</summary>
@@ -706,7 +707,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     [RelayCommand]
     private void AskToSignOut()
         => Ask(new QuestionViewModel("Sign out?",
-            "Signing out removes this login from your account. You'll need your password to sign in again.",
+            "Signing out removes this device from your account. You'll need your password to sign in again.",
             [QuestionChoice.Cancel(), new("Sign out", SignOutFromMenuAsync, IsAccent: true)]));
 
     private async Task SignOutFromMenuAsync()
@@ -752,8 +753,8 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             case InviteReceived invite:
                 AskAboutInvite(invite);
                 break;
-            case LoginApprovalRequested requested:
-                AskAboutLoginApproval(requested.Approval);
+            case DeviceVerificationRequested requested:
+                AskAboutDeviceVerification(requested.Request);
                 break;
             case RoomUpdated updated when _roomsById.TryGetValue(updated.Room.RoomId, out var room):
                 var (wasDirect, hadUnread, wasFavourite) = (room.IsDirect, room.HasUnread, room.IsFavourite);
@@ -821,8 +822,8 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             case IssueReported issue:
                 ReportIssue(issue.Message, issue.RoomId is { } issueRoomId ? _roomsById.GetValueOrDefault(issueRoomId) : null);
                 break;
-            case LoginSecurityChanged changed:
-                var notice = _security == LoginSecurity.EncryptionNotSetUp
+            case DeviceSecurityChanged changed:
+                var notice = _security == DeviceSecurity.EncryptionNotSetUp
                     ? "Encryption was set up for your account in another app."
                     : "Your encryption was reset in another app.";
                 _security = changed.Security;

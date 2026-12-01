@@ -228,7 +228,7 @@ public partial class ChatView : UserControl
     /// <summary>While a dialog is open, the focus goes back there, so Esc still closes it.</summary>
     private void OnComposerFocusRequested()
     {
-        if ((LoginApprovalHost.Presenter?.Child ?? RoomSettingsHost.Presenter?.Child ?? AccountSettingsHost.Presenter?.Child
+        if ((DeviceVerificationRequestHost.Presenter?.Child ?? RoomSettingsHost.Presenter?.Child ?? AccountSettingsHost.Presenter?.Child
                 ?? ServerInfoHost.Presenter?.Child ?? MessageSourceHost.Presenter?.Child) is { } dialog)
             dialog.Focus();
         else

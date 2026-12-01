@@ -3,17 +3,17 @@ using RSMatrix.Desktop.ViewModels;
 
 namespace RSMatrix.Desktop.Tests;
 
-public class LoginSecurityTests
+public class DeviceSecurityTests
 {
     [Test]
     public async Task Account_Without_Encryption_Gets_It_And_Sees_The_Recovery_Key_Before_The_Chats()
     {
-        var session = new SecuritySession(LoginSecurity.EncryptionNotSetUp);
+        var session = new SecuritySession(DeviceSecurity.EncryptionNotSetUp);
         await using var chat = new ChatViewModel(session, _ => { });
 
         var screen = chat.SecurityScreen!;
         await Assert.That(session.SetUpCount).IsEqualTo(1);
-        await Assert.That(screen.Page).IsEqualTo(LoginSecurityPage.RecoveryKey);
+        await Assert.That(screen.Page).IsEqualTo(DeviceSecurityPage.RecoveryKey);
         await Assert.That(screen.RecoveryKey).IsEqualTo("NEW KEY");
 
         screen.ContinueCommand.Execute(null);
@@ -23,153 +23,153 @@ public class LoginSecurityTests
     [Test]
     public async Task Failed_Setup_Shows_The_Error_And_Can_Be_Retried()
     {
-        var session = new SecuritySession(LoginSecurity.EncryptionNotSetUp) { SetUpFailure = new InvalidOperationException("offline") };
+        var session = new SecuritySession(DeviceSecurity.EncryptionNotSetUp) { SetUpFailure = new InvalidOperationException("offline") };
         await using var chat = new ChatViewModel(session, _ => { });
 
         var screen = chat.SecurityScreen!;
-        await Assert.That(screen.Page).IsEqualTo(LoginSecurityPage.SettingUp);
+        await Assert.That(screen.Page).IsEqualTo(DeviceSecurityPage.SettingUp);
         await Assert.That(screen.ErrorMessage).IsEqualTo("Encryption couldn't be set up: offline");
 
         session.SetUpFailure = null;
         await screen.SetUpCommand.ExecuteAsync(null);
-        await Assert.That(screen.Page).IsEqualTo(LoginSecurityPage.RecoveryKey);
+        await Assert.That(screen.Page).IsEqualTo(DeviceSecurityPage.RecoveryKey);
         await Assert.That(screen.ErrorMessage).IsNull();
     }
 
     [Test]
-    public async Task Unconfirmed_Login_Is_Confirmed_With_The_Recovery_Key()
+    public async Task Unverified_Device_Is_Verified_With_The_Recovery_Key()
     {
-        var session = new SecuritySession(LoginSecurity.NotConfirmed);
+        var session = new SecuritySession(DeviceSecurity.NotVerified);
         await using var chat = new ChatViewModel(session, _ => { });
         var screen = chat.SecurityScreen!;
-        await Assert.That(screen.Page).IsEqualTo(LoginSecurityPage.Confirm);
+        await Assert.That(screen.Page).IsEqualTo(DeviceSecurityPage.Verify);
         await Assert.That(screen.Notice).IsNull();
-        await Assert.That(screen.ConfirmCommand.CanExecute(null)).IsFalse();
+        await Assert.That(screen.VerifyCommand.CanExecute(null)).IsFalse();
 
         screen.EnteredRecoveryKey = "WRONG";
-        await screen.ConfirmCommand.ExecuteAsync(null);
+        await screen.VerifyCommand.ExecuteAsync(null);
         await Assert.That(screen.ErrorMessage).IsEqualTo("That recovery key doesn't match your account.");
         await Assert.That(chat.SecurityScreen).IsSameReferenceAs(screen);
 
         screen.EnteredRecoveryKey = "  RIGHT KEY \n";
-        await screen.ConfirmCommand.ExecuteAsync(null);
-        await Assert.That(session.ConfirmedWith).IsEqualTo("RIGHT KEY");
+        await screen.VerifyCommand.ExecuteAsync(null);
+        await Assert.That(session.VerifiedWith).IsEqualTo("RIGHT KEY");
         await Assert.That(chat.SecurityScreen).IsNull();
     }
 
     [Test]
-    public async Task Matching_Emojis_From_Another_App_Confirm_The_Login()
+    public async Task Matching_Emojis_From_Another_Device_Verify_This_One()
     {
-        var session = new SecuritySession(LoginSecurity.NotConfirmed);
+        var session = new SecuritySession(DeviceSecurity.NotVerified);
         await using var chat = new ChatViewModel(session, _ => { });
         var screen = chat.SecurityScreen!;
 
-        var asking = screen.ConfirmFromOtherAppCommand.ExecuteAsync(null);
-        await Assert.That(screen.Page).IsEqualTo(LoginSecurityPage.WaitingForOtherApp);
-        session.Confirmation.Emojis.SetResult([new("🐶", "Dog"), new("🔑", "Key")]);
+        var asking = screen.VerifyFromOtherDeviceCommand.ExecuteAsync(null);
+        await Assert.That(screen.Page).IsEqualTo(DeviceSecurityPage.WaitingForOtherDevice);
+        session.Verification.Emojis.SetResult([new("🐶", "Dog"), new("🔑", "Key")]);
         await asking;
-        await Assert.That(screen.Page).IsEqualTo(LoginSecurityPage.CompareEmojis);
+        await Assert.That(screen.Page).IsEqualTo(DeviceSecurityPage.CompareEmojis);
         await Assert.That(screen.Emojis.Select(e => e.Name)).IsEquivalentTo(["Dog", "Key"]);
 
         await screen.EmojisMatchCommand.ExecuteAsync(null);
-        await Assert.That(session.Confirmation.Confirmed).IsTrue();
-        await Assert.That(session.Confirmation.Disposed).IsTrue();
+        await Assert.That(session.Verification.Confirmed).IsTrue();
+        await Assert.That(session.Verification.Disposed).IsTrue();
         await Assert.That(chat.SecurityScreen).IsNull();
     }
 
     [Test]
     public async Task Emojis_That_Do_Not_Match_Cancel_And_Go_Back()
     {
-        var session = new SecuritySession(LoginSecurity.NotConfirmed);
+        var session = new SecuritySession(DeviceSecurity.NotVerified);
         await using var chat = new ChatViewModel(session, _ => { });
         var screen = chat.SecurityScreen!;
-        var asking = screen.ConfirmFromOtherAppCommand.ExecuteAsync(null);
-        session.Confirmation.Emojis.SetResult([new("🐶", "Dog")]);
+        var asking = screen.VerifyFromOtherDeviceCommand.ExecuteAsync(null);
+        session.Verification.Emojis.SetResult([new("🐶", "Dog")]);
         await asking;
 
         await screen.EmojisDoNotMatchCommand.ExecuteAsync(null);
 
-        await Assert.That(session.Confirmation.Disposed).IsTrue();
-        await Assert.That(session.Confirmation.Confirmed).IsFalse();
-        await Assert.That(screen.Page).IsEqualTo(LoginSecurityPage.Confirm);
-        await Assert.That(screen.ErrorMessage).IsEqualTo("This login wasn't confirmed, because the emojis didn't match.");
+        await Assert.That(session.Verification.Disposed).IsTrue();
+        await Assert.That(session.Verification.Confirmed).IsFalse();
+        await Assert.That(screen.Page).IsEqualTo(DeviceSecurityPage.Verify);
+        await Assert.That(screen.ErrorMessage).IsEqualTo("This device wasn't verified, because the emojis didn't match.");
     }
 
     [Test]
     public async Task Other_App_Cancelling_Goes_Back_And_Says_Why()
     {
-        var session = new SecuritySession(LoginSecurity.NotConfirmed);
+        var session = new SecuritySession(DeviceSecurity.NotVerified);
         await using var chat = new ChatViewModel(session, _ => { });
         var screen = chat.SecurityScreen!;
-        var asking = screen.ConfirmFromOtherAppCommand.ExecuteAsync(null);
+        var asking = screen.VerifyFromOtherDeviceCommand.ExecuteAsync(null);
 
-        session.Confirmation.Emojis.SetException(new InvalidOperationException("The other app cancelled."));
+        session.Verification.Emojis.SetException(new InvalidOperationException("The other device cancelled."));
         await asking;
 
-        await Assert.That(screen.Page).IsEqualTo(LoginSecurityPage.Confirm);
-        await Assert.That(screen.ErrorMessage).IsEqualTo("The other app cancelled.");
-        await Assert.That(session.Confirmation.Disposed).IsTrue();
+        await Assert.That(screen.Page).IsEqualTo(DeviceSecurityPage.Verify);
+        await Assert.That(screen.ErrorMessage).IsEqualTo("The other device cancelled.");
+        await Assert.That(session.Verification.Disposed).IsTrue();
     }
 
     [Test]
     public async Task Cancel_While_Waiting_Stops_Asking()
     {
-        var session = new SecuritySession(LoginSecurity.NotConfirmed);
+        var session = new SecuritySession(DeviceSecurity.NotVerified);
         await using var chat = new ChatViewModel(session, _ => { });
         var screen = chat.SecurityScreen!;
-        var asking = screen.ConfirmFromOtherAppCommand.ExecuteAsync(null);
+        var asking = screen.VerifyFromOtherDeviceCommand.ExecuteAsync(null);
 
         await screen.StopWaitingCommand.ExecuteAsync(null);
-        session.Confirmation.Emojis.SetException(new InvalidOperationException("cancelled"));
+        session.Verification.Emojis.SetException(new InvalidOperationException("cancelled"));
         await asking;
 
-        await Assert.That(session.Confirmation.Disposed).IsTrue();
-        await Assert.That(screen.Page).IsEqualTo(LoginSecurityPage.Confirm);
+        await Assert.That(session.Verification.Disposed).IsTrue();
+        await Assert.That(screen.Page).IsEqualTo(DeviceSecurityPage.Verify);
         await Assert.That(screen.ErrorMessage).IsNull();
     }
 
     [Test]
     public async Task Lost_Recovery_Key_Resets_Encryption_With_The_Password_And_Shows_The_New_Key()
     {
-        var session = new SecuritySession(LoginSecurity.NotConfirmed);
+        var session = new SecuritySession(DeviceSecurity.NotVerified);
         await using var chat = new ChatViewModel(session, _ => { });
         var screen = chat.SecurityScreen!;
 
         screen.ShowResetCommand.Execute(null);
-        await Assert.That(screen.Page).IsEqualTo(LoginSecurityPage.Reset);
+        await Assert.That(screen.Page).IsEqualTo(DeviceSecurityPage.Reset);
         await Assert.That(screen.ResetCommand.CanExecute(null)).IsFalse();
         screen.Password = "secret";
         await screen.ResetCommand.ExecuteAsync(null);
 
         await Assert.That(session.ResetWith).IsEqualTo("secret");
         await Assert.That(screen.Password).IsEqualTo("");
-        await Assert.That(screen.Page).IsEqualTo(LoginSecurityPage.RecoveryKey);
+        await Assert.That(screen.Page).IsEqualTo(DeviceSecurityPage.RecoveryKey);
         await Assert.That(screen.RecoveryKey).IsEqualTo("RESET KEY");
     }
 
     [Test]
-    [Arguments(LoginSecurity.Confirmed, "Your encryption was reset in another app.")]
-    [Arguments(LoginSecurity.EncryptionNotSetUp, "Encryption was set up for your account in another app.")]
-    public async Task Change_From_Another_App_Covers_The_Chats_And_Says_What_Happened(LoginSecurity before, string notice)
+    [Arguments(DeviceSecurity.Verified, "Your encryption was reset in another app.")]
+    [Arguments(DeviceSecurity.EncryptionNotSetUp, "Encryption was set up for your account in another app.")]
+    public async Task Change_From_Another_App_Covers_The_Chats_And_Says_What_Happened(DeviceSecurity before, string notice)
     {
         // Setting up fails here, so the account is still without encryption when the other app sets it up.
         var session = new SecuritySession(before) { SetUpFailure = new InvalidOperationException("offline") };
         await using var chat = new ChatViewModel(session, _ => { });
 
-        chat.Apply(new LoginSecurityChanged(LoginSecurity.NotConfirmed));
+        chat.Apply(new DeviceSecurityChanged(DeviceSecurity.NotVerified));
 
-        await Assert.That(chat.SecurityScreen!.Page).IsEqualTo(LoginSecurityPage.Confirm);
+        await Assert.That(chat.SecurityScreen!.Page).IsEqualTo(DeviceSecurityPage.Verify);
         await Assert.That(chat.SecurityScreen.Notice).IsEqualTo(notice);
     }
 
     [Test]
     public async Task Reset_After_Our_Own_Setup_Says_It_Was_Reset()
     {
-        var session = new SecuritySession(LoginSecurity.EncryptionNotSetUp);
+        var session = new SecuritySession(DeviceSecurity.EncryptionNotSetUp);
         await using var chat = new ChatViewModel(session, _ => { });
         chat.SecurityScreen!.ContinueCommand.Execute(null);
 
-        chat.Apply(new LoginSecurityChanged(LoginSecurity.NotConfirmed));
+        chat.Apply(new DeviceSecurityChanged(DeviceSecurity.NotVerified));
 
         await Assert.That(chat.SecurityScreen!.Notice).IsEqualTo("Your encryption was reset in another app.");
     }
@@ -177,7 +177,7 @@ public class LoginSecurityTests
     [Test]
     public async Task Sign_Out_Removes_The_Login_And_Ends_The_Session()
     {
-        var session = new SecuritySession(LoginSecurity.NotConfirmed);
+        var session = new SecuritySession(DeviceSecurity.NotVerified);
         var ended = false;
         string? error = "not called";
         await using var chat = new ChatViewModel(session, e => { ended = true; error = e; });
@@ -193,7 +193,7 @@ public class LoginSecurityTests
     [Test]
     public async Task Sign_Out_From_The_Menu_Asks_First()
     {
-        var session = new SecuritySession(LoginSecurity.Confirmed);
+        var session = new SecuritySession(DeviceSecurity.Verified);
         var ended = false;
         await using var chat = new ChatViewModel(session, _ => ended = true);
 
@@ -207,16 +207,16 @@ public class LoginSecurityTests
         await Assert.That(ended).IsTrue();
     }
 
-    private sealed class SecuritySession(LoginSecurity security) : TestChatSession
+    private sealed class SecuritySession(DeviceSecurity security) : TestChatSession
     {
-        public override LoginSecurity Security { get; } = security;
+        public override DeviceSecurity Security { get; } = security;
         public int SetUpCount { get; private set; }
         public Exception? SetUpFailure { get; set; }
-        public string? ConfirmedWith { get; private set; }
+        public string? VerifiedWith { get; private set; }
         public string? ResetWith { get; private set; }
         public bool SignedOut { get; private set; }
         public bool Disposed { get; private set; }
-        public FakeEmojiConfirmation Confirmation { get; } = new();
+        public FakeEmojiVerification Verification { get; } = new();
 
         public override Task<string> SetUpEncryptionAsync()
         {
@@ -224,11 +224,11 @@ public class LoginSecurityTests
             return SetUpFailure != null ? Task.FromException<string>(SetUpFailure) : Task.FromResult("NEW KEY");
         }
 
-        public override Task ConfirmWithRecoveryKeyAsync(string recoveryKey)
+        public override Task VerifyWithRecoveryKeyAsync(string recoveryKey)
         {
             if (recoveryKey != "RIGHT KEY")
                 return Task.FromException(new ArgumentException("The recovery key does not belong to the account."));
-            ConfirmedWith = recoveryKey;
+            VerifiedWith = recoveryKey;
             return Task.CompletedTask;
         }
 
@@ -238,8 +238,8 @@ public class LoginSecurityTests
             return Task.FromResult("RESET KEY");
         }
 
-        public override Task<IEmojiConfirmation> ConfirmFromOtherAppAsync(CancellationToken cancellationToken)
-            => Task.FromResult<IEmojiConfirmation>(Confirmation);
+        public override Task<IEmojiVerification> VerifyFromOtherDeviceAsync(CancellationToken cancellationToken)
+            => Task.FromResult<IEmojiVerification>(Verification);
 
         public override Task SignOutAsync()
         {
@@ -254,13 +254,13 @@ public class LoginSecurityTests
         }
     }
 
-    private sealed class FakeEmojiConfirmation : IEmojiConfirmation
+    private sealed class FakeEmojiVerification : IEmojiVerification
     {
-        public TaskCompletionSource<IReadOnlyList<ConfirmationEmoji>> Emojis { get; } = new();
+        public TaskCompletionSource<IReadOnlyList<VerificationEmoji>> Emojis { get; } = new();
         public bool Confirmed { get; private set; }
         public bool Disposed { get; private set; }
 
-        public Task<IReadOnlyList<ConfirmationEmoji>> GetEmojisAsync(CancellationToken cancellationToken) => Emojis.Task;
+        public Task<IReadOnlyList<VerificationEmoji>> GetEmojisAsync(CancellationToken cancellationToken) => Emojis.Task;
 
         public Task ConfirmAsync(CancellationToken cancellationToken)
         {

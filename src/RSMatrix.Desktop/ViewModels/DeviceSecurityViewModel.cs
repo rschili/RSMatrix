@@ -4,7 +4,7 @@ using RSMatrix.Desktop.Chat;
 
 namespace RSMatrix.Desktop.ViewModels;
 
-public enum LoginSecurityPage
+public enum DeviceSecurityPage
 {
     /// <summary>Encryption is being set up for an account without it.</summary>
     SettingUp,
@@ -12,13 +12,13 @@ public enum LoginSecurityPage
     /// <summary>Shows the new recovery key after setting up or resetting encryption.</summary>
     RecoveryKey,
 
-    /// <summary>Offers to confirm this login from another app, or asks for the recovery key.</summary>
-    Confirm,
+    /// <summary>Offers to verify this device from another device, or asks for the recovery key.</summary>
+    Verify,
 
-    /// <summary>Waits until another app accepts to confirm this login.</summary>
-    WaitingForOtherApp,
+    /// <summary>Waits until another device accepts to verify this one.</summary>
+    WaitingForOtherDevice,
 
-    /// <summary>Shows the emojis to compare with the other app.</summary>
+    /// <summary>Shows the emojis to compare with the other device.</summary>
     CompareEmojis,
 
     /// <summary>Replaces the account's encryption when the recovery key is lost.</summary>
@@ -26,10 +26,10 @@ public enum LoginSecurityPage
 }
 
 /// <summary>
-/// The screen that covers the app until this login can take part in chats: it sets up encryption for an account
-/// without it, or confirms the login. It also comes back when another app changes the account's encryption.
+/// The screen that covers the app until this device can take part in chats: it sets up encryption for an account
+/// without it, or verifies the device. It also comes back when another app changes the account's encryption.
 /// </summary>
-public sealed partial class LoginSecurityViewModel : ObservableObject
+public sealed partial class DeviceSecurityViewModel : ObservableObject
 {
     private readonly IChatSession _session;
     private readonly Action _close;
@@ -37,39 +37,39 @@ public sealed partial class LoginSecurityViewModel : ObservableObject
 
     /// <param name="notice">Says why the screen came back during a session, or null at sign-in.</param>
     /// <param name="close">Closes the screen and shows the chats.</param>
-    /// <param name="signOut">Removes this login and ends the session.</param>
-    public LoginSecurityViewModel(IChatSession session, LoginSecurity security, string? notice, Action close, Func<Task> signOut)
+    /// <param name="signOut">Removes this device and ends the session.</param>
+    public DeviceSecurityViewModel(IChatSession session, DeviceSecurity security, string? notice, Action close, Func<Task> signOut)
     {
         _session = session;
         Notice = notice;
         _close = close;
         _signOut = signOut;
-        Page = security == LoginSecurity.EncryptionNotSetUp ? LoginSecurityPage.SettingUp : LoginSecurityPage.Confirm;
+        Page = security == DeviceSecurity.EncryptionNotSetUp ? DeviceSecurityPage.SettingUp : DeviceSecurityPage.Verify;
     }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsSettingUp), nameof(IsShowingRecoveryKey), nameof(IsConfirming), nameof(IsResetting),
-        nameof(IsWaitingForOtherApp), nameof(IsComparingEmojis))]
-    public partial LoginSecurityPage Page { get; private set; }
+    [NotifyPropertyChangedFor(nameof(IsSettingUp), nameof(IsShowingRecoveryKey), nameof(IsVerifying), nameof(IsResetting),
+        nameof(IsWaitingForOtherDevice), nameof(IsComparingEmojis))]
+    public partial DeviceSecurityPage Page { get; private set; }
 
-    public bool IsSettingUp => Page == LoginSecurityPage.SettingUp;
+    public bool IsSettingUp => Page == DeviceSecurityPage.SettingUp;
 
-    public bool IsShowingRecoveryKey => Page == LoginSecurityPage.RecoveryKey;
+    public bool IsShowingRecoveryKey => Page == DeviceSecurityPage.RecoveryKey;
 
-    public bool IsConfirming => Page == LoginSecurityPage.Confirm;
+    public bool IsVerifying => Page == DeviceSecurityPage.Verify;
 
-    public bool IsResetting => Page == LoginSecurityPage.Reset;
+    public bool IsResetting => Page == DeviceSecurityPage.Reset;
 
-    public bool IsWaitingForOtherApp => Page == LoginSecurityPage.WaitingForOtherApp;
+    public bool IsWaitingForOtherDevice => Page == DeviceSecurityPage.WaitingForOtherDevice;
 
-    public bool IsComparingEmojis => Page == LoginSecurityPage.CompareEmojis;
+    public bool IsComparingEmojis => Page == DeviceSecurityPage.CompareEmojis;
 
     /// <summary>The emojis to compare, while <see cref="Page"/> shows them.</summary>
     [ObservableProperty]
-    public partial IReadOnlyList<ConfirmationEmoji> Emojis { get; private set; } = [];
+    public partial IReadOnlyList<VerificationEmoji> Emojis { get; private set; } = [];
 
-    /// <summary>The running confirmation from another app, or null.</summary>
-    private IEmojiConfirmation? _emojiConfirmation;
+    /// <summary>The running verification from another device, or null.</summary>
+    private IEmojiVerification? _emojiVerification;
 
     public string? Notice { get; }
 
@@ -77,9 +77,9 @@ public sealed partial class LoginSecurityViewModel : ObservableObject
     [ObservableProperty]
     public partial string? RecoveryKey { get; private set; }
 
-    /// <summary>What the user typed or pasted on the confirm page.</summary>
+    /// <summary>What the user typed or pasted on the verify page.</summary>
     [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(ConfirmCommand))]
+    [NotifyCanExecuteChangedFor(nameof(VerifyCommand))]
     public partial string EnteredRecoveryKey { get; set; } = "";
 
     [ObservableProperty]
@@ -90,8 +90,8 @@ public sealed partial class LoginSecurityViewModel : ObservableObject
     public partial string? ErrorMessage { get; private set; }
 
     [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(ConfirmCommand), nameof(ResetCommand), nameof(SetUpCommand), nameof(SignOutCommand),
-        nameof(ConfirmFromOtherAppCommand), nameof(EmojisMatchCommand), nameof(EmojisDoNotMatchCommand))]
+    [NotifyCanExecuteChangedFor(nameof(VerifyCommand), nameof(ResetCommand), nameof(SetUpCommand), nameof(SignOutCommand),
+        nameof(VerifyFromOtherDeviceCommand), nameof(EmojisMatchCommand), nameof(EmojisDoNotMatchCommand))]
     public partial bool IsBusy { get; private set; }
 
     /// <summary>Sets up encryption on the first page; runs right away and again when the user retries.</summary>
@@ -99,14 +99,14 @@ public sealed partial class LoginSecurityViewModel : ObservableObject
     private Task SetUpAsync() => RunAsync(async () => ShowRecoveryKey(await _session.SetUpEncryptionAsync()),
         "Encryption couldn't be set up");
 
-    private bool CanConfirm() => !IsBusy && !string.IsNullOrWhiteSpace(EnteredRecoveryKey);
+    private bool CanVerify() => !IsBusy && !string.IsNullOrWhiteSpace(EnteredRecoveryKey);
 
-    [RelayCommand(CanExecute = nameof(CanConfirm))]
-    private Task ConfirmAsync() => RunAsync(async () =>
+    [RelayCommand(CanExecute = nameof(CanVerify))]
+    private Task VerifyAsync() => RunAsync(async () =>
     {
         try
         {
-            await _session.ConfirmWithRecoveryKeyAsync(EnteredRecoveryKey.Trim());
+            await _session.VerifyWithRecoveryKeyAsync(EnteredRecoveryKey.Trim());
         }
         catch (ArgumentException)
         {
@@ -114,102 +114,102 @@ public sealed partial class LoginSecurityViewModel : ObservableObject
             return;
         }
         _close();
-    }, "This login couldn't be confirmed");
+    }, "This device couldn't be verified");
 
-    /// <summary>Asks the other apps, waits for one to accept and shows the emojis.</summary>
+    /// <summary>Asks the other devices, waits for one to accept and shows the emojis.</summary>
     [RelayCommand(CanExecute = nameof(IsIdle))]
-    private async Task ConfirmFromOtherAppAsync()
+    private async Task VerifyFromOtherDeviceAsync()
     {
         ErrorMessage = null;
-        Page = LoginSecurityPage.WaitingForOtherApp;
-        IEmojiConfirmation confirmation;
+        Page = DeviceSecurityPage.WaitingForOtherDevice;
+        IEmojiVerification verification;
         try
         {
-            confirmation = await _session.ConfirmFromOtherAppAsync(CancellationToken.None);
+            verification = await _session.VerifyFromOtherDeviceAsync(CancellationToken.None);
         }
         catch (Exception ex)
         {
-            if (Page == LoginSecurityPage.WaitingForOtherApp)
-                ShowConfirmPage(ex.Message);
+            if (Page == DeviceSecurityPage.WaitingForOtherDevice)
+                ShowVerifyPage(ex.Message);
             return;
         }
-        if (Page != LoginSecurityPage.WaitingForOtherApp)
+        if (Page != DeviceSecurityPage.WaitingForOtherDevice)
         {
             // The user went back while the request was being sent.
-            await confirmation.DisposeAsync();
+            await verification.DisposeAsync();
             return;
         }
-        _emojiConfirmation = confirmation;
+        _emojiVerification = verification;
         try
         {
-            var emojis = await confirmation.GetEmojisAsync(CancellationToken.None);
-            if (_emojiConfirmation != confirmation)
+            var emojis = await verification.GetEmojisAsync(CancellationToken.None);
+            if (_emojiVerification != verification)
                 return;
             Emojis = emojis;
-            Page = LoginSecurityPage.CompareEmojis;
+            Page = DeviceSecurityPage.CompareEmojis;
         }
         catch (Exception ex)
         {
-            if (_emojiConfirmation != confirmation)
+            if (_emojiVerification != verification)
                 return;
-            await StopEmojiConfirmationAsync();
-            ShowConfirmPage(ex.Message);
+            await StopEmojiVerificationAsync();
+            ShowVerifyPage(ex.Message);
         }
     }
 
     [RelayCommand(CanExecute = nameof(IsIdle))]
     private async Task EmojisMatchAsync()
     {
-        if (_emojiConfirmation is not { } confirmation)
+        if (_emojiVerification is not { } verification)
             return;
         ErrorMessage = null;
         IsBusy = true;
         try
         {
-            await confirmation.ConfirmAsync(CancellationToken.None);
+            await verification.ConfirmAsync(CancellationToken.None);
         }
         catch (Exception ex)
         {
-            await StopEmojiConfirmationAsync();
-            ShowConfirmPage($"This login couldn't be confirmed: {ex.Message}");
+            await StopEmojiVerificationAsync();
+            ShowVerifyPage($"This device couldn't be verified: {ex.Message}");
             return;
         }
         finally
         {
             IsBusy = false;
         }
-        await StopEmojiConfirmationAsync();
+        await StopEmojiVerificationAsync();
         _close();
     }
 
     [RelayCommand(CanExecute = nameof(IsIdle))]
     private async Task EmojisDoNotMatchAsync()
     {
-        await StopEmojiConfirmationAsync();
-        ShowConfirmPage("This login wasn't confirmed, because the emojis didn't match.");
+        await StopEmojiVerificationAsync();
+        ShowVerifyPage("This device wasn't verified, because the emojis didn't match.");
     }
 
     /// <summary>Leaves the waiting page and cancels the request.</summary>
     [RelayCommand]
     private async Task StopWaitingAsync()
     {
-        ShowConfirmPage(null);
-        await StopEmojiConfirmationAsync();
+        ShowVerifyPage(null);
+        await StopEmojiVerificationAsync();
     }
 
-    /// <summary>Cancels a running confirmation from another app, e.g. when this screen goes away.</summary>
-    public async Task StopEmojiConfirmationAsync()
+    /// <summary>Cancels a running verification from another device, e.g. when this screen goes away.</summary>
+    public async Task StopEmojiVerificationAsync()
     {
-        if (_emojiConfirmation is not { } confirmation)
+        if (_emojiVerification is not { } verification)
             return;
-        _emojiConfirmation = null;
+        _emojiVerification = null;
         Emojis = [];
-        await confirmation.DisposeAsync();
+        await verification.DisposeAsync();
     }
 
-    private void ShowConfirmPage(string? error)
+    private void ShowVerifyPage(string? error)
     {
-        Page = LoginSecurityPage.Confirm;
+        Page = DeviceSecurityPage.Verify;
         ErrorMessage = error;
     }
 
@@ -217,7 +217,7 @@ public sealed partial class LoginSecurityViewModel : ObservableObject
     private void ShowReset()
     {
         ErrorMessage = null;
-        Page = LoginSecurityPage.Reset;
+        Page = DeviceSecurityPage.Reset;
     }
 
     [RelayCommand]
@@ -225,7 +225,7 @@ public sealed partial class LoginSecurityViewModel : ObservableObject
     {
         ErrorMessage = null;
         Password = "";
-        Page = LoginSecurityPage.Confirm;
+        Page = DeviceSecurityPage.Verify;
     }
 
     private bool CanReset() => !IsBusy && !string.IsNullOrEmpty(Password);
@@ -251,7 +251,7 @@ public sealed partial class LoginSecurityViewModel : ObservableObject
     private void ShowRecoveryKey(string recoveryKey)
     {
         RecoveryKey = recoveryKey;
-        Page = LoginSecurityPage.RecoveryKey;
+        Page = DeviceSecurityPage.RecoveryKey;
     }
 
     private async Task RunAsync(Func<Task> action, string failure)

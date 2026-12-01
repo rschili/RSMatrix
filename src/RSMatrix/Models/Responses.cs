@@ -395,3 +395,24 @@ internal class EventIdResponse
     [JsonPropertyName("event_id")]
     public required string EventId { get; set; }
 }
+
+internal class DevicesResponse
+{
+    [JsonPropertyName("devices")]
+    public List<DeviceResponse> Devices { get; set; } = [];
+}
+
+internal class DeviceResponse
+{
+    [JsonPropertyName("device_id")]
+    public required string DeviceId { get; set; }
+
+    [JsonPropertyName("display_name")]
+    public string? DisplayName { get; set; }
+
+    [JsonPropertyName("last_seen_ip")]
+    public string? LastSeenIp { get; set; }
+
+    [JsonPropertyName("last_seen_ts")]
+    public long? LastSeenTs { get; set; }
+}

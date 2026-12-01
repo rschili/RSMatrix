@@ -17,6 +17,7 @@
           <ListBox x:Name="Pages" Classes="sidebar" Margin="0,12" SelectedIndex="0">
             <ListBoxItem Content="Profile" />
             <ListBoxItem Content="Ignored users" />
+            <ListBoxItem Content="Devices" />
           </ListBox>
         </Border>
 
@@ -34,6 +35,9 @@
                          Text="You don't see their messages, reactions or invites in any room." />
               <ItemsControl ItemsSource="{Binding IgnoredUsers}" />
             </StackPanel>
+          </ScrollViewer>
+          <ScrollViewer>
+            <views:DevicesPage DataContext="{Binding Devices}" />
           </ScrollViewer>
         </Carousel>
       </DockPanel>

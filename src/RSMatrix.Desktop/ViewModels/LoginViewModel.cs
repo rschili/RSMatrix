@@ -27,7 +27,10 @@ public sealed partial class LoginViewModel : ObservableObject
         var settings = localData.LoadSettings();
         UserId = settings.LastUserId ?? "";
         Homeserver = settings.LastHomeserver ?? "";
+        DeviceName = DefaultDeviceName;
     }
+
+    public string DefaultDeviceName { get; } = Matrix.DefaultDeviceName.Get();
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(SignInCommand))]
@@ -44,6 +47,10 @@ public sealed partial class LoginViewModel : ObservableObject
     /// <summary>Where the account's recovery key is kept, instead of the account's data directory. Only settable from the command line for now.</summary>
     public string? RecoveryKeyFile { get; set; }
 
+    /// <summary>The name other apps show for this login. Empty means <see cref="DefaultDeviceName"/>.</summary>
+    [ObservableProperty]
+    public partial string DeviceName { get; set; }
+
     [ObservableProperty]
     public partial string? ErrorMessage { get; set; }
 
@@ -58,12 +65,13 @@ public sealed partial class LoginViewModel : ObservableObject
     private async Task SignInAsync(CancellationToken cancellationToken)
     {
         ErrorMessage = null;
-        var userId = UserId.Trim();
+        var userId = NormalizeUserId(UserId);
         if (!userId.StartsWith('@') || !userId.Contains(':'))
         {
             ErrorMessage = "Enter the full user ID, like @alice:example.org.";
             return;
         }
+        UserId = userId;
 
         Uri? homeserver = null;
         if (!string.IsNullOrWhiteSpace(Homeserver) &&
@@ -77,7 +85,8 @@ public sealed partial class LoginViewModel : ObservableObject
         settings.LastUserId = userId;
         settings.LastHomeserver = homeserver?.ToString();
         _localData.SaveSettings(settings);
-        await ConnectAsync(new MatrixLogin(userId, Password, homeserver, RecoveryKeyFile), cancellationToken);
+        var loginName = DeviceName.Trim() is { Length: > 0 } name ? name : DefaultDeviceName;
+        await ConnectAsync(new MatrixLogin(userId, Password, homeserver, RecoveryKeyFile, loginName), cancellationToken);
     }
 
     /// <summary>
@@ -88,7 +97,7 @@ public sealed partial class LoginViewModel : ObservableObject
     {
         try
         {
-            var userId = UserId.Trim();
+            var userId = NormalizeUserId(UserId);
             return userId.Length > 0 && MatrixClient.GetStoredSession(_localData.StoreDirectory, userId) != null;
         }
         catch (Exception ex)
@@ -100,7 +109,14 @@ public sealed partial class LoginViewModel : ObservableObject
 
     [RelayCommand(IncludeCancelCommand = true)]
     private Task ResumeAsync(CancellationToken cancellationToken)
-        => ConnectAsync(new MatrixLogin(UserId.Trim(), null, null, RecoveryKeyFile), cancellationToken);
+        => ConnectAsync(new MatrixLogin(NormalizeUserId(UserId), null, null, RecoveryKeyFile), cancellationToken);
+
+    /// <summary>Trims the input and adds the "@" if only that is missing, as in "alice:example.org".</summary>
+    internal static string NormalizeUserId(string input)
+    {
+        var userId = input.Trim();
+        return userId.Contains(':') && !userId.StartsWith('@') ? "@" + userId : userId;
+    }
 
     private async Task ConnectAsync(MatrixLogin login, CancellationToken cancellationToken)
     {

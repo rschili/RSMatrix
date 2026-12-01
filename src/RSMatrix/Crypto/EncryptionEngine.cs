@@ -432,6 +432,24 @@ internal sealed class EncryptionEngine
         }
     }
 
+    /// <summary>The IDs of the account's devices that the self-signing key signed, this one included once verified.</summary>
+    public async Task<IReadOnlySet<string>> GetVerifiedOwnDeviceIdsAsync()
+    {
+        await _lock.WaitAsync(_http.CancellationToken).ConfigureAwait(false);
+        try
+        {
+            var verified = (await GetDevicesAsync([_userId], retry: true).ConfigureAwait(false))
+                .Where(d => d.IsCrossSigned).Select(d => d.DeviceId).ToHashSet(StringComparer.Ordinal);
+            if (State == EncryptionState.Operational)
+                verified.Add(_deviceId);
+            return verified;
+        }
+        finally
+        {
+            _lock.Release();
+        }
+    }
+
     private async Task<(UserIdentity? Identity, JsonElement? OwnDevice, bool HasInvalidIdentity)> QueryOwnIdentityAsync()
     {
         var query = new JsonObject { ["device_keys"] = new JsonObject { [_userId] = new JsonArray(_deviceId) } };
@@ -497,36 +515,25 @@ internal sealed class EncryptionEngine
     private async Task UploadCrossSigningKeysAsync(JsonObject body, string? password)
     {
         const string path = "/_matrix/client/v3/keys/device_signing/upload";
-        string? session;
+        if (password != null)
+        {
+            await UserInteractiveAuth.SendWithPasswordAsync(auth =>
+            {
+                if (auth != null)
+                    body["auth"] = auth;
+                return RequestAsync("Uploading cross-signing keys", path, HttpMethod.Post, body, retry: true);
+            }, _userId, password, "change the account's signing keys").ConfigureAwait(false);
+            return;
+        }
         try
         {
             await RequestAsync("Uploading cross-signing keys", path, HttpMethod.Post, body, retry: true).ConfigureAwait(false);
-            return;
         }
-        catch (MatrixResponseException ex) when (ex.StatusCode == HttpStatusCode.Unauthorized && ex.ResponseBody != null)
+        catch (MatrixResponseException ex) when (ex.StatusCode == HttpStatusCode.Unauthorized)
         {
-            var challenge = JsonSerializer.Deserialize<JsonElement>(ex.ResponseBody);
-            var acceptsPassword = challenge.TryGetProperty("flows", out var flows) && flows.ValueKind == JsonValueKind.Array &&
-                flows.EnumerateArray().Any(flow => flow.TryGetProperty("stages", out var stages) && stages.ValueKind == JsonValueKind.Array &&
-                    stages.GetArrayLength() == 1 && stages[0].GetString() == "m.login.password");
-            if (!acceptsPassword)
-                throw new InvalidOperationException(
-                    "The server wants a confirmation other than the password to change the account's signing keys, " +
-                    $"which RSMatrix doesn't support. Its options: {(flows.ValueKind == JsonValueKind.Array ? flows.GetRawText() : "none")}.", ex);
-            session = GetString(challenge, "session");
-            if (password == null)
-                throw new InvalidOperationException("The server asks for the password before it accepts the account's first " +
-                    "encryption keys. MatrixClient.ResetEncryptionAsync sets them up with the password.", ex);
+            throw new InvalidOperationException("The server asks for the password before it accepts the account's first " +
+                "encryption keys. MatrixClient.ResetEncryptionAsync sets them up with the password.", ex);
         }
-
-        body["auth"] = new JsonObject
-        {
-            ["type"] = "m.login.password",
-            ["identifier"] = new JsonObject { ["type"] = "m.id.user", ["user"] = _userId },
-            ["password"] = password,
-            ["session"] = session
-        };
-        await RequestAsync("Uploading cross-signing keys with the password", path, HttpMethod.Post, body, retry: true).ConfigureAwait(false);
     }
 
     private sealed record StoredSecrets(JsonElement KeyDescription, Dictionary<string, JsonElement> Secrets);

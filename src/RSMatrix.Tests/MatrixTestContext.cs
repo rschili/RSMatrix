@@ -28,7 +28,7 @@ internal sealed class MatrixTestContext : IDisposable
         UserId.TryParse("@bot:example.org", out var user);
         Client = MatrixClient.CreateForTesting(new HttpClientParameters(
             new HttpClient(_handler, disposeHandler: false), "https://example.org", "token", logger ?? new RecordingLogger(Logs), Lifetime.Token)
-            { RetryDelayAsync = (_, _) => Task.CompletedTask, Diagnostics = diagnostics ?? MatrixDiagnostics.Off }, user!);
+            { RetryDelayAsync = (_, _) => Task.CompletedTask, Diagnostics = diagnostics ?? MatrixDiagnostics.Off }, user!, "BOT");
     }
 
     public Room Room(string id = "!room:example.org")

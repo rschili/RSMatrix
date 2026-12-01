@@ -5,8 +5,9 @@ namespace RSMatrix.Desktop.ViewModels;
 /// <summary>A question over the chat, like "Delete message?". The choices show left to right; Esc picks the first one.</summary>
 /// <param name="quote">Shown in a box below the title, like the message to delete.</param>
 /// <param name="inputPlaceholder">Shows a text field with this placeholder; the choices read <see cref="InputText"/>.</param>
+/// <param name="isPassword">Hides what the user types into the text field.</param>
 public sealed partial class QuestionViewModel(string title, string text, IReadOnlyList<QuestionChoice> choices, string? quote = null,
-    string? inputPlaceholder = null) : ObservableObject
+    string? inputPlaceholder = null, bool isPassword = false) : ObservableObject
 {
     public string Title { get; } = title;
 
@@ -21,6 +22,8 @@ public sealed partial class QuestionViewModel(string title, string text, IReadOn
     public string? InputPlaceholder { get; } = inputPlaceholder;
 
     public bool HasInput => InputPlaceholder != null;
+
+    public bool IsPassword { get; } = isPassword;
 
     [ObservableProperty]
     public partial string InputText { get; set; } = "";

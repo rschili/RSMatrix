@@ -23,6 +23,12 @@
         <TextBox Text="{Binding Homeserver}" PlaceholderText="Found through the user ID's domain" />
       </StackPanel>
 
+      <StackPanel Spacing="6">
+        <TextBlock Classes="caption secondary" Text="Name of this device (optional)" />
+        <TextBox Text="{Binding DeviceName}" PlaceholderText="{Binding DefaultDeviceName}" MaxLength="100"
+                 ToolTip.Tip="Shown in your list of devices, here and in other apps." />
+      </StackPanel>
+
       <ProgressBar IsIndeterminate="True" MinHeight="3" Height="3" IsVisible="{Binding IsConnecting}" />
 
       <TextBlock Text="{Binding ErrorMessage}" IsVisible="{Binding ErrorMessage, Converter={x:Static ObjectConverters.IsNotNull}}"

@@ -10,7 +10,7 @@
         WindowStartupLocation="CenterScreen">
   <!-- No chat yet: a screen fills the window. Over the chat or a screen: a dialog inside the window. -->
   <Panel>
-    <!-- Until this login is confirmed, the security screen covers the chats. -->
+    <!-- Until this device is verified, the security screen covers the chats. -->
     <ContentControl Content="{Binding Chat}"
                     IsVisible="{Binding Chat.SecurityScreen, Converter={x:Static ObjectConverters.IsNull}, FallbackValue=True}" />
     <ContentControl Content="{Binding Chat.SecurityScreen, FallbackValue={x:Null}}" />

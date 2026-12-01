@@ -11,7 +11,7 @@ Text only, no audio/video, other than that is it pretty complete, though the adm
 
 ![Settings](images/desktop-settings.png)
 
-Encrypted rooms work once the login is confirmed from another app or with the recovery key. See [encryption](encryption.md) for what is supported. Signing in works with a password; servers that only allow signing in through the browser aren't supported yet (matrix.org uses OAuth).
+Encrypted rooms work once the device is verified from another device or with the recovery key. See [encryption](encryption.md) for what is supported. Signing in works with a password; servers that only allow signing in through the browser aren't supported yet (matrix.org uses OAuth).
 
 ## Running it
 

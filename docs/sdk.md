@@ -117,6 +117,20 @@ As these are stored unencrypted, protect the directory like a password file.
 
 The store directory is required to use [encryption](https://github.com/rschili/RSMatrix/blob/main/docs/encryption.md).
 
+## Devices
+
+Every login creates a device on the account. `LoginAsync` takes a `deviceDisplayName` for it; resuming keeps the device.
+
+```cs
+foreach (var device in await client.GetDevicesAsync(cancellationToken))
+    Console.WriteLine($"{device.DisplayName ?? device.DeviceId} verified: {device.IsVerified}, last seen: {device.LastSeen}");
+
+await client.RenameDeviceAsync("QBUAZIFURK", "Work laptop", cancellationToken);
+await client.DeleteDeviceAsync("QBUAZIFURK", password, cancellationToken);
+```
+
+`GetDevicesAsync` lists this device first, then the others by last activity. `DeleteDeviceAsync` signs out another device and needs the account's password; a wrong one throws `ArgumentException`. `LogoutAsync` signs out this device.
+
 ## Diagnostics
 
 For troubleshooting, set the environment variable `RSMATRIX_DIAGNOSTICS` before starting the client:

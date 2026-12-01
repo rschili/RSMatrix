@@ -7,9 +7,9 @@ using RSMatrix.Desktop.ViewModels;
 namespace RSMatrix.Desktop.Views;
 
 /// <summary>Esc ignores the request, or cancels the comparison once it started.</summary>
-public partial class LoginApprovalDialog : UserControl
+public partial class DeviceVerificationRequestDialog : UserControl
 {
-    public LoginApprovalDialog()
+    public DeviceVerificationRequestDialog()
     {
         InitializeComponent();
     }
@@ -23,9 +23,9 @@ public partial class LoginApprovalDialog : UserControl
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
-        if (e.Key != Key.Escape || DataContext is not LoginApprovalViewModel approval)
+        if (e.Key != Key.Escape || DataContext is not DeviceVerificationRequestViewModel dialog)
             return;
-        approval.DismissCommand.Execute(null);
+        dialog.DismissCommand.Execute(null);
         e.Handled = true;
     }
 }

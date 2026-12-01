@@ -4,9 +4,9 @@ using RSMatrix.Desktop.Chat;
 
 namespace RSMatrix.Desktop.ViewModels;
 
-public enum LoginApprovalPage
+public enum DeviceVerificationRequestPage
 {
-    /// <summary>Shows which login asks, with the choice to compare emojis or decline.</summary>
+    /// <summary>Shows which device asks, with the choice to compare emojis or decline.</summary>
     Ask,
 
     /// <summary>Waits until both apps worked out the emojis.</summary>
@@ -14,52 +14,52 @@ public enum LoginApprovalPage
 
     CompareEmojis,
 
-    /// <summary>The other login is confirmed.</summary>
+    /// <summary>The other device is verified.</summary>
     Done,
 
     Failed,
 }
 
 /// <summary>
-/// The dialog for another login of the user that asks this one to confirm it, usually right after signing in there.
+/// The dialog for another device of the user that asks this one to verify it, usually right after signing in there.
 /// It closes by itself when the request expires before the user answered.
 /// </summary>
-public sealed partial class LoginApprovalViewModel : ObservableObject
+public sealed partial class DeviceVerificationRequestViewModel : ObservableObject
 {
-    private readonly ILoginApproval _approval;
+    private readonly IDeviceVerificationRequest _request;
     private readonly Action _close;
-    private IEmojiConfirmation? _confirmation;
+    private IEmojiVerification? _verification;
     private bool _closed;
 
     /// <param name="close">Removes the dialog.</param>
-    public LoginApprovalViewModel(ILoginApproval approval, Action close)
+    public DeviceVerificationRequestViewModel(IDeviceVerificationRequest request, Action close)
     {
-        _approval = approval;
+        _request = request;
         _close = close;
         _ = CloseWhenExpiredAsync();
     }
 
-    public string LoginName => _approval.LoginName ?? _approval.LoginId;
+    public string DeviceName => _request.DeviceName ?? _request.DeviceId;
 
-    public string LoginId => _approval.LoginId;
+    public string DeviceId => _request.DeviceId;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsAsking), nameof(IsWaiting), nameof(IsComparingEmojis), nameof(IsDone), nameof(IsFailed))]
-    public partial LoginApprovalPage Page { get; private set; }
+    public partial DeviceVerificationRequestPage Page { get; private set; }
 
-    public bool IsAsking => Page == LoginApprovalPage.Ask;
+    public bool IsAsking => Page == DeviceVerificationRequestPage.Ask;
 
-    public bool IsWaiting => Page == LoginApprovalPage.Waiting;
+    public bool IsWaiting => Page == DeviceVerificationRequestPage.Waiting;
 
-    public bool IsComparingEmojis => Page == LoginApprovalPage.CompareEmojis;
+    public bool IsComparingEmojis => Page == DeviceVerificationRequestPage.CompareEmojis;
 
-    public bool IsDone => Page == LoginApprovalPage.Done;
+    public bool IsDone => Page == DeviceVerificationRequestPage.Done;
 
-    public bool IsFailed => Page == LoginApprovalPage.Failed;
+    public bool IsFailed => Page == DeviceVerificationRequestPage.Failed;
 
     /// <summary>The emojis to compare, while <see cref="Page"/> shows them.</summary>
     [ObservableProperty]
-    public partial IReadOnlyList<ConfirmationEmoji> Emojis { get; private set; } = [];
+    public partial IReadOnlyList<VerificationEmoji> Emojis { get; private set; } = [];
 
     [ObservableProperty]
     public partial string? ErrorMessage { get; private set; }
@@ -73,20 +73,20 @@ public sealed partial class LoginApprovalViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(IsIdle))]
     private async Task StartAsync()
     {
-        Page = LoginApprovalPage.Waiting;
+        Page = DeviceVerificationRequestPage.Waiting;
         try
         {
-            _confirmation = await _approval.AcceptAsync(CancellationToken.None);
+            _verification = await _request.AcceptAsync(CancellationToken.None);
             if (_closed)
             {
                 await StopAsync();
                 return;
             }
-            var emojis = await _confirmation.GetEmojisAsync(CancellationToken.None);
+            var emojis = await _verification.GetEmojisAsync(CancellationToken.None);
             if (_closed)
                 return;
             Emojis = emojis;
-            Page = LoginApprovalPage.CompareEmojis;
+            Page = DeviceVerificationRequestPage.CompareEmojis;
         }
         catch (Exception ex)
         {
@@ -100,7 +100,7 @@ public sealed partial class LoginApprovalViewModel : ObservableObject
         IsBusy = true;
         try
         {
-            await _approval.DeclineAsync(CancellationToken.None);
+            await _request.DeclineAsync(CancellationToken.None);
             Close();
         }
         catch (Exception ex)
@@ -116,19 +116,19 @@ public sealed partial class LoginApprovalViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(IsIdle))]
     private async Task EmojisMatchAsync()
     {
-        if (_confirmation is not { } confirmation)
+        if (_verification is not { } verification)
             return;
         IsBusy = true;
         try
         {
-            await confirmation.ConfirmAsync(CancellationToken.None);
+            await verification.ConfirmAsync(CancellationToken.None);
             await StopAsync();
             if (!_closed)
-                Page = LoginApprovalPage.Done;
+                Page = DeviceVerificationRequestPage.Done;
         }
         catch (Exception ex)
         {
-            await FailAsync($"The login couldn't be confirmed: {ex.Message}");
+            await FailAsync($"The device couldn't be verified: {ex.Message}");
         }
         finally
         {
@@ -136,7 +136,7 @@ public sealed partial class LoginApprovalViewModel : ObservableObject
         }
     }
 
-    /// <summary>Cancels the comparison; the other login hears that the emojis didn't match.</summary>
+    /// <summary>Cancels the comparison; the other device hears that the emojis didn't match.</summary>
     [RelayCommand(CanExecute = nameof(IsIdle))]
     private async Task EmojisDoNotMatchAsync()
     {
@@ -158,12 +158,12 @@ public sealed partial class LoginApprovalViewModel : ObservableObject
     {
         try
         {
-            await Task.Delay(Timeout.Infinite, _approval.Expired);
+            await Task.Delay(Timeout.Infinite, _request.Expired);
         }
         catch (OperationCanceledException)
         {
         }
-        if (Page == LoginApprovalPage.Ask)
+        if (Page == DeviceVerificationRequestPage.Ask)
             Close();
     }
 
@@ -173,15 +173,15 @@ public sealed partial class LoginApprovalViewModel : ObservableObject
         if (_closed)
             return;
         ErrorMessage = message;
-        Page = LoginApprovalPage.Failed;
+        Page = DeviceVerificationRequestPage.Failed;
     }
 
     private async Task StopAsync()
     {
-        if (_confirmation is not { } confirmation)
+        if (_verification is not { } verification)
             return;
-        _confirmation = null;
-        await confirmation.DisposeAsync();
+        _verification = null;
+        await verification.DisposeAsync();
     }
 
     private void Close()

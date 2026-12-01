@@ -65,6 +65,22 @@ internal static class MatrixHelper
         return HttpClientHelper.SendAsync(parameters, "/_matrix/client/v3/logout", HttpMethod.Post, cancellationToken: cancellationToken);
     }
 
+    internal static Task<DevicesResponse> GetDevicesAsync(HttpClientParameters parameters, CancellationToken cancellationToken)
+        => HttpClientHelper.SendAsync<DevicesResponse>(parameters, "/_matrix/client/v3/devices", cancellationToken: cancellationToken);
+
+    internal static Task PutDeviceDisplayNameAsync(HttpClientParameters parameters, string deviceId, string displayName,
+        CancellationToken cancellationToken)
+        => HttpClientHelper.SendAsync(parameters, DevicePath(deviceId), HttpMethod.Put,
+            JsonContent.Create(new JsonObject { ["display_name"] = displayName }), cancellationToken);
+
+    /// <param name="auth">The authentication object, or null for the first try.</param>
+    internal static Task DeleteDeviceAsync(HttpClientParameters parameters, string deviceId, JsonObject? auth,
+        CancellationToken cancellationToken)
+        => HttpClientHelper.SendAsync(parameters, DevicePath(deviceId), HttpMethod.Delete,
+            JsonContent.Create(auth == null ? new JsonObject() : new JsonObject { ["auth"] = auth }), cancellationToken);
+
+    private static string DevicePath(string deviceId) => $"/_matrix/client/v3/devices/{Uri.EscapeDataString(deviceId)}";
+
     internal static async Task<WhoAmIResponse> GetWhoAmIAsync(HttpClientParameters parameters)
     {
         ArgumentNullException.ThrowIfNull(parameters);

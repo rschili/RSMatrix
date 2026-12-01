@@ -1,0 +1,124 @@
+using RSMatrix.Desktop.Chat;
+using RSMatrix.Desktop.ViewModels;
+
+namespace RSMatrix.Desktop.Tests;
+
+public class DevicesTests
+{
+    private static readonly DateTimeOffset Now = DateTimeOffset.Now;
+
+    private static QuestionChoice Choice(ChatViewModel chat, string text) => chat.Question!.Choices.Single(c => c.Text == text);
+
+    [Test]
+    public async Task The_Page_Shows_This_Device_Apart_From_The_Others()
+    {
+        var session = new DevicesSession();
+        await using var chat = new ChatViewModel(session, _ => { });
+
+        var devices = await OpenDevicesAsync(chat);
+
+        await Assert.That(devices.CurrentDevice!.Name).IsEqualTo("RSMatrix on Fedora Linux");
+        await Assert.That(devices.CurrentDevice.Details).IsEqualTo("Verified · Active now · 5.6.7.8");
+        await Assert.That(devices.CurrentDevice.CanSignOut).IsFalse();
+        await Assert.That(devices.OtherDevices.Select(d => d.Name)).IsEquivalentTo(["Element X on Pixel 8", "OLDLAPTOP"]);
+        await Assert.That(devices.OtherDevices[0].Details).IsEqualTo("Verified · Active 2 hours ago · 1.2.3.4");
+        await Assert.That(devices.OtherDevices[0].IsInactive).IsFalse();
+        await Assert.That(devices.OtherDevices[1].Details).IsEqualTo("Not verified · Active 4 months ago");
+        await Assert.That(devices.OtherDevices[1].IsInactive).IsTrue();
+    }
+
+    [Test]
+    public async Task Renaming_Starts_From_The_Current_Name()
+    {
+        var session = new DevicesSession();
+        await using var chat = new ChatViewModel(session, _ => { });
+        var devices = await OpenDevicesAsync(chat);
+
+        devices.OtherDevices[0].RenameCommand.Execute(null);
+        await Assert.That(chat.Question!.InputText).IsEqualTo("Element X on Pixel 8");
+        chat.Question.InputText = " Phone ";
+        await chat.AnswerCommand.ExecuteAsync(Choice(chat, "Rename"));
+
+        await Assert.That(devices.OtherDevices[0].Name).IsEqualTo("Phone");
+    }
+
+    [Test]
+    public async Task Signing_Out_Asks_For_The_Password_And_Says_When_It_Is_Wrong()
+    {
+        var session = new DevicesSession();
+        await using var chat = new ChatViewModel(session, _ => { });
+        var devices = await OpenDevicesAsync(chat);
+
+        devices.OtherDevices[1].SignOutCommand.Execute(null);
+        await Assert.That(chat.Question!.Title).IsEqualTo("Sign out OLDLAPTOP?");
+        await Assert.That(chat.Question.IsPassword).IsTrue();
+        chat.Question.InputText = "wrong";
+        await chat.AnswerCommand.ExecuteAsync(Choice(chat, "Sign out"));
+        await Assert.That(devices.ErrorText).IsEqualTo("Signing out failed: The password is wrong.");
+        await Assert.That(devices.OtherDevices.Count).IsEqualTo(2);
+
+        devices.OtherDevices[1].SignOutCommand.Execute(null);
+        chat.Question!.InputText = DevicesSession.Password;
+        await chat.AnswerCommand.ExecuteAsync(Choice(chat, "Sign out"));
+
+        await Assert.That(devices.ErrorText).IsNull();
+        await Assert.That(devices.OtherDevices.Select(d => d.Id)).IsEquivalentTo(["PIXEL"]);
+    }
+
+    [Test]
+    [Arguments(3, "Active now")]
+    [Arguments(42, "Active 42 minutes ago")]
+    [Arguments(90, "Active an hour ago")]
+    [Arguments(60 * 5, "Active 5 hours ago")]
+    [Arguments(60 * 30, "Active yesterday")]
+    [Arguments(60 * 24 * 12, "Active 12 days ago")]
+    [Arguments(60 * 24 * 100, "Active 3 months ago")]
+    [Arguments(60 * 24 * 400, "Active a year ago")]
+    [Arguments(60 * 24 * 1000, "Active 2 years ago")]
+    public async Task Activity_Reads_As_A_Rough_Time(int minutesAgo, string expected)
+    {
+        var device = new ChatDevice("ID", null, Now.AddMinutes(-minutesAgo), null, IsCurrent: false, IsVerified: true);
+
+        await Assert.That(DeviceRowViewModel.DescribeActivity(device, Now)).IsEqualTo(expected);
+    }
+
+    private static async Task<DevicesViewModel> OpenDevicesAsync(ChatViewModel chat)
+    {
+        chat.OpenAccountSettingsCommand.Execute(null);
+        var devices = chat.AccountSettings!.Devices;
+        for (var i = 0; i < 100 && devices.CurrentDevice == null; i++)
+            await Task.Delay(20);
+        return devices;
+    }
+
+    /// <summary>This device, a phone and a laptop nobody used for months. Renaming and signing out change the list.</summary>
+    private sealed class DevicesSession : TestChatSession
+    {
+        public const string Password = "secret";
+
+        private readonly List<ChatDevice> _devices =
+        [
+            new("THIS", "RSMatrix on Fedora Linux", Now, "5.6.7.8", IsCurrent: true, IsVerified: true),
+            new("PIXEL", "Element X on Pixel 8", Now.AddHours(-2), "1.2.3.4", IsCurrent: false, IsVerified: true),
+            new("OLDLAPTOP", null, Now.AddDays(-120), null, IsCurrent: false, IsVerified: false),
+        ];
+
+        public override Task<IReadOnlyList<ChatDevice>> GetDevicesAsync(CancellationToken cancellationToken)
+            => Task.FromResult<IReadOnlyList<ChatDevice>>([.. _devices]);
+
+        public override Task RenameDeviceAsync(string deviceId, string name, CancellationToken cancellationToken)
+        {
+            var index = _devices.FindIndex(d => d.Id == deviceId);
+            _devices[index] = _devices[index] with { Name = name };
+            return Task.CompletedTask;
+        }
+
+        public override Task SignOutDeviceAsync(string deviceId, string password, CancellationToken cancellationToken)
+        {
+            if (password != Password)
+                throw new ArgumentException("The password is wrong.");
+            _devices.RemoveAll(d => d.Id == deviceId);
+            return Task.CompletedTask;
+        }
+    }
+}

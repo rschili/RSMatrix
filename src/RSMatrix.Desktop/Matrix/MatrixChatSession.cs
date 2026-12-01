@@ -9,6 +9,7 @@ using RSMatrix.Models;
 using ConnectionChanged = RSMatrix.Desktop.Chat.ConnectionChanged;
 using PresenceChanged = RSMatrix.Desktop.Chat.PresenceChanged;
 using ProfileChanged = RSMatrix.Desktop.Chat.ProfileChanged;
+using VerificationEmoji = RSMatrix.Desktop.Chat.VerificationEmoji;
 
 namespace RSMatrix.Desktop.Matrix;
 
@@ -18,7 +19,9 @@ namespace RSMatrix.Desktop.Matrix;
 /// For development: the recovery key is read from this file when signing in, and written to it after setting up or
 /// resetting encryption, so fresh test runs don't ask for it.
 /// </param>
-public sealed record MatrixLogin(string UserId, string? Password, Uri? Homeserver, string? RecoveryKeyFile = null);
+/// <param name="DeviceName">The name other apps show for a new device. Without it, <see cref="DefaultDeviceName"/> is used.</param>
+public sealed record MatrixLogin(string UserId, string? Password, Uri? Homeserver, string? RecoveryKeyFile = null,
+    string? DeviceName = null);
 
 /// <summary>
 /// Connects the UI to a homeserver through <see cref="MatrixClient"/>.
@@ -89,7 +92,8 @@ public sealed class MatrixChatSession : IChatSession
         }
         client ??= await MatrixClient.LoginAsync(login.UserId,
             login.Password ?? throw new InvalidOperationException("Enter the password to sign in."), cancellationToken,
-            storeDirectory: localData.StoreDirectory, homeserver: login.Homeserver, logger: logger,
+            deviceDisplayName: login.DeviceName ?? DefaultDeviceName.Get(), storeDirectory: localData.StoreDirectory,
+            homeserver: login.Homeserver, logger: logger,
             recoveryKey: recoveryKey).ConfigureAwait(false);
         return new MatrixChatSession(client, loggerFactory.CreateLogger<MatrixChatSession>(), login.RecoveryKeyFile);
     }
@@ -250,12 +254,12 @@ public sealed class MatrixChatSession : IChatSession
     public Task RemoveAvatarAsync(CancellationToken cancellationToken)
         => _client.RemoveAvatarAsync(cancellationToken);
 
-    public LoginSecurity Security => ToLoginSecurity(_client.EncryptionState);
+    public DeviceSecurity Security => ToDeviceSecurity(_client.EncryptionState);
 
     public async Task<string> SetUpEncryptionAsync()
         => await KeepRecoveryKeyAsync(await _client.SetUpEncryptionAsync().ConfigureAwait(false)).ConfigureAwait(false);
 
-    public async Task ConfirmWithRecoveryKeyAsync(string recoveryKey)
+    public async Task VerifyWithRecoveryKeyAsync(string recoveryKey)
     {
         await _client.VerifyWithRecoveryKeyAsync(recoveryKey).ConfigureAwait(false);
         await KeepRecoveryKeyAsync(recoveryKey).ConfigureAwait(false);
@@ -264,28 +268,28 @@ public sealed class MatrixChatSession : IChatSession
     public async Task<string> ResetEncryptionAsync(string password)
         => await KeepRecoveryKeyAsync(await _client.ResetEncryptionAsync(password).ConfigureAwait(false)).ConfigureAwait(false);
 
-    public async Task<IEmojiConfirmation> ConfirmFromOtherAppAsync(CancellationToken cancellationToken)
+    public async Task<IEmojiVerification> VerifyFromOtherDeviceAsync(CancellationToken cancellationToken)
     {
         try
         {
-            return new EmojiConfirmation(await _client.RequestDeviceVerificationAsync(cancellationToken).ConfigureAwait(false));
+            return new EmojiVerification(await _client.RequestDeviceVerificationAsync(cancellationToken).ConfigureAwait(false));
         }
         catch (InvalidOperationException ex)
         {
-            _logger.LogWarning(ex, "Could not ask other apps to confirm this login.");
-            throw new InvalidOperationException("No other app where you're signed in can confirm this login.", ex);
+            _logger.LogWarning(ex, "Could not ask other devices to verify this one.");
+            throw new InvalidOperationException("No other device where you're signed in can verify this one.", ex);
         }
     }
 
     /// <summary>Puts the SDK's device verification into the app's words.</summary>
-    private sealed class EmojiConfirmation(DeviceVerification verification) : IEmojiConfirmation
+    private sealed class EmojiVerification(DeviceVerification verification) : IEmojiVerification
     {
-        public async Task<IReadOnlyList<ConfirmationEmoji>> GetEmojisAsync(CancellationToken cancellationToken)
+        public async Task<IReadOnlyList<VerificationEmoji>> GetEmojisAsync(CancellationToken cancellationToken)
         {
             try
             {
                 var emojis = await verification.GetEmojisAsync(cancellationToken).ConfigureAwait(false);
-                return emojis.Select(e => new ConfirmationEmoji(e.Symbol, e.Name)).ToList();
+                return emojis.Select(e => new VerificationEmoji(e.Symbol, e.Name)).ToList();
             }
             catch (VerificationCancelledException ex)
             {
@@ -309,14 +313,25 @@ public sealed class MatrixChatSession : IChatSession
 
         private static InvalidOperationException Describe(VerificationCancelledException ex) => new(ex.Code switch
         {
-            "m.user" => "The other app cancelled.",
-            "m.timeout" => "The other app didn't answer in time.",
-            "m.mismatched_sas" => "The other app reported that the emojis don't match.",
-            _ => $"The other app stopped: {ex.Message}",
+            "m.user" => "The other device cancelled.",
+            "m.timeout" => "The other device didn't answer in time.",
+            "m.mismatched_sas" => "The other device reported that the emojis don't match.",
+            _ => $"The other device stopped: {ex.Message}",
         }, ex);
     }
 
     public Task SignOutAsync() => _client.LogoutAsync();
+
+    public async Task<IReadOnlyList<ChatDevice>> GetDevicesAsync(CancellationToken cancellationToken)
+        => (await _client.GetDevicesAsync(cancellationToken).ConfigureAwait(false))
+            .Select(d => new ChatDevice(d.DeviceId, d.DisplayName, d.LastSeen, d.LastSeenIp, d.IsCurrent, d.IsVerified))
+            .ToList();
+
+    public Task RenameDeviceAsync(string deviceId, string name, CancellationToken cancellationToken)
+        => _client.RenameDeviceAsync(deviceId, name, cancellationToken);
+
+    public Task SignOutDeviceAsync(string deviceId, string password, CancellationToken cancellationToken)
+        => _client.DeleteDeviceAsync(deviceId, password, cancellationToken);
 
     public ChatRoomLink? ReadRoomLink(string link)
     {
@@ -361,27 +376,27 @@ public sealed class MatrixChatSession : IChatSession
     private ChatEvent ToChatEvent(Request request) => request switch
     {
         RoomInvite invite => KeepInvite(invite),
-        DeviceVerificationRequest verification => new LoginApprovalRequested(new LoginApproval(verification)),
+        DeviceVerificationRequest verification => new DeviceVerificationRequested(new VerificationRequest(verification)),
     };
 
     /// <summary>Puts the SDK's verification request of another device into the app's words.</summary>
-    private sealed class LoginApproval(DeviceVerificationRequest request) : ILoginApproval
+    private sealed class VerificationRequest(DeviceVerificationRequest request) : IDeviceVerificationRequest
     {
-        public string? LoginName => request.DeviceName;
+        public string? DeviceName => request.DeviceName;
 
-        public string LoginId => request.DeviceId;
+        public string DeviceId => request.DeviceId;
 
         public CancellationToken Expired => request.Expired;
 
-        public async Task<IEmojiConfirmation> AcceptAsync(CancellationToken cancellationToken)
+        public async Task<IEmojiVerification> AcceptAsync(CancellationToken cancellationToken)
         {
             try
             {
-                return new EmojiConfirmation(await request.AcceptAsync(cancellationToken).ConfigureAwait(false));
+                return new EmojiVerification(await request.AcceptAsync(cancellationToken).ConfigureAwait(false));
             }
             catch (InvalidOperationException ex) when (request.Expired.IsCancellationRequested)
             {
-                throw new InvalidOperationException("The other login stopped asking.", ex);
+                throw new InvalidOperationException("The other device stopped asking.", ex);
             }
         }
 
@@ -402,11 +417,11 @@ public sealed class MatrixChatSession : IChatSession
         return recoveryKey;
     }
 
-    private static LoginSecurity ToLoginSecurity(EncryptionState state) => state switch
+    private static DeviceSecurity ToDeviceSecurity(EncryptionState state) => state switch
     {
-        EncryptionState.AccountNotSetUp => LoginSecurity.EncryptionNotSetUp,
-        EncryptionState.DeviceNotVerified => LoginSecurity.NotConfirmed,
-        _ => LoginSecurity.Confirmed,
+        EncryptionState.AccountNotSetUp => DeviceSecurity.EncryptionNotSetUp,
+        EncryptionState.DeviceNotVerified => DeviceSecurity.NotVerified,
+        _ => DeviceSecurity.Verified,
     };
 
     public async Task<byte[]?> DownloadMediaAsync(string mxcUri, CancellationToken cancellationToken)
@@ -471,7 +486,7 @@ public sealed class MatrixChatSession : IChatSession
                         _events.Writer.TryWrite(new IssueReported(issueText, issue.Room?.RoomId.Full));
                         break;
                     case EncryptionChanged changed:
-                        _events.Writer.TryWrite(new LoginSecurityChanged(ToLoginSecurity(changed.State)));
+                        _events.Writer.TryWrite(new DeviceSecurityChanged(ToDeviceSecurity(changed.State)));
                         break;
                     case Models.IgnoredUsersChanged:
                         _events.Writer.TryWrite(new Chat.IgnoredUsersChanged());

@@ -1,0 +1,48 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:RSMatrix.Desktop.ViewModels"
+             xmlns:controls="using:RSMatrix.Desktop.Controls"
+             x:Class="RSMatrix.Desktop.Views.DevicesPage"
+             x:DataType="vm:DevicesViewModel">
+  <UserControl.DataTemplates>
+    <DataTemplate DataType="vm:DeviceRowViewModel">
+      <StackPanel Spacing="6" Margin="0,4">
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+          <StackPanel VerticalAlignment="Center" Spacing="1">
+            <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Name}" />
+            <StackPanel Orientation="Horizontal" Spacing="2">
+              <TextBlock Classes="caption secondary" Text="{Binding Id}" VerticalAlignment="Center" />
+              <controls:CopyButton Text="{Binding Id}" ToolTip.Tip="Copy device ID" />
+              <TextBlock Classes="caption secondary" Text="{Binding Details, StringFormat='· {0}'}" VerticalAlignment="Center"
+                         TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Details}" />
+            </StackPanel>
+          </StackPanel>
+          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+            <Button Content="Rename…" Command="{Binding RenameCommand}" />
+            <Button Content="Sign out…" Command="{Binding SignOutCommand}" IsVisible="{Binding CanSignOut}" />
+          </StackPanel>
+        </Grid>
+        <controls:NoteView IsVisible="{Binding IsInactive}" Text="Not used for 90 days or more. Sign it out if it's no longer yours." />
+      </StackPanel>
+    </DataTemplate>
+  </UserControl.DataTemplates>
+
+  <StackPanel Classes="settingsPage">
+    <TextBlock Classes="title" Text="Devices" />
+    <ProgressBar IsIndeterminate="True" MinHeight="3" Height="3" IsVisible="{Binding IsLoading}" />
+
+    <StackPanel Spacing="4" IsVisible="{Binding CurrentDevice, Converter={x:Static ObjectConverters.IsNotNull}}">
+      <TextBlock Classes="caption secondary" Text="This device" />
+      <ContentControl Content="{Binding CurrentDevice}" />
+    </StackPanel>
+
+    <StackPanel Spacing="4" IsVisible="{Binding CurrentDevice, Converter={x:Static ObjectConverters.IsNotNull}}">
+      <TextBlock Classes="caption secondary" Text="Other devices" />
+      <TextBlock Classes="secondary" Text="You aren't signed in anywhere else." IsVisible="{Binding HasNoOtherDevices}" />
+      <ItemsControl ItemsSource="{Binding OtherDevices}" />
+    </StackPanel>
+
+    <TextBlock Text="{Binding ErrorText}" Foreground="{DynamicResource ErrorBrush}" TextWrapping="Wrap"
+               IsVisible="{Binding ErrorText, Converter={x:Static ObjectConverters.IsNotNull}}" />
+  </StackPanel>
+</UserControl>

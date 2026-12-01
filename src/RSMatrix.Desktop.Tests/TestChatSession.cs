@@ -14,7 +14,7 @@ internal class TestChatSession : IChatSession
     public string ServerName => "example.org";
     public virtual ChatServer? Server => null;
     public virtual long? MaxUploadSize => null;
-    public virtual LoginSecurity Security => LoginSecurity.Confirmed;
+    public virtual DeviceSecurity Security => DeviceSecurity.Verified;
     public virtual IReadOnlyList<ChatUser> IgnoredUsers => [];
 
     public virtual IAsyncEnumerable<ChatEvent> ReadEventsAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
@@ -40,6 +40,10 @@ internal class TestChatSession : IChatSession
     public virtual Task<string?> GetFirstUnreadEventIdAsync(string roomId, CancellationToken cancellationToken)
         => Task.FromResult<string?>(null);
     public virtual Task MarkAsReadAsync(string roomId, CancellationToken cancellationToken) => Task.CompletedTask;
+    public virtual Task<IReadOnlyList<ChatDevice>> GetDevicesAsync(CancellationToken cancellationToken)
+        => Task.FromResult<IReadOnlyList<ChatDevice>>([]);
+    public virtual Task RenameDeviceAsync(string deviceId, string name, CancellationToken cancellationToken) => Task.CompletedTask;
+    public virtual Task SignOutDeviceAsync(string deviceId, string password, CancellationToken cancellationToken) => Task.CompletedTask;
     public virtual Task MarkAsReadUpToAsync(string roomId, string eventId, CancellationToken cancellationToken) => Task.CompletedTask;
     public virtual Task SetTypingAsync(string roomId, bool isTyping, CancellationToken cancellationToken) => Task.CompletedTask;
 
@@ -69,9 +73,9 @@ internal class TestChatSession : IChatSession
     public virtual Task RemoveAvatarAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
     public virtual Task<string> SetUpEncryptionAsync() => throw new NotSupportedException();
-    public virtual Task ConfirmWithRecoveryKeyAsync(string recoveryKey) => throw new NotSupportedException();
+    public virtual Task VerifyWithRecoveryKeyAsync(string recoveryKey) => throw new NotSupportedException();
     public virtual Task<string> ResetEncryptionAsync(string password) => throw new NotSupportedException();
-    public virtual Task<IEmojiConfirmation> ConfirmFromOtherAppAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
+    public virtual Task<IEmojiVerification> VerifyFromOtherDeviceAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
 
     public virtual ChatRoomLink? ReadRoomLink(string link) => null;
     public virtual Task<string> JoinRoomAsync(string roomIdAliasOrLink, CancellationToken cancellationToken) => throw new NotSupportedException();

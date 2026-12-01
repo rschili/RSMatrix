@@ -88,6 +88,7 @@ public sealed class MatrixClient : IAsyncDisposable
     /// Servers ask for the password before they replace keys; servers that want a confirmation in the browser instead
     /// are not supported.
     /// </remarks>
+    /// <exception cref="ArgumentException">The server refused the password.</exception>
     /// <exception cref="InvalidOperationException">The client has no store directory, or the server refused the new keys.</exception>
     public Task<string> ResetEncryptionAsync(string password)
     {
@@ -126,6 +127,65 @@ public sealed class MatrixClient : IAsyncDisposable
     {
         ObjectDisposedException.ThrowIf(_disposed != 0, this);
         return RequireEncryption().RequestOwnDeviceVerificationAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// The current user's devices, this one first, then by last activity. The list isn't kept up to date; load it again
+    /// to see changes.
+    /// </summary>
+    public async Task<IReadOnlyList<Device>> GetDevicesAsync(CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed != 0, this);
+        var response = await MatrixHelper.GetDevicesAsync(HttpClientParameters, cancellationToken).ConfigureAwait(false);
+        var verified = Encryption != null
+            ? await Encryption.GetVerifiedOwnDeviceIdsAsync().WaitAsync(cancellationToken).ConfigureAwait(false)
+            : new HashSet<string>();
+        return response.Devices
+            .Select(d => new Device(d.DeviceId, string.IsNullOrWhiteSpace(d.DisplayName) ? null : d.DisplayName,
+                d.LastSeenTs is { } lastSeen ? DateTimeOffset.FromUnixTimeMilliseconds(lastSeen) : null, d.LastSeenIp,
+                d.DeviceId == _deviceId, verified.Contains(d.DeviceId)))
+            .OrderByDescending(d => d.IsCurrent)
+            .ThenByDescending(d => d.LastSeen ?? DateTimeOffset.MinValue)
+            .ToList();
+    }
+
+    /// <summary>Changes the name of one of the current user's devices, this one included.</summary>
+    public Task RenameDeviceAsync(string deviceId, string name, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(deviceId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        ObjectDisposedException.ThrowIf(_disposed != 0, this);
+        return MatrixHelper.PutDeviceDisplayNameAsync(HttpClientParameters, deviceId, name.Trim(), cancellationToken);
+    }
+
+    /// <summary>
+    /// Signs out another device of the current user and deletes it, with its encryption keys. A device that is gone
+    /// already counts as deleted. Servers ask for the password; servers that want a confirmation in the browser instead
+    /// are not supported. <see cref="LogoutAsync"/> signs out this device.
+    /// </summary>
+    /// <exception cref="ArgumentException">The server refused the password.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The device is this one, or the server wants a confirmation other than the password.
+    /// </exception>
+    public async Task DeleteDeviceAsync(string deviceId, string password, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(deviceId);
+        ArgumentException.ThrowIfNullOrEmpty(password);
+        ObjectDisposedException.ThrowIf(_disposed != 0, this);
+        if (deviceId == _deviceId)
+            throw new InvalidOperationException("This is the client's own device. LogoutAsync signs it out.");
+        try
+        {
+            await UserInteractiveAuth.SendWithPasswordAsync(
+                auth => MatrixHelper.DeleteDeviceAsync(HttpClientParameters, deviceId, auth, cancellationToken),
+                CurrentUser.UserId.Full, password, "delete a device").ConfigureAwait(false);
+        }
+        catch (MatrixResponseException ex) when (ex.ErrorCode == "M_NOT_FOUND")
+        {
+            Logger.LogInformation("Device {DeviceId} was deleted already.", deviceId);
+            return;
+        }
+        Logger.LogInformation("Deleted device {DeviceId}.", deviceId);
     }
 
     private EncryptionEngine RequireEncryption()
@@ -405,11 +465,11 @@ public sealed class MatrixClient : IAsyncDisposable
     /// <summary>
     /// Creates a MatrixClient for testing purposes without connecting to a server.
     /// </summary>
-    internal static MatrixClient CreateForTesting(HttpClientParameters parameters, MatrixId userId)
+    internal static MatrixClient CreateForTesting(HttpClientParameters parameters, MatrixId userId, string? deviceId = null)
     {
         var versions = new List<SpecVersion> { CurrentSpecVersion };
         var capabilities = new Capabilities();
-        return new MatrixClient(parameters, userId, versions, capabilities);
+        return new MatrixClient(parameters, userId, versions, capabilities) { _deviceId = deviceId };
     }
 
     /// <summary>

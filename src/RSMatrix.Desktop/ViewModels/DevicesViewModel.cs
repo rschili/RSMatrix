@@ -1,0 +1,162 @@
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using RSMatrix.Desktop.Chat;
+
+namespace RSMatrix.Desktop.ViewModels;
+
+/// <summary>The Devices page of Account settings: this device and the others, to rename them or sign them out.</summary>
+public sealed partial class DevicesViewModel(ChatViewModel chat) : ObservableObject
+{
+    [ObservableProperty]
+    public partial DeviceRowViewModel? CurrentDevice { get; private set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasNoOtherDevices))]
+    public partial IReadOnlyList<DeviceRowViewModel> OtherDevices { get; private set; } = [];
+
+    public bool HasNoOtherDevices => !IsLoading && CurrentDevice != null && OtherDevices.Count == 0;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasNoOtherDevices))]
+    public partial bool IsLoading { get; private set; }
+
+    [ObservableProperty]
+    public partial string? ErrorText { get; private set; }
+
+    /// <summary>Loads the list, when the page opens and after each change.</summary>
+    internal async Task LoadAsync()
+    {
+        IsLoading = true;
+        try
+        {
+            var devices = await chat.Session.GetDevicesAsync(chat.Lifetime);
+            var now = DateTimeOffset.Now;
+            CurrentDevice = devices.Where(d => d.IsCurrent).Select(d => CreateRow(d, now)).FirstOrDefault();
+            OtherDevices = devices.Where(d => !d.IsCurrent).Select(d => CreateRow(d, now)).ToList();
+        }
+        catch (OperationCanceledException) when (chat.Lifetime.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            ErrorText = $"Couldn't load the devices: {ex.Message}";
+        }
+        finally
+        {
+            IsLoading = false;
+        }
+    }
+
+    private DeviceRowViewModel CreateRow(ChatDevice device, DateTimeOffset now)
+        => new(device, now, AskToRename, device.IsCurrent ? null : AskToSignOut);
+
+    private void AskToRename(DeviceRowViewModel row)
+    {
+        QuestionViewModel? question = null;
+        question = new QuestionViewModel("Rename device", "The name shows in your list of devices, here and in other apps.",
+            [QuestionChoice.Cancel(), new("Rename", () => RenameAsync(row, question!.InputText), IsAccent: true)],
+            inputPlaceholder: row.Name) { InputText = row.Device.Name ?? "" };
+        chat.Ask(question);
+    }
+
+    private Task RenameAsync(DeviceRowViewModel row, string name)
+    {
+        name = name.Trim();
+        if (name.Length == 0 || name == row.Device.Name)
+            return Task.CompletedTask;
+        return RunAsync(() => chat.Session.RenameDeviceAsync(row.Device.Id, name, chat.Lifetime), "Renaming");
+    }
+
+    private void AskToSignOut(DeviceRowViewModel row)
+    {
+        QuestionViewModel? question = null;
+        question = new QuestionViewModel($"Sign out {row.Name}?",
+            "It loses access to your chats until you sign in there again. Enter your password to continue.",
+            [QuestionChoice.Cancel(), new("Sign out", () => SignOutAsync(row, question!.InputText), IsAccent: true)],
+            inputPlaceholder: "Your account password", isPassword: true);
+        chat.Ask(question);
+    }
+
+    private Task SignOutAsync(DeviceRowViewModel row, string password)
+    {
+        if (password.Length == 0)
+        {
+            ErrorText = "Enter your password to sign out a device.";
+            return Task.CompletedTask;
+        }
+        return RunAsync(() => chat.Session.SignOutDeviceAsync(row.Device.Id, password, chat.Lifetime), "Signing out");
+    }
+
+    private async Task RunAsync(Func<Task> action, string what)
+    {
+        ErrorText = null;
+        try
+        {
+            await action();
+        }
+        catch (OperationCanceledException) when (chat.Lifetime.IsCancellationRequested)
+        {
+            return;
+        }
+        catch (Exception ex)
+        {
+            ErrorText = $"{what} failed: {ex.Message}";
+            return;
+        }
+        await LoadAsync();
+    }
+}
+
+/// <summary>A device in the list, with its state on one line below the name.</summary>
+public sealed partial class DeviceRowViewModel(ChatDevice device, DateTimeOffset now, Action<DeviceRowViewModel> rename,
+    Action<DeviceRowViewModel>? signOut) : ObservableObject
+{
+    /// <summary>Devices unused for this long are probably forgotten.</summary>
+    internal static readonly TimeSpan InactiveAfter = TimeSpan.FromDays(90);
+
+    public ChatDevice Device => device;
+
+    public string Name => device.Name ?? device.Id;
+
+    public string Id => device.Id;
+
+    public string Details => string.Join(" · ", new[]
+    {
+        device.IsVerified ? "Verified" : "Not verified",
+        DescribeActivity(device, now),
+        device.LastSeenIp,
+    }.Where(part => !string.IsNullOrEmpty(part)));
+
+    public bool IsInactive => !device.IsCurrent && device.LastSeen is { } lastSeen && now - lastSeen >= InactiveAfter;
+
+    public bool CanSignOut => signOut != null;
+
+    [RelayCommand]
+    private void Rename() => rename(this);
+
+    [RelayCommand]
+    private void SignOut() => signOut?.Invoke(this);
+
+    /// <summary>A rough time like "Active 2 hours ago", or null when the server doesn't know.</summary>
+    internal static string? DescribeActivity(ChatDevice device, DateTimeOffset now)
+    {
+        if (device.IsCurrent)
+            return "Active now";
+        if (device.LastSeen is not { } lastSeen)
+            return null;
+        var age = now - lastSeen;
+        var days = (int)age.TotalDays;
+        return age switch
+        {
+            { TotalMinutes: < 5 } => "Active now",
+            { TotalHours: < 1 } => $"Active {(int)age.TotalMinutes} minutes ago",
+            { TotalHours: < 2 } => "Active an hour ago",
+            { TotalDays: < 1 } => $"Active {(int)age.TotalHours} hours ago",
+            { TotalDays: < 2 } => "Active yesterday",
+            { TotalDays: < 60 } => $"Active {days} days ago",
+            { TotalDays: < 365 } => $"Active {days / 30} months ago",
+            { TotalDays: < 730 } => "Active a year ago",
+            _ => $"Active {days / 365} years ago",
+        };
+    }
+}

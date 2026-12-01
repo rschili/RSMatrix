@@ -136,29 +136,41 @@ public interface IChatSession : IAsyncDisposable
     /// <summary>Removes the picture from the user's profile.</summary>
     Task RemoveAvatarAsync(CancellationToken cancellationToken);
 
+    /// <summary>The user's devices, this one first, then by last activity.</summary>
+    Task<IReadOnlyList<ChatDevice>> GetDevicesAsync(CancellationToken cancellationToken);
+
+    /// <summary>Changes the name of one of the user's devices, this one included.</summary>
+    Task RenameDeviceAsync(string deviceId, string name, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Signs out another device of the user. Throws <see cref="ArgumentException"/> when the password is wrong.
+    /// <see cref="SignOutAsync"/> signs out this one.
+    /// </summary>
+    Task SignOutDeviceAsync(string deviceId, string password, CancellationToken cancellationToken);
+
     /// <summary>
     /// Tells the room whether the user is typing. Call it on every change of the composer's text: typing ends by itself a
     /// few seconds after the last call with true, and the session limits how often it tells the server.
     /// </summary>
     Task SetTypingAsync(string roomId, bool isTyping, CancellationToken cancellationToken);
 
-    /// <summary>Whether this login can take part in chats, or what the user has to do first. Changes come as <see cref="LoginSecurityChanged"/>.</summary>
-    LoginSecurity Security { get; }
+    /// <summary>Whether this device can take part in chats, or what the user has to do first. Changes come as <see cref="DeviceSecurityChanged"/>.</summary>
+    DeviceSecurity Security { get; }
 
-    /// <summary>Creates the account's encryption keys and confirms this login. Returns the recovery key.</summary>
+    /// <summary>Creates the account's encryption keys and verifies this device. Returns the recovery key.</summary>
     Task<string> SetUpEncryptionAsync();
 
-    /// <summary>Confirms this login with the account's recovery key. Throws <see cref="ArgumentException"/> when the key is wrong.</summary>
-    Task ConfirmWithRecoveryKeyAsync(string recoveryKey);
+    /// <summary>Verifies this device with the account's recovery key. Throws <see cref="ArgumentException"/> when the key is wrong.</summary>
+    Task VerifyWithRecoveryKeyAsync(string recoveryKey);
 
-    /// <summary>Replaces the account's encryption keys and confirms this login. Returns the new recovery key.</summary>
+    /// <summary>Replaces the account's encryption keys and verifies this device. Returns the new recovery key.</summary>
     Task<string> ResetEncryptionAsync(string password);
 
     /// <summary>
-    /// Asks the user's other confirmed apps to confirm this login by comparing emojis. Returns once the request is out.
+    /// Asks the user's other verified devices to verify this one by comparing emojis. Returns once the request is out.
     /// Failures throw with a message for the user.
     /// </summary>
-    Task<IEmojiConfirmation> ConfirmFromOtherAppAsync(CancellationToken cancellationToken);
+    Task<IEmojiVerification> VerifyFromOtherDeviceAsync(CancellationToken cancellationToken);
 
     /// <summary>The room a link points at, or null when it isn't a link to a room.</summary>
     ChatRoomLink? ReadRoomLink(string link);
@@ -187,59 +199,65 @@ public interface IChatSession : IAsyncDisposable
     /// <summary>Rejects an <see cref="InviteReceived"/>. The inviter sees that.</summary>
     Task DeclineInviteAsync(string roomId, CancellationToken cancellationToken);
 
-    /// <summary>Removes this login from the account. The session ends; dispose it afterwards.</summary>
+    /// <summary>Removes this device from the account. The session ends; dispose it afterwards.</summary>
     Task SignOutAsync();
 }
 
 /// <summary>
-/// Comparing emojis with another login of the user, to confirm this login or the other one. Failures throw with a
+/// Comparing emojis with another device of the user, to verify this device or the other one. Failures throw with a
 /// message for the user. Disposing cancels it.
 /// </summary>
-public interface IEmojiConfirmation : IAsyncDisposable
+public interface IEmojiVerification : IAsyncDisposable
 {
     /// <summary>Waits until both apps worked out the emojis, then returns them.</summary>
-    Task<IReadOnlyList<ConfirmationEmoji>> GetEmojisAsync(CancellationToken cancellationToken);
+    Task<IReadOnlyList<VerificationEmoji>> GetEmojisAsync(CancellationToken cancellationToken);
 
-    /// <summary>The emojis match. Returns once the other app agreed as well and the login is confirmed.</summary>
+    /// <summary>The emojis match. Returns once the other device agreed as well and the device is verified.</summary>
     Task ConfirmAsync(CancellationToken cancellationToken);
 }
 
 /// <summary>
-/// Another login of the user, usually a new one, asks this login to confirm it by comparing emojis. Failures throw with
+/// Another device of the user, usually a new one, asks this device to verify it by comparing emojis. Failures throw with
 /// a message for the user.
 /// </summary>
-public interface ILoginApproval
+public interface IDeviceVerificationRequest
 {
-    /// <summary>The name the other login gave itself, or null.</summary>
-    string? LoginName { get; }
+    /// <summary>The name the other device gave itself, or null.</summary>
+    string? DeviceName { get; }
 
-    string LoginId { get; }
+    string DeviceId { get; }
 
     /// <summary>
-    /// Fires when the request is gone before an answer: the other login withdrew it, another app accepted it, or nobody
+    /// Fires when the request is gone before an answer: the other device withdrew it, another device accepted it, or nobody
     /// answered in time.
     /// </summary>
     CancellationToken Expired { get; }
 
-    /// <summary>Starts comparing emojis with the other login.</summary>
-    Task<IEmojiConfirmation> AcceptAsync(CancellationToken cancellationToken);
+    /// <summary>Starts comparing emojis with the other device.</summary>
+    Task<IEmojiVerification> AcceptAsync(CancellationToken cancellationToken);
 
-    /// <summary>Tells the other login that the user declined.</summary>
+    /// <summary>Tells the other device that the user declined.</summary>
     Task DeclineAsync(CancellationToken cancellationToken);
 }
 
-public sealed record ConfirmationEmoji(string Symbol, string Name);
+/// <summary>A device of the user's account. Each sign-in creates one.</summary>
+/// <param name="Name">The device's name, or null if it has none.</param>
+/// <param name="LastSeen">When it last talked to the server, if the server knows.</param>
+/// <param name="IsVerified">Whether it's verified, so it can read and send encrypted messages.</param>
+public sealed record ChatDevice(string Id, string? Name, DateTimeOffset? LastSeen, string? LastSeenIp, bool IsCurrent, bool IsVerified);
 
-/// <summary>Whether this login can take part in chats.</summary>
-public enum LoginSecurity
+public sealed record VerificationEmoji(string Symbol, string Name);
+
+/// <summary>Whether this device can take part in chats.</summary>
+public enum DeviceSecurity
 {
-    Confirmed,
+    Verified,
 
     /// <summary>The account has no encryption yet; the app sets it up and shows the recovery key.</summary>
     EncryptionNotSetUp,
 
-    /// <summary>The account uses encryption, and this login isn't confirmed.</summary>
-    NotConfirmed,
+    /// <summary>The account uses encryption, and this device isn't verified.</summary>
+    NotVerified,
 }
 
 /// <summary>A file to send.</summary>
@@ -427,11 +445,11 @@ public sealed record ProfileChanged(ChatUser User) : ChatEvent;
 /// <summary>A user's presence or status text changed. Comes for the current user too.</summary>
 public sealed record PresenceChanged(string UserId, ChatPresence Presence) : ChatEvent;
 
-/// <summary>Another login of the user asks this one to confirm it. Ignoring it is fine; it expires.</summary>
-public sealed record LoginApprovalRequested(ILoginApproval Approval) : ChatEvent;
+/// <summary>Another device of the user asks this one to verify it. Ignoring it is fine; it expires.</summary>
+public sealed record DeviceVerificationRequested(IDeviceVerificationRequest Request) : ChatEvent;
 
-/// <summary>Another app set up or reset the account's encryption, so this login needs to be confirmed again.</summary>
-public sealed record LoginSecurityChanged(LoginSecurity Security) : ChatEvent;
+/// <summary>Another app set up or reset the account's encryption, so this device needs to be verified again.</summary>
+public sealed record DeviceSecurityChanged(DeviceSecurity Security) : ChatEvent;
 
 /// <summary>A problem the session keeps running through, like a message that could not be decrypted.</summary>
 public sealed record IssueReported(string Message, string? RoomId) : ChatEvent;
