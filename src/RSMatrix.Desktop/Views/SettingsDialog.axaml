@@ -20,7 +20,7 @@
 
   <Panel Classes="dialogBackdrop">
     <!-- Fills the window up to 760 by 500, so switching pages keeps its size. -->
-    <Border Classes="dialog" MaxWidth="760" MaxHeight="500" Margin="24" HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
+    <Border Classes="dialog settingsDialog">
       <DockPanel>
         <Border DockPanel.Dock="Bottom" Classes="dialogButtons">
           <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">

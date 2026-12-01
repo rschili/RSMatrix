@@ -1,3 +1,4 @@
+using System.Net;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using RSMatrix.Desktop.Chat;
@@ -124,7 +125,7 @@ public sealed partial class DeviceRowViewModel(ChatDevice device, DateTimeOffset
     {
         device.IsVerified ? "Verified" : "Not verified",
         DescribeActivity(device, now),
-        device.LastSeenIp,
+        DescribeAddress(device.LastSeenIp),
     }.Where(part => !string.IsNullOrEmpty(part)));
 
     public bool IsInactive => !device.IsCurrent && device.LastSeen is { } lastSeen && now - lastSeen >= InactiveAfter;
@@ -136,6 +137,10 @@ public sealed partial class DeviceRowViewModel(ChatDevice device, DateTimeOffset
 
     [RelayCommand]
     private void SignOut() => signOut?.Invoke(this);
+
+    /// <summary>Servers that listen on IPv6 report IPv4 addresses as "::ffff:192.168.1.10"; this shows them plainly.</summary>
+    internal static string? DescribeAddress(string? address)
+        => IPAddress.TryParse(address, out var parsed) && parsed.IsIPv4MappedToIPv6 ? parsed.MapToIPv4().ToString() : address;
 
     /// <summary>A rough time like "Active 2 hours ago", or null when the server doesn't know.</summary>
     internal static string? DescribeActivity(ChatDevice device, DateTimeOffset now)

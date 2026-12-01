@@ -4,7 +4,7 @@
              x:Class="RSMatrix.Desktop.Views.RoomSettingsDialog"
              x:DataType="vm:RoomSettingsViewModel" Focusable="True">
   <Panel Classes="dialogBackdrop">
-    <Border Classes="dialog" MaxWidth="760" MaxHeight="500" Margin="24" HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
+    <Border Classes="dialog settingsDialog">
       <DockPanel>
         <Border DockPanel.Dock="Bottom" Classes="dialogButtons">
           <Button MinWidth="88" HorizontalAlignment="Right" HorizontalContentAlignment="Center" Content="Close"

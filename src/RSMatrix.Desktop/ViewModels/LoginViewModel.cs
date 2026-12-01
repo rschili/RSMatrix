@@ -44,7 +44,7 @@ public sealed partial class LoginViewModel : ObservableObject
     [ObservableProperty]
     public partial string Homeserver { get; set; }
 
-    /// <summary>Where the account's recovery key is kept, instead of the account's data directory. Only settable from the command line for now.</summary>
+    /// <summary>For development: the recovery key is read from and written to this file. Set from the command line.</summary>
     public string? RecoveryKeyFile { get; set; }
 
     /// <summary>The name other apps show for this login. Empty means <see cref="DefaultDeviceName"/>.</summary>

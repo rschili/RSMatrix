@@ -82,6 +82,16 @@ public class DevicesTests
         await Assert.That(DeviceRowViewModel.DescribeActivity(device, Now)).IsEqualTo(expected);
     }
 
+    [Test]
+    [Arguments("::ffff:192.168.1.109", "192.168.1.109")]
+    [Arguments("192.168.1.109", "192.168.1.109")]
+    [Arguments("2001:db8::1", "2001:db8::1")]
+    [Arguments(null, null)]
+    public async Task Addresses_Show_IPv4_Plainly(string? address, string? expected)
+    {
+        await Assert.That(DeviceRowViewModel.DescribeAddress(address)).IsEqualTo(expected);
+    }
+
     private static async Task<DevicesViewModel> OpenDevicesAsync(ChatViewModel chat)
     {
         chat.OpenAccountSettingsCommand.Execute(null);

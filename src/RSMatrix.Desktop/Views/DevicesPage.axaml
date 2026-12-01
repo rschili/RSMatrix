@@ -6,24 +6,32 @@
              x:DataType="vm:DevicesViewModel">
   <UserControl.DataTemplates>
     <DataTemplate DataType="vm:DeviceRowViewModel">
-      <StackPanel Spacing="6" Margin="0,4">
+      <Border BorderBrush="{DynamicResource DividerBrush}" BorderThickness="1" CornerRadius="8" Padding="14,10">
         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
           <StackPanel VerticalAlignment="Center" Spacing="1">
-            <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Name}" />
-            <StackPanel Orientation="Horizontal" Spacing="2">
-              <TextBlock Classes="caption secondary" Text="{Binding Id}" VerticalAlignment="Center" />
-              <controls:CopyButton Text="{Binding Id}" ToolTip.Tip="Copy device ID" />
-              <TextBlock Classes="caption secondary" Text="{Binding Details, StringFormat='· {0}'}" VerticalAlignment="Center"
-                         TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Details}" />
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <Path Classes="icon warning" Width="14" Height="14" Data="{StaticResource WarningIcon}"
+                    IsVisible="{Binding IsInactive}" ToolTip.Tip="Not used for 90 days or more. Sign it out if it's no longer yours." />
+              <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Name}" />
             </StackPanel>
+            <Grid ColumnDefinitions="Auto,Auto,*" ColumnSpacing="2">
+              <TextBlock Classes="caption secondary" Text="{Binding Id}" VerticalAlignment="Center" />
+              <controls:CopyButton Grid.Column="1" Text="{Binding Id}" ToolTip.Tip="Copy device ID" />
+              <TextBlock Grid.Column="2" Classes="caption secondary" Text="{Binding Details, StringFormat='· {0}'}" VerticalAlignment="Center"
+                         TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Details}" />
+            </Grid>
           </StackPanel>
-          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-            <Button Content="Rename…" Command="{Binding RenameCommand}" />
-            <Button Content="Sign out…" Command="{Binding SignOutCommand}" IsVisible="{Binding CanSignOut}" />
-          </StackPanel>
+          <Button Grid.Column="1" Classes="icon" ToolTip.Tip="More">
+            <Path Classes="icon" Data="{StaticResource MoreIcon}" />
+            <Button.Flyout>
+              <MenuFlyout Placement="BottomEdgeAlignedRight">
+                <MenuItem Header="Rename…" Command="{Binding RenameCommand}" />
+                <MenuItem Header="Sign out…" Command="{Binding SignOutCommand}" IsVisible="{Binding CanSignOut}" />
+              </MenuFlyout>
+            </Button.Flyout>
+          </Button>
         </Grid>
-        <controls:NoteView IsVisible="{Binding IsInactive}" Text="Not used for 90 days or more. Sign it out if it's no longer yours." />
-      </StackPanel>
+      </Border>
     </DataTemplate>
   </UserControl.DataTemplates>
 
@@ -31,15 +39,21 @@
     <TextBlock Classes="title" Text="Devices" />
     <ProgressBar IsIndeterminate="True" MinHeight="3" Height="3" IsVisible="{Binding IsLoading}" />
 
-    <StackPanel Spacing="4" IsVisible="{Binding CurrentDevice, Converter={x:Static ObjectConverters.IsNotNull}}">
+    <StackPanel Spacing="6" IsVisible="{Binding CurrentDevice, Converter={x:Static ObjectConverters.IsNotNull}}">
       <TextBlock Classes="caption secondary" Text="This device" />
       <ContentControl Content="{Binding CurrentDevice}" />
     </StackPanel>
 
-    <StackPanel Spacing="4" IsVisible="{Binding CurrentDevice, Converter={x:Static ObjectConverters.IsNotNull}}">
+    <StackPanel Spacing="6" IsVisible="{Binding CurrentDevice, Converter={x:Static ObjectConverters.IsNotNull}}">
       <TextBlock Classes="caption secondary" Text="Other devices" />
       <TextBlock Classes="secondary" Text="You aren't signed in anywhere else." IsVisible="{Binding HasNoOtherDevices}" />
-      <ItemsControl ItemsSource="{Binding OtherDevices}" />
+      <ItemsControl ItemsSource="{Binding OtherDevices}">
+        <ItemsControl.ItemsPanel>
+          <ItemsPanelTemplate>
+            <StackPanel Spacing="8" />
+          </ItemsPanelTemplate>
+        </ItemsControl.ItemsPanel>
+      </ItemsControl>
     </StackPanel>
 
     <TextBlock Text="{Binding ErrorText}" Foreground="{DynamicResource ErrorBrush}" TextWrapping="Wrap"
