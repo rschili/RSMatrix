@@ -1,4 +1,4 @@
-.PHONY: default build test ide clean-release publish matrix-up matrix-down matrix-logs matrix-status matrix-seed test-integration rust-peer desktop desktop-bob desktop-real test-desktop
+.PHONY: default build test ide clean-release publish matrix-up matrix-down matrix-logs matrix-status matrix-seed test-integration rust-peer desktop desktop-bob desktop-real test-desktop appimage desktop-release
 
 MATRIX_PORT ?= 8008
 export MATRIX_PORT
@@ -12,6 +12,11 @@ DESKTOP_USER ?= alice
 DESKTOP_DATA := temp/desktop-data/$(DESKTOP_USER)
 # Outside DESKTOP_DATA, so the account's recovery key survives the fresh start of each run.
 DESKTOP_RECOVERY_KEY_FILE := temp/desktop-data/$(DESKTOP_USER).recovery-key
+DESKTOP_VERSION := $(shell sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' $(DESKTOP_PROJECT))
+APPIMAGE_DIR := artifacts/appimage
+APPDIR := $(APPIMAGE_DIR)/AppDir
+APPIMAGE := $(APPIMAGE_DIR)/RSMatrix-$(DESKTOP_VERSION)-x86_64.AppImage
+APPIMAGETOOL := $(APPIMAGE_DIR)/appimagetool
 # The app's normal data directory, which keeps the login of a real account across rebuilds.
 DESKTOP_REAL_DATA ?= $(HOME)/.local/share/rsmatrix
 
@@ -60,6 +65,22 @@ desktop-real-release:
 
 test-desktop:
 	dotnet run --project src/RSMatrix.Desktop.Tests
+
+# The desktop app as a self-contained AppImage for x86-64 Linux. The version comes from the desktop project.
+appimage:
+	rm -rf $(APPDIR) $(APPIMAGE)
+	dotnet publish $(DESKTOP_PROJECT) --configuration Release --runtime linux-x64 --self-contained --output $(APPDIR)/usr/lib/rsmatrix
+	cp packaging/linux/AppRun packaging/linux/rsmatrix.desktop packaging/linux/rsmatrix.png $(APPDIR)/
+	chmod -R a+rX $(APPDIR)
+	@test -x $(APPIMAGETOOL) || { curl -fL -o $(APPIMAGETOOL) https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage && chmod +x $(APPIMAGETOOL); }
+	ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 $(APPIMAGETOOL) $(APPDIR) $(APPIMAGE)
+
+# Publishes the AppImage as a GitHub prerelease, tagged desktop-v<version> on the current commit, which must be pushed.
+desktop-release: appimage
+	@git diff --quiet HEAD || { echo "Uncommitted changes, commit them first."; exit 1; }
+	@test -n "$$(git branch -r --contains HEAD)" || { echo "HEAD is not pushed yet."; exit 1; }
+	gh release create desktop-v$(DESKTOP_VERSION) $(APPIMAGE) --prerelease --target $$(git rev-parse HEAD) \
+		--title "RSMatrix Desktop $(DESKTOP_VERSION)" --notes "Preview build of the desktop app for x86-64 Linux."
 
 # The interop tests against matrix-rust-sdk run when the peer is built; without cargo they are skipped.
 rust-peer:

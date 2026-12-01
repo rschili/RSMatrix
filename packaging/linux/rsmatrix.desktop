@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=RSMatrix
+Comment=Matrix chat client
+Exec=RSMatrix.Desktop
+Icon=rsmatrix
+Categories=Network;InstantMessaging;Chat;
+Terminal=false
