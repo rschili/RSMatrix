@@ -12,7 +12,14 @@ namespace RSMatrix.Desktop;
 internal static class Appearance
 {
     private const string BundledInter = "fonts:Inter#Inter";
-    public const string BundledEmoji = "avares://RSMatrix.Desktop/Assets/Fonts#Noto Color Emoji";
+    /// <summary>
+    /// The bundled Noto Color Emoji is a COLRv1 font, which Skia can't draw through DirectWrite on Windows or CoreText on
+    /// macOS. Those get the system's emoji font instead.
+    /// </summary>
+    public static readonly string EmojiFont =
+        OperatingSystem.IsWindows() ? "Segoe UI Emoji"
+        : OperatingSystem.IsMacOS() ? "Apple Color Emoji"
+        : "avares://RSMatrix.Desktop/Assets/Fonts#Noto Color Emoji";
 
     /// <summary>Font sizes at the default size of 14, scaled with the chosen size.</summary>
     private static readonly (string Key, double Size)[] FontSizes =
@@ -39,7 +46,7 @@ internal static class Appearance
         resources["ContentControlThemeFontFamily"] = ToFontFamily(appearance.FontFamily);
         // For lone emoji like reactions. Text fonts may have their own black ❤ or ☺, and Avalonia picks those even when
         // the emoji asks to be shown in color, so the emoji font comes first here.
-        resources["EmojiFontFamily"] = new FontFamily($"{BundledEmoji}, {ToFontSource(appearance.FontFamily)}");
+        resources["EmojiFontFamily"] = new FontFamily($"{EmojiFont}, {ToFontSource(appearance.FontFamily)}");
         var scale = appearance.FontSize / AppearanceSettings.DefaultFontSize;
         foreach (var (key, size) in FontSizes)
             resources[key] = Math.Round(size * scale, 1);

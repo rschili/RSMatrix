@@ -25,8 +25,8 @@ internal static class Program
     public static AppBuilder BuildAvaloniaApp() => BuildAvaloniaApp(() => new App());
 
     /// <summary>
-    /// Inter and Noto Color Emoji are bundled, so text looks the same on every platform. Characters the text font lacks,
-    /// like emoji, come from the fallback fonts.
+    /// Inter is bundled, so text looks the same on every platform. Characters the text font lacks, like emoji, come from
+    /// the fallback fonts.
     /// </summary>
     internal static AppBuilder BuildAvaloniaApp(Func<App> createApp)
         => AppBuilder.Configure(createApp)
@@ -35,7 +35,7 @@ internal static class Program
             .With(new FontManagerOptions
             {
                 DefaultFamilyName = "fonts:Inter#Inter",
-                FontFallbacks = [new FontFallback { FontFamily = new FontFamily(Appearance.BundledEmoji) }],
+                FontFallbacks = [new FontFallback { FontFamily = new FontFamily(Appearance.EmojiFont) }],
             })
             .LogToTrace();
 }

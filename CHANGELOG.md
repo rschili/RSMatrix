@@ -2,6 +2,11 @@
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
+## [Unreleased]
+
+### Fixed
+- Desktop app: emoji showed up blank on Windows and macOS. They now use the system's emoji font there.
+
 ## [2.0.0] - 2026-12-02
 
 A major rework and a **breaking** release: RSMatrix grows from a library for chat bots into an SDK for full Matrix clients.
