@@ -1,4 +1,4 @@
-.PHONY: default build test ide clean-release publish matrix-up matrix-down matrix-logs matrix-status matrix-seed test-integration rust-peer desktop desktop-bob desktop-real test-desktop appimage windows-zip mac-zip release-notes
+.PHONY: default build test ide clean-release publish matrix-up matrix-down matrix-logs matrix-status matrix-seed test-integration rust-peer desktop desktop-bob desktop-real test-desktop appimage windows-zip mac-zip release-notes nuget-key-check nuget-push
 
 MATRIX_PORT ?= 8008
 export MATRIX_PORT
@@ -26,6 +26,10 @@ MAC_ZIP := $(MAC_DIR)/RSMatrix-$(VERSION)-osx-arm64.zip
 RCODESIGN_VERSION := 0.29.0
 RCODESIGN := $(MAC_DIR)/rcodesign
 RELEASE_NOTES := artifacts/release-notes.md
+CHANGELOG_SECTION := artifacts/changelog-section.md
+# The SDK goes to NuGet only when it changed since the last release.
+LAST_RELEASE = $(shell git describe --tags --abbrev=0 --match 'v*' --exclude 'v$(VERSION)' 2>/dev/null)
+SDK_CHANGED = $(if $(LAST_RELEASE),$(shell git diff --quiet $(LAST_RELEASE) HEAD -- src/RSMatrix docs/sdk.md || echo yes),yes)
 # The app's normal data directory, which keeps the login of a real account across rebuilds.
 DESKTOP_REAL_DATA ?= $(HOME)/.local/share/rsmatrix
 
@@ -105,11 +109,13 @@ mac-zip:
 	$(RCODESIGN) sign $(MAC_APP)
 	cd $(MAC_DIR) && zip -qry $(notdir $(MAC_ZIP)) $(notdir $(MAC_APP))
 
-# The template with the version filled in, followed by the version's section of the changelog.
+# The version's section of the changelog, which NuGet shows as release notes. The GitHub release notes are the template
+# with the version filled in, followed by that section. Without SDK changes the template's NuGet line is left out.
 release-notes:
 	mkdir -p $(dir $(RELEASE_NOTES))
-	{ sed 's/{version}/$(VERSION)/g' packaging/release-notes.md; \
-		awk 'index($$0, "## [") == 1 { p = index($$0, "## [$(VERSION)]") == 1; next } p' CHANGELOG.md; } > $(RELEASE_NOTES)
+	awk 'index($$0, "## [") == 1 { p = index($$0, "## [$(VERSION)]") == 1; next } p' CHANGELOG.md > $(CHANGELOG_SECTION)
+	{ sed -e 's/{version}/$(VERSION)/g' $(if $(SDK_CHANGED),,-e '/^- SDK:/d') packaging/release-notes.md; \
+		cat $(CHANGELOG_SECTION); } > $(RELEASE_NOTES)
 
 # The interop tests against matrix-rust-sdk run when the peer is built; without cargo they are skipped.
 rust-peer:
@@ -126,20 +132,27 @@ ide:
 clean-release:
 	rm -rf src/RSMatrix/bin/Release/
 
-# Publishes the SDK to NuGet and the desktop app as a GitHub release, tagged v<version> on the current commit.
-# Safe to run again after a failure: NuGet skips a version it already has.
-publish: clean-release
+nuget-key-check:
 	@test -n "$(NUGET_KEY)" || { echo "Set NUGET_KEY."; exit 1; }
 	@# An empty upload publishes nothing, but NuGet checks the key first and answers 401 or 403 for a bad one.
 	@status=$$(curl -s -o /dev/null -w '%{http_code}' -X PUT -H 'Content-Length: 0' -H 'X-NuGet-ApiKey: $(NUGET_KEY)' \
 		https://www.nuget.org/api/v2/package); \
 		case $$status in 000|401|403) echo "NuGet rejects NUGET_KEY (HTTP $$status). It may have expired."; exit 1;; esac
+
+nuget-push: clean-release release-notes
+	@# MSBuild reads environment variables as properties; on the command line, commas and semicolons would split the text.
+	PackageReleaseNotes="$$(cat $(CHANGELOG_SECTION))" dotnet pack src/RSMatrix --configuration Release
+	dotnet nuget push src/RSMatrix/bin/Release/*.nupkg --api-key $(NUGET_KEY) --source https://api.nuget.org/v3/index.json --skip-duplicate
+
+# Publishes the desktop app as a GitHub release, tagged v<version> on the current commit, and the SDK to NuGet when it
+# changed since the last release. Safe to run again after a failure: NuGet skips a version it already has.
+publish:
+	$(if $(SDK_CHANGED),@$(MAKE) --no-print-directory nuget-key-check,@echo "No SDK changes since $(LAST_RELEASE): skipping NuGet.")
 	@gh auth status >/dev/null 2>&1 || { echo "gh isn't signed in to GitHub, run gh auth login."; exit 1; }
 	@git diff --quiet HEAD || { echo "Uncommitted changes, commit them first."; exit 1; }
 	@test -n "$$(git branch -r --contains HEAD)" || { echo "HEAD is not pushed yet."; exit 1; }
 	$(MAKE) appimage windows-zip mac-zip release-notes
-	dotnet pack src/RSMatrix --configuration Release
-	dotnet nuget push src/RSMatrix/bin/Release/*.nupkg --api-key $(NUGET_KEY) --source https://api.nuget.org/v3/index.json --skip-duplicate
+	$(if $(SDK_CHANGED),$(MAKE) nuget-push)
 	gh release create v$(VERSION) $(APPIMAGE) $(WINDOWS_ZIP) $(MAC_ZIP) --target $$(git rev-parse HEAD) \
 		--title "RSMatrix $(VERSION)" --notes-file $(RELEASE_NOTES)
 	git fetch --tags
