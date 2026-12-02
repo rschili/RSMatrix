@@ -142,6 +142,9 @@ public sealed partial class MessageViewModel : TimelineItemViewModel
     /// <summary>The file of a message this client sends, for sending it again after a failure.</summary>
     internal OutgoingFile? OutgoingFile { get; set; }
 
+    /// <summary>The users a text message of this client names, for sending it again after a failure.</summary>
+    internal IReadOnlyList<TextMention> OutgoingMentions { get; set; } = [];
+
     /// <summary>The message this one replies to, once it is loaded.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ReplyToName), nameof(ReplyToPreview))]

@@ -154,7 +154,8 @@ public class EditAndDeleteTests
         public bool Fail { get; init; }
         public List<string> Calls { get; } = [];
 
-        public override Task EditMessageAsync(string roomId, string eventId, string text, CancellationToken cancellationToken)
+        public override Task EditMessageAsync(string roomId, string eventId, string text, IReadOnlyList<TextMention> mentions,
+            CancellationToken cancellationToken)
         {
             Calls.Add($"edit {eventId} {text}");
             return Fail ? Task.FromException(new InvalidOperationException("Refused.")) : Task.CompletedTask;

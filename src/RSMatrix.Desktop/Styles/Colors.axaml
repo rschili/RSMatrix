@@ -17,6 +17,7 @@
       <SolidColorBrush x:Key="LinkBrush" Color="#2A5DB8" />
       <SolidColorBrush x:Key="MentionForegroundBrush" Color="#2A5DB8" />
       <SolidColorBrush x:Key="MentionBackgroundBrush" Color="#E3EBFA" />
+      <SolidColorBrush x:Key="TextSelectionBrush" Color="#ADD6FF" />
       <SolidColorBrush x:Key="SpoilerBrush" Color="#C9CDD4" />
       <SolidColorBrush x:Key="ComposerBackgroundBrush" Color="#F5F6F8" />
       <SolidColorBrush x:Key="ComposerBorderBrush" Color="#E1E4E9" />
@@ -48,6 +49,7 @@
       <SolidColorBrush x:Key="LinkBrush" Color="#82A9F5" />
       <SolidColorBrush x:Key="MentionForegroundBrush" Color="#A9C4F8" />
       <SolidColorBrush x:Key="MentionBackgroundBrush" Color="#25324A" />
+      <SolidColorBrush x:Key="TextSelectionBrush" Color="#264F78" />
       <SolidColorBrush x:Key="SpoilerBrush" Color="#3A3E45" />
       <SolidColorBrush x:Key="ComposerBackgroundBrush" Color="#1F2226" />
       <SolidColorBrush x:Key="ComposerBorderBrush" Color="#2E3238" />

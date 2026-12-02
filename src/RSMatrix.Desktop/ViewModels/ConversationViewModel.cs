@@ -80,10 +80,129 @@ public abstract partial class ConversationViewModel : ObservableObject
     [NotifyCanExecuteChangedFor(nameof(SendCommand))]
     public partial string Draft { get; set; } = "";
 
-    partial void OnDraftChanged(string value)
+    partial void OnDraftChanged(string oldValue, string newValue)
     {
+        DraftMentions = MentionText.Track(oldValue, newValue, DraftMentions);
         if (Editing == null)
-            _ = Chat.SetTypingAsync(Room, !string.IsNullOrWhiteSpace(value));
+            _ = Chat.SetTypingAsync(Room, !string.IsNullOrWhiteSpace(newValue));
+    }
+
+    /// <summary>The users named in the draft, kept in place as the draft changes.</summary>
+    [ObservableProperty]
+    public partial IReadOnlyList<TextMention> DraftMentions { get; private set; } = [];
+
+    /// <summary>Replaces what the user typed after an "@" with the user's name. Returns where the caret goes.</summary>
+    public int InsertMention(ChatUser user, int replaceStart, int replaceLength)
+    {
+        var end = replaceStart + replaceLength;
+        var space = end < Draft.Length && Draft[end] == ' ' ? "" : " ";
+        Draft = Draft[..replaceStart] + user.DisplayName + space + Draft[end..];
+        DraftMentions = [.. DraftMentions.Append(new TextMention(replaceStart, user.DisplayName.Length, user.UserId)).OrderBy(m => m.Start)];
+        CloseMentionSuggestions();
+        return replaceStart + user.DisplayName.Length + 1;
+    }
+
+    private const int MaxMentionSuggestions = 8;
+    private MentionQuery? _mentionQuery;
+    private int? _dismissedMentionStart;
+    private Task<IReadOnlyList<ChatUser>>? _mentionCandidates;
+
+    /// <summary>Members whose name matches what the user types after an "@".</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasMentionSuggestions))]
+    public partial IReadOnlyList<ChatUser> MentionSuggestions { get; private set; } = [];
+
+    public bool HasMentionSuggestions => MentionSuggestions.Count > 0;
+
+    [ObservableProperty]
+    public partial ChatUser? SelectedMentionSuggestion { get; set; }
+
+    /// <summary>Looks for an "@" before the caret and offers the members that match. Called by the view as the caret moves.</summary>
+    internal async Task UpdateMentionSuggestionsAsync(int caretIndex)
+    {
+        var query = MentionText.FindQuery(Draft, caretIndex, DraftMentions);
+        _mentionQuery = query;
+        if (query == null || query.Start == _dismissedMentionStart)
+        {
+            if (query == null)
+            {
+                _dismissedMentionStart = null;
+                _mentionCandidates = null;
+            }
+            MentionSuggestions = [];
+            return;
+        }
+        // Loaded once each time the user starts a mention, so members who joined meanwhile show up.
+        var candidates = await (_mentionCandidates ??= LoadMentionCandidatesAsync());
+        if (_mentionQuery != query)
+            return;
+        MentionSuggestions = MatchMentionCandidates(candidates, query.Text);
+        SelectedMentionSuggestion = MentionSuggestions.FirstOrDefault();
+    }
+
+    /// <summary>Hides the suggestions until the user starts another mention.</summary>
+    internal void CloseMentionSuggestions()
+    {
+        _dismissedMentionStart = _mentionQuery?.Start;
+        MentionSuggestions = [];
+    }
+
+    internal void MoveMentionSelection(int step)
+    {
+        if (MentionSuggestions.Count == 0)
+            return;
+        var index = SelectedMentionSuggestion is { } selected ? MentionSuggestions.ToList().IndexOf(selected) : -1;
+        SelectedMentionSuggestion = MentionSuggestions[(index + step + MentionSuggestions.Count) % MentionSuggestions.Count];
+    }
+
+    /// <summary>Puts the selected suggestion into the draft. Returns where the caret goes, or null without a suggestion.</summary>
+    internal int? AcceptMentionSuggestion()
+        => _mentionQuery is { } query && HasMentionSuggestions && SelectedMentionSuggestion is { } user
+            ? InsertMention(user, query.Start, query.Length)
+            : null;
+
+    private async Task<IReadOnlyList<ChatUser>> LoadMentionCandidatesAsync()
+    {
+        try
+        {
+            var members = await Chat.Session.GetMembersAsync(Room.RoomId, Chat.Lifetime);
+            return members.Where(m => !m.IsInvited && m.User.UserId != Chat.CurrentUser.UserId).Select(m => m.User).ToList();
+        }
+        catch (OperationCanceledException)
+        {
+            return [];
+        }
+        catch (Exception ex)
+        {
+            Chat.ReportIssue($"The members of this room could not be loaded: {ex.Message}", Room);
+            return [];
+        }
+    }
+
+    /// <summary>Names that start with the query first, then names that contain it. Matches the user ID's name part too.</summary>
+    private static IReadOnlyList<ChatUser> MatchMentionCandidates(IReadOnlyList<ChatUser> candidates, string query)
+    {
+        return candidates
+            .Select(user => (User: user, Rank: Rank(user)))
+            .Where(match => match.Rank >= 0)
+            .OrderBy(match => match.Rank)
+            .ThenBy(match => match.User.DisplayName, StringComparer.CurrentCultureIgnoreCase)
+            .Take(MaxMentionSuggestions)
+            .Select(match => match.User)
+            .ToList();
+
+        int Rank(ChatUser user)
+        {
+            var colon = user.UserId.IndexOf(':');
+            var localpart = colon > 1 ? user.UserId[1..colon] : user.UserId;
+            if (user.DisplayName.StartsWith(query, StringComparison.CurrentCultureIgnoreCase)
+                || localpart.StartsWith(query, StringComparison.OrdinalIgnoreCase))
+                return 0;
+            if (user.DisplayName.Contains(query, StringComparison.CurrentCultureIgnoreCase)
+                || localpart.Contains(query, StringComparison.OrdinalIgnoreCase))
+                return 1;
+            return -1;
+        }
     }
 
     [ObservableProperty]
@@ -100,7 +219,7 @@ public abstract partial class ConversationViewModel : ObservableObject
     public bool IsEditing => Editing != null;
 
     // The draft and reply the composer held before editing started; they come back afterwards.
-    private (string Draft, MessageViewModel? ReplyingTo) _beforeEditing;
+    private (string Draft, IReadOnlyList<TextMention> Mentions, MessageViewModel? ReplyingTo) _beforeEditing = ("", [], null);
 
     [ObservableProperty]
     public partial bool HasMoreHistory { get; protected set; }
@@ -128,21 +247,22 @@ public abstract partial class ConversationViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(CanSend))]
     private async Task SendAsync()
     {
-        var text = NormalizeOutgoingText(Draft);
+        var (text, mentions) = MentionText.Normalize(Draft, DraftMentions);
         if (text.Length == 0)
             return;
         if (Editing is { } edited)
         {
             CancelEdit();
-            await SaveEditAsync(edited, text);
+            await SaveEditAsync(edited, text, mentions);
             return;
         }
         Draft = "";
         var replyTo = ReplyingTo?.EventId;
         ReplyingTo = null;
         var message = new ChatMessage(Room.RoomId, "", Chat.CurrentUser, DateTimeOffset.Now, ChatMessageKind.Text,
-            text, PlainTextParser.Parse(text), Room.IsEncrypted, ThreadRootId, replyTo);
+            text, MentionText.ToDocument(text, mentions), Room.IsEncrypted, ThreadRootId, replyTo);
         var pending = CreateMessageViewModel(message);
+        pending.OutgoingMentions = mentions;
         pending.IsPending = true;
         Timeline.Append(pending);
         OnMessageAdded(message);
@@ -184,8 +304,8 @@ public abstract partial class ConversationViewModel : ObservableObject
         {
             var eventId = pending.OutgoingFile is { } file
                 ? await Chat.Session.SendFileAsync(Room.RoomId, file, pending.ReplyToEventId, pending.ThreadRootId, CancellationToken.None)
-                : await Chat.Session.SendTextAsync(Room.RoomId, pending.Body, pending.ReplyToEventId, pending.ThreadRootId,
-                    CancellationToken.None);
+                : await Chat.Session.SendTextAsync(Room.RoomId, pending.Body, pending.OutgoingMentions, pending.ReplyToEventId,
+                    pending.ThreadRootId, CancellationToken.None);
             Timeline.ConfirmSent(pending, eventId);
         }
         catch (Exception ex)
@@ -214,10 +334,11 @@ public abstract partial class ConversationViewModel : ObservableObject
         if (message is not { CanEdit: true })
             return;
         if (Editing == null)
-            _beforeEditing = (Draft, ReplyingTo);
+            _beforeEditing = (Draft, DraftMentions, ReplyingTo);
         ReplyingTo = null;
         Editing = message;
         Draft = message.Body;
+        DraftMentions = [];
         Chat.RequestComposerFocus();
     }
 
@@ -234,23 +355,23 @@ public abstract partial class ConversationViewModel : ObservableObject
         if (Editing == null)
             return;
         Editing = null;
-        (Draft, ReplyingTo) = _beforeEditing;
-        _beforeEditing = ("", null);
+        (Draft, DraftMentions, ReplyingTo) = _beforeEditing;
+        _beforeEditing = ("", [], null);
     }
 
     /// <summary>Shows the new text right away and puts the old one back when the server refuses it.</summary>
-    private async Task SaveEditAsync(MessageViewModel message, string text)
+    private async Task SaveEditAsync(MessageViewModel message, string text, IReadOnlyList<TextMention> mentions)
     {
-        if (text == message.Body || !message.CanEdit)
+        if (text == message.Body && mentions.Count == 0 || !message.CanEdit)
             return;
         var original = message.Message;
         Room.ApplyMessageUpdate(original with
         {
-            EventId = message.EventId, Body = text, Content = PlainTextParser.Parse(text), IsEdited = true,
+            EventId = message.EventId, Body = text, Content = MentionText.ToDocument(text, mentions), IsEdited = true,
         });
         try
         {
-            await Chat.Session.EditMessageAsync(Room.RoomId, message.EventId, text, CancellationToken.None);
+            await Chat.Session.EditMessageAsync(Room.RoomId, message.EventId, text, mentions, CancellationToken.None);
         }
         catch (Exception ex)
         {
@@ -351,9 +472,6 @@ public abstract partial class ConversationViewModel : ObservableObject
             Chat.ReportIssue(ex.Message, Room);
         }
     }
-
-    internal static string NormalizeOutgoingText(string text)
-        => text.ReplaceLineEndings("\n").Trim();
 
     internal static string FormatActivity(DateTimeOffset timestamp, DateTimeOffset now)
     {

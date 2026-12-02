@@ -101,9 +101,10 @@ public sealed class MatrixChatSession : IChatSession
     public IAsyncEnumerable<ChatEvent> ReadEventsAsync(CancellationToken cancellationToken)
         => _events.Reader.ReadAllAsync(cancellationToken);
 
-    public Task<string> SendTextAsync(string roomId, string text, string? replyToEventId, string? threadRootId,
-        CancellationToken cancellationToken)
-        => GetRoom(roomId).SendMessageAsync(text, replyToId: replyToEventId, threadRootId: threadRootId).WaitAsync(cancellationToken);
+    public Task<string> SendTextAsync(string roomId, string text, IReadOnlyList<TextMention> mentions, string? replyToEventId,
+        string? threadRootId, CancellationToken cancellationToken)
+        => GetRoom(roomId).SendMessageAsync(text, ToHtml(text, mentions), replyToId: replyToEventId, threadRootId: threadRootId,
+            mentions: ToUserIds(mentions)).WaitAsync(cancellationToken);
 
     public long? MaxUploadSize => _client.MaxUploadSize;
 
@@ -131,8 +132,16 @@ public sealed class MatrixChatSession : IChatSession
         return new HistoryPage(messages.Select(ToChatMessage).ToList(), messages.Count == limit);
     }
 
-    public Task EditMessageAsync(string roomId, string eventId, string text, CancellationToken cancellationToken)
-        => GetRoom(roomId).EditMessageAsync(eventId, text).WaitAsync(cancellationToken);
+    public Task EditMessageAsync(string roomId, string eventId, string text, IReadOnlyList<TextMention> mentions,
+        CancellationToken cancellationToken)
+        => GetRoom(roomId).EditMessageAsync(eventId, text, ToHtml(text, mentions), ToUserIds(mentions)).WaitAsync(cancellationToken);
+
+    /// <summary>Text without mentions goes out as plain text only.</summary>
+    private static string? ToHtml(string text, IReadOnlyList<TextMention> mentions)
+        => mentions.Count == 0 ? null : MentionText.ToHtml(text, mentions);
+
+    private static List<MatrixId>? ToUserIds(IReadOnlyList<TextMention> mentions)
+        => mentions.Count == 0 ? null : mentions.Select(m => m.UserId).Distinct().Select(ToUserId).ToList();
 
     public Task DeleteMessageAsync(string roomId, string eventId, CancellationToken cancellationToken)
         => GetRoom(roomId).RedactEventAsync(eventId).WaitAsync(cancellationToken);

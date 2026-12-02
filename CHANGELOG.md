@@ -4,6 +4,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+- Desktop app: @-mentions. Typing `@` in the composer suggests room members; the chosen name is highlighted and notifies that user.
+
 ### Fixed
 - Desktop app: emoji showed up blank on Windows and macOS. They now use the system's emoji font there.
 

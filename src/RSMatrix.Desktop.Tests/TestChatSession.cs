@@ -19,11 +19,12 @@ internal class TestChatSession : IChatSession
 
     public virtual IAsyncEnumerable<ChatEvent> ReadEventsAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
 
-    public virtual Task<string> SendTextAsync(string roomId, string text, string? replyToEventId, string? threadRootId,
-        CancellationToken cancellationToken) => Task.FromResult($"$sent-{Guid.NewGuid():N}");
+    public virtual Task<string> SendTextAsync(string roomId, string text, IReadOnlyList<TextMention> mentions, string? replyToEventId,
+        string? threadRootId, CancellationToken cancellationToken) => Task.FromResult($"$sent-{Guid.NewGuid():N}");
     public virtual Task<string> SendFileAsync(string roomId, OutgoingFile file, string? replyToEventId, string? threadRootId,
         CancellationToken cancellationToken) => Task.FromResult($"$sent-{Guid.NewGuid():N}");
-    public virtual Task EditMessageAsync(string roomId, string eventId, string text, CancellationToken cancellationToken) => Task.CompletedTask;
+    public virtual Task EditMessageAsync(string roomId, string eventId, string text, IReadOnlyList<TextMention> mentions,
+        CancellationToken cancellationToken) => Task.CompletedTask;
     public virtual Task DeleteMessageAsync(string roomId, string eventId, CancellationToken cancellationToken) => Task.CompletedTask;
     public virtual Task SendReactionAsync(string roomId, string targetEventId, string key, CancellationToken cancellationToken)
         => Task.CompletedTask;

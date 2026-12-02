@@ -23,10 +23,11 @@ public interface IChatSession : IAsyncDisposable
     IAsyncEnumerable<ChatEvent> ReadEventsAsync(CancellationToken cancellationToken);
 
     /// <summary>Returns the event ID of the sent message.</summary>
+    /// <param name="mentions">Users named in the text, who get notified.</param>
     /// <param name="replyToEventId">The message this one replies to, or null.</param>
     /// <param name="threadRootId">The thread to send to, or null for the room's main timeline.</param>
-    Task<string> SendTextAsync(string roomId, string text, string? replyToEventId, string? threadRootId,
-        CancellationToken cancellationToken);
+    Task<string> SendTextAsync(string roomId, string text, IReadOnlyList<TextMention> mentions, string? replyToEventId,
+        string? threadRootId, CancellationToken cancellationToken);
 
     /// <summary>The largest file in bytes the server accepts, or null when it doesn't say.</summary>
     long? MaxUploadSize { get; }
@@ -38,7 +39,8 @@ public interface IChatSession : IAsyncDisposable
         CancellationToken cancellationToken);
 
     /// <summary>Replaces the text of the current user's message. The change comes back as <see cref="MessageUpdated"/>.</summary>
-    Task EditMessageAsync(string roomId, string eventId, string text, CancellationToken cancellationToken);
+    Task EditMessageAsync(string roomId, string eventId, string text, IReadOnlyList<TextMention> mentions,
+        CancellationToken cancellationToken);
 
     /// <summary>Deletes a message. Others see that a message was there. Comes back as <see cref="MessageUpdated"/>.</summary>
     Task DeleteMessageAsync(string roomId, string eventId, CancellationToken cancellationToken);

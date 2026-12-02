@@ -30,6 +30,8 @@ public partial class ChatView : UserControl
         AddHandler(MediaImageView.ViewRequestedEvent, OnImageViewRequested);
         AddHandler(RichTextBlock.LinkClickedEvent, OnLinkClicked);
         Composer.AddHandler(TextBox.PastingFromClipboardEvent, OnComposerPasting);
+        Composer.PropertyChanged += OnComposerPropertyChanged;
+        Composer.LostFocus += (_, _) => _viewModel?.SelectedConversation?.CloseMentionSuggestions();
         ConversationArea.AddHandler(DragDrop.DragOverEvent, OnDragOver);
         ConversationArea.AddHandler(DragDrop.DropEvent, OnDrop);
     }
@@ -235,9 +237,52 @@ public partial class ChatView : UserControl
             Composer.Focus();
     }
 
+    /// <summary>The suggestions follow the caret, which also moves while typing.</summary>
+    private void OnComposerPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
+    {
+        if (e.Property == TextBox.CaretIndexProperty && Composer.IsFocused && _viewModel?.SelectedConversation is { } conversation)
+            _ = conversation.UpdateMentionSuggestionsAsync(Composer.CaretIndex);
+    }
+
+    private void OnMentionSuggestionTapped(object? sender, TappedEventArgs e)
+    {
+        if (_viewModel?.SelectedConversation?.AcceptMentionSuggestion() is { } caretIndex)
+            Composer.CaretIndex = caretIndex;
+    }
+
+    /// <summary>While suggestions show, the arrow keys pick one, Enter or Tab puts it in, and Esc hides them.</summary>
+    private bool HandleMentionSuggestionKey(ConversationViewModel conversation, KeyEventArgs e)
+    {
+        if (!conversation.HasMentionSuggestions || e.KeyModifiers != KeyModifiers.None)
+            return false;
+        switch (e.Key)
+        {
+            case Key.Up:
+                conversation.MoveMentionSelection(-1);
+                return true;
+            case Key.Down:
+                conversation.MoveMentionSelection(1);
+                return true;
+            case Key.Enter or Key.Tab:
+                if (conversation.AcceptMentionSuggestion() is { } caretIndex)
+                    Composer.CaretIndex = caretIndex;
+                return true;
+            case Key.Escape:
+                conversation.CloseMentionSuggestions();
+                return true;
+            default:
+                return false;
+        }
+    }
+
     private void OnComposerKeyDown(object? sender, KeyEventArgs e)
     {
         var conversation = _viewModel?.SelectedConversation;
+        if (conversation != null && HandleMentionSuggestionKey(conversation, e))
+        {
+            e.Handled = true;
+            return;
+        }
         if (e.Key == Key.Escape && conversation is { IsEditing: true })
         {
             e.Handled = true;

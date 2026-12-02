@@ -15,6 +15,10 @@
 
   <Style Selector="SelectableTextBlock">
     <Setter Property="Cursor" Value="IBeam" />
+    <Setter Property="SelectionBrush" Value="{DynamicResource TextSelectionBrush}" />
+  </Style>
+  <Style Selector="TextBox">
+    <Setter Property="SelectionBrush" Value="{DynamicResource TextSelectionBrush}" />
   </Style>
 
   <Style Selector="TextBlock.secondary, SelectableTextBlock.secondary">
@@ -248,19 +252,64 @@
     <Setter Property="BorderThickness" Value="1" />
   </Style>
 
-  <!-- Composer: the surrounding border draws the frame, the text box stays plain -->
+  <!-- Composer: the surrounding border draws the frame, the text box only the text -->
   <Style Selector="TextBox.composer">
-    <Setter Property="Background" Value="Transparent" />
-    <Setter Property="BorderThickness" Value="0" />
     <Setter Property="Padding" Value="0,6" />
     <Setter Property="MinHeight" Value="0" />
     <Setter Property="AcceptsReturn" Value="True" />
     <Setter Property="TextWrapping" Value="Wrap" />
     <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="Template">
+      <ControlTemplate TargetType="controls:ComposerTextBox">
+        <ScrollViewer Name="PART_ScrollViewer" Margin="{TemplateBinding Padding}"
+                      HorizontalScrollBarVisibility="{TemplateBinding (ScrollViewer.HorizontalScrollBarVisibility)}"
+                      VerticalScrollBarVisibility="{TemplateBinding (ScrollViewer.VerticalScrollBarVisibility)}">
+          <Panel>
+            <TextBlock Name="PART_Placeholder" Foreground="{TemplateBinding PlaceholderForeground}"
+                       Opacity="{DynamicResource TextControlPlaceholderOpacity}" Text="{TemplateBinding PlaceholderText}"
+                       TextWrapping="{TemplateBinding TextWrapping}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}">
+              <TextBlock.IsVisible>
+                <MultiBinding Converter="{x:Static BoolConverters.And}">
+                  <Binding ElementName="PART_TextPresenter" Path="PreeditText" Converter="{x:Static StringConverters.IsNullOrEmpty}" />
+                  <Binding RelativeSource="{RelativeSource TemplatedParent}" Path="Text" Converter="{x:Static StringConverters.IsNullOrEmpty}" />
+                </MultiBinding>
+              </TextBlock.IsVisible>
+            </TextBlock>
+            <controls:ComposerTextPresenter Name="PART_TextPresenter"
+                                            Text="{TemplateBinding Text, Mode=TwoWay}"
+                                            Mentions="{TemplateBinding Mentions}"
+                                            CaretBlinkInterval="{TemplateBinding CaretBlinkInterval}"
+                                            CaretIndex="{TemplateBinding CaretIndex}"
+                                            SelectionStart="{TemplateBinding SelectionStart}"
+                                            SelectionEnd="{TemplateBinding SelectionEnd}"
+                                            TextWrapping="{TemplateBinding TextWrapping}"
+                                            LineHeight="{TemplateBinding LineHeight}"
+                                            LetterSpacing="{TemplateBinding LetterSpacing}"
+                                            SelectionBrush="{TemplateBinding SelectionBrush}"
+                                            CaretBrush="{TemplateBinding CaretBrush}"
+                                            VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+          </Panel>
+          <ScrollViewer.Styles>
+            <Style Selector="ScrollContentPresenter#PART_ContentPresenter">
+              <Setter Property="Cursor" Value="IBeam" />
+            </Style>
+          </ScrollViewer.Styles>
+        </ScrollViewer>
+      </ControlTemplate>
+    </Setter>
   </Style>
-  <Style Selector="TextBox.composer:pointerover /template/ Border#PART_BorderElement, TextBox.composer:focus /template/ Border#PART_BorderElement">
-    <Setter Property="Background" Value="Transparent" />
-    <Setter Property="BorderThickness" Value="0" />
+  <Style Selector="Border.suggestions">
+    <Setter Property="Background" Value="{DynamicResource WindowBackgroundBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource DividerBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="10" />
+    <Setter Property="Padding" Value="0,4" />
+    <Setter Property="MinWidth" Value="280" />
+  </Style>
+  <!-- The keyboard focus stays in the composer while the user picks a suggestion -->
+  <Style Selector="ListBox.suggestions ListBoxItem">
+    <Setter Property="Focusable" Value="False" />
+    <Setter Property="Padding" Value="8,5" />
   </Style>
   <Style Selector="Border.composer">
     <Setter Property="Background" Value="{DynamicResource ComposerBackgroundBrush}" />
