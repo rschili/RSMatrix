@@ -4,6 +4,8 @@
     <TargetFrameworks>net11.0</TargetFrameworks>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS1591;CS1573</NoWarn>
 
     <Authors>Robert.Schili</Authors>
     <Description>Client SDK implementation for the matrix.org chat protocol.</Description>

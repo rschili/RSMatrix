@@ -17,7 +17,7 @@ public class LoginTests
     {
         using var handler = new LoginHandler(failInitialization: false);
         using var lifetime = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        await using var client = await MatrixClient.LoginAsync("@bot:example.org", "test-password", lifetime.Token,
+        await using var client = await MatrixClient.LoginWithHttpClientAsync("@bot:example.org", "test-password", lifetime.Token,
             "fixed-device", null, null, null, NullLogger.Instance, null, new HttpClient(handler, disposeHandler: false),
             (_, _) => Task.CompletedTask, optionalUpdates);
 
@@ -37,7 +37,7 @@ public class LoginTests
         using var handler = new LoginHandler(failInitialization);
         using var lifetime = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var delays = new List<TimeSpan>();
-        await using var client = await MatrixClient.LoginAsync("@bot:example.org", "test-password", lifetime.Token,
+        await using var client = await MatrixClient.LoginWithHttpClientAsync("@bot:example.org", "test-password", lifetime.Token,
             "fixed-device", null, null, null, NullLogger.Instance, null, new HttpClient(handler, disposeHandler: false), (delay, token) =>
             {
                 token.ThrowIfCancellationRequested();
@@ -78,7 +78,7 @@ public class LoginTests
         using var handler = new LoginHandler(failInitialization: false, wellKnownStatus: HttpStatusCode.NotFound,
             versions: """["v1.12","totally-new-format"]""");
         using var lifetime = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        await using var client = await MatrixClient.LoginAsync("@bot:example.org:8448", "test-password", lifetime.Token,
+        await using var client = await MatrixClient.LoginWithHttpClientAsync("@bot:example.org:8448", "test-password", lifetime.Token,
             "fixed-device", null, null, null, NullLogger.Instance, null, new HttpClient(handler, disposeHandler: false),
             (_, _) => Task.CompletedTask);
 
@@ -100,7 +100,7 @@ public class LoginTests
     {
         using var handler = new LoginHandler(failInitialization: false, wellKnownStatus: status, wellKnown: wellKnown, versionsHost: "example.org");
         using var lifetime = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => MatrixClient.LoginAsync("@bot:example.org", "test-password",
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => MatrixClient.LoginWithHttpClientAsync("@bot:example.org", "test-password",
             lifetime.Token, "fixed-device", null, null, null, NullLogger.Instance, null, new HttpClient(handler, disposeHandler: false),
             (_, _) => Task.CompletedTask));
 

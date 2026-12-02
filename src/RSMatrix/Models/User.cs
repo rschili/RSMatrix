@@ -1,6 +1,6 @@
 namespace RSMatrix.Models;
 
-public class User
+public sealed class User
 {
     internal User(MatrixId userId)
     {

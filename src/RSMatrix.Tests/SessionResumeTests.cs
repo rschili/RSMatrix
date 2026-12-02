@@ -19,11 +19,11 @@ public class SessionResumeTests
 
     private static Task<MatrixClient> LoginAsync(FakeServer server, string? directory, string? deviceId = Device,
         string userId = User, CancellationToken cancellationToken = default)
-        => MatrixClient.LoginAsync(userId, "password", cancellationToken, deviceId, null, directory, null, NullLogger.Instance, null,
+        => MatrixClient.LoginWithHttpClientAsync(userId, "password", cancellationToken, deviceId, null, directory, null, NullLogger.Instance, null,
             new HttpClient(server, disposeHandler: false), NoDelay);
 
     private static Task<MatrixClient> ResumeAsync(FakeServer server, string directory, string? password = "password")
-        => MatrixClient.ResumeAsync(MatrixClient.GetStoredSession(directory, User)!, CancellationToken.None, password,
+        => MatrixClient.ResumeWithHttpClientAsync(MatrixClient.GetStoredSession(directory, User)!, CancellationToken.None, password,
             NullLogger.Instance, null, new HttpClient(server, disposeHandler: false), NoDelay);
 
     /// <summary>The fake server ends the second sync with a terminal error, which also releases the store.</summary>

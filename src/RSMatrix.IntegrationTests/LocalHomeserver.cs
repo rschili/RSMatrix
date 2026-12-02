@@ -103,7 +103,7 @@ internal sealed class LocalHomeserver : IAsyncDisposable
     {
         if (crossSign)
             recoveryKey ??= RecoveryKeys.GetValueOrDefault(user);
-        var client = await MatrixClient.LoginAsync($"@{user}:localhost", Password, CancellationToken, deviceId, null,
+        var client = await MatrixClient.LoginWithHttpClientAsync($"@{user}:localhost", Password, CancellationToken, deviceId, null,
             storeDirectory, BaseUri, CreateLogger(user, deviceId ?? "new"), recoveryKey, CreateHttpClient(),
             (delay, token) => Task.Delay(delay, token), optionalUpdates);
         return await TrackAsync(user, client, crossSign);
@@ -117,7 +117,7 @@ internal sealed class LocalHomeserver : IAsyncDisposable
             recoveryKey ??= RecoveryKeys.GetValueOrDefault(user);
         var session = MatrixClient.GetStoredSession(storeDirectory, $"@{user}:localhost")
             ?? throw new InvalidOperationException($"{storeDirectory} holds no session of {user}.");
-        var client = await MatrixClient.ResumeAsync(session, CancellationToken, password,
+        var client = await MatrixClient.ResumeWithHttpClientAsync(session, CancellationToken, password,
             CreateLogger(user, session.DeviceId), recoveryKey, CreateHttpClient(), (delay, token) => Task.Delay(delay, token));
         return await TrackAsync(user, client, crossSign);
     }

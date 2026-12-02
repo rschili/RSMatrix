@@ -17,9 +17,10 @@ Grew to like it so much, I decided to evolve the SDK into a full client library 
 The SDK changes needed a major rework which is why I went with version 2.0 which is quite different in shape than 1.x but still uses the same core.
 The avalonia based desktop app has become my daily driver since then, its code is completely written by AI, but I guided it very closely throughout the development process.
 
-At the time of writing, the desktop app has not been published as a binary, I aim for a linux AppImage first, but as I'm still testing it myself, I just run a local build for now.
+I published an AppImage for linux and a zip for Windows. I consider Mac/Flathub next when I feel it's stable enough.
 The SDK is available on NuGet and as of today supports the vast majority of the [Matrix Client-Server API spec version **1.19**](https://spec.matrix.org/v1.19/client-server-api/).
-**However:** I am a huge advocate of simple APIs and YAGNI, so I tried to simplify wherever I saw a chance, to make the library as pleasant for consumers as possible.
+
+**I am a huge advocate of simple APIs and YAGNI**, so I tried to simplify wherever I saw a chance, to make the library as pleasant for consumers as possible.
 Unlike Element and other clients mine does not use a local cache for messages, it loads everything on demand. For my purposes (I'm only on small self hosted servers with <10 rooms and ~20 users) this works perfectly fine.
 My SDK and app also have much less code than the others I checked without sacrificing essential functionality.
 

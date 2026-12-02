@@ -14,7 +14,7 @@ namespace RSMatrix.Models;
 /// <remarks>Messages, notices, edits and reactions are encrypted automatically in encrypted rooms
 /// when the client was logged in with a store directory. Without one, they throw
 /// <see cref="NotSupportedException"/> once encryption has been observed.</remarks>
-public class Room
+public sealed class Room
 {
     internal MatrixClient Client { get; }
     internal Room(MatrixId roomId, MatrixClient client)
@@ -1051,7 +1051,7 @@ public class Room
     public override string ToString() => DisplayName;
 }
 
-public class RoomUser
+public sealed class RoomUser
 {
     /// <param name="room">The room whose members are checked for the same name. Null for an inviter outside a joined room.</param>
     internal RoomUser(User user, Room? room = null)
@@ -1104,7 +1104,7 @@ public class RoomUser
     public override string ToString() => DisplayName;
 }
 
-public class RoomEncryption
+public sealed class RoomEncryption
 {
     public string Algorithm { get; }
     internal RoomEncryption(string algorithm)

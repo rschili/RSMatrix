@@ -1,4 +1,4 @@
-.PHONY: default build test ide clean-release publish matrix-up matrix-down matrix-logs matrix-status matrix-seed test-integration rust-peer desktop desktop-bob desktop-real test-desktop appimage desktop-release
+.PHONY: default build test ide clean-release publish matrix-up matrix-down matrix-logs matrix-status matrix-seed test-integration rust-peer desktop desktop-bob desktop-real test-desktop appimage windows-zip release-notes
 
 MATRIX_PORT ?= 8008
 export MATRIX_PORT
@@ -12,11 +12,15 @@ DESKTOP_USER ?= alice
 DESKTOP_DATA := temp/desktop-data/$(DESKTOP_USER)
 # Outside DESKTOP_DATA, so the account's recovery key survives the fresh start of each run.
 DESKTOP_RECOVERY_KEY_FILE := temp/desktop-data/$(DESKTOP_USER).recovery-key
-DESKTOP_VERSION := $(shell sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' $(DESKTOP_PROJECT))
+# The SDK and the desktop app share this version.
+VERSION := $(shell sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' src/Directory.Build.props)
 APPIMAGE_DIR := artifacts/appimage
 APPDIR := $(APPIMAGE_DIR)/AppDir
-APPIMAGE := $(APPIMAGE_DIR)/RSMatrix-$(DESKTOP_VERSION)-x86_64.AppImage
+APPIMAGE := $(APPIMAGE_DIR)/RSMatrix-$(VERSION)-x86_64.AppImage
 APPIMAGETOOL := $(APPIMAGE_DIR)/appimagetool
+WINDOWS_DIR := artifacts/windows
+WINDOWS_ZIP := $(WINDOWS_DIR)/RSMatrix-$(VERSION)-win-x64.zip
+RELEASE_NOTES := artifacts/release-notes.md
 # The app's normal data directory, which keeps the login of a real account across rebuilds.
 DESKTOP_REAL_DATA ?= $(HOME)/.local/share/rsmatrix
 
@@ -66,7 +70,7 @@ desktop-real-release:
 test-desktop:
 	dotnet run --project src/RSMatrix.Desktop.Tests
 
-# The desktop app as a self-contained AppImage for x86-64 Linux. The version comes from the desktop project.
+# The desktop app as a self-contained AppImage for x86-64 Linux.
 appimage:
 	rm -rf $(APPDIR) $(APPIMAGE)
 	dotnet publish $(DESKTOP_PROJECT) --configuration Release --runtime linux-x64 --self-contained --output $(APPDIR)/usr/lib/rsmatrix
@@ -75,13 +79,17 @@ appimage:
 	@test -x $(APPIMAGETOOL) || { curl -fL -o $(APPIMAGETOOL) https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage && chmod +x $(APPIMAGETOOL); }
 	ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 $(APPIMAGETOOL) $(APPDIR) $(APPIMAGE)
 
-# Publishes the AppImage as a GitHub prerelease, tagged desktop-v<version> on the current commit, which must be pushed.
-desktop-release: appimage
-	@git diff --quiet HEAD || { echo "Uncommitted changes, commit them first."; exit 1; }
-	@test -n "$$(git branch -r --contains HEAD)" || { echo "HEAD is not pushed yet."; exit 1; }
-	printf 'Preview build of the desktop app for x86-64 Linux.\n\n![Chat with replies, reactions, a thread and code](https://raw.githubusercontent.com/rschili/RSMatrix/desktop-v$(DESKTOP_VERSION)/docs/images/desktop-chat.png)\n' \
-		| gh release create desktop-v$(DESKTOP_VERSION) $(APPIMAGE) --prerelease --target $$(git rev-parse HEAD) \
-			--title "RSMatrix Desktop $(DESKTOP_VERSION)" --notes-file -
+# The desktop app as a self-contained zip for x64 Windows. The debug symbols of the native libraries alone are 100 MB.
+windows-zip:
+	rm -rf $(WINDOWS_DIR)
+	dotnet publish $(DESKTOP_PROJECT) --configuration Release --runtime win-x64 --self-contained --output $(WINDOWS_DIR)/RSMatrix-$(VERSION)
+	cd $(WINDOWS_DIR) && zip -qr $(notdir $(WINDOWS_ZIP)) RSMatrix-$(VERSION) -x '*.pdb'
+
+# The template with the version filled in, followed by the version's section of the changelog.
+release-notes:
+	mkdir -p $(dir $(RELEASE_NOTES))
+	{ sed 's/{version}/$(VERSION)/g' packaging/release-notes.md; \
+		awk 'index($$0, "## [") == 1 { p = index($$0, "## [$(VERSION)]") == 1; next } p' CHANGELOG.md; } > $(RELEASE_NOTES)
 
 # The interop tests against matrix-rust-sdk run when the peer is built; without cargo they are skipped.
 rust-peer:
@@ -98,6 +106,20 @@ ide:
 clean-release:
 	rm -rf src/RSMatrix/bin/Release/
 
+# Publishes the SDK to NuGet and the desktop app as a GitHub release, tagged v<version> on the current commit.
+# Safe to run again after a failure: NuGet skips a version it already has.
 publish: clean-release
+	@test -n "$(NUGET_KEY)" || { echo "Set NUGET_KEY."; exit 1; }
+	@# An empty upload publishes nothing, but NuGet checks the key first and answers 401 or 403 for a bad one.
+	@status=$$(curl -s -o /dev/null -w '%{http_code}' -X PUT -H 'Content-Length: 0' -H 'X-NuGet-ApiKey: $(NUGET_KEY)' \
+		https://www.nuget.org/api/v2/package); \
+		case $$status in 000|401|403) echo "NuGet rejects NUGET_KEY (HTTP $$status). It may have expired."; exit 1;; esac
+	@gh auth status >/dev/null 2>&1 || { echo "gh isn't signed in to GitHub, run gh auth login."; exit 1; }
+	@git diff --quiet HEAD || { echo "Uncommitted changes, commit them first."; exit 1; }
+	@test -n "$$(git branch -r --contains HEAD)" || { echo "HEAD is not pushed yet."; exit 1; }
+	$(MAKE) appimage windows-zip release-notes
 	dotnet pack src/RSMatrix --configuration Release
-	dotnet nuget push src/RSMatrix/bin/Release/*.nupkg --api-key $(NUGET_KEY) --source https://api.nuget.org/v3/index.json
+	dotnet nuget push src/RSMatrix/bin/Release/*.nupkg --api-key $(NUGET_KEY) --source https://api.nuget.org/v3/index.json --skip-duplicate
+	gh release create v$(VERSION) $(APPIMAGE) $(WINDOWS_ZIP) --target $$(git rev-parse HEAD) \
+		--title "RSMatrix $(VERSION)" --notes-file $(RELEASE_NOTES)
+	git fetch --tags

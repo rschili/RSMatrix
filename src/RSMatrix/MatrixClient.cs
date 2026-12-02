@@ -547,11 +547,11 @@ public sealed class MatrixClient : IAsyncDisposable
     public static Task<MatrixClient> LoginAsync(string userId, string password, CancellationToken cancellationToken,
         string? deviceId = null, string? deviceDisplayName = null, string? storeDirectory = null, Uri? homeserver = null,
         ILogger? logger = null, string? recoveryKey = null, OptionalUpdates optionalUpdates = OptionalUpdates.All)
-        => LoginAsync(userId, password, cancellationToken, deviceId, deviceDisplayName, storeDirectory, homeserver, logger,
+        => LoginWithHttpClientAsync(userId, password, cancellationToken, deviceId, deviceDisplayName, storeDirectory, homeserver, logger,
             recoveryKey, CreateHttpClient(), (delay, token) => Task.Delay(delay, token), optionalUpdates);
 
     /// <summary>Takes ownership of <paramref name="httpClient"/>, also when logging in fails.</summary>
-    internal static Task<MatrixClient> LoginAsync(string userId, string password, CancellationToken cancellationToken,
+    internal static Task<MatrixClient> LoginWithHttpClientAsync(string userId, string password, CancellationToken cancellationToken,
         string? deviceId, string? deviceDisplayName, string? storeDirectory, Uri? homeserver, ILogger? logger,
         string? recoveryKey, HttpClient httpClient, Func<TimeSpan, CancellationToken, Task> retryDelayAsync,
         OptionalUpdates optionalUpdates = OptionalUpdates.All)
@@ -589,11 +589,11 @@ public sealed class MatrixClient : IAsyncDisposable
     /// <exception cref="InvalidOperationException">Mostly if connection fails</exception>
     public static Task<MatrixClient> ResumeAsync(StoredSession session, CancellationToken cancellationToken,
         string? password = null, ILogger? logger = null, string? recoveryKey = null, OptionalUpdates optionalUpdates = OptionalUpdates.All)
-        => ResumeAsync(session, cancellationToken, password, logger, recoveryKey, CreateHttpClient(),
+        => ResumeWithHttpClientAsync(session, cancellationToken, password, logger, recoveryKey, CreateHttpClient(),
             (delay, token) => Task.Delay(delay, token), optionalUpdates);
 
     /// <summary>Takes ownership of <paramref name="httpClient"/>, also when resuming fails.</summary>
-    internal static Task<MatrixClient> ResumeAsync(StoredSession session, CancellationToken cancellationToken,
+    internal static Task<MatrixClient> ResumeWithHttpClientAsync(StoredSession session, CancellationToken cancellationToken,
         string? password, ILogger? logger, string? recoveryKey, HttpClient httpClient,
         Func<TimeSpan, CancellationToken, Task> retryDelayAsync, OptionalUpdates optionalUpdates = OptionalUpdates.All)
         => StartAsync(httpClient, retryDelayAsync, logger, cancellationToken, (http, lifetime) => ResumeCoreAsync(http, lifetime,
