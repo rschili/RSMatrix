@@ -1,4 +1,4 @@
-.PHONY: default build test ide clean-release publish matrix-up matrix-down matrix-logs matrix-status matrix-seed test-integration rust-peer desktop desktop-bob desktop-real test-desktop appimage windows-zip release-notes
+.PHONY: default build test ide clean-release publish matrix-up matrix-down matrix-logs matrix-status matrix-seed test-integration rust-peer desktop desktop-bob desktop-real test-desktop appimage windows-zip mac-zip release-notes
 
 MATRIX_PORT ?= 8008
 export MATRIX_PORT
@@ -20,6 +20,11 @@ APPIMAGE := $(APPIMAGE_DIR)/RSMatrix-$(VERSION)-x86_64.AppImage
 APPIMAGETOOL := $(APPIMAGE_DIR)/appimagetool
 WINDOWS_DIR := artifacts/windows
 WINDOWS_ZIP := $(WINDOWS_DIR)/RSMatrix-$(VERSION)-win-x64.zip
+MAC_DIR := artifacts/macos
+MAC_APP := $(MAC_DIR)/RSMatrix.app
+MAC_ZIP := $(MAC_DIR)/RSMatrix-$(VERSION)-osx-arm64.zip
+RCODESIGN_VERSION := 0.29.0
+RCODESIGN := $(MAC_DIR)/rcodesign
 RELEASE_NOTES := artifacts/release-notes.md
 # The app's normal data directory, which keeps the login of a real account across rebuilds.
 DESKTOP_REAL_DATA ?= $(HOME)/.local/share/rsmatrix
@@ -83,7 +88,22 @@ appimage:
 windows-zip:
 	rm -rf $(WINDOWS_DIR)
 	dotnet publish $(DESKTOP_PROJECT) --configuration Release --runtime win-x64 --self-contained --output $(WINDOWS_DIR)/RSMatrix-$(VERSION)
-	cd $(WINDOWS_DIR) && zip -qr $(notdir $(WINDOWS_ZIP)) RSMatrix-$(VERSION) -x '*.pdb'
+	cd $(WINDOWS_DIR) && zip -qr $(notdir $(WINDOWS_ZIP)) RSMatrix-$(VERSION) -x '*.pdb' '*.xml'
+
+# The desktop app as a zipped app bundle for Apple Silicon Macs. Apple Silicon only runs signed code, so rcodesign
+# gives the bundle the free ad-hoc signature. rcodesign only seals code in Contents/MacOS, which works because the
+# app is published as a single file.
+mac-zip:
+	rm -rf $(MAC_APP) $(MAC_ZIP)
+	dotnet publish $(DESKTOP_PROJECT) --configuration Release --runtime osx-arm64 --self-contained --output $(MAC_APP)/Contents/MacOS
+	rm $(MAC_APP)/Contents/MacOS/*.pdb $(MAC_APP)/Contents/MacOS/*.xml
+	mkdir -p $(MAC_APP)/Contents/Resources
+	cp packaging/macos/rsmatrix.icns $(MAC_APP)/Contents/Resources/
+	sed 's/{version}/$(VERSION)/g' packaging/macos/Info.plist > $(MAC_APP)/Contents/Info.plist
+	@test -x $(RCODESIGN) || { curl -fL https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign%2F$(RCODESIGN_VERSION)/apple-codesign-$(RCODESIGN_VERSION)-x86_64-unknown-linux-musl.tar.gz \
+		| tar -xz -C $(MAC_DIR) --strip-components=1 --wildcards '*/rcodesign'; }
+	$(RCODESIGN) sign $(MAC_APP)
+	cd $(MAC_DIR) && zip -qry $(notdir $(MAC_ZIP)) $(notdir $(MAC_APP))
 
 # The template with the version filled in, followed by the version's section of the changelog.
 release-notes:
@@ -117,9 +137,9 @@ publish: clean-release
 	@gh auth status >/dev/null 2>&1 || { echo "gh isn't signed in to GitHub, run gh auth login."; exit 1; }
 	@git diff --quiet HEAD || { echo "Uncommitted changes, commit them first."; exit 1; }
 	@test -n "$$(git branch -r --contains HEAD)" || { echo "HEAD is not pushed yet."; exit 1; }
-	$(MAKE) appimage windows-zip release-notes
+	$(MAKE) appimage windows-zip mac-zip release-notes
 	dotnet pack src/RSMatrix --configuration Release
 	dotnet nuget push src/RSMatrix/bin/Release/*.nupkg --api-key $(NUGET_KEY) --source https://api.nuget.org/v3/index.json --skip-duplicate
-	gh release create v$(VERSION) $(APPIMAGE) $(WINDOWS_ZIP) --target $$(git rev-parse HEAD) \
+	gh release create v$(VERSION) $(APPIMAGE) $(WINDOWS_ZIP) $(MAC_ZIP) --target $$(git rev-parse HEAD) \
 		--title "RSMatrix $(VERSION)" --notes-file $(RELEASE_NOTES)
 	git fetch --tags
