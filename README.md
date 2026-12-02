@@ -2,6 +2,8 @@
 
 A .NET library for the [Matrix](https://matrix.org) chat protocol, and a desktop chat app built on it.
 
+![The desktop app: chat with replies, reactions, a thread and code](docs/images/desktop-chat.png)
+
 ## Scope
 
 I tried to build a chatbot for matrix in C# late in 2024 and wasn't satisfied with any of the available libraries, they were either stale, abandoned, used old patterns or didn't work.
