@@ -34,6 +34,7 @@ public sealed class UnreadLineViewModel : TimelineItemViewModel;
 public sealed partial class MessageViewModel : TimelineItemViewModel
 {
     private const int MaxReaderAvatars = 3;
+    private const int MaxListedNames = 10;
     private readonly Func<MessageViewModel, string, Task>? _toggleReaction;
 
     /// <param name="toggleReaction">Adds or takes back the current user's reaction with the given key.</param>
@@ -231,13 +232,20 @@ public sealed partial class MessageViewModel : TimelineItemViewModel
 
     internal void AddReader(ChatUser user) => ReadBy = [.. ReadBy.Where(u => u.UserId != user.UserId), user];
 
+    internal void UpdateReader(ChatUser user) => ReadBy = ReadBy.Select(u => u.UserId == user.UserId ? user : u).ToList();
+
     internal void RemoveReader(string userId) => ReadBy = ReadBy.Where(u => u.UserId != userId).ToList();
 
-    /// <summary>"Alice", "Alice and Bob", "Alice, Bob and Carol".</summary>
+    /// <summary>"Bob, Carol and Dave". Beyond <see cref="MaxListedNames"/> people, the first names and "and 5 others".</summary>
     internal static string JoinNames(IReadOnlyList<ChatUser> users)
-        => users.Count == 1
-            ? users[0].DisplayName
-            : $"{string.Join(", ", users.Take(users.Count - 1).Select(u => u.DisplayName))} and {users[^1].DisplayName}";
+    {
+        if (users.Count == 1)
+            return users[0].DisplayName;
+        var isShortened = users.Count > MaxListedNames;
+        var listedCount = isShortened ? MaxListedNames - 1 : users.Count - 1;
+        var last = isShortened ? $"{users.Count - listedCount} others" : users[^1].DisplayName;
+        return $"{string.Join(", ", users.Take(listedCount).Select(u => u.DisplayName))} and {last}";
+    }
 
     private int IndexOfReaction(string key)
     {
@@ -270,7 +278,7 @@ public sealed class ReactionViewModel(string key, IReadOnlyList<ChatUser> sender
 
     public bool IncludesMe { get; } = senders.Any(s => s.UserId == currentUserId);
 
-    public string ToolTipText => $"{MessageViewModel.JoinNames(Senders)} reacted with {Key}";
+    public string SenderNames => MessageViewModel.JoinNames(Senders);
 }
 
 /// <summary>Reactions offered in the picker. Matrix allows any text as a key.</summary>
@@ -421,6 +429,13 @@ public sealed class RoomMessages(string currentUserId)
         {
             foreach (var reply in replies)
                 reply.ReplyTo = message;
+        }
+        // A receipt can come before we know the reader's name and picture. Their messages bring the current ones.
+        if (_receiptsByUserId.TryGetValue(message.Sender.UserId, out var senderReceipt) && senderReceipt.User != message.Sender)
+        {
+            _receiptsByUserId[message.Sender.UserId] = (senderReceipt.EventId, message.Sender);
+            if (_messagesByEventId.TryGetValue(senderReceipt.EventId, out var readMessage))
+                readMessage.UpdateReader(message.Sender);
         }
         foreach (var (eventId, user) in _receiptsByUserId.Values)
         {

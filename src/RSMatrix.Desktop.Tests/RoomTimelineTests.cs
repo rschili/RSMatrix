@@ -117,7 +117,7 @@ public class RoomTimelineTests
 
         await Assert.That(message.Reactions.Select(r => (r.Key, r.Count, r.IncludesMe)))
             .IsEquivalentTo([("🍪", 2, true), ("👍", 1, false)]);
-        await Assert.That(message.Reactions[0].ToolTipText).IsEqualTo("Bob and Rob reacted with 🍪");
+        await Assert.That(message.Reactions[0].SenderNames).IsEqualTo("Bob and Rob");
         await Assert.That(message.HasReacted("🍪")).IsTrue();
     }
 
@@ -189,6 +189,20 @@ public class RoomTimelineTests
     }
 
     [Test]
+    public async Task A_Reader_Gets_The_Name_And_Picture_From_Their_Message()
+    {
+        var timeline = CreateTimeline();
+        var read = Message("$1", Alice, Noon);
+        timeline.Append(read);
+        timeline.Messages.ApplyReceipt("$1", new ChatUser(Bob.UserId, "bob"));
+
+        var bobWithPicture = Bob with { AvatarUrl = "mxc://example.org/bob" };
+        timeline.Append(Message("$0", bobWithPicture, Noon.AddMinutes(-5)));
+
+        await Assert.That(read.ReadBy.Single()).IsEqualTo(bobWithPicture);
+    }
+
+    [Test]
     public async Task Many_Readers_Show_Three_Avatars_And_The_Rest_As_A_Number()
     {
         var timeline = CreateTimeline();
@@ -201,6 +215,15 @@ public class RoomTimelineTests
         await Assert.That(message.ReaderAvatars.Count).IsEqualTo(3);
         await Assert.That(message.ReaderOverflowText).IsEqualTo("+1");
         await Assert.That(message.ReadersToolTip).IsEqualTo("Seen by 4 people\nBob, Carol, Dave and Erin");
+    }
+
+    [Test]
+    public async Task Long_Name_Lists_End_With_The_Number_Of_Others()
+    {
+        var users = Enumerable.Range(1, 12).Select(i => new ChatUser($"@u{i}:example.org", $"U{i}")).ToList();
+
+        await Assert.That(MessageViewModel.JoinNames(users[..10])).IsEqualTo("U1, U2, U3, U4, U5, U6, U7, U8, U9 and U10");
+        await Assert.That(MessageViewModel.JoinNames(users)).IsEqualTo("U1, U2, U3, U4, U5, U6, U7, U8, U9 and 3 others");
     }
 
     [Test]

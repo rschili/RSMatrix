@@ -445,6 +445,8 @@ public sealed class MatrixClient : IAsyncDisposable
     private string? _deviceId;
     private SessionStore? _sessionStore;
     private string? _resumeSyncToken;
+    // Our filter without messages, for the sync that loads the current state of a resumed session.
+    private string? _currentStateFilter;
     // Set while handling a sync when one of our own member events changed name or picture.
     private bool _ownMemberChanged;
 
@@ -1105,35 +1107,61 @@ public sealed class MatrixClient : IAsyncDisposable
             }
         };
 
+        var currentStateFilter = JsonSerializer.SerializeToNode(filter,
+            new JsonSerializerOptions { DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull })!;
+        currentStateFilter["room"]!["timeline"] = new JsonObject { ["limit"] = 0 };
+        _currentStateFilter = currentStateFilter.ToJsonString();
+
         filter = await SetFilterAsync(filter).ConfigureAwait(false);
         if(filter.FilterId == null)
             Logger.LogWarning("No filter ID was returned after setting a filter. This should not happen. It won't break the client, but unnecessary events will be received.");
     }
 
+    /// <remarks>
+    /// <para>
+    /// After a login there is no sync position yet. The first sync goes without one and brings the full picture:
+    /// every joined room with its state, summary, receipts and unread counts, and the newest messages of each room,
+    /// which aren't reported as new.
+    /// </para>
+    /// <para>
+    /// A resumed session continues at the stored position, so callers get the messages sent while the client was
+    /// offline. A sync from a position only brings what changed since then: changed state, changed summary fields,
+    /// new receipts, and no entry at all for rooms where nothing happened. Clients that keep a cache add that to what
+    /// they stored. We keep no cache, so that alone would leave us with an incomplete room list: quiet rooms missing,
+    /// rooms without names, no receipts from before. So a resumed session first syncs without a position and without
+    /// messages, which loads the current state of every room, and then continues at the stored position. That second
+    /// sync brings the missed messages, the events sent to this device and the changes in between, which end at the
+    /// same current state.
+    /// </para>
+    /// </remarks>
     internal async Task SyncAsync()
     {
-        // A resumed sync position needs the full room state once, since our room cache starts empty.
+        // No timeout at first: with nothing new since the stored position, the server would wait for news before
+        // answering, and the client wouldn't be ready until then.
         var request = new SyncParameters
         {
             Since = _resumeSyncToken,
-            FullState = _resumeSyncToken != null,
-            Timeout = 60000,
             Filter = Filter?.FilterId
         };
+        // Set until the current state of a resumed session is loaded. A request of its own, so a soft logout or a
+        // shutdown in the meantime keeps the stored position.
+        SyncParameters? currentStateRequest = _resumeSyncToken == null ? null : new() { Filter = _currentStateFilter };
+        // Where the current state ended, to continue from there if the server rejects the stored position.
+        string? currentStatePosition = null;
 
         Exception? failure = null;
         var loggedInSinceLastSync = false;
-        var isFirstResumedSync = _resumeSyncToken != null;
         try
         {
             while (!HttpClientParameters.CancellationToken.IsCancellationRequested)
             {
                 SyncResponse response;
-                request.SetPresence = _requestedPresence;
+                var current = currentStateRequest ?? request;
+                current.SetPresence = _requestedPresence;
                 try
                 {
                     response = await MatrixRetry.ExecuteAsync(HttpClientParameters, "Matrix sync",
-                        () => MatrixHelper.GetSyncAsync(HttpClientParameters, request),
+                        () => MatrixHelper.GetSyncAsync(HttpClientParameters, current),
                         onFirstTransientFailure: ex => SetOnline(false, ex)).ConfigureAwait(false);
                 }
                 // A token rejected right after logging in again won't get better with another login.
@@ -1147,24 +1175,33 @@ public sealed class MatrixClient : IAsyncDisposable
                     continue;
                 }
                 // Synapse answers a sync token it can't parse with 400 M_UNKNOWN; the spec defines no specific error.
-                catch (MatrixResponseException ex) when (isFirstResumedSync && ex.StatusCode == HttpStatusCode.BadRequest)
+                catch (MatrixResponseException ex) when (currentStatePosition != null && ex.StatusCode == HttpStatusCode.BadRequest)
                 {
-                    Logger.LogWarning(ex, "The server rejected the stored sync position. Syncing from scratch.");
-                    request.Since = null;
-                    request.FullState = false;
-                    isFirstResumedSync = false;
+                    Logger.LogWarning(ex, "The server rejected the stored sync position. Continuing without the messages sent while offline.");
+                    request.Since = currentStatePosition;
+                    currentStatePosition = null;
                     continue;
                 }
                 loggedInSinceLastSync = false;
-                var loadRoomSummaries = isFirstResumedSync;
-                isFirstResumedSync = false;
-                _reportMessages = request.Since != null;
+                if (currentStateRequest != null)
+                {
+                    // The server keeps events sent to this device until a sync from a later position confirms them,
+                    // so the sync from the stored position brings them again. They are handled there, once.
+                    response.ToDevice = null;
+                    response.DeviceLists = null;
+                }
+                _reportMessages = current.Since != null;
                 await HandleSyncResponseAsync(response).ConfigureAwait(false);
                 _reportMessages = true;
-                if (loadRoomSummaries)
-                    await LoadRoomSummariesAsync().ConfigureAwait(false);
+                if (currentStateRequest != null)
+                {
+                    currentStateRequest = null;
+                    currentStatePosition = response.NextBatch;
+                    continue;
+                }
+                currentStatePosition = null;
                 request.Since = response.NextBatch;
-                request.FullState = false;
+                request.Timeout = 60000;
                 SaveSession(request.Since);
                 SetOnline(true, null);
                 _firstSyncHandled.TrySetResult(null);
@@ -1187,44 +1224,6 @@ public sealed class MatrixClient : IAsyncDisposable
             _firstSyncHandled.TrySetResult(failure ?? new OperationCanceledException(HttpClientParameters.CancellationToken));
             if (!_updates.Writer.TryComplete(failure))
                 Logger.LogError("Sync ended, but failed to complete the update channel.");
-        }
-    }
-
-    // Only the room summaries and the members they name; the main sync brings everything else.
-    private const string RoomSummaryFilter = """
-        {"presence":{"not_types":["*"]},"account_data":{"not_types":["*"]},
-         "room":{"timeline":{"limit":0},"state":{"types":["m.room.member"],"lazy_load_members":true},
-                 "ephemeral":{"not_types":["*"]},"account_data":{"not_types":["*"]}}}
-        """;
-
-    /// <summary>
-    /// A resumed sync brings only the summary fields that changed since the stored position, and our room cache starts
-    /// empty, so rooms without a name would have no members to be named after. A sync without a position brings every
-    /// room's summary and the member events of its heroes. Runs before the first sync counts as handled, so callers
-    /// see the names right away.
-    /// </summary>
-    private async Task LoadRoomSummariesAsync()
-    {
-        SyncResponse response;
-        try
-        {
-            response = await MatrixHelper.GetSyncAsync(HttpClientParameters,
-                new SyncParameters { Filter = RoomSummaryFilter, SetPresence = _requestedPresence }).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (!HttpClientParameters.CancellationToken.IsCancellationRequested)
-        {
-            Logger.LogWarning(ex, "Couldn't load the room summaries. Rooms without a name may show as empty.");
-            return;
-        }
-        foreach (var (key, roomEvents) in response.Rooms?.Joined ?? [])
-        {
-            if (!RoomId.TryParse(key, out var roomId) || roomId == null || roomEvents == null)
-                continue;
-            var room = GetOrAddRoom(roomId);
-            if (roomEvents.Summary != null)
-                HandleRoomSummaryReceived(room, roomEvents.Summary);
-            if (roomEvents.State?.Events is { } state)
-                HandleStateReceived(roomId, state, fromTimeline: false);
         }
     }
 

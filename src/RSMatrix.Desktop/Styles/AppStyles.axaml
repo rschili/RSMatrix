@@ -9,6 +9,10 @@
     <Setter Property="FontSize" Value="{DynamicResource ControlContentThemeFontSize}" />
   </Style>
 
+  <Style Selector="ToolTip">
+    <Setter Property="FontSize" Value="{DynamicResource FontSizeCompact}" />
+  </Style>
+
   <Style Selector="SelectableTextBlock">
     <Setter Property="Cursor" Value="IBeam" />
   </Style>
@@ -442,7 +446,7 @@
     <Setter Property="BorderBrush" Value="{DynamicResource ReactionMineBorderBrush}" />
   </Style>
   <Style Selector="Button.reaction TextBlock.count">
-    <Setter Property="FontSize" Value="{DynamicResource FontSizeCaption}" />
+    <Setter Property="FontSize" Value="{DynamicResource FontSizeCompact}" />
     <Setter Property="FontWeight" Value="SemiBold" />
     <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
   </Style>
@@ -588,7 +592,7 @@
   <!-- Read receipt avatars overlap a little, with a ring in the background color -->
   <Style Selector="Border.reader">
     <Setter Property="Background" Value="{DynamicResource WindowBackgroundBrush}" />
-    <Setter Property="CornerRadius" Value="10" />
+    <Setter Property="CornerRadius" Value="12" />
     <Setter Property="Padding" Value="1.5" />
   </Style>
 

@@ -42,9 +42,6 @@ internal class SyncParameters
     [JsonPropertyName("since")]
     public string? Since { get; set; }
 
-    [JsonPropertyName("full_state")]
-    public bool FullState { get; set; } = false;
-
     [JsonPropertyName("set_presence")]
     [JsonConverter(typeof(JsonStringEnumConverter))]
     public Presence SetPresence { get; set; } = Presence.Online;
@@ -57,7 +54,6 @@ internal class SyncParameters
 
     public IEnumerable<KeyValuePair<string, string>> GetAsParameters()
     {
-        if (FullState) yield return KeyValuePair.Create("full_state", "true");
         /*if (SetPresence != Presence.Online) */yield return KeyValuePair.Create("set_presence", SetPresence.ToString().ToLower());
         if (Timeout > 0) yield return KeyValuePair.Create("timeout", Timeout.ToString());
         if (!string.IsNullOrWhiteSpace(Filter)) yield return KeyValuePair.Create("filter", Filter);

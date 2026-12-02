@@ -37,6 +37,14 @@ public sealed class RichTextBlock : SelectableTextBlock
         Rebuild();
     }
 
+    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+    {
+        base.OnPropertyChanged(change);
+        // Runs size themselves relative to the text, so they follow the chosen text size.
+        if (change.Property == FontSizeProperty)
+            Rebuild();
+    }
+
     private void Rebuild()
     {
         _clickableRanges.Clear();
@@ -95,7 +103,10 @@ public sealed class RichTextBlock : SelectableTextBlock
             run.FontSize = FontSize * 0.92;
         }
         if (isEmoji)
+        {
             run.Bind(Run.FontFamilyProperty, this.GetResourceObservable("EmojiFontFamily"));
+            run.FontSize = FontSize * 1.2;
+        }
         if (style.HasFlag(InlineStyle.Superscript) || style.HasFlag(InlineStyle.Subscript))
         {
             run.BaselineAlignment = style.HasFlag(InlineStyle.Superscript) ? BaselineAlignment.Superscript : BaselineAlignment.Subscript;

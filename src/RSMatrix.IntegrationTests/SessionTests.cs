@@ -47,7 +47,7 @@ public class SessionTests
     }
 
     [Test]
-    public async Task Restart_WithRejectedSyncToken_SyncsFromScratch()
+    public async Task Restart_WithRejectedSyncToken_ContinuesFromTheCurrentState()
     {
         await using var server = new LocalHomeserver();
         var store = NewDirectory();
@@ -105,6 +105,39 @@ public class SessionTests
             var room = restarted.Rooms.Single();
             await Assert.That(room.JoinedMemberCount).IsEqualTo(2);
             await Assert.That(room.DisplayName).IsEqualTo(aliceName);
+        }
+        finally
+        {
+            DeleteDirectory(store);
+        }
+    }
+
+    [Test]
+    public async Task Restart_KeepsReadReceiptsFromBefore()
+    {
+        await using var server = new LocalHomeserver();
+        var store = NewDirectory();
+        try
+        {
+            var aliceName = await server.RegisterUserAsync("alice");
+            var bobName = await server.RegisterUserAsync("bob");
+            var alice = await server.LoginAsync(aliceName);
+            var created = await LocalHomeserver.RequestAsync(alice, "/_matrix/client/v3/createRoom", HttpMethod.Post,
+                new { preset = "private_chat", invite = new[] { $"@{bobName}:localhost" } });
+            var roomPath = $"/_matrix/client/v3/rooms/{Uri.EscapeDataString(created.GetProperty("room_id").GetString()!)}";
+            var bob = await server.LoginAsync(bobName);
+            await LocalHomeserver.RequestAsync(bob, $"{roomPath}/join", HttpMethod.Post, new { });
+            var messageId = await SendTextAsync(alice, roomPath, "read me");
+            await LocalHomeserver.RequestAsync(bob, $"{roomPath}/receipt/m.read/{Uri.EscapeDataString(messageId)}", HttpMethod.Post, new { });
+
+            // The receipt comes before the stored position, so the sync from that position doesn't bring it.
+            var first = await server.LoginClientAsync(aliceName, store, crossSign: false);
+            await first.DisposeAsync();
+
+            var restarted = await server.ResumeClientAsync(aliceName, store, crossSign: false);
+            var receipt = restarted.Rooms.Single().ReadReceipts.Single();
+            await Assert.That(receipt.User.User.UserId.Full).IsEqualTo($"@{bobName}:localhost");
+            await Assert.That(receipt.MessageId).IsEqualTo(messageId);
         }
         finally
         {

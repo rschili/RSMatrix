@@ -9,11 +9,17 @@
              MessageLayout="{DynamicResource MessageLayout}">
   <UserControl.DataTemplates>
     <DataTemplate DataType="vm:ReactionViewModel">
-      <Button Classes="reaction" Classes.mine="{Binding IncludesMe}" ToolTip.Tip="{Binding ToolTipText}"
+      <Button Classes="reaction" Classes.mine="{Binding IncludesMe}"
               Command="{Binding $parent[ItemsControl].((vm:MessageViewModel)DataContext).ToggleReactionCommand}"
               CommandParameter="{Binding Key}">
+        <ToolTip.Tip>
+          <StackPanel Orientation="Horizontal" Spacing="10">
+            <TextBlock Classes="emoji" Text="{Binding Key}" FontSize="{DynamicResource FontSizeEmojiLarge}" VerticalAlignment="Center" />
+            <TextBlock Text="{Binding SenderNames}" TextWrapping="Wrap" MaxWidth="280" VerticalAlignment="Center" />
+          </StackPanel>
+        </ToolTip.Tip>
         <StackPanel Orientation="Horizontal" Spacing="5">
-          <TextBlock Classes="emoji" Text="{Binding Key}" FontSize="{DynamicResource ControlContentThemeFontSize}" />
+          <TextBlock Classes="emoji" Text="{Binding Key}" FontSize="{DynamicResource FontSizeEmoji}" />
           <TextBlock Classes="count" Text="{Binding Count}" VerticalAlignment="Center" />
         </StackPanel>
       </Button>
@@ -50,18 +56,18 @@
         <ItemsControl ItemsSource="{Binding ReaderAvatars}">
           <ItemsControl.ItemsPanel>
             <ItemsPanelTemplate>
-              <StackPanel Orientation="Horizontal" Spacing="-5" />
+              <StackPanel Orientation="Horizontal" Spacing="-6" />
             </ItemsPanelTemplate>
           </ItemsControl.ItemsPanel>
           <ItemsControl.ItemTemplate>
             <DataTemplate x:DataType="chat:ChatUser">
               <Border Classes="reader">
-                <controls:AvatarView Width="16" Height="16" DisplayName="{Binding DisplayName}" ColorSeed="{Binding UserId}" AvatarUrl="{Binding AvatarUrl}" />
+                <controls:AvatarView Width="20" Height="20" DisplayName="{Binding DisplayName}" ColorSeed="{Binding UserId}" AvatarUrl="{Binding AvatarUrl}" />
               </Border>
             </DataTemplate>
           </ItemsControl.ItemTemplate>
         </ItemsControl>
-        <TextBlock Classes="tertiary" FontSize="{DynamicResource FontSizeSmall}" VerticalAlignment="Center" Margin="3,0,0,0" Text="{Binding ReaderOverflowText}"
+        <TextBlock Classes="tertiary" FontSize="{DynamicResource FontSizeCaption}" VerticalAlignment="Center" Margin="3,0,0,0" Text="{Binding ReaderOverflowText}"
                    IsVisible="{Binding ReaderOverflowText, Converter={x:Static ObjectConverters.IsNotNull}}" />
       </StackPanel>
     </DataTemplate>

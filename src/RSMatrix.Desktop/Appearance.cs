@@ -23,6 +23,7 @@ internal static class Appearance
         ("FontSizeCaption", 12),
         ("FontSizeSmall", 11),
         ("FontSizeEmoji", 17),
+        ("FontSizeEmojiLarge", 28),
     ];
 
     public static void Apply(Application application, AppearanceSettings appearance)

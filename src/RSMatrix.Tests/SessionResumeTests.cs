@@ -71,11 +71,40 @@ public class SessionResumeTests
             await Assert.That(second.WellKnownCount).IsEqualTo(0);
             await Assert.That(second.WhoAmICount).IsEqualTo(1);
             await Assert.That(second.Tokens.All(t => t == "token-1")).IsTrue();
+            await Assert.That(first.CurrentStateQueries.Count).IsEqualTo(0);
+            await Assert.That(second.CurrentStateQueries.Single()).DoesNotContain("since=");
+            await Assert.That(Uri.UnescapeDataString(second.CurrentStateQueries.Single())).Contains("""
+                "timeline":{"limit":0}
+                """);
             await Assert.That(second.SyncQueries[0]).Contains("since=batch-1");
-            await Assert.That(second.SyncQueries[0]).Contains("full_state=true");
-            await Assert.That(second.SyncQueries[1]).DoesNotContain("full_state");
-            await Assert.That(first.RoomSummarySyncs).IsEqualTo(0);
-            await Assert.That(second.RoomSummarySyncs).IsEqualTo(1);
+            // Answers right away instead of waiting for news, so resuming doesn't hang when nothing happened offline.
+            await Assert.That(second.SyncQueries[0]).DoesNotContain("timeout=");
+            await Assert.That(second.SyncQueries[1]).Contains("timeout=60000");
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Test]
+    public async Task Resume_LoadsQuietRoomsWithTheirReceipts()
+    {
+        var directory = NewDirectory();
+        try
+        {
+            await RunUntilEndAsync(LoginAsync(new FakeServer(), directory));
+            var server = new FakeServer
+            {
+                CurrentStateResponse = """
+                    {"next_batch":"current-state","rooms":{"join":{"!room:example.org":{
+                      "ephemeral":{"events":[{"type":"m.receipt","content":{"$read":{"m.read":{"@alice:example.org":{"ts":1}}}}}]}}}}}
+                    """,
+            };
+            await using var client = await ResumeAsync(server, directory);
+
+            var receipt = client.Rooms.Single().ReadReceipts.Single();
+            await Assert.That(receipt is { MessageId: "$read", User.User.UserId.Full: "@alice:example.org" }).IsTrue();
         }
         finally
         {
@@ -552,7 +581,7 @@ public class SessionResumeTests
     }
 
     [Test]
-    public async Task Resume_WithRejectedSyncToken_SyncsFromScratch()
+    public async Task Resume_WithRejectedSyncToken_ContinuesFromTheCurrentState()
     {
         var directory = NewDirectory();
         try
@@ -562,8 +591,7 @@ public class SessionResumeTests
             await RunUntilEndAsync(ResumeAsync(server, directory));
             await Assert.That(server.LoginCount).IsEqualTo(0);
             await Assert.That(server.SyncQueries[0]).Contains("since=broken");
-            await Assert.That(server.SyncQueries[1]).DoesNotContain("since=");
-            await Assert.That(server.SyncQueries[1]).DoesNotContain("full_state");
+            await Assert.That(server.SyncQueries[1]).Contains("since=current-state");
             await Assert.That(server.SyncQueries[2]).Contains("since=batch-1");
         }
         finally
@@ -596,7 +624,8 @@ public class SessionResumeTests
         public int WhoAmICount { get; private set; }
         public List<string?> Tokens { get; } = [];
         public List<string> SyncQueries { get; } = [];
-        public int RoomSummarySyncs { get; private set; }
+        public List<string> CurrentStateQueries { get; } = [];
+        public string CurrentStateResponse { get; init; } = """{"next_batch":"current-state"}""";
         private int _acceptedSyncs;
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
@@ -667,11 +696,11 @@ public class SessionResumeTests
                 return Json("""{"filter_id":"filter1"}""");
             if (path.EndsWith("/filter/filter1", StringComparison.Ordinal))
                 return Json("{}");
-            // A resumed session's sync for room summaries has an inline filter and no position.
+            // A resumed session loads the current state with an inline filter.
             if (path == "/_matrix/client/v3/sync" && request.RequestUri.Query.Contains("filter=%7B"))
             {
-                RoomSummarySyncs++;
-                return Json("""{"next_batch":"summaries"}""");
+                CurrentStateQueries.Add(request.RequestUri.Query);
+                return Json(CurrentStateResponse);
             }
             if (path == "/_matrix/client/v3/sync")
             {
