@@ -1333,7 +1333,11 @@ public sealed class MatrixClient : IAsyncDisposable
                 // The first sync fills in every room, and a room we just joined is new as a whole. Reporting each
                 // detail of that as a change would only be noise.
                 if (_hasSynced && newlyJoined)
+                {
                     updates.Add(new RoomChanged(room, RoomChange.Members));
+                    // The server marks the timeline of a room joined later as limited, but nothing was skipped for us.
+                    messageUpdates.RemoveAll(u => u.Value is RoomChanged { Change: RoomChange.MessagesSkipped });
+                }
                 else if (_hasSynced)
                     AddRoomChanges(room, before, membersChanged, updates);
                 if (_reportMessages)

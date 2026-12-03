@@ -15,8 +15,9 @@ public class RoomChangeTests
             displayName == null ? $$"""{"membership":"{{membership}}"}""" : $$"""{"membership":"{{membership}}","displayname":"{{displayName}}"}""",
             sender ?? userId);
 
-    private static string RoomSync(string[]? state = null, string[]? timeline = null, string summary = "{}", string roomId = RoomId)
-        => $$"""{"next_batch":"next","rooms":{"join":{"{{roomId}}":{"summary":{{summary}},"state":{"events":[{{string.Join(",", state ?? [])}}]},"timeline":{"events":[{{string.Join(",", timeline ?? [])}}]"""
+    private static string RoomSync(string[]? state = null, string[]? timeline = null, string summary = "{}", string roomId = RoomId,
+        bool limited = false)
+        => $$"""{"next_batch":"next","rooms":{"join":{"{{roomId}}":{"summary":{{summary}},"state":{"events":[{{string.Join(",", state ?? [])}}]},"timeline":{"limited":{{(limited ? "true" : "false")}},"events":[{{string.Join(",", timeline ?? [])}}]"""
             + "}}}}}";
 
     private static async Task<MatrixTestContext> SyncedAsync(params string[] state)
@@ -143,7 +144,7 @@ public class RoomChangeTests
     {
         using var context = await SyncedAsync();
         await context.Process(RoomSync(state: [State("$n", "m.room.name", "", """{"name":"New"}""")],
-            timeline: [Member("$m", "@bot:example.org", "join")], roomId: "!new:example.org"));
+            timeline: [Member("$m", "@bot:example.org", "join")], roomId: "!new:example.org", limited: true));
 
         await Assert.That(Changes(context.ReadUpdates())).IsEquivalentTo([RoomChange.Members]);
         await Assert.That(context.Client.Rooms.Count).IsEqualTo(2);

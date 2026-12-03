@@ -23,75 +23,67 @@ public class RustInteropTests
         // New users: the peer creates its own cross-signing identity, which only works for a user without one.
         var bobUser = await server.RegisterUserAsync("bob");
         var peerUser = await server.RegisterUserAsync("rust");
-        var storeRoot = Path.Combine(Path.GetTempPath(), $"rsmatrix-interop-{Guid.NewGuid():N}");
+        var storeRoot = server.StoreRoot;
+        var alice = await server.LoginAsync("alice");
+        var bob = await server.LoginClientAsync(bobUser, Path.Combine(storeRoot, "bob"));
+
+        var created = await LocalHomeserver.RequestAsync(alice, "/_matrix/client/v3/createRoom", HttpMethod.Post, new
+        {
+            preset = "private_chat",
+            invite = new[] { $"@{bobUser}:localhost", $"@{peerUser}:localhost" },
+            initial_state = new[]
+            {
+                new { type = "m.room.encryption", state_key = "", content = new { algorithm = "m.megolm.v1.aes-sha2" } }
+            }
+        });
+        var roomId = created.GetProperty("room_id").GetString()!;
+        var roomPath = $"/_matrix/client/v3/rooms/{Uri.EscapeDataString(roomId)}";
+        await AcceptInviteAsync(bob, roomId, server.CancellationToken);
+
+        var marker = Guid.NewGuid().ToString("N");
+        bool fromPeer(Message m) => m.Room.RoomId.Full == roomId && m.Sender.User.UserId.Full == $"@{peerUser}:localhost";
+        using var process = Process.Start(new ProcessStartInfo(peer!,
+            [server.BaseUri.AbsoluteUri.TrimEnd('/'), peerUser, LocalHomeserver.Password, roomId, marker, mode])
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true
+        })!;
+        var output = process.StandardOutput.ReadToEndAsync();
+        var errors = process.StandardError.ReadToEndAsync();
         try
         {
-            var alice = await server.LoginAsync("alice");
-            var bob = await server.LoginClientAsync(bobUser, Path.Combine(storeRoot, "bob"));
+            await WaitForJoinedMembersAsync(alice, roomPath, 3, server.CancellationToken);
 
-            var created = await LocalHomeserver.RequestAsync(alice, "/_matrix/client/v3/createRoom", HttpMethod.Post, new
+            if (mode == "bob-first")
             {
-                preset = "private_chat",
-                invite = new[] { $"@{bobUser}:localhost", $"@{peerUser}:localhost" },
-                initial_state = new[]
-                {
-                    new { type = "m.room.encryption", state_key = "", content = new { algorithm = "m.megolm.v1.aes-sha2" } }
-                }
-            });
-            var roomId = created.GetProperty("room_id").GetString()!;
-            var roomPath = $"/_matrix/client/v3/rooms/{Uri.EscapeDataString(roomId)}";
-            await AcceptInviteAsync(bob, roomId, server.CancellationToken);
-
-            var marker = Guid.NewGuid().ToString("N");
-            bool fromPeer(Message m) => m.Room.RoomId.Full == roomId && m.Sender.User.UserId.Full == $"@{peerUser}:localhost";
-            using var process = Process.Start(new ProcessStartInfo(peer!,
-                [server.BaseUri.AbsoluteUri.TrimEnd('/'), peerUser, LocalHomeserver.Password, roomId, marker, mode])
-            {
-                RedirectStandardOutput = true,
-                RedirectStandardError = true
-            })!;
-            var output = process.StandardOutput.ReadToEndAsync();
-            var errors = process.StandardError.ReadToEndAsync();
-            try
-            {
-                await WaitForJoinedMembersAsync(alice, roomPath, 3, server.CancellationToken);
-
-                if (mode == "bob-first")
-                {
-                    // A plaintext ping hands bob the Room with its synced encryption state.
-                    var ping = await LocalHomeserver.RequestAsync(alice, $"{roomPath}/send/m.room.message/{Guid.NewGuid():N}",
-                        HttpMethod.Put, new { msgtype = "m.text", body = "ping" });
-                    var room = (await ReceiveAsync(bob, m => m.Id == ping.GetProperty("event_id").GetString(), server.CancellationToken)).Room;
-                    await room.SendMessageAsync($"bob says {marker}");
-                    var echo = await ReceiveAsync(bob, fromPeer, server.CancellationToken);
-                    await Assert.That(echo.Body).IsEqualTo($"rust echo: bob says {marker}");
-                    await echo.ReplyAsync($"bob ack {marker}", quote: false);
-                }
-                else
-                {
-                    var hello = await ReceiveAsync(bob, fromPeer, server.CancellationToken);
-                    await Assert.That(hello.Body).IsEqualTo($"rust says {marker}");
-                    await hello.ReplyAsync($"bob ack {marker}", quote: false);
-                }
-
-                using var exitTimeout = CancellationTokenSource.CreateLinkedTokenSource(server.CancellationToken);
-                exitTimeout.CancelAfter(TimeSpan.FromSeconds(30));
-                await process.WaitForExitAsync(exitTimeout.Token);
+                // A plaintext ping hands bob the Room with its synced encryption state.
+                var ping = await LocalHomeserver.RequestAsync(alice, $"{roomPath}/send/m.room.message/{Guid.NewGuid():N}",
+                    HttpMethod.Put, new { msgtype = "m.text", body = "ping" });
+                var room = (await ReceiveAsync(bob, m => m.Id == ping.GetProperty("event_id").GetString(), server.CancellationToken)).Room;
+                await room.SendMessageAsync($"bob says {marker}");
+                var echo = await ReceiveAsync(bob, fromPeer, server.CancellationToken);
+                await Assert.That(echo.Body).IsEqualTo($"rust echo: bob says {marker}");
+                await echo.ReplyAsync($"bob ack {marker}", quote: false);
             }
-            finally
+            else
             {
-                if (!process.HasExited)
-                    process.Kill();
-                Console.WriteLine(await output);
-                Console.Error.WriteLine(await errors);
+                var hello = await ReceiveAsync(bob, fromPeer, server.CancellationToken);
+                await Assert.That(hello.Body).IsEqualTo($"rust says {marker}");
+                await hello.ReplyAsync($"bob ack {marker}", quote: false);
             }
-            await Assert.That(process.ExitCode).IsEqualTo(0);
+
+            using var exitTimeout = CancellationTokenSource.CreateLinkedTokenSource(server.CancellationToken);
+            exitTimeout.CancelAfter(TimeSpan.FromSeconds(30));
+            await process.WaitForExitAsync(exitTimeout.Token);
         }
         finally
         {
-            if (Directory.Exists(storeRoot))
-                Directory.Delete(storeRoot, true);
+            if (!process.HasExited)
+                process.Kill();
+            Console.WriteLine(await output);
+            Console.Error.WriteLine(await errors);
         }
+        await Assert.That(process.ExitCode).IsEqualTo(0);
     }
 
     /// <summary>
@@ -107,30 +99,22 @@ public class RustInteropTests
         await using var server = new LocalHomeserver();
         // A new user: the peer creates the account's identity and holds its private keys.
         var user = await server.RegisterUserAsync("verify");
-        var storeRoot = Path.Combine(Path.GetTempPath(), $"rsmatrix-interop-{Guid.NewGuid():N}");
+        var storeRoot = server.StoreRoot;
         await using var peer = new PeerProcess(peerPath!, ["verify", server.BaseUri.AbsoluteUri.TrimEnd('/'), user, LocalHomeserver.Password]);
-        try
-        {
-            await peer.WaitForLineAsync("cross-signed device", server.CancellationToken);
-            var client = await server.LoginClientAsync(user, Path.Combine(storeRoot, "rsmatrix"), crossSign: false);
-            await Assert.That(client.EncryptionState).IsEqualTo(EncryptionState.DeviceNotVerified);
-            // matrix-rust-sdk ignores requests from devices it hasn't queried yet. A person takes a few seconds
-            // before asking; give the peer that time to see our new device.
-            await Task.Delay(TimeSpan.FromSeconds(3), server.CancellationToken);
+        await peer.WaitForLineAsync("cross-signed device", server.CancellationToken);
+        var client = await server.LoginClientAsync(user, Path.Combine(storeRoot, "rsmatrix"), crossSign: false);
+        await Assert.That(client.EncryptionState).IsEqualTo(EncryptionState.DeviceNotVerified);
+        // matrix-rust-sdk ignores requests from devices it hasn't queried yet. A person takes a few seconds
+        // before asking; give the peer that time to see our new device.
+        await Task.Delay(TimeSpan.FromSeconds(3), server.CancellationToken);
 
-            await using var verification = await client.RequestDeviceVerificationAsync(server.CancellationToken);
-            var emojis = await verification.GetEmojisAsync(server.CancellationToken);
-            var peerEmojis = await peer.WaitForLineAsync("emojis: ", server.CancellationToken);
-            await Assert.That(peerEmojis).IsEqualTo("emojis: " + string.Join(", ", emojis.Select(e => e.Name)));
+        await using var verification = await client.RequestDeviceVerificationAsync(server.CancellationToken);
+        var emojis = await verification.GetEmojisAsync(server.CancellationToken);
+        var peerEmojis = await peer.WaitForLineAsync("emojis: ", server.CancellationToken);
+        await Assert.That(peerEmojis).IsEqualTo("emojis: " + string.Join(", ", emojis.Select(e => e.Name)));
 
-            await verification.ConfirmAsync(server.CancellationToken);
-            await Assert.That(client.EncryptionState).IsEqualTo(EncryptionState.Operational);
-        }
-        finally
-        {
-            if (Directory.Exists(storeRoot))
-                Directory.Delete(storeRoot, true);
-        }
+        await verification.ConfirmAsync(server.CancellationToken);
+        await Assert.That(client.EncryptionState).IsEqualTo(EncryptionState.Operational);
     }
 
     /// <summary>
@@ -145,39 +129,31 @@ public class RustInteropTests
 
         await using var server = new LocalHomeserver();
         var user = await server.RegisterUserAsync("approve");
-        var storeRoot = Path.Combine(Path.GetTempPath(), $"rsmatrix-interop-{Guid.NewGuid():N}");
-        try
-        {
-            // Sets up the account's keys and keeps them.
-            var client = await server.LoginClientAsync(user, Path.Combine(storeRoot, "rsmatrix"));
-            await Assert.That(client.EncryptionState).IsEqualTo(EncryptionState.Operational);
-            await using var peer = new PeerProcess(peerPath!, ["request", server.BaseUri.AbsoluteUri.TrimEnd('/'), user, LocalHomeserver.Password]);
+        var storeRoot = server.StoreRoot;
+        // Sets up the account's keys and keeps them.
+        var client = await server.LoginClientAsync(user, Path.Combine(storeRoot, "rsmatrix"));
+        await Assert.That(client.EncryptionState).IsEqualTo(EncryptionState.Operational);
+        await using var peer = new PeerProcess(peerPath!, ["request", server.BaseUri.AbsoluteUri.TrimEnd('/'), user, LocalHomeserver.Password]);
 
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(server.CancellationToken);
-            timeout.CancelAfter(TimeSpan.FromSeconds(60));
-            var request = (DeviceVerificationRequest)(await ReceiveUpdateAsync<Request>(client,
-                r => r.Value is DeviceVerificationRequest, timeout.Token)).Value!;
-            var peerDevice = (await peer.WaitForLineAsync("requested verification for device ", server.CancellationToken))
-                ["requested verification for device ".Length..];
-            await Assert.That(request.DeviceId).IsEqualTo(peerDevice);
-            await Assert.That(request.DeviceName).IsEqualTo("rust interop peer");
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(server.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(60));
+        var request = (DeviceVerificationRequest)(await ReceiveUpdateAsync<Request>(client,
+            r => r.Value is DeviceVerificationRequest, timeout.Token)).Value!;
+        var peerDevice = (await peer.WaitForLineAsync("requested verification for device ", server.CancellationToken))
+            ["requested verification for device ".Length..];
+        await Assert.That(request.DeviceId).IsEqualTo(peerDevice);
+        await Assert.That(request.DeviceName).IsEqualTo("rust interop peer");
 
-            await using var verification = await request.AcceptAsync(server.CancellationToken);
-            var emojis = await verification.GetEmojisAsync(server.CancellationToken);
-            var peerEmojis = await peer.WaitForLineAsync("emojis: ", server.CancellationToken);
-            await Assert.That(peerEmojis).IsEqualTo("emojis: " + string.Join(", ", emojis.Select(e => e.Name)));
+        await using var verification = await request.AcceptAsync(server.CancellationToken);
+        var emojis = await verification.GetEmojisAsync(server.CancellationToken);
+        var peerEmojis = await peer.WaitForLineAsync("emojis: ", server.CancellationToken);
+        await Assert.That(peerEmojis).IsEqualTo("emojis: " + string.Join(", ", emojis.Select(e => e.Name)));
 
-            await verification.ConfirmAsync(server.CancellationToken);
-            await peer.WaitForLineAsync("VERIFIED", server.CancellationToken);
-            await peer.WaitForLineAsync("KEYS RECEIVED", server.CancellationToken);
-            var observer = await server.LoginAsync(await server.RegisterUserAsync("observer"));
-            await Assert.That(await CrossSigningTests.IsCrossSignedAsync(observer, $"@{user}:localhost", peerDevice)).IsTrue();
-        }
-        finally
-        {
-            if (Directory.Exists(storeRoot))
-                Directory.Delete(storeRoot, true);
-        }
+        await verification.ConfirmAsync(server.CancellationToken);
+        await peer.WaitForLineAsync("VERIFIED", server.CancellationToken);
+        await peer.WaitForLineAsync("KEYS RECEIVED", server.CancellationToken);
+        var observer = await server.LoginAsync(await server.RegisterUserAsync("observer"));
+        await Assert.That(await CrossSigningTests.IsCrossSignedAsync(observer, $"@{user}:localhost", peerDevice)).IsTrue();
     }
 
     /// <summary>The rust peer as a child process whose output lines the test waits for. Disposing kills it.</summary>

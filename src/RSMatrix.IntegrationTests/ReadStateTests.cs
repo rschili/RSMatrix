@@ -15,8 +15,9 @@ public class ReadStateTests
         var bobRaw = await server.LoginAsync(bobName);
         var bobId = $"@{bobName}:localhost";
 
+        // A public room, so Bob joins without an invite. Synapse sometimes counts an invite as a notification.
         var created = await LocalHomeserver.RequestAsync(alice, "/_matrix/client/v3/createRoom", HttpMethod.Post,
-            new { preset = "private_chat", invite = new[] { bobId } });
+            new { preset = "public_chat" });
         var roomPath = $"/_matrix/client/v3/rooms/{Uri.EscapeDataString(created.GetProperty("room_id").GetString()!)}";
         await LocalHomeserver.RequestAsync(bobRaw, $"{roomPath}/join", HttpMethod.Post, new { });
         async Task<string> SendAsync(object content) => (await LocalHomeserver.RequestAsync(alice,

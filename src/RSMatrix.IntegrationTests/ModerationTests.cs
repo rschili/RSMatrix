@@ -35,7 +35,8 @@ public class ModerationTests
         await Assert.That(ban.Reason).IsEqualTo("Spoilers");
 
         await room.UnbanAsync(bobId!, cancellationToken: server.CancellationToken);
-        await ReceiveUpdateAsync<RoomChanged>(alice, c => c.Room == room && c.Change == RoomChange.Members, server.CancellationToken);
+        await ReceiveUpdateAsync<RoomChanged>(alice, c => c.Room == room && c.Change == RoomChange.Members
+            && room.Users[bobId!.Full].Membership != Membership.Ban, server.CancellationToken);
         await Assert.That(await room.GetBannedUsersAsync(server.CancellationToken)).IsEmpty();
     }
 

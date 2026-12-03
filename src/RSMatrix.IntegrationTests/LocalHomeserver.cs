@@ -24,6 +24,8 @@ internal sealed class LocalHomeserver : IAsyncDisposable
     private readonly LocalTransport _transport;
     internal Uri BaseUri { get; }
     internal CancellationToken CancellationToken => _lifetime.Token;
+    /// <summary>A temporary folder for the test's stores, deleted after the clients are disposed.</summary>
+    internal string StoreRoot { get; } = Path.Combine(Path.GetTempPath(), $"rsmatrix-it-{Guid.NewGuid():N}");
 
     internal LocalHomeserver()
     {
@@ -174,6 +176,15 @@ internal sealed class LocalHomeserver : IAsyncDisposable
         }
         _transport.Dispose();
         _lifetime.Dispose();
+        try
+        {
+            if (Directory.Exists(StoreRoot))
+                Directory.Delete(StoreRoot, recursive: true);
+        }
+        catch (IOException ex)
+        {
+            Console.Error.WriteLine($"Store cleanup: {ex.Message}");
+        }
     }
 
     /// <summary>Writes the client's log to stderr when RSMATRIX_TEST_LOG names a minimum level, like Warning or Debug.</summary>
