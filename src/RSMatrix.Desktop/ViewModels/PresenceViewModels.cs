@@ -249,29 +249,47 @@ public sealed partial class OwnPresenceViewModel : ObservableObject
         => _reported is { } reported && reported.State != RequestedState ? reported.State : null;
 }
 
-/// <summary>A member in the member list. Follows presence changes while the list is open.</summary>
-/// <summary>A member in the member list, with the actions of its right-click menu.</summary>
+/// <summary>
+/// A member in the member list and in user cards, with the actions of both. Follows presence changes while the list is
+/// open.
+/// </summary>
 public sealed partial class MemberViewModel(ChatMember member, Func<DateTimeOffset> getNow, ChatViewModel? chat = null,
     RoomViewModel? room = null) : ObservableObject
 {
-    public ChatUser User => member.User;
+    private ChatMember _member = member;
 
-    public bool IsInvited => member.IsInvited;
+    public ChatUser User => _member.User;
 
-    public bool IsIgnored => member.IsIgnored;
+    public bool IsInvited => _member.IsInvited;
+
+    public bool IsIgnored => _member.IsIgnored;
 
     public bool CanIgnore => chat != null && User.UserId != chat.CurrentUser.UserId;
 
+    // In a direct chat, the other person's direct chat is the one already open.
+    public bool CanMessage => CanIgnore && !IsIgnored && room is { IsDirect: false };
+
     // Removing someone from a direct chat ends it; leaving does the same.
-    public bool CanKick => member.CanKick && room is { IsDirect: false };
+    public bool CanKick => _member.CanKick && room is { IsDirect: false };
 
-    public bool CanBan => member.CanBan && room is { IsDirect: false };
+    public bool CanBan => _member.CanBan && room is { IsDirect: false };
 
-    public bool HasMenu => CanIgnore || CanKick || CanBan;
+    public bool HasMenu => CanMessage || CanIgnore || CanKick || CanBan;
 
     public string IgnoreText => IsIgnored ? "Stop ignoring" : "Ignore…";
 
     public string KickText => IsInvited ? "Cancel invite…" : "Remove from room…";
+
+    /// <summary>Replaces what is known about the member, for a card that opened before the room's members were loaded.</summary>
+    internal void Update(ChatMember member)
+    {
+        _member = member;
+        Presence = member.Presence;
+        OnPropertyChanged(string.Empty);
+    }
+
+    [RelayCommand]
+    private Task Message() => CanMessage ? chat!.OpenDirectChatAsync(User.UserId) : Task.CompletedTask;
 
     [RelayCommand]
     private void ToggleIgnore()
@@ -299,7 +317,7 @@ public sealed partial class MemberViewModel(ChatMember member, Func<DateTimeOffs
     }
 
     /// <summary>"Admin" and the like, or null for ordinary members.</summary>
-    public string? RoleText => member.Role switch
+    public string? RoleText => _member.Role switch
     {
         ChatRole.Creator => "Creator",
         ChatRole.Admin => "Admin",
@@ -309,7 +327,7 @@ public sealed partial class MemberViewModel(ChatMember member, Func<DateTimeOffs
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasPresence), nameof(IsOnline), nameof(IsAway), nameof(IsOffline))]
-    [NotifyPropertyChangedFor(nameof(StatusMessage), nameof(HasStatusMessage), nameof(ToolTipText))]
+    [NotifyPropertyChangedFor(nameof(StatusMessage), nameof(HasStatusMessage), nameof(PresenceLine), nameof(CardDetailText))]
     public partial ChatPresence? Presence { get; set; } = member.Presence;
 
     public bool HasPresence => Presence != null;
@@ -324,23 +342,28 @@ public sealed partial class MemberViewModel(ChatMember member, Func<DateTimeOffs
 
     public bool HasStatusMessage => !IsInvited && !IsIgnored && StatusMessage != null;
 
-    /// <summary>The user ID, presence with last seen, and the full status text.</summary>
-    public string ToolTipText
+    /// <summary>Like "Online" or "Offline, last seen yesterday". Null while the server hasn't told.</summary>
+    public string? PresenceLine
     {
         get
         {
-            var lines = new List<string> { User.UserId };
-            if (Presence is { } presence)
-            {
-                var state = PresenceText.StateName(presence.State);
-                var line = char.ToUpperInvariant(state[0]) + state[1..];
-                if (presence.State != PresenceState.Online && PresenceText.LastSeen(presence, getNow()) is { } lastSeen)
-                    line += $", last seen {lastSeen}";
-                lines.Add(line);
-                if (presence.StatusMessage is { } status)
-                    lines.Add(status);
-            }
-            return string.Join("\n", lines);
+            if (Presence is not { } presence)
+                return null;
+            var state = PresenceText.StateName(presence.State);
+            var line = char.ToUpperInvariant(state[0]) + state[1..];
+            if (presence.State != PresenceState.Online && PresenceText.LastSeen(presence, getNow()) is { } lastSeen)
+                line += $", last seen {lastSeen}";
+            return line;
+        }
+    }
+
+    /// <summary>The line below the name in the user card, like "Admin · Online".</summary>
+    public string? CardDetailText
+    {
+        get
+        {
+            var parts = new[] { RoleText, IsInvited ? "Invited" : null, IsIgnored ? "Ignored" : null, PresenceLine }.OfType<string>().ToList();
+            return parts.Count == 0 ? null : string.Join(" · ", parts);
         }
     }
 }

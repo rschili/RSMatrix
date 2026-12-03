@@ -7,6 +7,7 @@ public class ModerationTests
 {
     private static readonly ChatRoomInfo General = new("!general:example.org", "General", IsEncrypted: false, IsDirect: false);
     private static readonly ChatRoomInfo AliceDirect = new("!alice:example.org", "Alice", IsEncrypted: true, IsDirect: true);
+    private static readonly ChatRoomInfo DaveDirect = new("!dave:example.org", "Dave", IsEncrypted: false, IsDirect: true);
 
     private static async Task<ChatViewModel> OpenMemberListAsync(ChatRoomInfo room, ModerationSession? session = null)
     {
@@ -31,6 +32,42 @@ public class ModerationTests
         await Assert.That((Member(chat, "Alice").CanKick, Member(chat, "Alice").CanBan)).IsEqualTo((false, false));
         await Assert.That(Member(chat, "Me").HasMenu).IsFalse();
         await Assert.That(Member(chat, "Frank").KickText).IsEqualTo("Cancel invite…");
+        await Assert.That(Member(chat, "Dave").CanMessage).IsTrue();
+    }
+
+    [Test]
+    public async Task Message_Opens_The_Direct_Chat_With_The_Member()
+    {
+        var session = new ModerationSession();
+        await using var chat = await OpenMemberListAsync(General, session);
+
+        await Member(chat, "Dave").MessageCommand.ExecuteAsync(null);
+        await Assert.That(session.Calls).IsEquivalentTo(["direct @dave:example.org"]);
+
+        chat.Apply(new RoomJoined(DaveDirect, null));
+        await Assert.That(chat.SelectedConversation?.Room.RoomId).IsEqualTo(DaveDirect.RoomId);
+    }
+
+    [Test]
+    public async Task A_User_Card_Is_The_Member_List_Entry_Or_Fills_In_Once_The_Members_Are_Loaded()
+    {
+        await using var chat = new ChatViewModel(new ModerationSession(), _ => { });
+        chat.Apply(new RoomJoined(General, null));
+        chat.SelectedConversation = chat.Rooms.Single();
+        var dave = new ChatUser("@dave:example.org", "Dave");
+
+        var card = chat.GetUserCard(dave)!;
+        var alice = chat.GetUserCard(new ChatUser("@alice:example.org", "Alice"))!;
+        await WaitUntil(() => card.CanKick && alice.RoleText != null);
+        await Assert.That(alice.CardDetailText).IsEqualTo("Admin");
+
+        chat.ToggleMemberListCommand.Execute(null);
+        await WaitUntil(() => chat.Members.Count > 0);
+        await Assert.That(chat.GetUserCard(dave)).IsSameReferenceAs(Member(chat, "Dave"));
+
+        var own = chat.GetOwnCard();
+        await Assert.That(own.User).IsEqualTo(chat.CurrentUser);
+        await Assert.That(own.HasMenu).IsFalse();
     }
 
     [Test]
@@ -40,6 +77,7 @@ public class ModerationTests
 
         await Assert.That(Member(chat, "Alice").CanIgnore).IsTrue();
         await Assert.That(Member(chat, "Alice").CanKick).IsFalse();
+        await Assert.That(Member(chat, "Alice").CanMessage).IsFalse();
     }
 
     [Test]
@@ -156,6 +194,14 @@ public class ModerationTests
                 return new(user, isInvited, Role: role, IsIgnored: _ignored.Any(u => u.UserId == user.UserId),
                     CanKick: canRemove, CanBan: canRemove);
             }
+        }
+
+        public List<string> Calls { get; } = [];
+
+        public override Task<string> OpenDirectChatAsync(string userId, CancellationToken cancellationToken)
+        {
+            Calls.Add($"direct {userId}");
+            return Task.FromResult(DaveDirect.RoomId);
         }
 
         public override Task<IReadOnlyList<ChatBan>> GetBannedUsersAsync(string roomId, CancellationToken cancellationToken)

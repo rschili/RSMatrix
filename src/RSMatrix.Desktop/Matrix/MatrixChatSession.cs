@@ -358,6 +358,9 @@ public sealed class MatrixChatSession : IChatSession
     public async Task<string> CreateRoomAsync(string name, CancellationToken cancellationToken)
         => (await _client.CreateRoomAsync(name, cancellationToken: cancellationToken).ConfigureAwait(false)).RoomId.Full;
 
+    public async Task<string> OpenDirectChatAsync(string userId, CancellationToken cancellationToken)
+        => (await _client.GetOrCreateDirectRoomAsync(ToUserId(userId), cancellationToken).ConfigureAwait(false)).RoomId.Full;
+
     public Task LeaveRoomAsync(string roomId, CancellationToken cancellationToken) => GetRoom(roomId).LeaveAsync(cancellationToken);
 
     public Task SetFavouriteAsync(string roomId, bool isFavourite, CancellationToken cancellationToken)
@@ -600,6 +603,8 @@ public sealed class MatrixChatSession : IChatSession
             Permissions = new ChatRoomPermissions(permissions.SendMessages, permissions.SendReactions, permissions.Invite,
                 permissions.DeleteOthersMessages),
             IsFavourite = room.Priority == RoomPriority.Favourite,
+            Topic = room.Topic,
+            Alias = room.CanonicalAlias?.Full,
         };
     }
 

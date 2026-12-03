@@ -8,6 +8,7 @@ public class MembershipTests
     private static readonly ChatUser Alice = new("@alice:example.org", "Alice");
     private static readonly ChatRoomInfo Lounge = new("!lounge:example.org", "Lounge", IsEncrypted: false, IsDirect: false);
     private static readonly ChatRoomInfo Design = new("!design:example.org", "Design", IsEncrypted: false, IsDirect: false);
+    private static readonly ChatRoomInfo AliceDirect = new("!alice-direct:example.org", "Alice", IsEncrypted: false, IsDirect: true);
 
     private static InviteReceived Invite(ChatRoomInfo room, bool isDirect = false)
         => new(room.RoomId, room.Name, Alice, Topic: null, isDirect, IsSpace: false);
@@ -92,6 +93,68 @@ public class MembershipTests
     }
 
     [Test]
+    public async Task A_New_Direct_Message_Asks_For_The_Matrix_ID_And_Opens_The_Chat()
+    {
+        var session = new MembershipSession();
+        await using var chat = new ChatViewModel(session, _ => { });
+
+        chat.AskToOpenDirectChatCommand.Execute(null);
+        chat.Question!.InputText = " @alice:example.org ";
+        await chat.AnswerCommand.ExecuteAsync(Choice(chat, "Start chat"));
+        await Assert.That(session.Answers).IsEquivalentTo(["direct @alice:example.org"]);
+
+        chat.Apply(new RoomJoined(AliceDirect, null));
+        await Assert.That(chat.SelectedConversation?.Room.RoomId).IsEqualTo(AliceDirect.RoomId);
+    }
+
+    [Test]
+    public async Task A_Direct_Chat_With_Oneself_Is_Refused()
+    {
+        var session = new MembershipSession();
+        await using var chat = new ChatViewModel(session, _ => { });
+
+        chat.AskToOpenDirectChatCommand.Execute(null);
+        chat.Question!.InputText = chat.CurrentUser.UserId;
+        await chat.AnswerCommand.ExecuteAsync(Choice(chat, "Start chat"));
+
+        await Assert.That(session.Answers).IsEmpty();
+        await Assert.That(chat.Issue).IsEqualTo("You can't start a direct chat with yourself.");
+    }
+
+    [Test]
+    public async Task A_Direct_Chat_Tells_While_Nobody_Else_Is_In_It()
+    {
+        await using var chat = new ChatViewModel(new MembershipSession(), _ => { });
+        chat.Apply(new RoomJoined(AliceDirect with { JoinedMemberCount = 1, InvitedMemberCount = 1 }, null));
+        var room = chat.Rooms.Single();
+        await Assert.That(room.DirectChatNote).IsEqualTo("Alice hasn't accepted your invite yet. They'll see your messages once they join.");
+
+        chat.Apply(new RoomUpdated(AliceDirect with { JoinedMemberCount = 2 }));
+        await Assert.That(room.DirectChatNote).IsNull();
+
+        chat.Apply(new RoomUpdated(AliceDirect with { JoinedMemberCount = 1 }));
+        await Assert.That(room.DirectChatNote).IsEqualTo("Nobody else is in this chat anymore. Your messages won't reach anyone.");
+
+        chat.Apply(new RoomJoined(Lounge with { JoinedMemberCount = 1 }, null));
+        await Assert.That(chat.Rooms.Single(r => r.RoomId == Lounge.RoomId).DirectChatNote).IsNull();
+    }
+
+    [Test]
+    public async Task The_Room_Card_Shows_The_Address_Or_Else_The_Room_ID()
+    {
+        await using var chat = new ChatViewModel(new MembershipSession(), _ => { });
+        chat.Apply(new RoomJoined(Lounge with { IsEncrypted = true, JoinedMemberCount = 3, InvitedMemberCount = 1 }, null));
+        var room = chat.Rooms.Single();
+        await Assert.That(room.Address).IsEqualTo(Lounge.RoomId);
+        await Assert.That(room.CardDetailText).IsEqualTo("Encrypted · 3 members, 1 invited");
+
+        chat.Apply(new RoomUpdated(Lounge with { Alias = "#lounge:example.org", Topic = "Coffee and chat" }));
+        await Assert.That(room.Address).IsEqualTo("#lounge:example.org");
+        await Assert.That(room.HasTopic).IsTrue();
+        await Assert.That(room.CardDetailText).IsNull();
+    }
+
+    [Test]
     public async Task A_Room_Link_Opens_A_Joined_Room_And_Asks_For_Others()
     {
         var session = new MembershipSession();
@@ -160,6 +223,12 @@ public class MembershipTests
         {
             await Answer($"create {name}");
             return Lounge.RoomId;
+        }
+
+        public override async Task<string> OpenDirectChatAsync(string userId, CancellationToken cancellationToken)
+        {
+            await Answer($"direct {userId}");
+            return AliceDirect.RoomId;
         }
 
         public override Task LeaveRoomAsync(string roomId, CancellationToken cancellationToken) => Answer($"leave {roomId}");

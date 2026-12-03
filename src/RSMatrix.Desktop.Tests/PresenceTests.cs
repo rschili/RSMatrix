@@ -106,7 +106,7 @@ public class PresenceTests
 
         var dave = chat.Members.Single(m => m.User.DisplayName == "Dave");
         await Assert.That(dave.IsOffline).IsTrue();
-        await Assert.That(dave.ToolTipText).IsEqualTo("@dave:example.org\nOffline, last seen yesterday");
+        await Assert.That(dave.PresenceLine).IsEqualTo("Offline, last seen yesterday");
 
         chat.Apply(new PresenceChanged("@dave:example.org", new ChatPresence(PresenceState.Online, "back")));
         await Assert.That(dave.IsOnline).IsTrue();

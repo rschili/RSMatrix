@@ -2,6 +2,12 @@
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
+## [Unreleased]
+
+### Added
+- Desktop app: start a direct chat from a member's right-click menu, by double-clicking a member or a message's sender, or with "New direct message…" in the "+" menu. A new direct chat tells you while the other person hasn't joined yet or has left.
+- Desktop app: improved member and room lists, e.g. hover cards for members, message senders, rooms and your own badge, with their Matrix ID or room address to copy.
+
 ## [2.0.1] - 2026-12-02
 
 ### Added

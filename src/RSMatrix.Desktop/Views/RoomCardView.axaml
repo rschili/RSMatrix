@@ -1,0 +1,26 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:RSMatrix.Desktop.ViewModels"
+             xmlns:controls="using:RSMatrix.Desktop.Controls"
+             x:Class="RSMatrix.Desktop.Views.RoomCardView"
+             x:DataType="vm:RoomViewModel">
+  <Border Classes="hoverCard" Width="300">
+    <StackPanel Spacing="10">
+      <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+        <controls:AvatarView Width="48" Height="48" VerticalAlignment="Top" IsSquare="{Binding !IsDirect}"
+                             DisplayName="{Binding Name}" ColorSeed="{Binding RoomId}" AvatarUrl="{Binding AvatarUrl}" />
+        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+          <TextBlock FontWeight="SemiBold" Text="{Binding Name}" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
+          <TextBlock Classes="caption secondary" Text="{Binding CardDetailText}" TextWrapping="Wrap"
+                     IsVisible="{Binding CardDetailText, Converter={x:Static ObjectConverters.IsNotNull}}" />
+        </StackPanel>
+      </Grid>
+      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
+        <TextBlock Classes="caption secondary" Text="{Binding Address}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                   ToolTip.Tip="{Binding Address}" />
+        <controls:CopyButton Grid.Column="1" Text="{Binding Address}" ToolTip.Tip="Copy address" />
+      </Grid>
+      <TextBlock Text="{Binding Topic}" TextWrapping="Wrap" MaxLines="8" TextTrimming="CharacterEllipsis" IsVisible="{Binding HasTopic}" />
+    </StackPanel>
+  </Border>
+</UserControl>

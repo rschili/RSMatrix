@@ -7,6 +7,8 @@ using Avalonia.Interactivity;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
 using Avalonia.Reactive;
+using Avalonia.VisualTree;
+using RSMatrix.Desktop.Chat;
 using RSMatrix.Desktop.Controls;
 using RSMatrix.Desktop.ViewModels;
 
@@ -34,6 +36,26 @@ public partial class ChatView : UserControl
         Composer.LostFocus += (_, _) => _viewModel?.SelectedConversation?.CloseMentionSuggestions();
         ConversationArea.AddHandler(DragDrop.DragOverEvent, OnDragOver);
         ConversationArea.AddHandler(DragDrop.DropEvent, OnDrop);
+        Card.SelectContent = content => content switch
+        {
+            ChatUser user => _viewModel?.GetUserCard(user),
+            ChatViewModel chat => chat.GetOwnCard(),
+            RoomViewModel room => room,
+            _ => null,
+        };
+        AddHandler(DoubleTappedEvent, OnUserDoubleTapped);
+    }
+
+    /// <summary>Double-clicking a member or a sender's name or avatar opens the direct chat with them.</summary>
+    private void OnUserDoubleTapped(object? sender, TappedEventArgs e)
+    {
+        if (e.Source is not Visual source || _viewModel is not { } chat)
+            return;
+        var user = source.GetSelfAndVisualAncestors().OfType<Control>().Select(HoverCard.GetContent).OfType<ChatUser>().FirstOrDefault();
+        if (user == null || chat.GetUserCard(user) is not { CanMessage: true } card)
+            return;
+        card.MessageCommand.Execute(null);
+        e.Handled = true;
     }
 
     private bool _isPastingText;

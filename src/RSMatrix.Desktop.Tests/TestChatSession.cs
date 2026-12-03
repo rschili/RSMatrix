@@ -81,6 +81,7 @@ internal class TestChatSession : IChatSession
     public virtual ChatRoomLink? ReadRoomLink(string link) => null;
     public virtual Task<string> JoinRoomAsync(string roomIdAliasOrLink, CancellationToken cancellationToken) => throw new NotSupportedException();
     public virtual Task<string> CreateRoomAsync(string name, CancellationToken cancellationToken) => throw new NotSupportedException();
+    public virtual Task<string> OpenDirectChatAsync(string userId, CancellationToken cancellationToken) => throw new NotSupportedException();
     public virtual Task LeaveRoomAsync(string roomId, CancellationToken cancellationToken) => Task.CompletedTask;
     public virtual Task SetFavouriteAsync(string roomId, bool isFavourite, CancellationToken cancellationToken) => Task.CompletedTask;
     public virtual Task InviteAsync(string roomId, string userId, CancellationToken cancellationToken) => Task.CompletedTask;

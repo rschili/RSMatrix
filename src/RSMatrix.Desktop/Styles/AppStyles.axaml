@@ -95,7 +95,7 @@
     <Setter Property="Background" Value="Transparent" />
   </Style>
 
-  <!-- A clickable avatar, like the user's own one -->
+  <!-- A clickable avatar, like the picture on the profile page -->
   <Style Selector="Button.avatar">
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="BorderThickness" Value="0" />
@@ -615,6 +615,32 @@
   </Style>
   <Style Selector="Button.jumpToNewest:pointerover Path.icon">
     <Setter Property="Stroke" Value="{DynamicResource TextPrimaryBrush}" />
+  </Style>
+
+  <!-- A member in the member list; stays highlighted while its card is open -->
+  <Style Selector="Border.memberRow">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="CornerRadius" Value="6" />
+    <Setter Property="Padding" Value="8,5" />
+  </Style>
+  <Style Selector="Border.memberRow:pointerover, Border.memberRow.hoverCardOpen">
+    <Setter Property="Background" Value="{DynamicResource SidebarItemHoverBrush}" />
+  </Style>
+
+  <!-- A card that opens while hovering, see HoverCard -->
+  <Style Selector="Border.hoverCard">
+    <Setter Property="Background" Value="{DynamicResource WindowBackgroundBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource DividerBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="10" />
+    <Setter Property="Padding" Value="16,14" />
+    <Setter Property="Margin" Value="6" />
+    <Setter Property="BoxShadow" Value="0 4 16 0 #33000000" />
+  </Style>
+  <Style Selector="Border.hoverCard Ellipse.presenceDot">
+    <Setter Property="Width" Value="14" />
+    <Setter Property="Height" Value="14" />
+    <Setter Property="Stroke" Value="{DynamicResource WindowBackgroundBrush}" />
   </Style>
 
   <Style Selector="Border.messageActions">

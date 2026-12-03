@@ -530,6 +530,37 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         }
     }
 
+    [RelayCommand]
+    private void AskToOpenDirectChat()
+    {
+        QuestionViewModel? question = null;
+        question = new QuestionViewModel("New direct message", "Enter their Matrix ID.",
+            [QuestionChoice.Cancel(), new("Start chat", () => OpenDirectChatAsync(question!.InputText), IsAccent: true)],
+            inputPlaceholder: "@alice:example.org");
+        Ask(question);
+    }
+
+    /// <summary>Opens the direct chat with the user. If there is none yet, creates it and invites them.</summary>
+    internal async Task OpenDirectChatAsync(string userId)
+    {
+        userId = userId.Trim();
+        if (userId.Length == 0)
+            return;
+        if (userId == CurrentUser.UserId)
+        {
+            ReportIssue("You can't start a direct chat with yourself.");
+            return;
+        }
+        try
+        {
+            OpenWhenJoined(await _session.OpenDirectChatAsync(userId, _lifetime.Token));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            ReportIssue($"Starting a chat with {userId} failed: {ex.Message}");
+        }
+    }
+
     /// <summary>Opens the room a clicked link points at, or asks to join it. False when it isn't a link to a room.</summary>
     internal bool OpenRoomLink(string link)
     {
@@ -929,7 +960,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         List<RoomGroupViewModel> groups = [_directMessages, .. _spaces];
         if (RoomsOf(_roomsWithoutSpace).Any())
             groups.Add(_roomsWithoutSpace);
-        CollectionSync.Apply(RoomGroups, groups);
+        CollectionSync.Apply(RoomGroups, groups, pinned: SelectedRoomGroup);
         foreach (var group in groups)
             group.HasUnread = RoomsOf(group).Any(room => room.HasUnread || room.ActiveThreads.Any(thread => thread.HasUnread));
 
@@ -960,7 +991,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             if (room.MoreThreads.Threads.Count > 0)
                 entries.Add(room.MoreThreads);
         }
-        CollectionSync.Apply(SidebarEntries, entries);
+        CollectionSync.Apply(SidebarEntries, entries, pinned: SelectedConversation);
     }
 
     [RelayCommand]
@@ -1044,6 +1075,39 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         catch (Exception ex)
         {
             ReportIssue($"The members of this room could not be loaded: {ex.Message}", room);
+        }
+    }
+
+    /// <summary>
+    /// The card for a user of the open conversation: their entry in the member list when it is loaded, else one that
+    /// fills in once the room's members are.
+    /// </summary>
+    internal MemberViewModel? GetUserCard(ChatUser user)
+    {
+        if (SelectedConversation?.Room is not { } room)
+            return null;
+        if (room == _membersRoom && Members.FirstOrDefault(m => m.User.UserId == user.UserId) is { } listed)
+            return listed;
+        var card = new MemberViewModel(new ChatMember(user, IsInvited: false), _getNow, this, room);
+        _ = LoadUserCardAsync(card, room);
+        return card;
+    }
+
+    /// <summary>The card for the user's own badge, without a room.</summary>
+    internal MemberViewModel GetOwnCard()
+        => new(new ChatMember(CurrentUser, IsInvited: false, _session.CurrentUserPresence), _getNow, this);
+
+    private async Task LoadUserCardAsync(MemberViewModel card, RoomViewModel room)
+    {
+        try
+        {
+            var members = await _session.GetMembersAsync(room.RoomId, _lifetime.Token);
+            if (members.FirstOrDefault(m => m.User.UserId == card.User.UserId) is { } member)
+                card.Update(member);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // The card keeps showing what the message told about the sender.
         }
     }
 

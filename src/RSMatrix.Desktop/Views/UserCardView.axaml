@@ -1,0 +1,34 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:RSMatrix.Desktop.ViewModels"
+             xmlns:controls="using:RSMatrix.Desktop.Controls"
+             x:Class="RSMatrix.Desktop.Views.UserCardView"
+             x:DataType="vm:MemberViewModel">
+  <Border Classes="hoverCard" Width="300">
+    <StackPanel Spacing="10">
+      <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+        <Panel VerticalAlignment="Top">
+          <controls:AvatarView Width="48" Height="48" DisplayName="{Binding User.DisplayName}" ColorSeed="{Binding User.UserId}"
+                               AvatarUrl="{Binding User.AvatarUrl}" />
+          <Ellipse Classes="presenceDot" IsVisible="{Binding HasPresence}" Classes.online="{Binding IsOnline}" Classes.away="{Binding IsAway}" />
+        </Panel>
+        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+          <TextBlock FontWeight="SemiBold" Text="{Binding User.DisplayName}" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
+          <TextBlock Classes="caption secondary" Text="{Binding CardDetailText}" TextWrapping="Wrap"
+                     IsVisible="{Binding CardDetailText, Converter={x:Static ObjectConverters.IsNotNull}}" />
+        </StackPanel>
+      </Grid>
+      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
+        <TextBlock Classes="caption secondary" Text="{Binding User.UserId}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                   ToolTip.Tip="{Binding User.UserId}" />
+        <controls:CopyButton Grid.Column="1" Text="{Binding User.UserId}" ToolTip.Tip="Copy Matrix ID" />
+      </Grid>
+      <TextBlock Text="{Binding StatusMessage}" TextWrapping="Wrap" IsVisible="{Binding HasStatusMessage}" />
+      <StackPanel Spacing="10" IsVisible="{Binding CanMessage}">
+        <Border Height="1" Background="{DynamicResource DividerBrush}" />
+        <Button Classes="accent" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Content="Direct message"
+                Command="{Binding MessageCommand}" />
+      </StackPanel>
+    </StackPanel>
+  </Border>
+</UserControl>

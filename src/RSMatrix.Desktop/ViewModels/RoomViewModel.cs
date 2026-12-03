@@ -38,13 +38,35 @@ public sealed partial class RoomViewModel : ConversationViewModel
     public override string ComposerPlaceholder => IsDirect ? $"Message {Name}" : $"Message #{Name}";
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(Title))]
+    [NotifyPropertyChangedFor(nameof(Title), nameof(DirectChatNote))]
     public partial string Name { get; private set; } = "";
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CardDetailText))]
     public partial bool IsEncrypted { get; private set; }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasTopic))]
+    public partial string? Topic { get; private set; }
+
+    public bool HasTopic => !string.IsNullOrWhiteSpace(Topic);
+
+    /// <summary>The room's main address, else its room ID, for people to look up and copy.</summary>
+    [ObservableProperty]
+    public partial string Address { get; private set; } = "";
+
+    /// <summary>The line below the name in the room card, like "Encrypted · 3 members".</summary>
+    public string? CardDetailText
+    {
+        get
+        {
+            var parts = new[] { IsEncrypted ? "Encrypted" : null, HasMemberCount ? MemberCountToolTip : null }.OfType<string>().ToList();
+            return parts.Count == 0 ? null : string.Join(" · ", parts);
+        }
+    }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DirectChatNote))]
     public partial bool IsDirect { get; private set; }
 
     [ObservableProperty]
@@ -55,14 +77,20 @@ public sealed partial class RoomViewModel : ConversationViewModel
     public partial string? AvatarUrl { get; private set; }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasMemberCount), nameof(MemberCountToolTip))]
+    [NotifyPropertyChangedFor(nameof(HasMemberCount), nameof(MemberCountToolTip), nameof(DirectChatNote), nameof(CardDetailText))]
     public partial int JoinedMemberCount { get; private set; }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(MemberCountToolTip))]
+    [NotifyPropertyChangedFor(nameof(MemberCountToolTip), nameof(DirectChatNote), nameof(CardDetailText))]
     public partial int InvitedMemberCount { get; private set; }
 
     public bool HasMemberCount => JoinedMemberCount > 0;
+
+    /// <summary>Tells the user in a direct chat that nobody else has joined yet, or that everyone else left. Null otherwise.</summary>
+    public string? DirectChatNote => IsDirect && JoinedMemberCount == 1
+        ? InvitedMemberCount > 0 ? $"{Name} hasn't accepted your invite yet. They'll see your messages once they join."
+            : "Nobody else is in this chat anymore. Your messages won't reach anyone."
+        : null;
 
     /// <summary>What the current user may do here. Actions they may not take are hidden.</summary>
     [ObservableProperty]
@@ -115,6 +143,8 @@ public sealed partial class RoomViewModel : ConversationViewModel
         ApplyReadState();
         Name = info.Name;
         IsEncrypted = info.IsEncrypted;
+        Topic = info.Topic;
+        Address = info.Alias ?? info.RoomId;
         IsDirect = info.IsDirect;
         IsFavourite = info.IsFavourite;
         AvatarUrl = info.AvatarUrl;

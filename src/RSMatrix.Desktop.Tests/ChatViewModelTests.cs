@@ -262,6 +262,22 @@ public class ChatViewModelTests
     }
 
     [Test]
+    public async Task A_New_Direct_Chat_Opened_Before_It_Is_Marked_As_Direct_Ends_Up_In_Direct_Messages()
+    {
+        await using var chat = CreateChatWithSpace();
+        chat.Apply(new ConnectionChanged(ConnectionState.Online, null));
+        var bobDirect = Room with { RoomId = "!bob:example.org", Name = "Bob" };
+
+        chat.Apply(new RoomJoined(bobDirect, null));
+        chat.SelectedConversation = chat.Rooms.Single(r => r.Name == "Bob");
+        chat.Apply(new RoomUpdated(bobDirect with { IsDirect = true }));
+
+        await Assert.That(chat.SelectedRoomGroup!.Name).IsEqualTo("Direct messages");
+        await Assert.That(SidebarTitles(chat)).IsEqualTo("Alice | Bob");
+        await Assert.That(chat.SelectedSidebarEntry).IsEqualTo(chat.SelectedConversation);
+    }
+
+    [Test]
     public async Task Skipped_Messages_Drop_The_Loaded_Ones_But_Keep_Unsent_Ones()
     {
         await using var chat = CreateChat();
@@ -295,6 +311,24 @@ public class ChatViewModelTests
         CollectionSync.Apply(items, [c, a, d]);
 
         await Assert.That(string.Join(",", items)).IsEqualTo("c,a,d");
+    }
+
+    [Test]
+    public async Task Collection_Sync_Moves_Other_Items_Around_A_Pinned_One()
+    {
+        string a = "a", b = "b", c = "c", d = "d";
+        var items = new ObservableCollection<string>([a, b, c, d]);
+        var moved = new List<string>();
+        items.CollectionChanged += (_, e) =>
+        {
+            if (e.Action == System.Collections.Specialized.NotifyCollectionChangedAction.Move)
+                moved.Add((string)e.NewItems![0]!);
+        };
+
+        CollectionSync.Apply(items, [c, a, d, b], pinned: c);
+
+        await Assert.That(string.Join(",", items)).IsEqualTo("c,a,d,b");
+        await Assert.That(moved).DoesNotContain(c);
     }
 
     [Test]

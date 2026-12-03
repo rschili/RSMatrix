@@ -186,6 +186,12 @@ public interface IChatSession : IAsyncDisposable
     /// <summary>Creates a private room and returns its ID. The room comes as <see cref="RoomJoined"/>.</summary>
     Task<string> CreateRoomAsync(string name, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Returns the ID of the direct chat with the user, or creates one, invites them and returns its ID. A new chat is
+    /// unencrypted and comes as <see cref="RoomJoined"/>. Throws <see cref="ArgumentException"/> when the text isn't a user ID.
+    /// </summary>
+    Task<string> OpenDirectChatAsync(string userId, CancellationToken cancellationToken);
+
     /// <summary>Leaves the room. It comes as <see cref="RoomLeft"/>.</summary>
     Task LeaveRoomAsync(string roomId, CancellationToken cancellationToken);
 
@@ -333,6 +339,9 @@ public sealed record ChatRoomInfo(string RoomId, string Name, bool IsEncrypted, 
     public ChatRoomPermissions Permissions { get; init; } = ChatRoomPermissions.All;
     /// <summary>Favourites come first in their group of the room list.</summary>
     public bool IsFavourite { get; init; }
+    public string? Topic { get; init; }
+    /// <summary>The room's main address, like #rsmatrix:example.org, or null when it has none.</summary>
+    public string? Alias { get; init; }
 }
 
 /// <summary>A link to a room.</summary>
