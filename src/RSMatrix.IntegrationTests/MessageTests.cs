@@ -1,0 +1,85 @@
+using RSMatrix.Models;
+using TUnit.Assertions.Enums;
+using static RSMatrix.IntegrationTests.UpdateReader;
+
+namespace RSMatrix.IntegrationTests;
+
+public class MessageTests
+{
+    [Test]
+    public async Task PlainRoom_ThreadEditReactionsAndDeletion_ComeLive_AndFromHistory()
+    {
+        await using var server = new LocalHomeserver();
+        var token = server.CancellationToken;
+        var aliceName = await server.RegisterUserAsync("alice");
+        var bobName = await server.RegisterUserAsync("bob");
+        var alice = await server.LoginClientAsync(aliceName);
+        var bob = await server.LoginClientAsync(bobName);
+        UserId.TryParse($"@{bobName}:localhost", out var bobId);
+
+        var room = await alice.CreateRoomAsync("Book club", invite: [bobId!], cancellationToken: token);
+        await AcceptInviteAsync(bob, room.RoomId.Full, token);
+        var rootId = await room.SendMessageAsync("Chapter one");
+        var bobRoom = (await ReceiveAsync(bob, rootId, token)).Room;
+
+        var threadReplyId = await bobRoom.SendMessageAsync("Loved the ending", threadRootId: rootId);
+        var threadChanged = await ReceiveUpdateAsync<MessageChanged>(alice,
+            u => u.Reference.Id == rootId && u.Change == MessageChange.Thread, token);
+        await Assert.That(threadChanged.Message!.Thread!.ReplyCount).IsEqualTo(1);
+        await Assert.That(threadChanged.Message.Thread.LatestReply!.Id).IsEqualTo(threadReplyId);
+        await Assert.That(threadChanged.Message.Thread.LatestReply.ThreadRootId).IsEqualTo(rootId);
+
+        await threadChanged.Message.EditAsync("Chapter one and two");
+        var edited = await ReceiveUpdateAsync<MessageChanged>(bob, u => u.Reference.Id == rootId && u.Change == MessageChange.Edited, token);
+        await Assert.That(edited.Message!.Body).IsEqualTo("Chapter one and two");
+        await Assert.That(edited.Message.EditedAt).IsNotNull();
+
+        // Removing a reaction needs the message with our reaction on it, so Bob waits for both to come back.
+        await edited.Message.SendReactionAsync("👍");
+        await edited.Message.SendReactionAsync("🎉");
+        bool HasReactions(MessageChanged u, params string[] keys) => u.Reference.Id == rootId && u.Change == MessageChange.Reactions
+            && u.Message!.Reactions.Select(r => r.Key).SequenceEqual(keys);
+        var bothOnBob = await ReceiveUpdateAsync<MessageChanged>(bob, u => HasReactions(u, "👍", "🎉"), token);
+        await ReceiveUpdateAsync<MessageChanged>(alice, u => HasReactions(u, "👍", "🎉"), token);
+        await bothOnBob.Message!.RemoveReactionAsync("🎉");
+        await ReceiveUpdateAsync<MessageChanged>(alice, u => HasReactions(u, "👍"), token);
+
+        var deletedId = await room.SendMessageAsync("Spoiler: the butler did it");
+        await ReceiveAsync(bob, deletedId, token);
+        await (await room.GetMessageAsync(deletedId, token))!.RedactAsync("Spoilers");
+        var deleted = await ReceiveUpdateAsync<MessageChanged>(bob, u => u.Reference.Id == deletedId && u.Change == MessageChange.Deleted, token);
+        await Assert.That(deleted.Message!.IsDeleted).IsTrue();
+        await Assert.That(deleted.Message.Body).IsEmpty();
+
+        // Enough newer messages that a new login's first sync doesn't reach back to the ones above.
+        List<string> fillerIds = [];
+        for (var i = 0; i < 15; i++)
+            fillerIds.Add(await room.SendMessageAsync($"Filler {i}"));
+        var newLogin = await server.LoginClientAsync(bobName);
+        var newRoom = newLogin.Rooms.Single(r => r.RoomId.Equals(room.RoomId));
+
+        // Loaded on its own, the message comes with the edit and thread summary the server bundles with it.
+        var loaded = await newRoom.GetMessageAsync(rootId, token);
+        await Assert.That(loaded!.Body).IsEqualTo("Chapter one and two");
+        await Assert.That(loaded.EditedAt).IsNotNull();
+        await Assert.That(loaded.Thread!.ReplyCount).IsEqualTo(1);
+        await Assert.That(loaded.Thread.LatestReply!.Id).IsEqualTo(threadReplyId);
+        var reactions = await loaded.GetReactionsAsync(token);
+        await Assert.That(reactions.Select(r => r.Key)).IsEquivalentTo(["👍"]);
+        await Assert.That(reactions.Single().Users.Single().User.UserId).IsEqualTo(bobId!);
+        var thread = await newRoom.GetThreadMessagesAsync(rootId, limit: 10, cancellationToken: token);
+        await Assert.That(thread.Select(m => m.Body)).IsEquivalentTo(["Loved the ending"]);
+
+        // Reading back from the newest message crosses into what the first sync left out.
+        var history = await newRoom.GetMessagesAsync(limit: 50, cancellationToken: token);
+        await Assert.That(history.Select(m => m.Id)).IsEquivalentTo([rootId, threadReplyId, deletedId, .. fillerIds], CollectionOrdering.Matching);
+        var root = history[0];
+        await Assert.That(root.Body).IsEqualTo("Chapter one and two");
+        await Assert.That(root.HasAllReactions).IsTrue();
+        await Assert.That(root.Reactions.Select(r => r.Key)).IsEquivalentTo(["👍"]);
+        await Assert.That(root.Thread!.ReplyCount).IsEqualTo(1);
+        await Assert.That(history[1].ThreadRootId).IsEqualTo(rootId);
+        await Assert.That(history[2].IsDeleted).IsTrue();
+        await Assert.That(history[2].Body).IsEmpty();
+    }
+}

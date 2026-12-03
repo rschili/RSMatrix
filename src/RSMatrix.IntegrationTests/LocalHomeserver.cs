@@ -10,18 +10,19 @@ using RSMatrix.Models;
 
 namespace RSMatrix.IntegrationTests;
 
-/// <summary>Real HTTP fixture, restricted to the explicitly selected local server.</summary>
+/// <summary>Real HTTP fixture for the local test server.</summary>
 internal sealed class LocalHomeserver : IAsyncDisposable
 {
     internal const string Password = "rsmatrix-test-password";
     /// <summary>Matches registration_shared_secret in Homeserver/homeserver.yaml.</summary>
     private const string RegistrationSharedSecret = "rsmatrix-local-test-registration-only";
     private readonly CancellationTokenSource _lifetime;
+    /// <summary>Access tokens to sign out at the end, so the shared users don't pile up devices across runs.</summary>
     private readonly ConcurrentBag<string> _tokens = [];
     private readonly List<MatrixClient> _clients = [];
     /// <summary>The recovery key of each user's cross-signing identity, by user localpart.</summary>
     internal ConcurrentDictionary<string, string> RecoveryKeys { get; } = new();
-    private readonly LocalTransport _transport;
+    private readonly HttpClientHandler _handler = new() { UseProxy = false, AllowAutoRedirect = false };
     internal Uri BaseUri { get; }
     internal CancellationToken CancellationToken => _lifetime.Token;
     /// <summary>A temporary folder for the test's stores, deleted after the clients are disposed.</summary>
@@ -31,29 +32,24 @@ internal sealed class LocalHomeserver : IAsyncDisposable
     {
         BaseUri = GetBaseUri(Environment.GetEnvironmentVariable("RSMATRIX_INTEGRATION_URL"));
         _lifetime = new CancellationTokenSource(TimeSpan.FromSeconds(90));
-        _transport = new LocalTransport(BaseUri, _tokens,
-            new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false });
     }
 
     internal static Uri GetBaseUri(string? address)
     {
-        // Solution/IDE test runs must not need a homeserver. The integration Make
-        // targets explicitly opt in; an invalid configured URL is still an error.
         TUnit.Core.Skip.When(address is null,
-            "Live homeserver tests are opt-in. Run make test-integration-disposable, " +
-            "or set RSMATRIX_INTEGRATION_URL for an existing local test server.");
+            "Live homeserver tests are opt-in. Start the local server with make matrix-up and run make test-integration.");
         if (!Uri.TryCreate(address, UriKind.Absolute, out var uri) ||
             uri.Scheme != "http" || !uri.IsLoopback || uri.AbsolutePath != "/" ||
             uri.UserInfo.Length != 0 || uri.Query.Length != 0 || uri.Fragment.Length != 0)
         {
             throw new InvalidOperationException(
                 "Live tests require RSMATRIX_INTEGRATION_URL=http://127.0.0.1:8008 (loopback HTTP only). " +
-                "Run make matrix-up && make test-integration, or make test-integration-disposable.");
+                "Run make matrix-up && make test-integration.");
         }
         return uri;
     }
 
-    private HttpClient CreateHttpClient() => new(_transport, disposeHandler: false)
+    private HttpClient CreateHttpClient() => new(_handler, disposeHandler: false)
     {
         // Synapse long-polls /sync for up to 60 seconds. The fixture's lifetime
         // token is the overall deadline; do not accidentally time out each poll.
@@ -71,6 +67,7 @@ internal sealed class LocalHomeserver : IAsyncDisposable
             Password, $"RSMATRIX-{Guid.NewGuid():N}", null);
         parameters.BearerToken = login.AccessToken
             ?? throw new InvalidOperationException("Synapse returned no access token.");
+        _tokens.Add(parameters.BearerToken);
         return parameters;
     }
 
@@ -130,6 +127,8 @@ internal sealed class LocalHomeserver : IAsyncDisposable
     private async Task<MatrixClient> TrackAsync(string user, MatrixClient client, bool crossSign)
     {
         _clients.Add(client);
+        if (client.HttpClientParameters.BearerToken is { } token)
+            _tokens.Add(token);
         if (crossSign && client.EncryptionState == EncryptionState.AccountNotSetUp)
             RecoveryKeys[user] = await client.SetUpEncryptionAsync();
         return client;
@@ -174,7 +173,7 @@ internal sealed class LocalHomeserver : IAsyncDisposable
                 Console.Error.WriteLine($"Logout cleanup: {ex.GetType().Name}: {ex.Message}");
             }
         }
-        _transport.Dispose();
+        _handler.Dispose();
         _lifetime.Dispose();
         try
         {
@@ -200,43 +199,6 @@ internal sealed class LocalHomeserver : IAsyncDisposable
         {
             if (IsEnabled(logLevel))
                 Console.Error.WriteLine($"[{logLevel}] {name}: {formatter(state, exception)}{(exception == null ? "" : $" ({exception.Message})")}");
-        }
-    }
-
-    internal sealed class LocalTransport(Uri baseUri, ConcurrentBag<string> tokens,
-        HttpMessageHandler innerHandler) : DelegatingHandler(innerHandler)
-    {
-        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,
-            CancellationToken cancellationToken)
-        {
-            if (request.RequestUri is not { } uri ||
-                uri.GetLeftPart(UriPartial.Authority) != baseUri.GetLeftPart(UriPartial.Authority))
-                throw new InvalidOperationException("Integration tests refuse non-fixture HTTP destinations.");
-
-            var response = await base.SendAsync(request, cancellationToken);
-            // Retain issued tokens only in memory so even partial Connect failures
-            // can log out their sessions. At this point HttpClient has NOT buffered
-            // the response yet: reading its raw stream would consume it before the
-            // outer HttpClient and library get it. Buffer first, within the same
-            // 2 MiB limit as HttpClientHelper, and parse a copy of the buffered text.
-            if (request.Method == HttpMethod.Post && uri.AbsolutePath == "/_matrix/client/v3/login" &&
-                response.IsSuccessStatusCode)
-            {
-                try
-                {
-                    await response.Content.LoadIntoBufferAsync(2 * 1024 * 1024, cancellationToken);
-                    var login = JsonSerializer.Deserialize<JsonElement>(
-                        await response.Content.ReadAsStringAsync(cancellationToken));
-                    if (login.TryGetProperty("access_token", out var token) && token.GetString() is { } value)
-                        tokens.Add(value);
-                }
-                catch
-                {
-                    response.Dispose();
-                    throw;
-                }
-            }
-            return response;
         }
     }
 }
