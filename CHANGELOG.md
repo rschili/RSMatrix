@@ -10,10 +10,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Upgraded room support (replacing rooms with updated ones).
 - `Message.TransactionId`: the transaction ID this device sent a message with, as the server reports it back. `SendMessageAsync`, `SendImageAsync` and `SendFileAsync` take an optional `transactionId`, so apps can recognize their own messages.
 - `CancellationToken` on sending, replying, editing, reacting and deleting.
+- Desktop app: sending multiple files at once, by dropping, pasting or picking them.
 
 ### Changed
 - New messages in a room reach the server in the order they were sent.
 - Desktop app: Sent messages show faded until the server confirms them.
+
+### Fixed
+- Desktop app: "View source…" in the message menu was always disabled.
 
 ## [2.0.1] - 2026-12-02
 

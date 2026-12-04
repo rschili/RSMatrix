@@ -49,7 +49,6 @@ public sealed partial class MessageViewModel : TimelineItemViewModel
         ThreadRootId = message.ThreadRootId;
         ReplyToEventId = message.ReplyToEventId;
         TransactionId = message.TransactionId;
-        Source = message.Source;
         IsOwn = message.Sender.UserId == currentUserId;
         SetReactions(message.Reactions ?? [], currentUserId);
     }
@@ -89,9 +88,6 @@ public sealed partial class MessageViewModel : TimelineItemViewModel
     public string? ThreadRootId { get; }
 
     public string? ReplyToEventId { get; }
-
-    /// <summary>The event as JSON, when the session has it.</summary>
-    public string? Source { get; }
 
     public bool IsOwn { get; }
 

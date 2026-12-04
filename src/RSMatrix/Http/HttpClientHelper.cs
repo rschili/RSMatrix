@@ -224,6 +224,8 @@ internal static class HttpClientHelper
         if (retryAfter < TimeSpan.Zero)
             retryAfter = TimeSpan.Zero;
 
+        if (error?.ErrorCode == "M_USER_LOCKED")
+            return new AccountLockedException(error.ErrorMessage ?? "", response.StatusCode) { ResponseBody = text };
         return new MatrixResponseException(
             error?.ErrorCode ?? (response.StatusCode == HttpStatusCode.TooManyRequests ? "M_LIMIT_EXCEEDED" : "M_UNKNOWN"),
             error?.ErrorMessage ?? response.ReasonPhrase ?? "Matrix request failed.",

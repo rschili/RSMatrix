@@ -35,6 +35,8 @@ internal class TestChatSession : IChatSession
         => Task.FromResult(new HistoryPage([], HasMore: false));
     public virtual Task<ChatMessage?> GetMessageAsync(string roomId, string eventId, CancellationToken cancellationToken)
         => Task.FromResult<ChatMessage?>(null);
+    public virtual Task<string> GetMessageSourceAsync(string roomId, string eventId, CancellationToken cancellationToken)
+        => Task.FromResult("{}");
     public virtual ChatMessage? GetLatestMessage(string roomId) => null;
     public virtual Task<IReadOnlyList<ChatReaction>?> GetReactionsAsync(string roomId, string eventId, CancellationToken cancellationToken)
         => Task.FromResult<IReadOnlyList<ChatReaction>?>(null);

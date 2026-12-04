@@ -108,9 +108,51 @@ public class LoginTests
         await Assert.That(handler.LoginCount).IsEqualTo(0);
     }
 
+    [Test]
+    [Arguments("""{"m.homeserver":{"base_url":"https://matrix.example.org/"}}""", null, "https://matrix.example.org")]
+    [Arguments("""{"m.homeserver":{"base_url":"https://matrix.example.org"}}""", "example.org", "https://example.org")]
+    [Arguments("""{"m.homeserver":{"base_url":"not a url"}}""", null, "https://example.org")]
+    public async Task Login_MovesToTheHomeserverTheLoginResponseNames_WhenItAnswers(string loginWellKnown, string? versionsHost, string expectedHomeserver)
+    {
+        using var handler = new LoginHandler(failInitialization: false, versionsHost: versionsHost, loginWellKnown: loginWellKnown);
+        using var lifetime = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await using var client = await MatrixClient.LoginWithHttpClientAsync("@bot:example.org", "test-password", lifetime.Token,
+            "fixed-device", null, null, null, NullLogger.Instance, null, new HttpClient(handler, disposeHandler: false),
+            (_, _) => Task.CompletedTask);
+
+        await Assert.That(client.Homeserver).IsEqualTo(new Uri(expectedHomeserver));
+        await Assert.That(handler.Requests.Last(r => r.Contains("/sync"))).StartsWith(expectedHomeserver + "/");
+    }
+
+    [Test]
+    public async Task Sync_EndsWithAccountLocked_AndKeepsTheStoredSession()
+    {
+        var store = Directory.CreateTempSubdirectory("rsmatrix-locked-").FullName;
+        try
+        {
+            using var handler = new LoginHandler(failInitialization: false, lockAfterFirstSync: true);
+            using var lifetime = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            await using var client = await MatrixClient.LoginWithHttpClientAsync("@bot:example.org", "test-password", lifetime.Token,
+                null, null, store, null, NullLogger.Instance, null, new HttpClient(handler, disposeHandler: false),
+                (_, _) => Task.CompletedTask);
+
+            var error = await Assert.ThrowsAsync<AccountLockedException>(async () =>
+            {
+                await foreach (var _ in client.Updates.ReadAllAsync(lifetime.Token)) { }
+            });
+            await Assert.That(error!.Message).IsEqualTo("This account is locked: Spam reports. Sign in again once the server's administrator lifts the lock.");
+            await Assert.That(handler.LoginCount).IsEqualTo(1);
+            await Assert.That(MatrixClient.GetStoredSession(store, "@bot:example.org")).IsNotNull();
+        }
+        finally
+        {
+            Directory.Delete(store, recursive: true);
+        }
+    }
+
     private sealed class LoginHandler(bool failInitialization, HttpStatusCode wellKnownStatus = HttpStatusCode.OK,
         string wellKnown = """{"m.homeserver":{"base_url":"https://example.org"}}""", string versions = """["v1.12"]""",
-        string? versionsHost = null) : HttpMessageHandler
+        string? versionsHost = null, string? loginWellKnown = null, bool lockAfterFirstSync = false) : HttpMessageHandler
     {
         public List<string> Requests { get; } = [];
         public int LoginCount { get; private set; }
@@ -139,7 +181,8 @@ public class LoginTests
             {
                 LoginCount++;
                 LoginBody ??= await request.Content!.ReadAsStringAsync(cancellationToken);
-                return Json("""{"access_token":"session-token","device_id":"fixed-device","user_id":"@bot:example.org"}""");
+                var wellKnownField = loginWellKnown == null ? "" : $$""","well_known":{{loginWellKnown}}""";
+                return Json($$"""{"access_token":"session-token","device_id":"fixed-device","user_id":"@bot:example.org"{{wellKnownField}}}""");
             }
 
             AuthenticatedTokens.Add(request.Headers.Authorization?.Parameter);
@@ -150,6 +193,10 @@ public class LoginTests
                     return Json("""{"errcode":"M_UNKNOWN","error":"Temporarily unavailable"}""", HttpStatusCode.ServiceUnavailable);
                 return Json("""{"capabilities":{}}""");
             }
+            if (path == "/_matrix/client/v3/keys/query")
+                return Json("""{"device_keys":{}}""");
+            if (path == "/_matrix/client/v3/keys/upload")
+                return Json("""{"one_time_key_counts":{}}""");
             if (path == "/_matrix/client/v1/media/config")
                 return Json("""{"m.upload.size":1000}""");
             if (path.EndsWith("/status", StringComparison.Ordinal))
@@ -173,6 +220,8 @@ public class LoginTests
                 SyncQueries.Add(request.RequestUri.Query);
                 if (SyncQueries.Count == 1)
                     return Json("""{"next_batch":"cursor&one"}""");
+                if (lockAfterFirstSync)
+                    return Json("""{"errcode":"M_USER_LOCKED","error":"Spam reports","soft_logout":true}""", HttpStatusCode.Unauthorized);
                 if (failInitialization && SyncQueries.Count == 2)
                     return Json("""{"errcode":"M_UNKNOWN"}""", HttpStatusCode.ServiceUnavailable);
                 return Json("""{"errcode":"M_UNKNOWN_TOKEN","soft_logout":true}""", HttpStatusCode.Unauthorized);

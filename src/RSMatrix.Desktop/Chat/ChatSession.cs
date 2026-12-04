@@ -62,6 +62,9 @@ public interface IChatSession : IAsyncDisposable
     /// <summary>One message, for reply previews and thread roots outside the loaded history. Null when it can't be loaded.</summary>
     Task<ChatMessage?> GetMessageAsync(string roomId, string eventId, CancellationToken cancellationToken);
 
+    /// <summary>A message's event as indented JSON, for "View source". Encrypted messages show their decrypted content.</summary>
+    Task<string> GetMessageSourceAsync(string roomId, string eventId, CancellationToken cancellationToken);
+
     /// <summary>
     /// The first message from someone else in the room's main timeline that the user hasn't read, or null. Call it before
     /// marking the room as read.
@@ -377,7 +380,6 @@ public enum ChatMessageKind
 /// <param name="Body">Plain text, used for previews and copying.</param>
 /// <param name="ThreadRootId">Event ID of the thread's first message when this is a reply in a thread.</param>
 /// <param name="ReplyToEventId">The message this one replies to.</param>
-/// <param name="Source">The event as JSON, when the session has it.</param>
 /// <param name="Reactions">The reactions when the session delivered the message. Later ones come as events.</param>
 /// <param name="IsEdited">The text is from an edit.</param>
 /// <param name="IsDeleted">The sender or a moderator deleted the message; its text and content are empty.</param>
@@ -393,7 +395,6 @@ public sealed record ChatMessage(
     bool IsEncrypted,
     string? ThreadRootId = null,
     string? ReplyToEventId = null,
-    string? Source = null,
     IReadOnlyList<ChatReaction>? Reactions = null,
     bool IsEdited = false,
     bool IsDeleted = false,
@@ -409,6 +410,8 @@ public enum ConnectionState
     Online,
     Reconnecting,
     Stopped,
+    /// <summary>The server's administrator locked the account. The detail says why; the stored session stays.</summary>
+    Locked,
 }
 
 public abstract record ChatEvent;

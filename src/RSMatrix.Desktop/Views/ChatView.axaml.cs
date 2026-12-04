@@ -67,19 +67,19 @@ public partial class ChatView : UserControl
             return;
         // Reading the clipboard takes a moment; the text is pasted afterwards if there's no file.
         e.Handled = true;
-        UploadSource? upload = null;
+        IReadOnlyList<UploadSource>? uploads = null;
         try
         {
-            upload = await ReadUploadAsync(clipboard);
+            uploads = await ReadUploadsAsync(clipboard);
         }
         catch (Exception ex)
         {
             chat.ReportIssue($"Couldn't read the clipboard: {ex.Message}");
             return;
         }
-        if (upload != null)
+        if (uploads != null)
         {
-            chat.OpenUpload(upload);
+            chat.OpenUploads(uploads);
             return;
         }
         _isPastingText = true;
@@ -93,10 +93,10 @@ public partial class ChatView : UserControl
         }
     }
 
-    private static async Task<UploadSource?> ReadUploadAsync(IClipboard clipboard)
+    private static async Task<IReadOnlyList<UploadSource>?> ReadUploadsAsync(IClipboard clipboard)
     {
-        if (await clipboard.TryGetFilesAsync() is { } items && items.OfType<IStorageFile>().FirstOrDefault() is { } file)
-            return await ToUploadAsync(file);
+        if (await clipboard.TryGetFilesAsync() is { } items && items.OfType<IStorageFile>().ToList() is { Count: > 0 } files)
+            return await Task.WhenAll(files.Select(ToUploadAsync));
         // Some apps put a picture next to copied text; the text is what the user meant then.
         if (!string.IsNullOrEmpty(await clipboard.TryGetTextAsync()))
             return null;
@@ -106,7 +106,7 @@ public partial class ChatView : UserControl
         using var png = new MemoryStream();
         bitmap.Save(png, new PngBitmapEncoderOptions());
         var content = png.ToArray();
-        return new UploadSource("image.png", content.Length, () => new MemoryStream(content, writable: false));
+        return [new UploadSource("image.png", content.Length, () => new MemoryStream(content, writable: false))];
     }
 
     /// <summary>Reads from the file's path when it has one, which keeps large files out of memory.</summary>
@@ -125,32 +125,36 @@ public partial class ChatView : UserControl
     {
         if (_viewModel is not { } chat || TopLevel.GetTopLevel(this) is not { } topLevel)
             return;
-        var files = await topLevel.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions { Title = "Send a file" });
-        if (files.Count > 0)
-            await OpenUploadAsync(chat, files[0]);
+        var files = await topLevel.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions { Title = "Send files", AllowMultiple = true });
+        await OpenUploadsAsync(chat, files);
     }
 
     private void OnDragOver(object? sender, DragEventArgs e)
         => e.DragEffects = _viewModel?.SelectedConversation != null && e.DataTransfer.Contains(DataFormat.File)
             ? DragDropEffects.Copy : DragDropEffects.None;
 
-    /// <summary>Only the first of several dropped files is sent.</summary>
     private async void OnDrop(object? sender, DragEventArgs e)
     {
-        if (_viewModel is { } chat && e.DataTransfer.TryGetFiles()?.OfType<IStorageFile>().FirstOrDefault() is { } file)
-            await OpenUploadAsync(chat, file);
+        if (_viewModel is { } chat && e.DataTransfer.TryGetFiles() is { } items)
+            await OpenUploadsAsync(chat, items.OfType<IStorageFile>().ToList());
     }
 
-    private static async Task OpenUploadAsync(ChatViewModel chat, IStorageFile file)
+    /// <summary>Files that can't be read are reported; the others still open.</summary>
+    private static async Task OpenUploadsAsync(ChatViewModel chat, IReadOnlyList<IStorageFile> files)
     {
-        try
+        var uploads = new List<UploadSource>();
+        foreach (var file in files)
         {
-            chat.OpenUpload(await ToUploadAsync(file));
+            try
+            {
+                uploads.Add(await ToUploadAsync(file));
+            }
+            catch (Exception ex)
+            {
+                chat.ReportIssue($"Couldn't read {file.Name}: {ex.Message}");
+            }
         }
-        catch (Exception ex)
-        {
-            chat.ReportIssue($"Couldn't read {file.Name}: {ex.Message}");
-        }
+        chat.OpenUploads(uploads);
     }
 
     private void OnLinkClicked(object? sender, LinkClickedEventArgs e)

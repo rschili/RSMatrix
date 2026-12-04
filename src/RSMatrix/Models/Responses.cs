@@ -70,6 +70,8 @@ internal class LoginResponse
     public required string AccessToken { get; set; }
     [JsonPropertyName("device_id")]
     public required string DeviceId { get; set; }
+    [JsonPropertyName("well_known")]
+    public WellKnownUriResponse? WellKnown { get; set; }
 }
 
 internal class WhoAmIResponse

@@ -99,6 +99,34 @@ public class ChatViewModelTests
     }
 
     [Test]
+    public async Task Several_Files_Open_The_Upload_Dialog_One_After_Another()
+    {
+        await using var chat = new ChatViewModel(new TestChatSession(), _ => { });
+        chat.Apply(new MessageReceived(Room, Message("$1", Noon, "Hi")));
+        chat.SelectedConversation = chat.Rooms.Single();
+        UploadSource File(string name) => new(name, 1, () => new MemoryStream([1]));
+
+        chat.OpenUploads([File("a.txt"), File("b.txt")]);
+        await Assert.That(chat.Upload?.FileName).IsEqualTo("a.txt");
+        chat.Upload!.CancelCommand.Execute(null);
+        await Assert.That(chat.Upload?.FileName).IsEqualTo("b.txt");
+        chat.Upload!.CancelCommand.Execute(null);
+        await Assert.That(chat.Upload).IsNull();
+    }
+
+    [Test]
+    public async Task A_Locked_Account_Returns_To_The_Sign_In_Screen_With_The_Reason()
+    {
+        string? endedWith = null;
+        await using var chat = new ChatViewModel(new TestChatSession(), error => endedWith = error);
+
+        chat.Apply(new ConnectionChanged(ConnectionState.Locked, "This account is locked: Spam reports."));
+
+        await WaitUntil(() => endedWith != null);
+        await Assert.That(endedWith).IsEqualTo("This account is locked: Spam reports.");
+    }
+
+    [Test]
     public async Task The_Member_List_Follows_The_Selected_Room()
     {
         var general = Room with { RoomId = "!general:example.org", Name = "General" };

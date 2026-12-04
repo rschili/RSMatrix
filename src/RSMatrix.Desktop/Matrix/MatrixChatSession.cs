@@ -169,6 +169,11 @@ public sealed class MatrixChatSession : IChatSession
             ? ToChatMessage(message)
             : null;
 
+    public async Task<string> GetMessageSourceAsync(string roomId, string eventId, CancellationToken cancellationToken)
+        => await GetRoom(roomId).GetMessageAsync(eventId, cancellationToken).ConfigureAwait(false) is { } message
+            ? await message.GetSourceAsync(cancellationToken).ConfigureAwait(false)
+            : throw new InvalidOperationException("The server doesn't have this message anymore.");
+
     public async Task<string?> GetFirstUnreadEventIdAsync(string roomId, CancellationToken cancellationToken)
         => (await GetRoom(roomId).GetFirstUnreadMessageAsync(cancellationToken).ConfigureAwait(false))?.Id;
 
@@ -492,6 +497,7 @@ public sealed class MatrixChatSession : IChatSession
     private async Task ForwardUpdatesAsync()
     {
         string? failure = null;
+        var isLocked = false;
         try
         {
             await foreach (var update in _client.Updates.ReadAllAsync(_lifetime.Token).ConfigureAwait(false))
@@ -570,13 +576,19 @@ public sealed class MatrixChatSession : IChatSession
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
         {
         }
+        catch (AccountLockedException ex)
+        {
+            _logger.LogWarning("Sync stopped: {Reason}", ex.Message);
+            failure = ex.Message;
+            isLocked = true;
+        }
         catch (Exception ex)
         {
             // The update channel faults when the sync ends with an error, like a revoked session.
             _logger.LogError(ex, "Sync stopped.");
             failure = ex.Message;
         }
-        _events.Writer.TryWrite(new ConnectionChanged(ConnectionState.Stopped, failure));
+        _events.Writer.TryWrite(new ConnectionChanged(isLocked ? ConnectionState.Locked : ConnectionState.Stopped, failure));
         _events.Writer.TryComplete();
     }
 

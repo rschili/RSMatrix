@@ -260,8 +260,12 @@ public partial class TimelineView : UserControl
         menu.Items.Add(CreateMenuItem("Copy text", "CopyIcon", () => CopyAsync(message.Body)));
         menu.Items.Add(CreateMenuItem("Copy message ID", "IdIcon", () => CopyAsync(message.EventId)));
         menu.Items.Add(new Separator());
-        var viewSource = CreateMenuItem("View source…", "CodeIcon", () => (DataContext as ConversationViewModel)?.Chat.ShowSource(message));
-        viewSource.IsEnabled = message.Source != null;
+        var viewSource = CreateMenuItem("View source…", "CodeIcon", () =>
+        {
+            if (DataContext is ConversationViewModel conversation)
+                _ = conversation.Chat.ShowSourceAsync(conversation.Room.RoomId, message);
+        });
+        viewSource.IsEnabled = message.IsSent;
         menu.Items.Add(viewSource);
         ShowPinned(menu, button);
     }

@@ -236,7 +236,7 @@ public sealed class MatrixClient : IAsyncDisposable
     /// Everything the client receives: new messages, edits, deletions, reactions, room changes, requests like invites, and problems the client keeps
     /// running through, like messages it could not decrypt. Read it continuously; the channel is unbounded and the sync
     /// never waits for the reader. It completes when the client is disposed and throws the error that ended the
-    /// session, like <see cref="SessionEndedException"/> or <see cref="PasswordRequiredException"/>.
+    /// session, like <see cref="SessionEndedException"/>, <see cref="PasswordRequiredException"/> or <see cref="AccountLockedException"/>.
     /// Transient failures are retried with the existing session.
     /// </summary>
     public ChannelReader<Update> Updates => _updates.Reader;
@@ -576,6 +576,11 @@ public sealed class MatrixClient : IAsyncDisposable
     /// discards the session and the device's encryption keys, and ResumeAsync throws <see cref="SessionEndedException"/>
     /// (or <see cref="Updates"/> faults with it); log in again with <see cref="LoginAsync"/>.
     /// </para>
+    /// <para>
+    /// If the server's administrator locked the account, ResumeAsync throws <see cref="AccountLockedException"/>, and
+    /// <see cref="Updates"/> faults with it when that happens while the client runs. The stored session stays; resume
+    /// again once the lock is lifted.
+    /// </para>
     /// </remarks>
     /// <param name="session">The session from <see cref="GetStoredSession"/>.</param>
     /// <param name="cancellationToken">Cancels connecting. Once connected, the client runs until it is disposed.</param>
@@ -586,6 +591,7 @@ public sealed class MatrixClient : IAsyncDisposable
     /// </param>
     /// <exception cref="PasswordRequiredException">The server ended the session, and no password was given.</exception>
     /// <exception cref="SessionEndedException">The server deleted the device.</exception>
+    /// <exception cref="AccountLockedException">The server's administrator locked the account.</exception>
     /// <exception cref="InvalidOperationException">Mostly if connection fails</exception>
     public static Task<MatrixClient> ResumeAsync(StoredSession session, CancellationToken cancellationToken,
         string? password = null, ILogger? logger = null, string? recoveryKey = null, OptionalUpdates optionalUpdates = OptionalUpdates.All)
@@ -624,7 +630,7 @@ public sealed class MatrixClient : IAsyncDisposable
         }
         catch (Exception ex)
         {
-            if (ex is not PasswordRequiredException and not SessionEndedException and not OperationCanceledException and not ArgumentException)
+            if (ex is not PasswordRequiredException and not SessionEndedException and not AccountLockedException and not OperationCanceledException and not ArgumentException)
                 logger.LogError(ex, "Connecting to Matrix failed.");
             httpClient.Dispose();
             lifetime.Dispose();
@@ -992,7 +998,40 @@ public sealed class MatrixClient : IAsyncDisposable
         }
         http.BearerToken = loginResponse.AccessToken;
         logger.LogInformation("Logged in as {UserId} with device {DeviceId}", loginResponse.UserId, loginResponse.DeviceId);
+        await UseLoginWellKnownAsync(http, loginResponse.WellKnown).ConfigureAwait(false);
         return loginResponse;
+    }
+
+    /// <summary>
+    /// Switches to the homeserver address the login response names, if it differs and answers /versions. Otherwise
+    /// the client stays at the address it logged in at.
+    /// </summary>
+    private static async Task UseLoginWellKnownAsync(HttpClientParameters http, WellKnownUriResponse? wellKnown)
+    {
+        if (wellKnown?.HomeServer?.BaseUrl is not { } baseUrl)
+            return;
+        if (!Uri.TryCreate(baseUrl, UriKind.Absolute, out var parsed) || parsed.Scheme is not ("https" or "http"))
+        {
+            http.Logger.LogWarning("The login response names an invalid homeserver address {BaseUrl}, staying at {Current}.", baseUrl, http.BaseUri);
+            return;
+        }
+        var baseUri = ToBaseUri(parsed);
+        if (string.Equals(baseUri, http.BaseUri, StringComparison.OrdinalIgnoreCase))
+            return;
+        try
+        {
+            var versions = await MatrixHelper.FetchSupportedSpecVersionsAsync(http with { BaseUri = baseUri }).ConfigureAwait(false);
+            if (versions.Versions is not { Count: > 0 })
+                throw new InvalidOperationException($"{baseUri} lists no Matrix versions.");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            http.Logger.LogWarning(ex, "The login response names the homeserver address {BaseUrl}, which doesn't answer like a homeserver. Staying at {Current}.",
+                baseUri, http.BaseUri);
+            return;
+        }
+        http.Logger.LogInformation("The login response moves the homeserver from {Current} to {BaseUrl}.", http.BaseUri, baseUri);
+        http.BaseUri = baseUri;
     }
 
     /// <summary>Logs out a device we no longer use, so devices don't pile up on the account. Failures are only logged.</summary>

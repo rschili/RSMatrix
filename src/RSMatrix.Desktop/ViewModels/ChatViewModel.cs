@@ -282,16 +282,27 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     [ObservableProperty]
     public partial UploadViewModel? Upload { get; private set; }
 
-    /// <summary>Opens the upload dialog for a file to send to the selected room or thread.</summary>
-    public void OpenUpload(UploadSource source)
+    /// <summary>
+    /// Opens the upload dialog for files to send to the selected room or thread, one file after another. Cancelling
+    /// skips that file.
+    /// </summary>
+    public void OpenUploads(IReadOnlyList<UploadSource> sources)
     {
-        if (SelectedConversation is not { } conversation || !conversation.Room.CanSendMessages)
+        if (SelectedConversation is not { } conversation || !conversation.Room.CanSendMessages || sources.Count == 0)
             return;
+        OpenUpload(conversation, sources, 0);
+    }
+
+    private void OpenUpload(ConversationViewModel conversation, IReadOnlyList<UploadSource> sources, int index)
+    {
         UploadViewModel? upload = null;
-        upload = new UploadViewModel(source, _session.MaxUploadSize, conversation.SendFileAsync, () =>
+        upload = new UploadViewModel(sources[index], _session.MaxUploadSize, conversation.SendFileAsync, () =>
         {
-            if (Upload == upload)
-                Upload = null;
+            if (Upload != upload)
+                return;
+            Upload = null;
+            if (index + 1 < sources.Count)
+                OpenUpload(conversation, sources, index + 1);
         });
         Upload = upload;
         _ = upload.LoadAsync();
@@ -337,12 +348,24 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     [ObservableProperty]
     public partial MessageSourceViewModel? MessageSource { get; private set; }
 
-    internal void ShowSource(MessageViewModel message)
+    internal async Task ShowSourceAsync(string roomId, MessageViewModel message)
     {
-        if (message.Source == null)
+        string json;
+        try
+        {
+            json = await _session.GetMessageSourceAsync(roomId, message.EventId, _lifetime.Token);
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        {
             return;
+        }
+        catch (Exception ex)
+        {
+            ReportIssue($"Couldn't load the message source: {ex.Message}");
+            return;
+        }
         MessageSourceViewModel? source = null;
-        source = new MessageSourceViewModel(message.EventId, message.Source, () =>
+        source = new MessageSourceViewModel(message.EventId, json, () =>
         {
             if (MessageSource == source)
                 MessageSource = null;
@@ -825,6 +848,12 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             case MessagesSkipped skipped when _roomsById.TryGetValue(skipped.RoomId, out var room):
                 room.ReloadMessages();
                 RefreshSidebar();
+                break;
+            case ConnectionChanged { State: ConnectionState.Locked } locked:
+                ConnectionState = locked.State;
+                ConnectionDetail = locked.Detail;
+                // Nothing in the chat works anymore; the sign-in screen tells why and lets the user try again later.
+                _ = ReturnToLoginAsync();
                 break;
             case ConnectionChanged changed:
                 ConnectionState = changed.State;
