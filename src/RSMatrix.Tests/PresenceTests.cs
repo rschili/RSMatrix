@@ -61,6 +61,18 @@ public class PresenceTests
     }
 
     [Test]
+    public async Task SetPresence_ToTheRequestedPresence_SendsNoRequest()
+    {
+        using var context = new MatrixTestContext();
+        await context.Client.SetPresenceAsync(Models.Presence.Online);
+        await Assert.That(context.Requests).IsEmpty();
+
+        await context.Client.SetPresenceAsync(Models.Presence.Unavailable);
+        await context.Client.SetPresenceAsync(Models.Presence.Unavailable);
+        await Assert.That(context.Requests.Count).IsEqualTo(1);
+    }
+
+    [Test]
     public async Task StatusTextFromAnotherDevice_IsKept()
     {
         using var context = new MatrixTestContext();

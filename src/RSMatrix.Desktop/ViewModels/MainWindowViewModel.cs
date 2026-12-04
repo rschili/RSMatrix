@@ -84,7 +84,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     {
         Login = null;
         var settings = _localData.LoadSettings();
-        Chat = new ChatViewModel(session, OnSessionEnded, OpenSettings, OpenAbout)
+        Chat = new ChatViewModel(session, OnSessionEnded, OpenSettings, OpenAbout, avatarCache: new AvatarCache(_localData.AvatarCacheDirectory))
         {
             IsMemberListOpen = settings.IsMemberListOpen,
             RoomListWidth = settings.RoomListWidth,

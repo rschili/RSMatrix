@@ -30,6 +30,22 @@ public class HomeserverTests
     }
 
     [Test]
+    public async Task Login_UploadsTheSyncFilter_UnderTheIdTheServerReturned()
+    {
+        await using var server = new LocalHomeserver();
+        var user = await server.RegisterUserAsync("filter");
+        var client = await server.LoginClientAsync(user);
+        await Assert.That(client.FilterId).IsNotNull().And.IsNotEmpty();
+
+        var path = $"/_matrix/client/v3/user/{Uri.EscapeDataString(client.CurrentUser.UserId.Full)}/filter/{Uri.EscapeDataString(client.FilterId!)}";
+        var stored = await LocalHomeserver.RequestAsync(client.HttpClientParameters, path, HttpMethod.Get);
+        var room = stored.GetProperty("room");
+        await Assert.That(room.GetProperty("state").GetProperty("lazy_load_members").GetBoolean()).IsTrue();
+        await Assert.That(room.GetProperty("account_data").GetProperty("not_types").EnumerateArray()
+            .Any(type => type.GetString() == "m.fully_read")).IsTrue();
+    }
+
+    [Test]
     public async Task Invite_Accept_Sync_TextReply_Notice_AndHistory()
     {
         await using var server = new LocalHomeserver();

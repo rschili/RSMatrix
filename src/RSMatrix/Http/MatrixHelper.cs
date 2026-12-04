@@ -182,19 +182,6 @@ internal static class MatrixHelper
         await HttpClientHelper.SendAsync(parameters, path, HttpMethod.Post, content, cancellationToken).ConfigureAwait(false);
     }
 
-
-
-    public static async Task<Filter> GetFilterAsync(HttpClientParameters parameters, MatrixId user, string filterId)
-    {
-        ArgumentNullException.ThrowIfNull(parameters);
-        ArgumentNullException.ThrowIfNull(user);
-        if (user.Kind != IdKind.User)
-            throw new ArgumentException("User must be a user ID", nameof(user));
-        ArgumentException.ThrowIfNullOrEmpty(filterId, nameof(filterId));
-        string path = $"/_matrix/client/v3/user/{Uri.EscapeDataString(user.Full)}/filter/{Uri.EscapeDataString(filterId)}";
-        return await HttpClientHelper.SendAsync<Filter>(parameters, path).ConfigureAwait(false);
-    }
-
     internal static async Task<SyncResponse> GetSyncAsync(HttpClientParameters httpClientParameters, SyncParameters parameters)
     {
         ArgumentNullException.ThrowIfNull(httpClientParameters, nameof(httpClientParameters));

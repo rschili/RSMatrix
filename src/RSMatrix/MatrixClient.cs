@@ -41,7 +41,8 @@ public sealed class MatrixClient : IAsyncDisposable
     internal HttpClientParameters HttpClientParameters { get; private set; }
     internal Capabilities ServerCapabilities { get; private set; }
 
-    internal Filter? Filter { get; private set; }
+    /// <summary>The ID of our sync filter on the server, set during initialization.</summary>
+    internal string? FilterId { get; private set; }
 
     /// <summary>
     /// The largest file in bytes the server accepts, read once at login and resume. Null when the server doesn't say.
@@ -254,14 +255,18 @@ public sealed class MatrixClient : IAsyncDisposable
 
     /// <summary>
     /// Sets whether others see the current user online, away or offline. The client repeats it with every sync, so it
-    /// stays until changed; with a store, a resumed session starts with it too. The server may still show something
-    /// else, see <see cref="CurrentUser"/>. Servers don't mark a syncing client as away on their own; apps that want that
-    /// call this after some idle time.
+    /// stays until changed; with a store, a resumed session starts with it too. Setting the presence the client already
+    /// asks for sends no request. The server may still show something else, see <see cref="CurrentUser"/>. Servers don't
+    /// mark a syncing client as away on their own; apps that want that call this after some idle time.
     /// </summary>
     public Task SetPresenceAsync(Presence presence, CancellationToken cancellationToken = default)
     {
         if (!Enum.IsDefined(presence))
             throw new ArgumentOutOfRangeException(nameof(presence));
+        ObjectDisposedException.ThrowIf(_disposed != 0, this);
+        // Servers allow few presence changes per user, and the sync carries an unchanged presence anyway.
+        if (presence == _requestedPresence)
+            return Task.CompletedTask;
         _requestedPresence = presence;
         return PutPresenceAsync(cancellationToken);
     }
@@ -796,27 +801,12 @@ public sealed class MatrixClient : IAsyncDisposable
     private static Presence ParsePresence(string? presence)
         => Enum.TryParse<Presence>(presence, ignoreCase: true, out var parsed) && Enum.IsDefined(parsed) ? parsed : Presence.Online;
 
-    internal async Task<Filter> SetFilterAsync(Filter filter)
+    private async Task<string> UploadFilterAsync(Filter filter)
     {
-        Logger.LogInformation("Setting filter new filter");
-        var filterResponse = await MatrixHelper.PostFilterAsync(HttpClientParameters, CurrentUser.UserId, filter).ConfigureAwait(false);
-        var filterId = filterResponse.FilterId;
-        if (string.IsNullOrEmpty(filterId))
-        {
-            Logger.LogError("Failed to set filter.");
-            throw new InvalidOperationException("Failed to set filter.");
-        }
-
-        var updatedFilter = await MatrixHelper.GetFilterAsync(HttpClientParameters, CurrentUser.UserId, filterId).ConfigureAwait(false);
-        if (updatedFilter != null)
-        {
-            updatedFilter.FilterId = filterId;
-            Filter = updatedFilter;
-            return updatedFilter;
-        }
-
-        Logger.LogError("Failed to get filter after setting it.");
-        throw new InvalidOperationException("Failed to get filter after setting it.");
+        var response = await MatrixHelper.PostFilterAsync(HttpClientParameters, CurrentUser.UserId, filter).ConfigureAwait(false);
+        if (string.IsNullOrEmpty(response.FilterId))
+            throw new InvalidOperationException("The server answered the filter upload without a filter ID.");
+        return response.FilterId;
     }
 
     // Fills in our own presence before the first sync, which may not include it on a resumed session.
@@ -856,17 +846,14 @@ public sealed class MatrixClient : IAsyncDisposable
             ephemeralNotTypes.Add("m.receipt");
         if (!_optionalUpdates.HasFlag(OptionalUpdates.Typing))
             ephemeralNotTypes.Add("m.typing");
-        // We only want to receive text messages, filter out spam we're not interested in
+        // Leaves out what the client doesn't use, and the optional updates the app turned off.
         Filter filter = new()
         {
             Presence = _optionalUpdates.HasFlag(OptionalUpdates.Presence) ? null : new() { NotTypes = ["*"] },
             Room = new()
             {
                 Ephemeral = ephemeralNotTypes.Count == 0 ? null : new() { NotTypes = ephemeralNotTypes },
-                Timeline = new()
-                {
-                    //LazyLoadMembers = true,
-                },
+                Timeline = new(),
                 State = new()
                 {
                     NotTypes = new() { "m.room.join_rules", "m.room.guest_access", "m.room.history_visibility", "im.vector.modular.widgets" },
@@ -884,9 +871,7 @@ public sealed class MatrixClient : IAsyncDisposable
         currentStateFilter["room"]!["timeline"] = new JsonObject { ["limit"] = 0 };
         _currentStateFilter = currentStateFilter.ToJsonString();
 
-        filter = await SetFilterAsync(filter).ConfigureAwait(false);
-        if(filter.FilterId == null)
-            Logger.LogWarning("No filter ID was returned after setting a filter. This should not happen. It won't break the client, but unnecessary events will be received.");
+        FilterId = await UploadFilterAsync(filter).ConfigureAwait(false);
     }
 
     /// <remarks>
@@ -913,7 +898,7 @@ public sealed class MatrixClient : IAsyncDisposable
         var request = new SyncParameters
         {
             Since = _resumeSyncToken,
-            Filter = Filter?.FilterId
+            Filter = FilterId
         };
         // Set until the current state of a resumed session is loaded. A request of its own, so a soft logout or a
         // shutdown in the meantime keeps the stored position.

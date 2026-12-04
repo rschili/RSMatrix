@@ -7,19 +7,9 @@ using System.Threading.Tasks;
 
 namespace RSMatrix.Models;
 
-/// <summary>
-/// Consolt spec for help https://spec.matrix.org/v1.12/client-server-api/#get_matrixclientv3useruseridfilterfilterid
-/// This class is used for both, requests and responses as they match in structure
-/// </summary>
+/// <summary>A sync filter, uploaded once per session. Its ID goes with every sync.</summary>
 internal class Filter
 {
-    /// <summary>
-    /// This is not part of the request or response, it is used to store the filter id
-    /// It's sent with sync requests to the server
-    /// </summary>
-    [JsonIgnore()]
-    public string? FilterId { get; set; }
-
     [JsonPropertyName("account_data")]
     public EventFilter? AccountData { get; set; }
 

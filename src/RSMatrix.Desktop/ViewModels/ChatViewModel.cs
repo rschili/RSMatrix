@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using RSMatrix.Desktop.Chat;
+using RSMatrix.Desktop.Storage;
 
 namespace RSMatrix.Desktop.ViewModels;
 
@@ -24,14 +25,14 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
 
     /// <param name="onSessionEnded">Called with an error message, or null when the user signed out.</param>
     public ChatViewModel(IChatSession session, Action<string?> onSessionEnded, Action? onSettingsRequested = null,
-        Action? onAboutRequested = null, Func<DateTimeOffset>? getNow = null)
+        Action? onAboutRequested = null, Func<DateTimeOffset>? getNow = null, AvatarCache? avatarCache = null)
     {
         _session = session;
         _onSessionEnded = onSessionEnded;
         _onSettingsRequested = onSettingsRequested;
         _onAboutRequested = onAboutRequested;
         _getNow = getNow ?? (() => DateTimeOffset.Now);
-        Media = new MediaLoader(session);
+        Media = new MediaLoader(session, avatarCache);
         Presence = new OwnPresenceViewModel(session, _getNow, message => ReportIssue(message), _lifetime.Token);
         _security = session.Security;
         ShowSecurityScreen(null);

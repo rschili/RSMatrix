@@ -2,16 +2,28 @@ using System.Collections.Concurrent;
 using Avalonia.Media.Imaging;
 using RSMatrix.Desktop.Chat;
 using RSMatrix.Desktop.Content;
+using RSMatrix.Desktop.Storage;
 using SkiaSharp;
 
 namespace RSMatrix.Desktop.ViewModels;
 
 /// <summary>
 /// Downloads and decodes images of one session. Keeps the most recently used images and every avatar while the session
-/// is open.
+/// is open, and avatar thumbnails in <see cref="AvatarCache"/> between runs.
 /// </summary>
-public sealed class MediaLoader(IChatSession session) : IDisposable
+public sealed class MediaLoader : IDisposable
 {
+    private readonly IChatSession _session;
+    private readonly AvatarCache? _avatarCache;
+
+    public MediaLoader(IChatSession session, AvatarCache? avatarCache = null)
+    {
+        _session = session;
+        _avatarCache = avatarCache;
+        if (avatarCache != null)
+            _ = Task.Run(avatarCache.DeleteUnused);
+    }
+
     internal const int MaxCachedImages = 50;
 
     /// <summary>Images are decoded no wider than this. The timeline shows them smaller.</summary>
@@ -74,7 +86,35 @@ public sealed class MediaLoader(IChatSession session) : IDisposable
 
     /// <summary>A user's or room's picture, cut square. Call on the UI thread. Returns null when there is none.</summary>
     public Task<Bitmap?> LoadAvatarAsync(string mxcUri)
-        => GetOrLoad(_avatars, mxcUri, uri => DecodeAsync(token => session.DownloadThumbnailAsync(uri, AvatarSize, AvatarSize, crop: true, token)));
+        => GetOrLoad(_avatars, mxcUri, uri => DecodeAsync(token => Task.Run(() => LoadAvatarContentAsync(uri, token), token)));
+
+    private async Task<byte[]?> LoadAvatarContentAsync(string mxcUri, CancellationToken cancellationToken)
+    {
+        if (_avatarCache?.TryRead(mxcUri) is { } kept)
+        {
+            if (IsReadable(kept))
+                return kept;
+            _avatarCache.Delete(mxcUri);
+        }
+        var downloaded = await _session.DownloadThumbnailAsync(mxcUri, AvatarSize, AvatarSize, crop: true, cancellationToken).ConfigureAwait(false);
+        // Only pictures that can be read are kept; anything else is asked for again next time.
+        if (downloaded != null && _avatarCache != null && IsReadable(downloaded))
+            _avatarCache.Write(mxcUri, downloaded);
+        return downloaded;
+    }
+
+    private static bool IsReadable(byte[] content)
+    {
+        try
+        {
+            ReadDecodableWidth(content);
+            return true;
+        }
+        catch (InvalidDataException)
+        {
+            return false;
+        }
+    }
 
     /// <summary>
     /// The whole image for the viewer, and the file it came from. Not cached: the caller owns the bitmap.
@@ -109,7 +149,7 @@ public sealed class MediaLoader(IChatSession session) : IDisposable
             await content.CopyToAsync(output, linked.Token).ConfigureAwait(false);
             return;
         }
-        await session.DownloadMediaAsync(mxcUri, output, linked.Token).ConfigureAwait(false);
+        await _session.DownloadMediaAsync(mxcUri, output, linked.Token).ConfigureAwait(false);
     }
 
     private static Task<Bitmap?> GetOrLoad(Dictionary<string, Task<Bitmap?>> cache, string mxcUri, Func<string, Task<Bitmap?>> load)
@@ -125,13 +165,13 @@ public sealed class MediaLoader(IChatSession session) : IDisposable
     // An image without a thumbnail, like an encrypted one whose sender didn't attach one, loads whole.
     private Task<Bitmap?> LoadImageAsync(string mxcUri) => DecodeAsync(async token =>
         _localFiles.ContainsKey(mxcUri) ? await DownloadAsync(mxcUri, token).ConfigureAwait(false)
-        : await session.DownloadThumbnailAsync(mxcUri, ImageThumbnailWidth, ImageThumbnailHeight, crop: false, token).ConfigureAwait(false)
-          ?? await session.DownloadMediaAsync(mxcUri, token).ConfigureAwait(false));
+        : await _session.DownloadThumbnailAsync(mxcUri, ImageThumbnailWidth, ImageThumbnailHeight, crop: false, token).ConfigureAwait(false)
+          ?? await _session.DownloadMediaAsync(mxcUri, token).ConfigureAwait(false));
 
     private async Task<byte[]?> DownloadAsync(string mxcUri, CancellationToken cancellationToken)
     {
         if (!_localFiles.TryGetValue(mxcUri, out var openContent))
-            return await session.DownloadMediaAsync(mxcUri, cancellationToken).ConfigureAwait(false);
+            return await _session.DownloadMediaAsync(mxcUri, cancellationToken).ConfigureAwait(false);
         await using var content = openContent();
         using var memory = new MemoryStream();
         await content.CopyToAsync(memory, cancellationToken).ConfigureAwait(false);

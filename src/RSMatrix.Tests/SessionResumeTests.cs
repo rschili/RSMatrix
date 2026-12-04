@@ -719,8 +719,6 @@ public class SessionResumeTests
                 return Json("{}");
             if (path.EndsWith("/filter", StringComparison.Ordinal) && request.Method == HttpMethod.Post)
                 return Json("""{"filter_id":"filter1"}""");
-            if (path.EndsWith("/filter/filter1", StringComparison.Ordinal))
-                return Json("{}");
             // A resumed session loads the current state with an inline filter.
             if (path == "/_matrix/client/v3/sync" && request.RequestUri.Query.Contains("filter=%7B"))
             {

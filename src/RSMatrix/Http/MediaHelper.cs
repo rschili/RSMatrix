@@ -127,7 +127,8 @@ internal static class MediaHelper
         try
         {
             using var buffer = new MemoryStream();
-            await CopyAsync(parameters, uri.ThumbnailPath(width, height, crop), null, buffer, cancellationToken).ConfigureAwait(false);
+            await CopyAsync(parameters, uri.ThumbnailPath(width, height, crop), null, buffer, cancellationToken, IsThumbnailUnavailable)
+                .ConfigureAwait(false);
             return buffer.ToArray();
         }
         catch (MatrixResponseException ex) when (IsThumbnailUnavailable(ex))
@@ -205,12 +206,13 @@ internal static class MediaHelper
             || ex.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.RequestEntityTooLarge or HttpStatusCode.UnsupportedMediaType;
 
     private static async Task<MediaResponseInfo> CopyAsync(HttpClientParameters parameters, string path, FileEncryption? encryption,
-        Stream destination, CancellationToken cancellationToken)
+        Stream destination, CancellationToken cancellationToken, Func<MatrixResponseException, bool>? isExpectedError = null)
     {
         ArgumentNullException.ThrowIfNull(destination);
         using var linked = HttpClientHelper.Link(parameters, cancellationToken);
         cancellationToken = linked?.Token ?? parameters.CancellationToken;
-        using var response = await HttpClientHelper.GetStreamingAsync(parameters, path, cancellationToken).ConfigureAwait(false);
+        using var response = await HttpClientHelper.GetStreamingAsync(parameters, path, cancellationToken, isExpectedError)
+            .ConfigureAwait(false);
         await using var body = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
         if (encryption == null)
             await body.CopyToAsync(destination, cancellationToken).ConfigureAwait(false);

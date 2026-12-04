@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using RSMatrix.Desktop.Chat;
 using RSMatrix.Desktop.Content;
+using RSMatrix.Desktop.Storage;
 using RSMatrix.Desktop.ViewModels;
 using SkiaSharp;
 
@@ -77,6 +78,103 @@ public class MediaLoaderTests
         await chat.Media.LoadImageAsync(new MediaReference(ServerUri));
         await Assert.That(session.Thumbnails).IsEqualTo(0);
         await Assert.That(chat.Media.HandOverLocalFile(localUri, "mxc://example.org/other")).IsFalse();
+    }
+
+    [Test]
+    public async Task Avatar_IsKeptOnDisk_AndLoadsFromThereInTheNextRun()
+    {
+        var directory = NewDirectory();
+        try
+        {
+            var session = new AvatarSession();
+            using (var loader = new MediaLoader(session, new AvatarCache(directory)))
+                await loader.LoadAvatarAsync(AvatarUri);
+            using (var loader = new MediaLoader(session, new AvatarCache(directory)))
+                await loader.LoadAvatarAsync(AvatarUri);
+
+            await Assert.That(session.Thumbnails).IsEqualTo(1);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Test]
+    public async Task Avatar_ThatCantBeRead_IsDownloadedAgain_AndNotKept()
+    {
+        var directory = NewDirectory();
+        try
+        {
+            var cache = new AvatarCache(directory);
+            cache.Write(AvatarUri, [1, 2, 3]);
+            var session = new AvatarSession();
+            using (var loader = new MediaLoader(session, cache))
+                await loader.LoadAvatarAsync(AvatarUri);
+            await Assert.That(session.Thumbnails).IsEqualTo(1);
+            await Assert.That(cache.TryRead(AvatarUri)).IsEquivalentTo(AvatarSession.Png);
+
+            var broken = new AvatarSession { Content = [4, 5, 6] };
+            using (var loader = new MediaLoader(broken, cache))
+                await loader.LoadAvatarAsync("mxc://example.org/broken");
+            await Assert.That(cache.TryRead("mxc://example.org/broken")).IsNull();
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Test]
+    public async Task AvatarCache_DeletesFilesUnusedForAMonth()
+    {
+        var directory = NewDirectory();
+        try
+        {
+            var cache = new AvatarCache(directory);
+            cache.Write("mxc://example.org/old", [1]);
+            cache.Write("mxc://example.org/recent", [2]);
+            foreach (var file in Directory.GetFiles(directory))
+                File.SetLastWriteTimeUtc(file, DateTime.UtcNow - AvatarCache.MaxUnusedAge - TimeSpan.FromDays(1));
+            // Reading counts as a use.
+            cache.TryRead("mxc://example.org/recent");
+
+            cache.DeleteUnused();
+
+            await Assert.That(cache.TryRead("mxc://example.org/old")).IsNull();
+            await Assert.That(cache.TryRead("mxc://example.org/recent")).IsNotNull();
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    private const string AvatarUri = "mxc://example.org/avatar";
+
+    private static string NewDirectory() => Path.Combine(Path.GetTempPath(), $"rsmatrix-avatars-{Guid.NewGuid():N}");
+
+    /// <summary>Counts thumbnail downloads, which return <see cref="Content"/>.</summary>
+    private sealed class AvatarSession : TestChatSession
+    {
+        public static readonly byte[] Png = CreatePng();
+
+        public int Thumbnails { get; private set; }
+        public byte[] Content { get; init; } = Png;
+
+        public override Task<byte[]?> DownloadThumbnailAsync(string mxcUri, int width, int height, bool crop,
+            CancellationToken cancellationToken)
+        {
+            Thumbnails++;
+            return Task.FromResult<byte[]?>(Content);
+        }
+
+        private static byte[] CreatePng()
+        {
+            using var bitmap = new SKBitmap(2, 2);
+            using var png = bitmap.Encode(SKEncodedImageFormat.Png, 100);
+            return png.ToArray();
+        }
     }
 
     private const string ServerUri = "mxc://example.org/cat";

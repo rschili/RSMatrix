@@ -1,5 +1,6 @@
 using RSMatrix.Models;
 using Microsoft.Extensions.Logging;
+using System.Diagnostics;
 using System.Net;
 using System.Net.Mime;
 using System.Text.Json;
@@ -113,14 +114,16 @@ internal static class HttpClientHelper
     /// The caller reads the body and disposes the response. Pass a token from <see cref="Link"/>, since it must
     /// stay valid while the body is read.
     /// </summary>
-    public static Task<HttpResponseMessage> GetStreamingAsync(HttpClientParameters parameters, string path, CancellationToken cancellationToken)
-        => SendRequestAsync(parameters, path, HttpMethod.Get, null, cancellationToken, streamBody: true);
+    /// <param name="isExpectedError">Errors the caller handles itself, logged as information instead of as errors.</param>
+    public static Task<HttpResponseMessage> GetStreamingAsync(HttpClientParameters parameters, string path, CancellationToken cancellationToken,
+        Func<MatrixResponseException, bool>? isExpectedError = null)
+        => SendRequestAsync(parameters, path, HttpMethod.Get, null, cancellationToken, streamBody: true, isExpectedError);
 
     internal static CancellationTokenSource? Link(HttpClientParameters parameters, CancellationToken cancellationToken)
         => cancellationToken.CanBeCanceled ? CancellationTokenSource.CreateLinkedTokenSource(parameters.CancellationToken, cancellationToken) : null;
 
     private static async Task<HttpResponseMessage> SendRequestAsync(HttpClientParameters parameters, string relativePath, HttpMethod? method, HttpContent? content,
-        CancellationToken cancellationToken, bool streamBody = false)
+        CancellationToken cancellationToken, bool streamBody = false, Func<MatrixResponseException, bool>? isExpectedError = null)
     {
         ArgumentNullException.ThrowIfNull(parameters);
         ArgumentException.ThrowIfNullOrEmpty(relativePath);
@@ -140,11 +143,13 @@ internal static class HttpClientHelper
                 copy.Headers.TryAddWithoutValidation(header.Key, header.Value);
             return copy;
         };
-        return await SendRequestCoreAsync(parameters, relativePath, method, createContent, cancellationToken, streamBody).ConfigureAwait(false);
+        return await SendRequestCoreAsync(parameters, relativePath, method, createContent, cancellationToken, streamBody, isExpectedError)
+            .ConfigureAwait(false);
     }
 
     private static async Task<HttpResponseMessage> SendRequestCoreAsync(HttpClientParameters parameters, string relativePath, HttpMethod? method,
-        Func<HttpContent>? createContent, CancellationToken cancellationToken, bool streamBody)
+        Func<HttpContent>? createContent, CancellationToken cancellationToken, bool streamBody,
+        Func<MatrixResponseException, bool>? isExpectedError = null)
     {
         ObjectDisposedException.ThrowIf(parameters.IsDisposed, typeof(MatrixClient));
         var fullPath = string.Concat(parameters.BaseUri, relativePath);
@@ -165,12 +170,16 @@ internal static class HttpClientHelper
             if (createContent != null)
                 request.Content = createContent();
 
-            parameters.Logger.LogInformation("Sending request {Path}", debugPath);
+            var startedAt = Stopwatch.GetTimestamp();
             var response = await client.SendAsync(request,
                 streamBody ? HttpCompletionOption.ResponseHeadersRead : HttpCompletionOption.ResponseContentRead, cancellationToken).ConfigureAwait(false);
-            parameters.Logger.LogInformation("Request '{Path}' completed with status code {Status}", debugPath, response.StatusCode);
             if (response.IsSuccessStatusCode)
+            {
+                // A streamed body is still on its way, so its time ends with the headers.
+                parameters.Logger.LogDebug("{Path} -> {Status} in {Milliseconds} ms", debugPath, (int)response.StatusCode,
+                    (long)Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds);
                 return response; // caller owns/disposes successful responses, including empty ones
+            }
 
             MatrixResponseException error;
             using (response)
@@ -188,7 +197,8 @@ internal static class HttpClientHelper
             }
 
             // Callers often expect "not found", for example for account data that isn't set.
-            parameters.Logger.Log(error.ErrorCode == "M_NOT_FOUND" ? LogLevel.Information : LogLevel.Error,
+            var isExpected = error.ErrorCode == "M_NOT_FOUND" || isExpectedError?.Invoke(error) == true;
+            parameters.Logger.Log(isExpected ? LogLevel.Information : LogLevel.Error,
                 "{Path} failed (HTTP {Status}): {ErrorCode}, {ErrorMessage}",
                 debugPath, (int?)error.StatusCode, error.ErrorCode, error.ErrorMessage);
             throw error;

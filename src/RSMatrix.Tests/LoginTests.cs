@@ -63,7 +63,8 @@ public class LoginTests
         await Assert.That(handler.AuthenticatedTokens.All(t => t == "session-token")).IsTrue();
         await Assert.That(client.IsOnline).IsFalse();
         await Assert.That(client.HttpClientParameters.BearerToken).IsEqualTo("session-token");
-        await Assert.That(client.Filter!.FilterId).IsEqualTo("filter1");
+        await Assert.That(client.FilterId).IsEqualTo("filter1");
+        await Assert.That(handler.SyncQueries.All(q => q.Contains("filter=filter1"))).IsTrue();
 
         using var login = JsonDocument.Parse(handler.LoginBody!);
         await Assert.That(login.RootElement.GetProperty("type").GetString()).IsEqualTo("m.login.password");
@@ -227,8 +228,6 @@ public class LoginTests
                 FilterBody = await request.Content!.ReadAsStringAsync(cancellationToken);
                 return Json("""{"filter_id":"filter1"}""");
             }
-            if (path.EndsWith("/filter/filter1", StringComparison.Ordinal))
-                return Json("{}");
             if (path == "/_matrix/client/v3/sync")
             {
                 SyncQueries.Add(request.RequestUri.Query);

@@ -3,7 +3,8 @@ using System.Text.Json;
 namespace RSMatrix.Desktop.Storage;
 
 /// <summary>
-/// Files the app keeps between runs: login form defaults and RSMatrix's store with the sessions and encryption keys.
+/// Files the app keeps between runs: login form defaults, RSMatrix's store with the sessions and encryption keys, and
+/// avatar thumbnails.
 /// </summary>
 public sealed class LocalData
 {
@@ -56,6 +57,8 @@ public sealed class LocalData
     /// <summary>RSMatrix's store directory, with one session per account.</summary>
     public string StoreDirectory => Path.Combine(Directory, "store");
 
+    /// <summary>Avatar thumbnails, see <see cref="AvatarCache"/>.</summary>
+    public string AvatarCacheDirectory => Path.Combine(Directory, "avatars");
 }
 
 public sealed class AppSettings
