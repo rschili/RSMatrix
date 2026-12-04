@@ -16,7 +16,7 @@ fail() { printf '%s\n' "$*" >&2; exit 1; }
 usage() {
     printf '%s\n' \
         "Usage: bash ${BASH_SOURCE[0]} {up|down|logs|status}" \
-        '  up      Start a fresh server and provision alice/bob/carol; fail if it exists.' \
+        '  up      Start a fresh server and provision alice/bob/carol; replaces an old one.' \
         '  down    Remove this test container and all its data (idempotent).' \
         '  logs    Show server logs.' \
         '  status  Show container status.' \
@@ -58,7 +58,9 @@ cleanup() {
 up() {
     command -v curl >/dev/null || fail 'curl is required.'
     if exists; then
-        fail "$NAME already exists. Use make matrix-down first, or choose MATRIX_CONTAINER_NAME."
+        check_owner
+        printf 'Removing old %s.\n' "$NAME"
+        podman rm --force --volumes "$NAME" >/dev/null
     fi
     # Detect storage/sandbox errors before doing any work.
     podman info >/dev/null
