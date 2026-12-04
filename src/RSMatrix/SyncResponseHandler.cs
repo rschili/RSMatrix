@@ -1,0 +1,1134 @@
+using System.Collections.Immutable;
+using System.Text.Json;
+using Microsoft.Extensions.Logging;
+using RSMatrix.Models;
+
+namespace RSMatrix;
+
+/// <summary>
+/// Applies the server's sync responses to the client's rooms, users and account data, and reports what changed through
+/// <see cref="MatrixClient.Updates"/>.
+/// </summary>
+internal sealed class SyncResponseHandler(MatrixClient client)
+{
+    /// <summary>Whether the first sync of this session was handled. It fills in the rooms without reporting changes.</summary>
+    private bool _hasSynced;
+    // Set while handling a sync when one of our own member events changed name or picture.
+    private bool _ownMemberChanged;
+    private MatrixDiagnostics Diagnostics => client.HttpClientParameters.Diagnostics;
+
+    private static ImmutableHashSet<MatrixId> ReadIgnoredUsers(JsonElement? content)
+        => content is { ValueKind: JsonValueKind.Object } list && list.TryGetProperty("ignored_users", out var users)
+            && users.ValueKind == JsonValueKind.Object ? MatrixClient.ToUserIds(users.EnumerateObject().Select(user => user.Name)) : [];
+
+    private static bool IsSpaceType(JsonElement createContent)
+        => createContent.ValueKind == JsonValueKind.Object && createContent.TryGetProperty("type", out var type)
+            && type.ValueKind == JsonValueKind.String && type.GetString() == "m.space";
+
+    internal async Task HandleAsync(SyncResponse response)
+    {
+        if (response == null)
+            return;
+
+        var cancellationToken = client.HttpClientParameters.CancellationToken;
+        cancellationToken.ThrowIfCancellationRequested();
+
+        // Room keys arrive as to-device messages and must be stored before decrypting the timeline.
+        if (client.Encryption != null)
+            await client.Encryption.HandleSyncAsync(response).ConfigureAwait(false);
+
+        List<Update> updates = [];
+        HashSet<Room> joinedOrLeft = [];
+        if (response.AccountData?.Events is { } accountData)
+            HandleAccountDataReceived(null, accountData, updates);
+        if (response.Presence?.Events is { } presence)
+            HandlePresenceReceived(presence);
+
+        if (response.Rooms?.Joined is { } joined)
+        {
+            foreach (var pair in joined)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!RoomId.TryParse(pair.Key, out var roomId) || roomId == null || pair.Value == null)
+                {
+                    client.Logger.LogWarning("Received invalid joined room entry: {RoomId}", pair.Key);
+                    continue;
+                }
+
+                var roomEvents = pair.Value;
+                var room = client.GetOrAddRoom(roomId);
+                var before = RoomSnapshot.Of(room);
+                var membersChanged = false;
+                List<Update> messageUpdates = [];
+                if (roomEvents.Summary != null)
+                    membersChanged |= HandleRoomSummaryReceived(room, roomEvents.Summary);
+                if (roomEvents.AccountData?.Events is { } roomAccountData)
+                    HandleAccountDataReceived(roomId, roomAccountData, updates);
+                if (roomEvents.State?.Events is { } state)
+                    membersChanged |= HandleStateReceived(roomId, state, fromTimeline: false);
+                if (roomEvents.Timeline != null)
+                    membersChanged |= HandleTimelineReceived(roomId, roomEvents.Timeline, messageUpdates);
+                // After the timeline, so a receipt finds the event it points at.
+                if (roomEvents.Ephemeral?.Events is { } ephemeral)
+                    HandleEphemeralReceived(room, ephemeral);
+                if (roomEvents.UnreadNotifications is { } unread)
+                {
+                    lock (room.TimelineLock)
+                    {
+                        room.ReadState.NotificationCount = unread.NotificationCount ?? 0;
+                        room.ReadState.MentionCount = unread.HighlightCount ?? 0;
+                    }
+                }
+                var newlyJoined = !room.IsJoined;
+                if (newlyJoined)
+                {
+                    lock (room)
+                    {
+                        room.IsJoined = true;
+                        room.Removal = null;
+                    }
+                    joinedOrLeft.Add(room);
+                }
+                if (room.Space is { } space)
+                {
+                    // Spaces have no messages to report.
+                    AddSpaceChanges(space, before, membersChanged, newlyJoined, updates);
+                    continue;
+                }
+                // The first sync fills in every room, and a room we just joined is new as a whole. Reporting each
+                // detail of that as a change would only be noise.
+                if (_hasSynced && newlyJoined)
+                {
+                    updates.Add(new RoomChanged(room, RoomChange.Members));
+                    // The server marks the timeline of a room joined later as limited, but nothing was skipped for us.
+                    messageUpdates.RemoveAll(u => u.Value is RoomChanged { Change: RoomChange.MessagesSkipped });
+                }
+                else if (_hasSynced)
+                    AddRoomChanges(room, before, membersChanged, updates);
+                if (client.ReportsMessages)
+                    updates.AddRange(messageUpdates);
+            }
+        }
+
+        if (response.Rooms?.Leaves is { } leaves)
+        {
+            foreach (var (roomIdString, leftRoom) in leaves)
+            {
+                // Leaving also covers invites that were declined or withdrawn. Those rooms were never joined.
+                if (!client.KnownRooms.TryGetValue(roomIdString, out var room) || !room.IsJoined)
+                    continue;
+                var removal = ReadRemoval(room, leftRoom);
+                lock (room)
+                {
+                    room.IsJoined = false;
+                    room.Removal = removal;
+                }
+                joinedOrLeft.Add(room);
+                if (!_hasSynced)
+                    continue;
+                if (room.Space is { } space)
+                    updates.Add(new SpaceChanged(space, SpaceChange.Members));
+                else
+                    updates.Add(new RoomChanged(room, RoomChange.Members));
+            }
+        }
+
+        UpdateReplacedRooms(joinedOrLeft, updates);
+        UpdateSpaceLinks(joinedOrLeft, updates);
+        UpdateDirectRooms(joinedOrLeft, updates);
+
+        // Stripped invite state can already tell us that a room is encrypted, so a send right after joining stays encrypted.
+        if (response.Rooms?.Invites is { } invites)
+        {
+            foreach (var pair in invites)
+            {
+                HandleInviteEncryptionState(pair.Key, pair.Value);
+                try
+                {
+                    if (ReadInvite(pair.Key, pair.Value) is { } invite)
+                        updates.Add((Request)invite);
+                }
+                catch (Exception ex) when (MatrixClient.IsEventError(ex))
+                {
+                    client.Logger.LogWarning(ex, "Could not interpret the invite to room {RoomId}.", pair.Key);
+                }
+            }
+        }
+
+        if (_ownMemberChanged)
+        {
+            _ownMemberChanged = false;
+            await AddOwnProfileChangeAsync(updates).ConfigureAwait(false);
+        }
+
+        // Events that can't be read are skipped at their own boundary. Delivery failures must propagate and not advance
+        // the sync token.
+        foreach (var update in updates)
+            await client.UpdateWriter.WriteAsync(update, cancellationToken).ConfigureAwait(false);
+        _hasSynced = true;
+        client.CompleteSyncWaiters();
+
+        if (response.Rooms?.Knocks is { Count: > 0 } knocks)
+            Diagnostics.ReportUnhandled(client.Logger, UnhandledKind.SyncSection, "rooms.knock", knocks.First().Value);
+    }
+
+    private async Task AddOwnProfileChangeAsync(List<Update> updates)
+    {
+        try
+        {
+            if (await client.FetchOwnProfileAsync().ConfigureAwait(false))
+                updates.Add(new ProfileChanged(client.CurrentUser));
+        }
+        catch (Exception ex) when (!client.HttpClientParameters.CancellationToken.IsCancellationRequested)
+        {
+            client.Logger.LogWarning(ex, "Couldn't read our own profile after our member event changed.");
+        }
+    }
+
+    /// <summary>Takes the fields the server sent; it leaves out the ones that didn't change. Returns whether the member counts changed.</summary>
+    private static bool HandleRoomSummaryReceived(Room room, RoomSummary summary)
+    {
+        lock (room)
+        {
+            var countsChanged = false;
+            if (summary.Heroes is { } heroes)
+                room.Heroes = [.. heroes.Where(id => UserId.TryParse(id, out _))];
+            if (summary.JoinedMemberCount is { } joined && joined != room.JoinedMemberCount)
+            {
+                room.JoinedMemberCount = joined;
+                countsChanged = true;
+            }
+            if (summary.InvitedMemberCount is { } invited && invited != room.InvitedMemberCount)
+            {
+                room.InvitedMemberCount = invited;
+                countsChanged = true;
+            }
+            return countsChanged;
+        }
+    }
+
+    private static void AddRoomChanges(Room room, RoomSnapshot before, bool membersChanged, List<Update> updates)
+    {
+        var after = RoomSnapshot.Of(room);
+        if (after.DisplayName != before.DisplayName)
+            updates.Add(new RoomChanged(room, RoomChange.Name));
+        if (after.Topic != before.Topic)
+            updates.Add(new RoomChanged(room, RoomChange.Topic));
+        if (after.AvatarUrl != before.AvatarUrl)
+            updates.Add(new RoomChanged(room, RoomChange.Avatar));
+        if (membersChanged)
+            updates.Add(new RoomChanged(room, RoomChange.Members));
+        if (after.IsEncrypted != before.IsEncrypted)
+            updates.Add(new RoomChanged(room, RoomChange.Encryption));
+        if (after.Unread != before.Unread)
+            updates.Add(new RoomChanged(room, RoomChange.Unread));
+        if (!after.TypingUsers.SequenceEqual(before.TypingUsers))
+            updates.Add(new RoomChanged(room, RoomChange.Typing));
+        if (after.ReadReceipts != before.ReadReceipts)
+            updates.Add(new RoomChanged(room, RoomChange.Receipts));
+        if (after.PowerLevelsEventId != before.PowerLevelsEventId)
+            updates.Add(new RoomChanged(room, RoomChange.PowerLevels));
+        if (after.Priority != before.Priority)
+            updates.Add(new RoomChanged(room, RoomChange.Priority));
+    }
+
+    private sealed record RoomSnapshot(string DisplayName, string? Topic, string? AvatarUrl, bool IsEncrypted,
+        (int, int, bool) Unread, IReadOnlyList<RoomUser> TypingUsers, IReadOnlyList<ReadReceipt> ReadReceipts, string? SpaceOrder,
+        string? PowerLevelsEventId, RoomPriority Priority)
+    {
+        public static RoomSnapshot Of(Room room) => new(room.DisplayName, room.Topic, room.AvatarUrl, room.IsEncrypted,
+            (room.NotificationCount, room.MentionCount, room.HasUnread), room.TypingUsers, room.ReadReceipts, room.SpaceOrder,
+            room.StateEvents.GetValueOrDefault(("m.room.power_levels", ""))?.EventId, room.Priority);
+    }
+
+    private void AddSpaceChanges(Space space, RoomSnapshot before, bool membersChanged, bool newlyJoined, List<Update> updates)
+    {
+        if (!_hasSynced)
+            return;
+        if (newlyJoined)
+        {
+            updates.Add(new SpaceChanged(space, SpaceChange.Members));
+            return;
+        }
+        var after = RoomSnapshot.Of(space.Room);
+        if (after.DisplayName != before.DisplayName)
+            updates.Add(new SpaceChanged(space, SpaceChange.Name));
+        if (after.Topic != before.Topic)
+            updates.Add(new SpaceChanged(space, SpaceChange.Topic));
+        if (after.AvatarUrl != before.AvatarUrl)
+            updates.Add(new SpaceChanged(space, SpaceChange.Avatar));
+        if (membersChanged)
+            updates.Add(new SpaceChanged(space, SpaceChange.Members));
+        if (after.SpaceOrder != before.SpaceOrder)
+            updates.Add(new SpaceChanged(space, SpaceChange.Order));
+    }
+
+    /// <summary>
+    /// Sets <see cref="Room.ReplacementRoomId"/> from the room's m.room.tombstone, and <see cref="Room.IsReplaced"/> when
+    /// that room is joined and its m.room.create names this one as its predecessor. Checking both ends keeps a tombstone
+    /// from hiding a room behind an unrelated one. Rooms joined or left in this sync already got their own update.
+    /// </summary>
+    private void UpdateReplacedRooms(HashSet<Room> joinedOrLeft, List<Update> updates)
+    {
+        foreach (var room in client.KnownRooms.Values)
+        {
+            var replacementId = room.Space == null ? FindReplacementRoomId(room) : null;
+            var isReplaced = replacementId != null && client.KnownRooms.TryGetValue(replacementId.Full, out var replacement) &&
+                replacement.IsJoined && ReadPredecessorRoomId(replacement) == room.RoomId.Full;
+            if (isReplaced == room.IsReplaced && Equals(replacementId, room.ReplacementRoomId))
+                continue;
+            lock (room)
+            {
+                room.ReplacementRoomId = replacementId;
+                room.IsReplaced = isReplaced;
+            }
+            if (_hasSynced && room.IsJoined && !joinedOrLeft.Contains(room))
+                updates.Add(new RoomChanged(room, RoomChange.Replaced));
+        }
+
+        static MatrixId? FindReplacementRoomId(Room room)
+            => room.StateEvents.GetValueOrDefault(("m.room.tombstone", "")) is { } tombstone &&
+                tombstone.Content.ValueKind == JsonValueKind.Object &&
+                tombstone.Content.TryGetProperty("replacement_room", out var id) && id.ValueKind == JsonValueKind.String &&
+                RoomId.TryParse(id.GetString(), out var roomId)
+                ? roomId
+                : null;
+
+        static string? ReadPredecessorRoomId(Room room)
+            => room.StateEvents.GetValueOrDefault(("m.room.create", "")) is { } create &&
+                create.Content.TryGetProperty("predecessor", out var predecessor) && predecessor.ValueKind == JsonValueKind.Object &&
+                predecessor.TryGetProperty("room_id", out var id) && id.ValueKind == JsonValueKind.String
+                ? id.GetString()
+                : null;
+    }
+
+    /// <summary>
+    /// Recomputes <see cref="Space.Rooms"/> and <see cref="Room.Spaces"/> from the m.space.child events of the joined
+    /// spaces. Rooms and spaces joined or left in this sync already got their own update.
+    /// </summary>
+    private void UpdateSpaceLinks(HashSet<Room> joinedOrLeft, List<Update> updates)
+    {
+        var spaces = client.Spaces;
+        var spacesByRoom = new Dictionary<Room, List<Space>>();
+        foreach (var space in spaces)
+        {
+            var children = ReadSpaceChildren(space.Room);
+            foreach (var child in children)
+            {
+                if (!spacesByRoom.TryGetValue(child, out var parents))
+                    spacesByRoom[child] = parents = [];
+                parents.Add(space);
+            }
+            if (children.SequenceEqual(space.Rooms))
+                continue;
+            lock (space.Room)
+                space.Rooms = children;
+            if (_hasSynced && !joinedOrLeft.Contains(space.Room))
+                updates.Add(new SpaceChanged(space, SpaceChange.Rooms));
+        }
+
+        foreach (var room in client.KnownRooms.Values)
+        {
+            if (room.Space is { IsJoined: false, Rooms.Count: > 0 } leftSpace)
+            {
+                lock (room)
+                    leftSpace.Rooms = [];
+                continue;
+            }
+            IReadOnlyList<Space> parents = spacesByRoom.TryGetValue(room, out var found) ? found : [];
+            var previous = room.Spaces;
+            if (parents.SequenceEqual(previous))
+                continue;
+            lock (room)
+                room.Spaces = parents;
+            // A renamed space can reorder the list without changing it.
+            if (_hasSynced && MatrixClient.IsListed(room) && !joinedOrLeft.Contains(room) && !parents.ToHashSet().SetEquals(previous))
+                updates.Add(new RoomChanged(room, RoomChange.Spaces));
+        }
+    }
+
+    /// <summary>
+    /// The joined rooms a space lists, sorted as the spec orders space children: by a valid order string, then by the
+    /// time the child was added, then by room ID. Children without servers to join through don't count.
+    /// </summary>
+    private List<Room> ReadSpaceChildren(Room space)
+    {
+        var children = new List<(Room Room, string? Order, long Timestamp)>();
+        foreach (var ((type, stateKey), childEvent) in space.StateEvents)
+        {
+            if (type != "m.space.child" || !HasVia(childEvent.Content))
+                continue;
+            if (!client.KnownRooms.TryGetValue(stateKey, out var room) || !MatrixClient.IsListed(room))
+                continue;
+            var order = childEvent.Content.TryGetProperty("order", out var orderValue) ? ReadOrder(orderValue) : null;
+            children.Add((room, order, childEvent.OriginServerTs));
+        }
+        return children
+            .OrderBy(child => child.Order == null)
+            .ThenBy(child => child.Order, StringComparer.Ordinal)
+            .ThenBy(child => child.Timestamp)
+            .ThenBy(child => child.Room.RoomId.Full, StringComparer.Ordinal)
+            .Select(child => child.Room)
+            .ToList();
+
+        static bool HasVia(JsonElement content)
+            => content.TryGetProperty("via", out var via) && via.ValueKind == JsonValueKind.Array
+                && via.EnumerateArray().Any(server => server.ValueKind == JsonValueKind.String && server.GetString() != "");
+    }
+
+    /// <summary>Returns the order string of a space child or m.space_order, or null if it is invalid: at most 50 printable ASCII characters.</summary>
+    private static string? ReadOrder(JsonElement value)
+    {
+        if (value.ValueKind != JsonValueKind.String || value.GetString() is not { Length: <= 50 } order)
+            return null;
+        return order.All(c => c is >= '\x20' and <= '\x7E') ? order : null;
+    }
+
+    private void HandlePresenceReceived(List<BasicEvent> events)
+    {
+        ArgumentNullException.ThrowIfNull(events, nameof(events));
+        foreach (var ev in events)
+        {
+            try
+            {
+                HandlePresenceEvent(ev);
+            }
+            catch (Exception ex) when (MatrixClient.IsEventError(ex))
+            {
+                client.Logger.LogWarning(ex, "Could not interpret presence event from {Sender}.", ev?.Sender);
+            }
+        }
+    }
+
+    private void HandlePresenceEvent(BasicEvent? ev)
+    {
+        if (ev == null)
+        {
+            client.Logger.LogWarning("Received null presence event.");
+            return;
+        }
+        if (ev.Type != "m.presence")
+        {
+            Diagnostics.ReportUnhandled(client.Logger, UnhandledKind.PresenceEvent, ev.Type, ev);
+            return;
+        }
+
+        if (ev.Content is not { ValueKind: JsonValueKind.Object })
+        {
+            client.Logger.LogWarning("Received presence event without object content.");
+            return;
+        }
+
+        var userId = UserId.TryParse(ev.Sender, out MatrixId? id) ? id : null;
+        if (userId == null)
+        {
+            client.Logger.LogWarning("Received presence event with invalid sender ID: {Sender}", ev.Sender);
+            return;
+        }
+        var user = client.GetOrAddUser(userId);
+
+        var parsedPresence = client.ParseContent<PresenceContent>(ev.Content.Value);
+        if (parsedPresence == null || !Enum.IsDefined(parsedPresence.Presence))
+        {
+            client.Logger.LogWarning("Received presence event with no valid content.");
+            return;
+        }
+
+        var statusMessage = string.IsNullOrEmpty(parsedPresence.StatusMsg) ? null : parsedPresence.StatusMsg;
+        bool changed;
+        lock (user)
+        {
+            changed = user.Presence != parsedPresence.Presence || user.StatusMessage != statusMessage
+                || user.CurrentlyActive != parsedPresence.CurrentlyActive;
+            user.Presence = parsedPresence.Presence;
+            user.StatusMessage = statusMessage;
+            user.CurrentlyActive = parsedPresence.CurrentlyActive;
+            if (parsedPresence.LastActiveAgo is >= 0 and <= MatrixClient.MaxLastActiveAgoMs and var ago)
+                user.LastActiveAt = DateTimeOffset.UtcNow.AddMilliseconds(-ago);
+            // Our own profile comes from the profile itself, see FetchOwnProfileAsync.
+            if (parsedPresence.AvatarUrl != null && user != client.CurrentUser)
+                user.AvatarUrl = parsedPresence.AvatarUrl;
+            if (parsedPresence.DisplayName != null && user != client.CurrentUser)
+                user.ProfileName = parsedPresence.DisplayName;
+        }
+
+        // Keeps a text set on another device; our next PUT would clear it otherwise.
+        if (user == client.CurrentUser)
+            client.RequestedStatusMessage = statusMessage;
+        if (changed && _hasSynced)
+            client.UpdateWriter.TryWrite(new PresenceChanged(user));
+    }
+
+    private void HandleEphemeralReceived(Room room, List<BasicEvent> events)
+    {
+        foreach (var e in events.Where(ev => ev != null))
+        {
+            try
+            {
+                if (e.Type == "m.receipt")
+                    HandleReceiptsReceived(room, e.Content);
+                else if (e.Type == "m.typing")
+                    HandleTypingReceived(room, e.Content);
+                else
+                    Diagnostics.ReportUnhandled(client.Logger, UnhandledKind.EphemeralEvent, e.Type, e);
+            }
+            catch (Exception ex) when (MatrixClient.IsEventError(ex))
+            {
+                client.Logger.LogWarning(ex, "Could not interpret {Type} in room {RoomId}.", e.Type, room.RoomId.Full);
+            }
+        }
+    }
+
+    /// <summary>Each typing event replaces the whole list of users who are typing.</summary>
+    private void HandleTypingReceived(Room room, JsonElement? content)
+    {
+        if (content is not { ValueKind: JsonValueKind.Object } typing
+            || !typing.TryGetProperty("user_ids", out var userIds) || userIds.ValueKind != JsonValueKind.Array)
+            return;
+        List<RoomUser> users = [];
+        foreach (var id in userIds.EnumerateArray())
+        {
+            if (id.ValueKind == JsonValueKind.String && UserId.TryParse(id.GetString(), out var userId) && userId != null
+                && !userId.Equals(client.CurrentUser.UserId) && !client.IsIgnored(userId))
+                users.Add(client.GetOrAddUser(client.GetOrAddUser(userId), room));
+        }
+        room.TypingUsers = users;
+    }
+
+    /// <summary>The largest time <see cref="DateTimeOffset.FromUnixTimeMilliseconds"/> takes, the end of the year 9999.</summary>
+    private const long MaxUnixTimeMs = 253_402_300_799_999;
+
+    /// <summary>
+    /// Takes the receipts that cover the main timeline: the current user's for <see cref="Room.HasUnread"/>, other users'
+    /// public ones for <see cref="Room.ReadReceipts"/>.
+    /// </summary>
+    private void HandleReceiptsReceived(Room room, JsonElement? content)
+    {
+        if (content is not { ValueKind: JsonValueKind.Object } receipts)
+            return;
+        Dictionary<string, ReadReceipt>? othersByUserId = null;
+        var othersChanged = false;
+        foreach (var target in receipts.EnumerateObject())
+        {
+            if (target.Value.ValueKind != JsonValueKind.Object)
+                continue;
+            foreach (var type in target.Value.EnumerateObject())
+            {
+                if (type.Name is not ("m.read" or "m.read.private") || type.Value.ValueKind != JsonValueKind.Object)
+                    continue;
+                foreach (var user in type.Value.EnumerateObject())
+                {
+                    var (userIdText, receipt) = (user.Name, user.Value);
+                    // Receipts for a single thread don't cover the main timeline.
+                    if (receipt.ValueKind == JsonValueKind.Object && receipt.TryGetProperty("thread_id", out var thread)
+                        && thread.ValueKind == JsonValueKind.String && thread.GetString() != "main")
+                        continue;
+                    if (userIdText == client.CurrentUser.UserId.Full)
+                    {
+                        lock (room.TimelineLock)
+                            room.ReadState.SetReceipt(target.Name);
+                        continue;
+                    }
+                    if (type.Name != "m.read" || !UserId.TryParse(userIdText, out var userId) || userId == null)
+                        continue;
+                    var timestamp = receipt.ValueKind == JsonValueKind.Object && receipt.TryGetProperty("ts", out var ts)
+                        && ts.ValueKind == JsonValueKind.Number && ts.TryGetInt64(out var milliseconds)
+                        && milliseconds is >= 0 and <= MaxUnixTimeMs ? DateTimeOffset.FromUnixTimeMilliseconds(milliseconds) : default;
+                    othersByUserId ??= room.ReadReceipts.ToDictionary(r => r.User.User.UserId.Full, StringComparer.Ordinal);
+                    // A user can have an unthreaded and a main timeline receipt; the newer one counts.
+                    if (othersByUserId.TryGetValue(userIdText, out var existing) && existing.Timestamp > timestamp)
+                        continue;
+                    string messageId;
+                    lock (room.TimelineLock)
+                        messageId = room.ReadState.MessageAtOrBefore(target.Name) ?? target.Name;
+                    if (existing?.MessageId == messageId)
+                        continue;
+                    othersByUserId[userIdText] = new ReadReceipt(client.GetOrAddUser(client.GetOrAddUser(userId), room), messageId, timestamp);
+                    othersChanged = true;
+                }
+            }
+        }
+        if (othersChanged)
+            room.ReadReceipts = othersByUserId!.Values.ToList();
+    }
+
+    /// <summary>Returns whether the room's members changed.</summary>
+    /// <param name="fromTimeline">
+    /// Whether the events come from the timeline, where each one is a change. The state section also brings members
+    /// the client just didn't know yet.
+    /// </param>
+    private bool HandleStateReceived(MatrixId roomId, List<RoomEvent> events, bool fromTimeline)
+    {
+        ArgumentNullException.ThrowIfNull(roomId, nameof(roomId));
+        ArgumentNullException.ThrowIfNull(events, nameof(events));
+        var room = client.GetOrAddRoom(roomId);
+        var membersChanged = false;
+
+        foreach (var e in events)
+        {
+            // Encryption cannot be disabled by clearing/redacting its content or
+            // by advertising an algorithm this text-only client cannot interpret.
+            if (e?.Type == "m.room.encryption" && e.StateKey == "")
+            {
+                lock (room)
+                    room.HasEncryptionState = true;
+            }
+            if (e == null || e.StateKey == null || string.IsNullOrEmpty(e.Type) ||
+                e.Content is not { ValueKind: JsonValueKind.Object })
+            {
+                client.Logger.LogWarning("Received malformed state event in room {RoomId}. Type {Type}", roomId.Full, e?.Type);
+                continue;
+            }
+
+            var stateEvent = new RoomStateEvent(e);
+            lock (room)
+            {
+                room.StateEvents = room.StateEvents.SetItem((e.Type, e.StateKey), stateEvent);
+            }
+
+            try
+            {
+                membersChanged |= ApplyStateEvent(room, e, fromTimeline);
+            }
+            catch (Exception ex) when (MatrixClient.IsEventError(ex))
+            {
+                // One malformed/redacted event must not discard the rest of the sync.
+                client.Logger.LogWarning(ex, "Could not interpret state event {Type} in room {RoomId}.", e.Type, roomId.Full);
+            }
+        }
+        return membersChanged;
+    }
+
+    /// <summary>Returns whether the room's members changed.</summary>
+    private bool ApplyStateEvent(Room room, RoomEvent e, bool fromTimeline)
+    {
+        switch (e.Type)
+        {
+            case "m.room.member":
+                return HandleRoomMemberEvent(room, e, fromTimeline);
+            case "m.room.name" when e.StateKey == "":
+                var name = client.ParseContent<RoomNameContent>(e.Content!.Value)?.Name;
+                lock (room)
+                    room.Name = string.IsNullOrWhiteSpace(name) ? null : name;
+                break;
+            case "m.room.topic" when e.StateKey == "":
+                var topic = client.ParseContent<RoomTopicContent>(e.Content!.Value)?.Topic;
+                lock (room)
+                    room.Topic = string.IsNullOrWhiteSpace(topic) ? null : topic;
+                break;
+            case "m.room.avatar" when e.StateKey == "":
+                var url = client.ParseContent<RoomAvatarContent>(e.Content!.Value)?.Url;
+                lock (room)
+                    room.AvatarUrl = string.IsNullOrWhiteSpace(url) ? null : url;
+                break;
+            case "m.room.canonical_alias" when e.StateKey == "":
+                var parsed = client.ParseContent<CanonicalAliasContent>(e.Content!.Value);
+                RoomAlias.TryParse(parsed?.Alias, out MatrixId? alias);
+                var altAliases = parsed?.AltAliases?.Select(a => RoomAlias.TryParse(a, out MatrixId? id) ? id : null).Where(id => id != null).Select(id => id!).ToList();
+                lock (room)
+                {
+                    room.CanonicalAlias = alias;
+                    if (altAliases != null)
+                        room.AltAliases = room.AltAliases?.Union(altAliases).ToList() ?? altAliases;
+                }
+                break;
+            case "m.room.encryption":
+                if (e.StateKey == "")
+                    HandleRoomEncryptionEvent(room, e.Content);
+                break;
+            case "m.room.create" when e.StateKey == "":
+                // The room type is set at creation and never changes.
+                if (IsSpaceType(e.Content!.Value) && room.Space == null)
+                {
+                    lock (room)
+                        room.Space = new Space(room);
+                }
+                break;
+            case "m.space.child":
+                // Read from Room.StateEvents after the sync, see UpdateSpaceLinks.
+                break;
+            case "m.room.power_levels":
+                // Room.PowerLevels reads it from Room.StateEvents.
+                break;
+            case "m.room.tombstone":
+                // Read from Room.StateEvents after the sync, see UpdateReplacedRooms.
+                break;
+            default:
+                // Room.StateEvents keeps the raw content of every state event.
+                Diagnostics.ReportUnhandled(client.Logger, UnhandledKind.StateEvent, e.Type, e);
+                break;
+        }
+        return false;
+    }
+
+    /// <summary>Who removed the current user from a room they left, from their member event in the leave section. Null if they left by themselves.</summary>
+    private RoomRemoval? ReadRemoval(Room room, JsonElement leftRoom)
+    {
+        var ownId = client.CurrentUser.UserId.Full;
+        RoomEvent? memberEvent = null;
+        // The timeline holds the newest events; the state section the state before them.
+        foreach (var section in (string[])["state", "timeline"])
+        {
+            if (leftRoom.ValueKind != JsonValueKind.Object || !leftRoom.TryGetProperty(section, out var part)
+                || part.ValueKind != JsonValueKind.Object || !part.TryGetProperty("events", out var events) || events.ValueKind != JsonValueKind.Array)
+                continue;
+            foreach (var e in events.EnumerateArray())
+            {
+                if (e.ValueKind == JsonValueKind.Object && e.TryGetProperty("type", out var type) && type.ValueKind == JsonValueKind.String
+                    && type.GetString() == "m.room.member" && e.TryGetProperty("state_key", out var stateKey)
+                    && stateKey.ValueKind == JsonValueKind.String && stateKey.GetString() == ownId)
+                {
+                    try
+                    {
+                        memberEvent = e.Deserialize<RoomEvent>();
+                    }
+                    catch (JsonException ex)
+                    {
+                        client.Logger.LogWarning(ex, "Could not read the own member event when leaving room {RoomId}.", room.RoomId.Full);
+                    }
+                }
+            }
+        }
+        if (memberEvent?.Content is not { ValueKind: JsonValueKind.Object } content || memberEvent.Sender == ownId
+            || !UserId.TryParse(memberEvent.Sender, out var senderId) || senderId == null)
+            return null;
+        var isBanned = content.TryGetProperty("membership", out var membership) && membership.ValueKind == JsonValueKind.String
+            && membership.GetString() == "ban";
+        return new RoomRemoval(client.GetOrAddUser(client.GetOrAddUser(senderId), room), Room.ReadReason(content), isBanned);
+    }
+
+    /// <summary>Returns whether this changed the room's members, see <see cref="HandleStateReceived"/>.</summary>
+    private bool HandleRoomMemberEvent(Room room, RoomEvent e, bool fromTimeline)
+    {
+        var roomMember = client.ParseContent<RoomMemberContent>((JsonElement)e.Content!);
+        if (roomMember == null || !Enum.IsDefined(roomMember.Membership))
+        {
+            client.Logger.LogWarning("Received invalid m.room.member content in room {RoomId}.", room.RoomId.Full);
+            return false;
+        }
+        var userIdStr = e.StateKey ?? e.Sender;
+        if (!UserId.TryParse(userIdStr, out MatrixId? userId) || userId == null)
+        {
+            client.Logger.LogWarning("Received m.room.member event with invalid user ID: {UserId} in room {RoomId}.", userIdStr, room.RoomId.Full);
+            return false;
+        }
+        var wasKnown = room.Users.TryGetValue(userId.Full, out var known) && known.Membership != null;
+        var user = client.GetOrAddUser(userId);
+        RoomUser? roomUser = client.GetOrAddUser(user, room);
+        client.Encryption?.OnMembershipChanged(room.RoomId.Full, roomMember.Membership);
+
+        var changed = roomUser.RoomName != roomMember.DisplayName || roomUser.AvatarUrl != roomMember.AvatarUrl ||
+            roomUser.Membership != roomMember.Membership;
+        // A profile change reaches us as new member events in every room. A name for one room looks the same.
+        if (wasKnown && user == client.CurrentUser && (roomUser.RoomName != roomMember.DisplayName || roomUser.AvatarUrl != roomMember.AvatarUrl))
+            _ownMemberChanged = true;
+        if (changed)
+        {
+            lock (roomUser)
+            {
+                roomUser.RoomName = roomMember.DisplayName;
+                roomUser.AvatarUrl = roomMember.AvatarUrl;
+                roomUser.Membership = roomMember.Membership;
+            }
+        }
+
+        return fromTimeline || (wasKnown && changed);
+    }
+
+    /// <summary>
+    /// Adds members loaded with <see cref="Room.GetMembersAsync"/> or with a history page. Members the client already
+    /// knows stay as they are: the sync keeps them current, and the loaded list may be older. A history page shows the
+    /// members as they were back then, so it only fills in names and pictures; their membership stays unknown until the
+    /// sync or the full member list brings it.
+    /// </summary>
+    internal void AddLoadedMembers(Room room, List<RoomEvent> events, bool isCurrentState = true)
+    {
+        foreach (var e in events)
+        {
+            if (e?.Type != "m.room.member" || e.StateKey == null || e.Content is not { ValueKind: JsonValueKind.Object } content ||
+                !UserId.TryParse(e.StateKey, out MatrixId? userId) || userId == null)
+                continue;
+            if (room.Users.TryGetValue(userId.Full, out var known) && known.Membership != null)
+                continue;
+            RoomMemberContent? member;
+            try
+            {
+                member = client.ParseContent<RoomMemberContent>(content);
+            }
+            catch (JsonException ex)
+            {
+                client.Logger.LogWarning(ex, "Could not interpret loaded member {UserId} in room {RoomId}.", userId.Full, room.RoomId.Full);
+                continue;
+            }
+            if (member == null || !Enum.IsDefined(member.Membership))
+                continue;
+            var roomUser = client.GetOrAddUser(client.GetOrAddUser(userId), room);
+            lock (roomUser)
+            {
+                roomUser.RoomName = member.DisplayName;
+                roomUser.AvatarUrl = member.AvatarUrl;
+                if (isCurrentState)
+                    roomUser.Membership = member.Membership;
+            }
+            if (isCurrentState)
+            {
+                // Keeps who changed the membership and why, for the list of banned users.
+                lock (room)
+                {
+                    if (!room.StateEvents.ContainsKey((e.Type, e.StateKey)))
+                        room.StateEvents = room.StateEvents.SetItem((e.Type, e.StateKey), new RoomStateEvent(e));
+                }
+            }
+        }
+    }
+
+    private void HandleInviteEncryptionState(string roomIdString, SyncInvitedRoom? invitedRoom)
+    {
+        if (invitedRoom?.InviteState?.Events is not { } events ||
+            !RoomId.TryParse(roomIdString, out var roomId) || roomId == null)
+            return;
+
+        foreach (var ev in events)
+        {
+            if (ev?.Type != "m.room.encryption" || ev.StateKey != "")
+                continue;
+
+            var room = client.GetOrAddRoom(roomId);
+            lock (room)
+                room.HasEncryptionState = true;
+            try
+            {
+                HandleRoomEncryptionEvent(room, ev.Content);
+            }
+            catch (Exception ex) when (MatrixClient.IsEventError(ex))
+            {
+                client.Logger.LogWarning(ex, "Could not interpret encryption invite state in room {RoomId}.", roomId.Full);
+            }
+        }
+    }
+
+    /// <summary>Reads the invite preview. Returns null when it doesn't hold the invite itself, so nobody can be named as inviter.</summary>
+    private RoomInvite? ReadInvite(string roomIdString, SyncInvitedRoom? invitedRoom)
+    {
+        if (!RoomId.TryParse(roomIdString, out var roomId) || roomId == null)
+        {
+            client.Logger.LogWarning("Received invite for room with invalid ID: {RoomId}", roomIdString);
+            return null;
+        }
+
+        var events = invitedRoom?.InviteState?.Events?.Where(e => e != null).ToList() ?? [];
+        T? Parse<T>(StrippedStateEvent e) where T : class
+        {
+            try
+            {
+                return client.ParseContent<T>(e.Content);
+            }
+            catch (Exception ex) when (MatrixClient.IsEventError(ex))
+            {
+                client.Logger.LogWarning(ex, "Could not interpret {Type} in the invite to room {RoomId}.", e.Type, roomId.Full);
+                return null;
+            }
+        }
+        StrippedStateEvent? RoomState(string type) => events.FirstOrDefault(e => e.Type == type && e.StateKey == "");
+
+        var ownMember = events.FirstOrDefault(e => e.Type == "m.room.member" && e.StateKey == client.CurrentUser.UserId.Full);
+        if (ownMember == null || !UserId.TryParse(ownMember.Sender, out var inviterId) || inviterId == null)
+        {
+            client.Logger.LogWarning("The invite to room {RoomId} doesn't say who sent it. Ignoring it.", roomId.Full);
+            return null;
+        }
+        var inviter = new RoomUser(client.GetOrAddUser(inviterId));
+        if (events.FirstOrDefault(e => e.Type == "m.room.member" && e.StateKey == inviterId.Full) is { } inviterMember &&
+            Parse<RoomMemberContent>(inviterMember) is { } inviterContent)
+        {
+            inviter.RoomName = string.IsNullOrWhiteSpace(inviterContent.DisplayName) ? null : inviterContent.DisplayName;
+            inviter.AvatarUrl = inviterContent.AvatarUrl;
+        }
+
+        foreach (var e in events)
+        {
+            if (e.Type is not ("m.room.member" or "m.room.encryption" or "m.room.name" or "m.room.topic" or "m.room.avatar" or "m.room.canonical_alias" or "m.room.create"))
+                Diagnostics.ReportUnhandled(client.Logger, UnhandledKind.InviteStateEvent, e.Type, e);
+        }
+
+        var name = RoomState("m.room.name") is { } nameEvent ? Parse<RoomNameContent>(nameEvent)?.Name : null;
+        var topic = RoomState("m.room.topic") is { } topicEvent ? Parse<RoomTopicContent>(topicEvent)?.Topic : null;
+        var avatarUrl = RoomState("m.room.avatar") is { } avatarEvent ? Parse<RoomAvatarContent>(avatarEvent)?.Url : null;
+        MatrixId? alias = null;
+        if (RoomState("m.room.canonical_alias") is { } aliasEvent)
+            RoomAlias.TryParse(Parse<CanonicalAliasContent>(aliasEvent)?.Alias, out alias);
+
+        var invite = new RoomInvite(client, roomId, inviter,
+            roomName: string.IsNullOrWhiteSpace(name) ? null : name,
+            topic: string.IsNullOrWhiteSpace(topic) ? null : topic,
+            avatarUrl: string.IsNullOrWhiteSpace(avatarUrl) ? null : avatarUrl,
+            canonicalAlias: alias,
+            isDirect: Parse<RoomMemberContent>(ownMember)?.IsDirect == true,
+            isEncrypted: RoomState("m.room.encryption") != null,
+            isSpace: RoomState("m.room.create") is { } createEvent && IsSpaceType(createEvent.Content));
+        client.Logger.LogInformation("Received {Invite}", invite);
+        return invite;
+    }
+
+    /// <summary>Returns whether the room's members changed.</summary>
+    private bool HandleTimelineReceived(MatrixId roomId, SyncTimeline timeline, List<Update> updates)
+    {
+        ArgumentNullException.ThrowIfNull(roomId, nameof(roomId));
+        var room = client.GetOrAddRoom(roomId);
+        var membersChanged = false;
+
+        lock (room.TimelineLock)
+        {
+            var cache = room.Cache;
+            // A limited timeline skipped events since the previous sync. The cache holds no gaps, so it starts over,
+            // and a history walk crosses the gap.
+            if (timeline.Limited == true)
+            {
+                cache.Clear();
+                room.ReadState.Clear();
+                updates.Add(new RoomChanged(room, RoomChange.MessagesSkipped));
+            }
+            var wasEmpty = cache.IsEmpty;
+            foreach (var e in timeline.Events ?? [])
+            {
+                if (e == null)
+                {
+                    client.Logger.LogWarning("Received null timeline event in room {RoomId}.", roomId.Full);
+                    continue;
+                }
+                var isOwn = e.Sender == client.CurrentUser.UserId.Full;
+                var isMessage = false;
+                var isThreadReply = false;
+                try
+                {
+                    // The presence of state_key (including "") identifies state, not
+                    // a hardcoded list of event types. State precedes message dispatch.
+                    if (e.StateKey != null)
+                        membersChanged |= HandleStateReceived(roomId, [e], fromTimeline: true);
+                    else if (!cache.Contains(e.EventId) && client.EventReader.ReadEntry(room, e, live: true) is { } entry)
+                    {
+                        AddLiveEntry(room, entry, updates);
+                        isMessage = entry is MessageEntry { IsDeleted: false };
+                        isThreadReply = entry is MessageEntry { ThreadRootId: not null };
+                    }
+                }
+                catch (Exception ex) when (MatrixClient.IsEventError(ex))
+                {
+                    client.Logger.LogWarning(ex, "Could not interpret timeline event {Type} in room {RoomId}.", e.Type, roomId.Full);
+                }
+                room.ReadState.Add(e.EventId, isOwn, isMessage, isThreadReply);
+            }
+            // History walks continue from the first events the sync delivers for a room.
+            if (wasEmpty)
+                cache.OlderToken = timeline.PrevBatch;
+            cache.Trim();
+        }
+        return membersChanged;
+    }
+
+    /// <summary>Adds an event from the sync to the room's cache and reports what it changed.</summary>
+    private void AddLiveEntry(Room room, TimelineEntry entry, List<Update> updates)
+    {
+        var cache = room.Cache;
+        var redacted = entry is RedactionEntry redaction ? cache.Find(redaction.TargetId) : null;
+        var targetId = entry switch
+        {
+            EditEntry edit => edit.TargetId,
+            ReactionEntry reaction => reaction.TargetId,
+            RedactionEntry => redacted switch
+            {
+                MessageEntry message => message.EventId,
+                EditEntry edit => edit.TargetId,
+                ReactionEntry reaction => reaction.TargetId,
+                _ => null,
+            },
+            _ => null,
+        };
+        var target = targetId == null ? null : cache.FindMessage(targetId);
+        var before = target == null ? null : cache.Build(target);
+        cache.Append(entry);
+
+        if (entry is MessageEntry newMessage)
+        {
+            // A message deleted before we saw it never comes out as new. History shows where it was.
+            if (newMessage.IsDeleted)
+                return;
+            updates.Add(new NewMessage(cache.Build(newMessage)));
+            AddThreadChange(room, newMessage, updates);
+            return;
+        }
+        if (targetId == null)
+        {
+            client.Logger.LogDebug("Event {EventId} in room {RoomId} deletes an event the client never saw.", entry.EventId, room.RoomId.Full);
+            return;
+        }
+        if (target == null || before == null)
+        {
+            // Edits and reactions of edits or reactions aren't changes to a message.
+            if (cache.Find(targetId) != null)
+                return;
+            // Without the message, the client can't tell whether the change took effect. It reports it anyway.
+            MessageChange? unknownChange = entry switch
+            {
+                EditEntry => MessageChange.Edited,
+                ReactionEntry => MessageChange.Reactions,
+                RedactionEntry when redacted is EditEntry => MessageChange.Edited,
+                RedactionEntry when redacted is ReactionEntry => MessageChange.Reactions,
+                _ => null,
+            };
+            if (unknownChange != null)
+                updates.Add(new MessageChanged(new MessageReference(room, targetId), null, unknownChange.Value));
+            return;
+        }
+
+        if (entry is EditEntry editEntry && !TimelineCache.IsValidEdit(target, editEntry))
+        {
+            client.Logger.LogDebug("Ignoring invalid edit {EventId} of message {TargetId} in room {RoomId}.", editEntry.EventId, target.EventId, room.RoomId.Full);
+            return;
+        }
+        var after = cache.Build(target);
+        MessageChange? change = entry switch
+        {
+            EditEntry or RedactionEntry when redacted is not MessageEntry && after.CurrentEditId != before.CurrentEditId => MessageChange.Edited,
+            ReactionEntry reaction when !before.HasReaction(reaction.Key, reaction.User) && after.HasReaction(reaction.Key, reaction.User) => MessageChange.Reactions,
+            RedactionEntry when redacted is MessageEntry && !before.IsDeleted => MessageChange.Deleted,
+            RedactionEntry when redacted is ReactionEntry reaction && before.HasReaction(reaction.Key, reaction.User) && !after.HasReaction(reaction.Key, reaction.User) => MessageChange.Reactions,
+            _ => null,
+        };
+        if (change == null)
+            return;
+        updates.Add(new MessageChanged(new MessageReference(room, target.EventId), after, change.Value));
+        if (change != MessageChange.Reactions)
+            AddThreadChange(room, target, updates);
+    }
+
+    /// <summary>Reports the thread root as changed when one of its replies was added, edited or deleted.</summary>
+    private static void AddThreadChange(Room room, MessageEntry reply, List<Update> updates)
+    {
+        if (reply.ThreadRootId is not { } rootId)
+            return;
+        var root = room.Cache.FindMessage(rootId);
+        updates.Add(new MessageChanged(new MessageReference(room, rootId), root == null ? null : room.Cache.Build(root), MessageChange.Thread));
+    }
+
+    private void HandleRoomEncryptionEvent(Room room, JsonElement? content)
+    {
+        if (content is not { ValueKind: JsonValueKind.Object })
+        {
+            client.Logger.LogWarning("Received encryption state without object content in room {RoomId}.", room.RoomId.Full);
+            return;
+        }
+
+        var encryptionEvent = client.ParseContent<RoomEncryptionContent>(content.Value);
+        if(encryptionEvent == null)
+        {
+            client.Logger.LogWarning("Received m.room.encryption event deserialize returned null in room {RoomId}.", room.RoomId.Full);
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(encryptionEvent.Algorithm))
+        {
+            client.Logger.LogWarning("Received encryption state without an algorithm in room {RoomId}.", room.RoomId.Full);
+            return;
+        }
+
+        lock (room)
+        {
+            room.Encryption = new RoomEncryption(encryptionEvent.Algorithm);
+        }
+        if (encryptionEvent.Algorithm != "m.megolm.v1.aes-sha2")
+            client.Logger.LogWarning("Received unknown encryption algorithm {Algorithm} in room {RoomId}.", encryptionEvent.Algorithm, room.RoomId.Full);
+    }
+
+    private void HandleAccountDataReceived(MatrixId? roomId, List<BasicEvent> accountData, List<Update> updates)
+    {
+        var kind = roomId == null ? UnhandledKind.AccountData : UnhandledKind.RoomAccountData;
+        foreach (var ev in accountData)
+        {
+            if (ev == null)
+                continue;
+            try
+            {
+                // Element writes the unstable name of MSC3230.
+                if (roomId != null && ev.Type is "m.space_order" or "org.matrix.msc3230.space_order")
+                {
+                    var room = client.GetOrAddRoom(roomId);
+                    var order = ev.Content is { ValueKind: JsonValueKind.Object } content && content.TryGetProperty("order", out var value)
+                        ? ReadOrder(value) : null;
+                    lock (room)
+                        room.SpaceOrder = order;
+                    continue;
+                }
+                if (roomId != null && ev.Type == "m.tag")
+                {
+                    var room = client.GetOrAddRoom(roomId);
+                    JsonElement? tags = ev.Content is { ValueKind: JsonValueKind.Object } content && content.TryGetProperty("tags", out var value) &&
+                        value.ValueKind == JsonValueKind.Object ? value : null;
+                    lock (room)
+                    {
+                        room.HasFavouriteTag = tags?.TryGetProperty("m.favourite", out _) == true;
+                        room.HasLowPriorityTag = tags?.TryGetProperty("m.lowpriority", out _) == true;
+                        room.IsServerNoticeRoom = tags?.TryGetProperty("m.server_notice", out _) == true;
+                    }
+                    continue;
+                }
+                if (roomId == null && ev.Type == "m.direct")
+                {
+                    client.DirectRooms = ReadDirectRooms(ev.Content);
+                    continue;
+                }
+                if (roomId == null && ev.Type == "m.ignored_user_list")
+                {
+                    // Our own changes are applied already, so only those from other apps differ.
+                    var ignored = ReadIgnoredUsers(ev.Content);
+                    if (!ignored.SetEquals(client.IgnoredUserIds))
+                    {
+                        client.IgnoredUserIds = ignored;
+                        if (_hasSynced)
+                            updates.Add(new IgnoredUsersChanged());
+                    }
+                    continue;
+                }
+                Diagnostics.ReportUnhandled(client.Logger, kind, ev.Type, ev);
+            }
+            catch (Exception ex) when (MatrixClient.IsEventError(ex))
+            {
+                client.Logger.LogWarning(ex, "Could not interpret account data {Type}.", ev.Type);
+            }
+        }
+    }
+
+    /// <summary>Room IDs by user ID. Entries that aren't lists of strings are skipped.</summary>
+    private static ImmutableDictionary<string, ImmutableList<string>> ReadDirectRooms(JsonElement? content)
+    {
+        var directRooms = ImmutableDictionary.CreateBuilder<string, ImmutableList<string>>(StringComparer.Ordinal);
+        if (content is not { ValueKind: JsonValueKind.Object } users)
+            return directRooms.ToImmutable();
+        foreach (var user in users.EnumerateObject())
+        {
+            if (user.Value.ValueKind != JsonValueKind.Array)
+                continue;
+            directRooms[user.Name] = [.. user.Value.EnumerateArray()
+                .Where(roomId => roomId.ValueKind == JsonValueKind.String).Select(roomId => roomId.GetString()!)];
+        }
+        return directRooms.ToImmutable();
+    }
+
+    /// <summary>
+    /// Sets <see cref="Room.IsDirect"/> from m.direct. Rooms joined or left in this sync already got their own update.
+    /// </summary>
+    private void UpdateDirectRooms(HashSet<Room> joinedOrLeft, List<Update> updates)
+    {
+        var directRoomIds = client.DirectRooms.Values.SelectMany(roomIds => roomIds).ToHashSet(StringComparer.Ordinal);
+        foreach (var room in client.KnownRooms.Values)
+        {
+            var isDirect = room.Space == null && directRoomIds.Contains(room.RoomId.Full);
+            if (isDirect == room.IsDirect)
+                continue;
+            lock (room)
+                room.IsDirect = isDirect;
+            if (_hasSynced && room.IsJoined && !joinedOrLeft.Contains(room))
+                updates.Add(new RoomChanged(room, RoomChange.Direct));
+        }
+    }
+}

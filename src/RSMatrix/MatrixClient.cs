@@ -195,11 +195,15 @@ public sealed class MatrixClient : IAsyncDisposable
 
     internal void ReportRequest(DeviceVerificationRequest request) => _updates.Writer.TryWrite((Request)request);
 
-    private ConcurrentDictionary<string, Room> _rooms = new(StringComparer.Ordinal);
+    /// <summary>Every room the client has seen, joined or not, spaces included, by room ID.</summary>
+    internal ConcurrentDictionary<string, Room> KnownRooms { get; } = new(StringComparer.Ordinal);
     /// <summary>The direct chats m.direct lists, room IDs by the user ID of the other person. See <see cref="Room.IsDirect"/>.</summary>
     private ImmutableDictionary<string, ImmutableList<string>> _directRooms = ImmutableDictionary<string, ImmutableList<string>>.Empty;
+    internal ImmutableDictionary<string, ImmutableList<string>> DirectRooms { get => _directRooms; set => _directRooms = value; }
     /// <summary>Completed by the first sync after which their condition holds, see <see cref="WaitForSyncAsync"/>.</summary>
     private readonly ConcurrentDictionary<TaskCompletionSource, Func<bool>> _syncWaiters = new();
+    /// <summary>The error that ended the sync, which also ends every wait for a sync.</summary>
+    private volatile Exception? _syncFailure;
 
     private ConcurrentDictionary<string, User> _users = new(StringComparer.Ordinal);
 
@@ -208,26 +212,25 @@ public sealed class MatrixClient : IAsyncDisposable
     /// <see cref="Room.IsReplaced"/>). Filled by the first sync before <see cref="LoginAsync"/> and
     /// <see cref="ResumeAsync"/> return; it loads no further data per room. Changes come as <see cref="RoomChanged"/>.
     /// </summary>
-    public IReadOnlyList<Room> Rooms => _rooms.Values.Where(IsListed).ToList();
+    public IReadOnlyList<Room> Rooms => KnownRooms.Values.Where(IsListed).ToList();
 
-    private static bool IsListed(Room room) => room.IsJoined && room.Space == null && !room.IsReplaced;
+    internal static bool IsListed(Room room) => room.IsJoined && room.Space == null && !room.IsReplaced;
 
     /// <summary>
     /// The spaces the current user is in, in the order the user set in another client, then by name. Subspaces are
     /// listed like other spaces. Filled by the first sync like <see cref="Rooms"/>. Changes come as <see cref="SpaceChanged"/>.
     /// </summary>
-    public IReadOnlyList<Space> Spaces => SortSpaces(_rooms.Values.Where(room => room.IsJoined).Select(room => room.Space).OfType<Space>());
+    public IReadOnlyList<Space> Spaces => SortSpaces(KnownRooms.Values.Where(room => room.IsJoined).Select(room => room.Space).OfType<Space>());
 
-    /// <summary>Whether the first sync of this session was handled. It fills in the rooms without reporting changes.</summary>
-    private bool _hasSynced;
     /// <summary>
     /// False while handling a sync without a sync position. It fills the rooms' message cache, but its messages and
     /// their decryption failures happened before the login and aren't reported.
     /// </summary>
-    private bool _reportMessages = true;
+    internal bool ReportsMessages { get; private set; } = true;
     /// <summary>Completes with null once the first sync was handled, or with the error that ended the sync before.</summary>
     private readonly TaskCompletionSource<Exception?> _firstSyncHandled = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly Channel<Update> _updates = Channel.CreateUnbounded<Update>();
+    internal ChannelWriter<Update> UpdateWriter => _updates.Writer;
 
     /// <summary>Limits how many messages load their reactions from the server at once.</summary>
     internal SemaphoreSlim ReactionRequests { get; } = new(4, 4);
@@ -313,19 +316,19 @@ public sealed class MatrixClient : IAsyncDisposable
 
     private static readonly SpecVersion ProfileFieldDeletionVersion = new(1, 16, null, null);
 
-    private ImmutableHashSet<MatrixId> _ignoredUsers = [];
+    internal ImmutableHashSet<MatrixId> IgnoredUserIds { get; set; } = [];
 
     /// <summary>
     /// The users the current user ignores, from m.ignored_user_list. The server sends no more events from them except
     /// room state, and drops their invites; the client hides their messages and reactions it already holds. Changes
     /// from other apps come as <see cref="IgnoredUsersChanged"/>.
     /// </summary>
-    public IReadOnlySet<MatrixId> IgnoredUsers => _ignoredUsers;
+    public IReadOnlySet<MatrixId> IgnoredUsers => IgnoredUserIds;
 
-    internal bool IsIgnored(MatrixId userId) => _ignoredUsers.Count > 0 && _ignoredUsers.Contains(userId);
+    internal bool IsIgnored(MatrixId userId) => IgnoredUserIds.Count > 0 && IgnoredUserIds.Contains(userId);
 
     internal bool IsIgnored(string userId)
-        => _ignoredUsers.Count > 0 && UserId.TryParse(userId, out var id) && id != null && _ignoredUsers.Contains(id);
+        => IgnoredUserIds.Count > 0 && UserId.TryParse(userId, out var id) && id != null && IgnoredUserIds.Contains(id);
 
     /// <summary>
     /// Ignores a user in every room. Their messages and reactions disappear from what the client returns right away;
@@ -367,20 +370,16 @@ public sealed class MatrixClient : IAsyncDisposable
             await MatrixHelper.PutAccountDataAsync(HttpClientParameters, CurrentUser.UserId, "m.ignored_user_list", content, cancellationToken)
                 .ConfigureAwait(false);
         }
-        _ignoredUsers = ToUserIds(users.Select(user => user.Key));
+        IgnoredUserIds = ToUserIds(users.Select(user => user.Key));
     }
 
     /// <summary>The user IDs in m.ignored_user_list.</summary>
-    private static ImmutableHashSet<MatrixId> ReadIgnoredUsers(JsonElement? content)
-        => content is { ValueKind: JsonValueKind.Object } list && list.TryGetProperty("ignored_users", out var users)
-            && users.ValueKind == JsonValueKind.Object ? ToUserIds(users.EnumerateObject().Select(user => user.Name)) : [];
-
     /// <summary>Invalid user IDs are skipped.</summary>
-    private static ImmutableHashSet<MatrixId> ToUserIds(IEnumerable<string> userIds)
+    internal static ImmutableHashSet<MatrixId> ToUserIds(IEnumerable<string> userIds)
         => [.. userIds.Select(id => UserId.TryParse(id, out var userId) ? userId : null).OfType<MatrixId>()];
 
     /// <summary>Reads the current user's name and picture from their profile. Returns whether they changed.</summary>
-    private async Task<bool> FetchOwnProfileAsync()
+    internal async Task<bool> FetchOwnProfileAsync()
     {
         ProfileResponse response;
         try
@@ -437,6 +436,7 @@ public sealed class MatrixClient : IAsyncDisposable
     // with each PUT, since the server drops a status text the PUT leaves out.
     private volatile Presence _requestedPresence = Presence.Online;
     private volatile string? _requestedStatusMessage;
+    internal string? RequestedStatusMessage { get => _requestedStatusMessage; set => _requestedStatusMessage = value; }
     private readonly SemaphoreSlim _presenceRequests = new(1, 1);
     // Null for clients created for tests, which don't own their lifetime.
     private CancellationTokenSource? _lifetime;
@@ -447,8 +447,6 @@ public sealed class MatrixClient : IAsyncDisposable
     private string? _resumeSyncToken;
     // Our filter without messages, for the sync that loads the current state of a resumed session.
     private string? _currentStateFilter;
-    // Set while handling a sync when one of our own member events changed name or picture.
-    private bool _ownMemberChanged;
 
     private MatrixClient(HttpClientParameters parameters,
         MatrixId userId,
@@ -462,7 +460,12 @@ public sealed class MatrixClient : IAsyncDisposable
         CurrentUser = GetOrAddUser(userId);
         SupportedSpecVersions = supportedSpecVersions ?? throw new ArgumentNullException(nameof(supportedSpecVersions));
         ServerCapabilities = capabilities ?? throw new ArgumentNullException(nameof(capabilities));
+        EventReader = new TimelineEventReader(this);
+        SyncHandler = new SyncResponseHandler(this);
     }
+
+    internal TimelineEventReader EventReader { get; }
+    internal SyncResponseHandler SyncHandler { get; }
 
     /// <summary>
     /// Creates a MatrixClient for testing purposes without connecting to a server.
@@ -478,7 +481,7 @@ public sealed class MatrixClient : IAsyncDisposable
     /// Exposes HandleSyncResponseAsync for testing.
     /// </summary>
     internal Task HandleSyncResponseForTestingAsync(SyncResponse response)
-        => HandleSyncResponseAsync(response);
+        => SyncHandler.HandleAsync(response);
 
     /// <summary>
     /// Returns the session kept in <paramref name="storeDirectory"/> for the user, or null if there is none.
@@ -555,7 +558,7 @@ public sealed class MatrixClient : IAsyncDisposable
         string? deviceId, string? deviceDisplayName, string? storeDirectory, Uri? homeserver, ILogger? logger,
         string? recoveryKey, HttpClient httpClient, Func<TimeSpan, CancellationToken, Task> retryDelayAsync,
         OptionalUpdates optionalUpdates = OptionalUpdates.All)
-        => StartAsync(httpClient, retryDelayAsync, logger, cancellationToken, (http, lifetime) => LoginCoreAsync(http, lifetime,
+        => StartAsync(httpClient, retryDelayAsync, logger, cancellationToken, (http, lifetime) => SessionLogin.LoginAsync(http, lifetime,
             userId, password, deviceId, deviceDisplayName, storeDirectory, homeserver, recoveryKey, optionalUpdates));
 
     /// <summary>
@@ -602,7 +605,7 @@ public sealed class MatrixClient : IAsyncDisposable
     internal static Task<MatrixClient> ResumeWithHttpClientAsync(StoredSession session, CancellationToken cancellationToken,
         string? password, ILogger? logger, string? recoveryKey, HttpClient httpClient,
         Func<TimeSpan, CancellationToken, Task> retryDelayAsync, OptionalUpdates optionalUpdates = OptionalUpdates.All)
-        => StartAsync(httpClient, retryDelayAsync, logger, cancellationToken, (http, lifetime) => ResumeCoreAsync(http, lifetime,
+        => StartAsync(httpClient, retryDelayAsync, logger, cancellationToken, (http, lifetime) => SessionLogin.ResumeAsync(http, lifetime,
             session, password, recoveryKey, optionalUpdates));
 
     private static HttpClient CreateHttpClient()
@@ -638,137 +641,7 @@ public sealed class MatrixClient : IAsyncDisposable
         }
     }
 
-    private static async Task<MatrixClient> LoginCoreAsync(HttpClientParameters http, CancellationTokenSource lifetime,
-        string userId, string password, string? deviceId, string? deviceDisplayName, string? storeDirectory, Uri? homeserver,
-        string? recoveryKey, OptionalUpdates optionalUpdates)
-    {
-        var requestedUserId = ParseUserId(userId);
-        ArgumentException.ThrowIfNullOrEmpty(password);
-        if (deviceId != null && string.IsNullOrWhiteSpace(deviceId))
-            throw new ArgumentException("Device ID cannot be empty.", nameof(deviceId));
-        if (deviceId == null && storeDirectory == null)
-            throw new ArgumentException("Without a store directory, the device ID is required. Otherwise every start creates another device on the account.", nameof(deviceId));
-        if (homeserver != null && (!homeserver.IsAbsoluteUri || (homeserver.Scheme != Uri.UriSchemeHttps && homeserver.Scheme != Uri.UriSchemeHttp)))
-            throw new ArgumentException("The homeserver must be an absolute http or https URL, like https://matrix.example.org.", nameof(homeserver));
-
-        // Fail on a busy store before creating a session on the server.
-        var store = storeDirectory != null ? SessionStore.Open(storeDirectory, requestedUserId.Full) : null;
-        try
-        {
-            // Without a session that worked before, a failure here is more likely a wrong configuration
-            // than an outage, so it is reported right away instead of retried.
-            http.BaseUri = homeserver != null ? ToBaseUri(homeserver) : await DiscoverHomeserverAsync(http, requestedUserId).ConfigureAwait(false);
-            // Logged out first, so a login with the same device ID creates the device anew instead of taking over its keys.
-            if (store?.Session is { } previous)
-                await TryLogOutAsync(http with { BaseUri = previous.Homeserver, BearerToken = previous.AccessToken }, previous.DeviceId).ConfigureAwait(false);
-
-            var login = await PasswordLoginAsync(http, requestedUserId, password, deviceId, deviceDisplayName ?? "RSMatrix", retry: false).ConfigureAwait(false);
-            if (!UserId.TryParse(login.UserId, out var confirmedUserId) || confirmedUserId == null)
-                throw new InvalidOperationException($"The server confirmed the login with an invalid user ID: {login.UserId}");
-
-            // The server may spell the user ID differently than it was given, for example with other letter cases.
-            if (store != null && confirmedUserId.Full != store.UserId)
-            {
-                store.Dispose();
-                store = null;
-                try
-                {
-                    store = SessionStore.Open(storeDirectory!, confirmedUserId.Full);
-                }
-                catch
-                {
-                    await TryLogOutAsync(http, login.DeviceId).ConfigureAwait(false);
-                    throw;
-                }
-                if (store.Session is { } previousOfConfirmed && previousOfConfirmed.DeviceId != login.DeviceId)
-                    await TryLogOutAsync(http with { BaseUri = previousOfConfirmed.Homeserver, BearerToken = previousOfConfirmed.AccessToken },
-                        previousOfConfirmed.DeviceId).ConfigureAwait(false);
-            }
-
-            EncryptionStore? encryptionStore = null;
-            if (store != null)
-            {
-                encryptionStore = EncryptionStore.Create(store.Directory, confirmedUserId.Full, login.DeviceId);
-                store.Save(CreateSessionData(http, confirmedUserId, login.DeviceId, syncToken: null, presence: null));
-            }
-            return await CreateClientAsync(http, lifetime, confirmedUserId, login.DeviceId, password, recoveryKey, store,
-                encryptionStore, syncToken: null, optionalUpdates).ConfigureAwait(false);
-        }
-        catch
-        {
-            store?.Dispose();
-            throw;
-        }
-    }
-
-    private static async Task<MatrixClient> ResumeCoreAsync(HttpClientParameters http, CancellationTokenSource lifetime,
-        StoredSession session, string? password, string? recoveryKey, OptionalUpdates optionalUpdates)
-    {
-        ArgumentNullException.ThrowIfNull(session);
-        if (string.IsNullOrEmpty(password))
-            password = null;
-        var userId = ParseUserId(session.UserId);
-        var store = SessionStore.Open(session.StoreDirectory, session.UserId);
-        try
-        {
-            var stored = store.Session;
-            if (stored == null || stored.DeviceId != session.DeviceId)
-                throw new InvalidOperationException($"The store no longer holds the session of {session.UserId} with device {session.DeviceId}.");
-            var deviceId = stored.DeviceId;
-            http.BaseUri = stored.Homeserver;
-            http.BearerToken = stored.AccessToken;
-            http.Logger.LogInformation("Resuming the stored session at {Url}", http.BaseUri);
-            try
-            {
-                var whoAmI = await MatrixRetry.ExecuteAsync(http, "Checking the stored session",
-                    () => MatrixHelper.GetWhoAmIAsync(http)).ConfigureAwait(false);
-                if (whoAmI.UserId != userId.Full || (whoAmI.DeviceId != null && whoAmI.DeviceId != deviceId))
-                    throw new InvalidOperationException(
-                        $"The stored session belongs to {whoAmI.UserId} with device {whoAmI.DeviceId}, not {userId.Full} with device {deviceId}.");
-            }
-            catch (MatrixResponseException ex) when (ex.ErrorCode == "M_UNKNOWN_TOKEN")
-            {
-                http.BearerToken = null;
-                ThrowIfSessionEnded(ex, store);
-                if (password == null)
-                    throw new PasswordRequiredException("The server ended the stored session, so logging in again needs the password. Resume with the password.", ex);
-                http.Logger.LogWarning("The server ended the stored session but allows logging in again (soft logout). Logging in with the same device.");
-                await PasswordLoginAsync(http, userId, password, deviceId, deviceDisplayName: null, retry: true).ConfigureAwait(false);
-            }
-            store.Save(CreateSessionData(http, userId, deviceId, stored.SyncToken, stored.Presence));
-            var encryptionStore = EncryptionStore.Open(store.Directory, userId.Full, deviceId);
-            return await CreateClientAsync(http, lifetime, userId, deviceId, password, recoveryKey, store, encryptionStore,
-                stored.SyncToken, optionalUpdates).ConfigureAwait(false);
-        }
-        catch
-        {
-            store.Dispose();
-            throw;
-        }
-    }
-
-    private static MatrixId ParseUserId(string userId)
-    {
-        if (string.IsNullOrWhiteSpace(userId))
-            throw new ArgumentException("User ID cannot be null or empty.", nameof(userId));
-        if (!UserId.TryParse(userId, out var parsedUserId) || parsedUserId == null)
-            throw new ArgumentException("The user id seems invalid, it should look like: '@user:example.org'.", nameof(userId));
-        return parsedUserId;
-    }
-
-    /// <summary>
-    /// Throws <see cref="SessionEndedException"/> if the server deleted the device, after discarding the stored session
-    /// and encryption keys, as the spec requires.
-    /// </summary>
-    private static void ThrowIfSessionEnded(MatrixResponseException error, SessionStore? store)
-    {
-        if (error.SoftLogout)
-            return;
-        store?.Delete();
-        throw new SessionEndedException("The server logged out this device and deleted it. Log in again, which creates a new device.", error);
-    }
-
-    private static async Task<MatrixClient> CreateClientAsync(HttpClientParameters http, CancellationTokenSource lifetime,
+    internal static async Task<MatrixClient> CreateClientAsync(HttpClientParameters http, CancellationTokenSource lifetime,
         MatrixId userId, string deviceId, string? password, string? recoveryKey, SessionStore? sessionStore,
         EncryptionStore? encryptionStore, string? syncToken, OptionalUpdates optionalUpdates)
     {
@@ -834,8 +707,6 @@ public sealed class MatrixClient : IAsyncDisposable
             return null;
         }
     }
-
-    private static string ToBaseUri(Uri homeserver) => homeserver.AbsoluteUri.TrimEnd('/');
 
     /// <summary>
     /// Stops syncing and waits until the client has stopped: running requests are cancelled, the session and keys
@@ -920,157 +791,6 @@ public sealed class MatrixClient : IAsyncDisposable
             return null;
         }
     }
-
-    /// <summary>
-    /// Finds the homeserver through the .well-known file on the user ID's host. Without that file, the host itself is
-    /// tried. Either way, the address must answer /versions like a homeserver.
-    /// </summary>
-    private static async Task<string> DiscoverHomeserverAsync(HttpClientParameters http, MatrixId userId)
-    {
-        var logger = http.Logger;
-        if (!Uri.TryCreate($"https://{userId.Domain}", UriKind.Absolute, out var serverName))
-            throw new ArgumentException($"The user ID's server '{userId.Domain}' isn't a valid host name.", nameof(userId));
-        // The .well-known file lives on the host without the server name's port.
-        var hostUri = new UriBuilder(Uri.UriSchemeHttps, serverName.Host).Uri.AbsoluteUri.TrimEnd('/');
-        logger.LogInformation("Looking up the homeserver of {Host}", hostUri);
-        http.BaseUri = hostUri;
-
-        string baseUri;
-        try
-        {
-            var wellKnown = await MatrixHelper.FetchWellKnownUriAsync(http).ConfigureAwait(false);
-            baseUri = wellKnown.HomeServer?.BaseUrl?.TrimEnd('/') ?? "";
-        }
-        catch (MatrixResponseException ex) when (ex.StatusCode == System.Net.HttpStatusCode.NotFound)
-        {
-            logger.LogInformation("{Host} has no .well-known file, trying the host itself as homeserver.", hostUri);
-            baseUri = hostUri;
-        }
-        catch (Exception ex) when (ex is MatrixResponseException { IsTransient: false } or System.Text.Json.JsonException)
-        {
-            throw new InvalidOperationException($"The .well-known file of {hostUri} is broken, so the homeserver can't be found. Enter its address.", ex);
-        }
-
-        if (!Uri.TryCreate(baseUri, UriKind.Absolute, out var parsed) || parsed.Scheme is not ("https" or "http"))
-            throw new InvalidOperationException($"The .well-known file of {hostUri} names no valid homeserver address. Enter its address.");
-        if (IsDowngrade(hostUri, parsed))
-            throw new InvalidOperationException($"The .well-known file of {hostUri} names the unencrypted address {baseUri}. " +
-                "If that is intended, enter it as the homeserver address.");
-
-        logger.LogInformation("Checking the homeserver at {BaseUrl}", baseUri);
-        http.BaseUri = baseUri;
-        try
-        {
-            var versions = await MatrixHelper.FetchSupportedSpecVersionsAsync(http).ConfigureAwait(false);
-            if (versions.Versions is not { Count: > 0 })
-                throw new InvalidOperationException($"{baseUri} lists no Matrix versions.");
-        }
-        catch (Exception ex) when (ex is MatrixResponseException { IsTransient: false } or System.Text.Json.JsonException)
-        {
-            throw new InvalidOperationException($"{baseUri} doesn't answer like a Matrix homeserver. Enter the homeserver's address.", ex);
-        }
-        return baseUri;
-    }
-
-    /// <summary>
-    /// Logs in with the password and sets the new access token. Transient failures are only retried
-    /// when <paramref name="retry"/> is set, i.e. when this server and these credentials worked before.
-    /// </summary>
-    private static async Task<LoginResponse> PasswordLoginAsync(HttpClientParameters http, MatrixId userId, string password,
-        string? deviceId, string? deviceDisplayName, bool retry)
-    {
-        var logger = http.Logger;
-        Task<T> SendAsync<T>(string operation, Func<Task<T>> action)
-            => retry ? MatrixRetry.ExecuteAsync(http, operation, action) : action();
-
-        var authFlows = await SendAsync("Fetching login flows",
-            () => MatrixHelper.FetchSupportedAuthFlowsAsync(http)).ConfigureAwait(false);
-        var authFlowsList = authFlows.Flows.Select(f => f.Type).ToList();
-        if (!authFlowsList.Contains("m.login.password"))
-        {
-            logger.LogError("The server does not support password based authentication. Supported types: {Types}", string.Join(", ", authFlowsList));
-            throw new InvalidOperationException("The server does not support password based authentication.");
-        }
-
-        var loginResponse = await SendAsync("Logging in",
-            () => MatrixHelper.PasswordLoginAsync(http, userId.Full, password, deviceId, deviceDisplayName)).ConfigureAwait(false);
-        if (string.IsNullOrEmpty(loginResponse.AccessToken) || string.IsNullOrEmpty(loginResponse.DeviceId))
-        {
-            logger.LogError("Failed to login to server.");
-            throw new InvalidOperationException("Failed to login to server.");
-        }
-        http.BearerToken = loginResponse.AccessToken;
-        logger.LogInformation("Logged in as {UserId} with device {DeviceId}", loginResponse.UserId, loginResponse.DeviceId);
-        await UseLoginWellKnownAsync(http, loginResponse.WellKnown).ConfigureAwait(false);
-        return loginResponse;
-    }
-
-    /// <summary>
-    /// Switches to the homeserver address the login response names, if it differs and answers /versions. Otherwise
-    /// the client stays at the address it logged in at.
-    /// </summary>
-    private static async Task UseLoginWellKnownAsync(HttpClientParameters http, WellKnownUriResponse? wellKnown)
-    {
-        if (wellKnown?.HomeServer?.BaseUrl is not { } baseUrl)
-            return;
-        if (!Uri.TryCreate(baseUrl, UriKind.Absolute, out var parsed) || parsed.Scheme is not ("https" or "http"))
-        {
-            http.Logger.LogWarning("The login response names an invalid homeserver address {BaseUrl}, staying at {Current}.", baseUrl, http.BaseUri);
-            return;
-        }
-        var baseUri = ToBaseUri(parsed);
-        if (string.Equals(baseUri, http.BaseUri, StringComparison.OrdinalIgnoreCase))
-            return;
-        if (IsDowngrade(http.BaseUri, parsed))
-        {
-            http.Logger.LogWarning("The login response names the unencrypted homeserver address {BaseUrl}. Staying at {Current}.",
-                baseUri, http.BaseUri);
-            return;
-        }
-        try
-        {
-            var versions = await MatrixHelper.FetchSupportedSpecVersionsAsync(http with { BaseUri = baseUri }).ConfigureAwait(false);
-            if (versions.Versions is not { Count: > 0 })
-                throw new InvalidOperationException($"{baseUri} lists no Matrix versions.");
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            http.Logger.LogWarning(ex, "The login response names the homeserver address {BaseUrl}, which doesn't answer like a homeserver. Staying at {Current}.",
-                baseUri, http.BaseUri);
-            return;
-        }
-        http.Logger.LogInformation("The login response moves the homeserver from {Current} to {BaseUrl}.", http.BaseUri, baseUri);
-        http.BaseUri = baseUri;
-    }
-
-    /// <summary>Whether moving from <paramref name="current"/> to <paramref name="next"/> would drop TLS.</summary>
-    private static bool IsDowngrade(string current, Uri next)
-        => current.StartsWith("https://", StringComparison.OrdinalIgnoreCase) && next.Scheme == Uri.UriSchemeHttp;
-
-    /// <summary>Logs out a device we no longer use, so devices don't pile up on the account. Failures are only logged.</summary>
-    private static async Task TryLogOutAsync(HttpClientParameters http, string deviceId)
-    {
-        try
-        {
-            await MatrixHelper.LogoutAsync(http).ConfigureAwait(false);
-            http.Logger.LogInformation("Logged out device {DeviceId}.", deviceId);
-        }
-        catch (Exception ex) when (!http.CancellationToken.IsCancellationRequested)
-        {
-            http.Logger.LogWarning(ex, "Could not log out device {DeviceId}.", deviceId);
-        }
-    }
-
-    private static SessionData CreateSessionData(HttpClientParameters http, MatrixId userId, string deviceId, string? syncToken,
-        string? presence) => new()
-    {
-        UserId = userId.Full,
-        DeviceId = deviceId,
-        Homeserver = http.BaseUri,
-        AccessToken = http.BearerToken!,
-        SyncToken = syncToken,
-        Presence = presence,
-    };
 
     // Anything we don't know, like a value from a newer version, counts as online.
     private static Presence ParsePresence(string? presence)
@@ -1242,9 +962,9 @@ public sealed class MatrixClient : IAsyncDisposable
                     response.ToDevice = null;
                     response.DeviceLists = null;
                 }
-                _reportMessages = current.Since != null;
-                await HandleSyncResponseAsync(response).ConfigureAwait(false);
-                _reportMessages = true;
+                ReportsMessages = current.Since != null;
+                await SyncHandler.HandleAsync(response).ConfigureAwait(false);
+                ReportsMessages = true;
                 if (currentStateRequest != null)
                 {
                     currentStateRequest = null;
@@ -1273,6 +993,12 @@ public sealed class MatrixClient : IAsyncDisposable
         {
             _isOnline = false;
             _sessionStore?.Dispose();
+            if (failure != null)
+            {
+                _syncFailure = failure;
+                foreach (var waiter in _syncWaiters.Keys)
+                    waiter.TrySetException(failure);
+            }
             _firstSyncHandled.TrySetResult(failure ?? new OperationCanceledException(HttpClientParameters.CancellationToken));
             if (!_updates.Writer.TryComplete(failure))
                 Logger.LogError("Sync ended, but failed to complete the update channel.");
@@ -1282,11 +1008,11 @@ public sealed class MatrixClient : IAsyncDisposable
     private async Task LoginAgainAsync(MatrixResponseException error, SyncParameters request)
     {
         HttpClientParameters.BearerToken = null;
-        ThrowIfSessionEnded(error, _sessionStore);
+        SessionLogin.ThrowIfSessionEnded(error, _sessionStore);
         if (_password == null)
             throw new PasswordRequiredException("The server ended the session, so logging in again needs the password. Resume with the password.", error);
         Logger.LogWarning("The server ended the session but allows logging in again (soft logout). Logging in with the same device.");
-        await PasswordLoginAsync(HttpClientParameters, CurrentUser.UserId, _password, _deviceId!, deviceDisplayName: null, retry: true).ConfigureAwait(false);
+        await SessionLogin.PasswordLoginAsync(HttpClientParameters, CurrentUser.UserId, _password, _deviceId!, deviceDisplayName: null, retry: true).ConfigureAwait(false);
         SaveSession(request.Since);
     }
 
@@ -1309,358 +1035,7 @@ public sealed class MatrixClient : IAsyncDisposable
         if (stored != null && stored.SyncToken == syncToken && stored.AccessToken == HttpClientParameters.BearerToken
             && stored.Presence == presence)
             return;
-        _sessionStore.Save(CreateSessionData(HttpClientParameters, CurrentUser.UserId, _deviceId!, syncToken, presence));
-    }
-
-    private async Task HandleSyncResponseAsync(SyncResponse response)
-    {
-        if (response == null)
-            return;
-
-        var cancellationToken = HttpClientParameters.CancellationToken;
-        cancellationToken.ThrowIfCancellationRequested();
-
-        // Room keys arrive as to-device messages and must be stored before decrypting the timeline.
-        if (Encryption != null)
-            await Encryption.HandleSyncAsync(response).ConfigureAwait(false);
-
-        List<Update> updates = [];
-        HashSet<Room> joinedOrLeft = [];
-        if (response.AccountData?.Events is { } accountData)
-            HandleAccountDataReceived(null, accountData, updates);
-        if (response.Presence?.Events is { } presence)
-            HandlePresenceReceived(presence);
-
-        if (response.Rooms?.Joined is { } joined)
-        {
-            foreach (var pair in joined)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                if (!RoomId.TryParse(pair.Key, out var roomId) || roomId == null || pair.Value == null)
-                {
-                    Logger.LogWarning("Received invalid joined room entry: {RoomId}", pair.Key);
-                    continue;
-                }
-
-                var roomEvents = pair.Value;
-                var room = GetOrAddRoom(roomId);
-                var before = RoomSnapshot.Of(room);
-                var membersChanged = false;
-                List<Update> messageUpdates = [];
-                if (roomEvents.Summary != null)
-                    membersChanged |= HandleRoomSummaryReceived(room, roomEvents.Summary);
-                if (roomEvents.AccountData?.Events is { } roomAccountData)
-                    HandleAccountDataReceived(roomId, roomAccountData, updates);
-                if (roomEvents.State?.Events is { } state)
-                    membersChanged |= HandleStateReceived(roomId, state, fromTimeline: false);
-                if (roomEvents.Timeline != null)
-                    membersChanged |= HandleTimelineReceived(roomId, roomEvents.Timeline, messageUpdates);
-                // After the timeline, so a receipt finds the event it points at.
-                if (roomEvents.Ephemeral?.Events is { } ephemeral)
-                    HandleEphemeralReceived(room, ephemeral);
-                if (roomEvents.UnreadNotifications is { } unread)
-                {
-                    lock (room.TimelineLock)
-                    {
-                        room.ReadState.NotificationCount = unread.NotificationCount ?? 0;
-                        room.ReadState.MentionCount = unread.HighlightCount ?? 0;
-                    }
-                }
-                var newlyJoined = !room.IsJoined;
-                if (newlyJoined)
-                {
-                    lock (room)
-                    {
-                        room.IsJoined = true;
-                        room.Removal = null;
-                    }
-                    joinedOrLeft.Add(room);
-                }
-                if (room.Space is { } space)
-                {
-                    // Spaces have no messages to report.
-                    AddSpaceChanges(space, before, membersChanged, newlyJoined, updates);
-                    continue;
-                }
-                // The first sync fills in every room, and a room we just joined is new as a whole. Reporting each
-                // detail of that as a change would only be noise.
-                if (_hasSynced && newlyJoined)
-                {
-                    updates.Add(new RoomChanged(room, RoomChange.Members));
-                    // The server marks the timeline of a room joined later as limited, but nothing was skipped for us.
-                    messageUpdates.RemoveAll(u => u.Value is RoomChanged { Change: RoomChange.MessagesSkipped });
-                }
-                else if (_hasSynced)
-                    AddRoomChanges(room, before, membersChanged, updates);
-                if (_reportMessages)
-                    updates.AddRange(messageUpdates);
-            }
-        }
-
-        if (response.Rooms?.Leaves is { } leaves)
-        {
-            foreach (var (roomIdString, leftRoom) in leaves)
-            {
-                // Leaving also covers invites that were declined or withdrawn. Those rooms were never joined.
-                if (!_rooms.TryGetValue(roomIdString, out var room) || !room.IsJoined)
-                    continue;
-                var removal = ReadRemoval(room, leftRoom);
-                lock (room)
-                {
-                    room.IsJoined = false;
-                    room.Removal = removal;
-                }
-                joinedOrLeft.Add(room);
-                if (!_hasSynced)
-                    continue;
-                if (room.Space is { } space)
-                    updates.Add(new SpaceChanged(space, SpaceChange.Members));
-                else
-                    updates.Add(new RoomChanged(room, RoomChange.Members));
-            }
-        }
-
-        UpdateReplacedRooms(joinedOrLeft, updates);
-        UpdateSpaceLinks(joinedOrLeft, updates);
-        UpdateDirectRooms(joinedOrLeft, updates);
-
-        // Stripped invite state can already tell us that a room is encrypted, so a send right after joining stays encrypted.
-        if (response.Rooms?.Invites is { } invites)
-        {
-            foreach (var pair in invites)
-            {
-                HandleInviteEncryptionState(pair.Key, pair.Value);
-                try
-                {
-                    if (ReadInvite(pair.Key, pair.Value) is { } invite)
-                        updates.Add((Request)invite);
-                }
-                catch (Exception ex) when (IsEventError(ex))
-                {
-                    Logger.LogWarning(ex, "Could not interpret the invite to room {RoomId}.", pair.Key);
-                }
-            }
-        }
-
-        if (_ownMemberChanged)
-        {
-            _ownMemberChanged = false;
-            await AddOwnProfileChangeAsync(updates).ConfigureAwait(false);
-        }
-
-        // Events that can't be read are skipped at their own boundary. Delivery failures must propagate and not advance
-        // the sync token.
-        foreach (var update in updates)
-            await _updates.Writer.WriteAsync(update, cancellationToken).ConfigureAwait(false);
-        _hasSynced = true;
-        CompleteSyncWaiters();
-
-        if (response.Rooms?.Knocks is { Count: > 0 } knocks)
-            Diagnostics.ReportUnhandled(Logger, UnhandledKind.SyncSection, "rooms.knock", knocks.First().Value);
-    }
-
-    private async Task AddOwnProfileChangeAsync(List<Update> updates)
-    {
-        try
-        {
-            if (await FetchOwnProfileAsync().ConfigureAwait(false))
-                updates.Add(new ProfileChanged(CurrentUser));
-        }
-        catch (Exception ex) when (!HttpClientParameters.CancellationToken.IsCancellationRequested)
-        {
-            Logger.LogWarning(ex, "Couldn't read our own profile after our member event changed.");
-        }
-    }
-
-    /// <summary>Takes the fields the server sent; it leaves out the ones that didn't change. Returns whether the member counts changed.</summary>
-    private static bool HandleRoomSummaryReceived(Room room, RoomSummary summary)
-    {
-        lock (room)
-        {
-            var countsChanged = false;
-            if (summary.Heroes is { } heroes)
-                room.Heroes = [.. heroes.Where(id => UserId.TryParse(id, out _))];
-            if (summary.JoinedMemberCount is { } joined && joined != room.JoinedMemberCount)
-            {
-                room.JoinedMemberCount = joined;
-                countsChanged = true;
-            }
-            if (summary.InvitedMemberCount is { } invited && invited != room.InvitedMemberCount)
-            {
-                room.InvitedMemberCount = invited;
-                countsChanged = true;
-            }
-            return countsChanged;
-        }
-    }
-
-    private static void AddRoomChanges(Room room, RoomSnapshot before, bool membersChanged, List<Update> updates)
-    {
-        var after = RoomSnapshot.Of(room);
-        if (after.DisplayName != before.DisplayName)
-            updates.Add(new RoomChanged(room, RoomChange.Name));
-        if (after.Topic != before.Topic)
-            updates.Add(new RoomChanged(room, RoomChange.Topic));
-        if (after.AvatarUrl != before.AvatarUrl)
-            updates.Add(new RoomChanged(room, RoomChange.Avatar));
-        if (membersChanged)
-            updates.Add(new RoomChanged(room, RoomChange.Members));
-        if (after.IsEncrypted != before.IsEncrypted)
-            updates.Add(new RoomChanged(room, RoomChange.Encryption));
-        if (after.Unread != before.Unread)
-            updates.Add(new RoomChanged(room, RoomChange.Unread));
-        if (!after.TypingUsers.SequenceEqual(before.TypingUsers))
-            updates.Add(new RoomChanged(room, RoomChange.Typing));
-        if (after.ReadReceipts != before.ReadReceipts)
-            updates.Add(new RoomChanged(room, RoomChange.Receipts));
-        if (after.PowerLevelsEventId != before.PowerLevelsEventId)
-            updates.Add(new RoomChanged(room, RoomChange.PowerLevels));
-        if (after.Priority != before.Priority)
-            updates.Add(new RoomChanged(room, RoomChange.Priority));
-    }
-
-    private sealed record RoomSnapshot(string DisplayName, string? Topic, string? AvatarUrl, bool IsEncrypted,
-        (int, int, bool) Unread, IReadOnlyList<RoomUser> TypingUsers, IReadOnlyList<ReadReceipt> ReadReceipts, string? SpaceOrder,
-        string? PowerLevelsEventId, RoomPriority Priority)
-    {
-        public static RoomSnapshot Of(Room room) => new(room.DisplayName, room.Topic, room.AvatarUrl, room.IsEncrypted,
-            (room.NotificationCount, room.MentionCount, room.HasUnread), room.TypingUsers, room.ReadReceipts, room.SpaceOrder,
-            room.StateEvents.GetValueOrDefault(("m.room.power_levels", ""))?.EventId, room.Priority);
-    }
-
-    private void AddSpaceChanges(Space space, RoomSnapshot before, bool membersChanged, bool newlyJoined, List<Update> updates)
-    {
-        if (!_hasSynced)
-            return;
-        if (newlyJoined)
-        {
-            updates.Add(new SpaceChanged(space, SpaceChange.Members));
-            return;
-        }
-        var after = RoomSnapshot.Of(space.Room);
-        if (after.DisplayName != before.DisplayName)
-            updates.Add(new SpaceChanged(space, SpaceChange.Name));
-        if (after.Topic != before.Topic)
-            updates.Add(new SpaceChanged(space, SpaceChange.Topic));
-        if (after.AvatarUrl != before.AvatarUrl)
-            updates.Add(new SpaceChanged(space, SpaceChange.Avatar));
-        if (membersChanged)
-            updates.Add(new SpaceChanged(space, SpaceChange.Members));
-        if (after.SpaceOrder != before.SpaceOrder)
-            updates.Add(new SpaceChanged(space, SpaceChange.Order));
-    }
-
-    /// <summary>
-    /// Sets <see cref="Room.ReplacementRoomId"/> from the room's m.room.tombstone, and <see cref="Room.IsReplaced"/> when
-    /// that room is joined and its m.room.create names this one as its predecessor. Checking both ends keeps a tombstone
-    /// from hiding a room behind an unrelated one. Rooms joined or left in this sync already got their own update.
-    /// </summary>
-    private void UpdateReplacedRooms(HashSet<Room> joinedOrLeft, List<Update> updates)
-    {
-        foreach (var room in _rooms.Values)
-        {
-            var replacementId = room.Space == null ? FindReplacementRoomId(room) : null;
-            var isReplaced = replacementId != null && _rooms.TryGetValue(replacementId.Full, out var replacement) &&
-                replacement.IsJoined && ReadPredecessorRoomId(replacement) == room.RoomId.Full;
-            if (isReplaced == room.IsReplaced && Equals(replacementId, room.ReplacementRoomId))
-                continue;
-            lock (room)
-            {
-                room.ReplacementRoomId = replacementId;
-                room.IsReplaced = isReplaced;
-            }
-            if (_hasSynced && room.IsJoined && !joinedOrLeft.Contains(room))
-                updates.Add(new RoomChanged(room, RoomChange.Replaced));
-        }
-
-        static MatrixId? FindReplacementRoomId(Room room)
-            => room.StateEvents.GetValueOrDefault(("m.room.tombstone", "")) is { } tombstone &&
-                tombstone.Content.ValueKind == JsonValueKind.Object &&
-                tombstone.Content.TryGetProperty("replacement_room", out var id) && id.ValueKind == JsonValueKind.String &&
-                RoomId.TryParse(id.GetString(), out var roomId)
-                ? roomId
-                : null;
-
-        static string? ReadPredecessorRoomId(Room room)
-            => room.StateEvents.GetValueOrDefault(("m.room.create", "")) is { } create &&
-                create.Content.TryGetProperty("predecessor", out var predecessor) && predecessor.ValueKind == JsonValueKind.Object &&
-                predecessor.TryGetProperty("room_id", out var id) && id.ValueKind == JsonValueKind.String
-                ? id.GetString()
-                : null;
-    }
-
-    /// <summary>
-    /// Recomputes <see cref="Space.Rooms"/> and <see cref="Room.Spaces"/> from the m.space.child events of the joined
-    /// spaces. Rooms and spaces joined or left in this sync already got their own update.
-    /// </summary>
-    private void UpdateSpaceLinks(HashSet<Room> joinedOrLeft, List<Update> updates)
-    {
-        var spaces = Spaces;
-        var spacesByRoom = new Dictionary<Room, List<Space>>();
-        foreach (var space in spaces)
-        {
-            var children = ReadSpaceChildren(space.Room);
-            foreach (var child in children)
-            {
-                if (!spacesByRoom.TryGetValue(child, out var parents))
-                    spacesByRoom[child] = parents = [];
-                parents.Add(space);
-            }
-            if (children.SequenceEqual(space.Rooms))
-                continue;
-            lock (space.Room)
-                space.Rooms = children;
-            if (_hasSynced && !joinedOrLeft.Contains(space.Room))
-                updates.Add(new SpaceChanged(space, SpaceChange.Rooms));
-        }
-
-        foreach (var room in _rooms.Values)
-        {
-            if (room.Space is { IsJoined: false, Rooms.Count: > 0 } leftSpace)
-            {
-                lock (room)
-                    leftSpace.Rooms = [];
-                continue;
-            }
-            IReadOnlyList<Space> parents = spacesByRoom.TryGetValue(room, out var found) ? found : [];
-            var previous = room.Spaces;
-            if (parents.SequenceEqual(previous))
-                continue;
-            lock (room)
-                room.Spaces = parents;
-            // A renamed space can reorder the list without changing it.
-            if (_hasSynced && IsListed(room) && !joinedOrLeft.Contains(room) && !parents.ToHashSet().SetEquals(previous))
-                updates.Add(new RoomChanged(room, RoomChange.Spaces));
-        }
-    }
-
-    /// <summary>
-    /// The joined rooms a space lists, sorted as the spec orders space children: by a valid order string, then by the
-    /// time the child was added, then by room ID. Children without servers to join through don't count.
-    /// </summary>
-    private List<Room> ReadSpaceChildren(Room space)
-    {
-        var children = new List<(Room Room, string? Order, long Timestamp)>();
-        foreach (var ((type, stateKey), childEvent) in space.StateEvents)
-        {
-            if (type != "m.space.child" || !HasVia(childEvent.Content))
-                continue;
-            if (!_rooms.TryGetValue(stateKey, out var room) || !IsListed(room))
-                continue;
-            var order = childEvent.Content.TryGetProperty("order", out var orderValue) ? ReadOrder(orderValue) : null;
-            children.Add((room, order, childEvent.OriginServerTs));
-        }
-        return children
-            .OrderBy(child => child.Order == null)
-            .ThenBy(child => child.Order, StringComparer.Ordinal)
-            .ThenBy(child => child.Timestamp)
-            .ThenBy(child => child.Room.RoomId.Full, StringComparer.Ordinal)
-            .Select(child => child.Room)
-            .ToList();
-
-        static bool HasVia(JsonElement content)
-            => content.TryGetProperty("via", out var via) && via.ValueKind == JsonValueKind.Array
-                && via.EnumerateArray().Any(server => server.ValueKind == JsonValueKind.String && server.GetString() != "");
+        _sessionStore.Save(SessionLogin.CreateSessionData(HttpClientParameters, CurrentUser.UserId, _deviceId!, syncToken, presence));
     }
 
     private static List<Space> SortSpaces(IEnumerable<Space> spaces) => spaces
@@ -1670,901 +1045,10 @@ public sealed class MatrixClient : IAsyncDisposable
         .ThenBy(space => space.RoomId.Full, StringComparer.Ordinal)
         .ToList();
 
-    /// <summary>Returns the order string of a space child or m.space_order, or null if it is invalid: at most 50 printable ASCII characters.</summary>
-    private static string? ReadOrder(JsonElement value)
-    {
-        if (value.ValueKind != JsonValueKind.String || value.GetString() is not { Length: <= 50 } order)
-            return null;
-        return order.All(c => c is >= '\x20' and <= '\x7E') ? order : null;
-    }
-
     internal void ReportRoomChange(Room room, RoomChange change) => _updates.Writer.TryWrite(new RoomChanged(room, change));
 
-    private void HandlePresenceReceived(List<BasicEvent> events)
-    {
-        ArgumentNullException.ThrowIfNull(events, nameof(events));
-        foreach (var ev in events)
-        {
-            try
-            {
-                HandlePresenceEvent(ev);
-            }
-            catch (Exception ex) when (IsEventError(ex))
-            {
-                Logger.LogWarning(ex, "Could not interpret presence event from {Sender}.", ev?.Sender);
-            }
-        }
-    }
-
     /// <summary>About a century. Larger values come from broken or hostile servers and would overflow the date.</summary>
-    private const long MaxLastActiveAgoMs = 100L * 365 * 24 * 60 * 60 * 1000;
-
-    private void HandlePresenceEvent(BasicEvent? ev)
-    {
-        if (ev == null)
-        {
-            Logger.LogWarning("Received null presence event.");
-            return;
-        }
-        if (ev.Type != "m.presence")
-        {
-            Diagnostics.ReportUnhandled(Logger, UnhandledKind.PresenceEvent, ev.Type, ev);
-            return;
-        }
-
-        if (ev.Content is not { ValueKind: JsonValueKind.Object })
-        {
-            Logger.LogWarning("Received presence event without object content.");
-            return;
-        }
-
-        var userId = UserId.TryParse(ev.Sender, out MatrixId? id) ? id : null;
-        if (userId == null)
-        {
-            Logger.LogWarning("Received presence event with invalid sender ID: {Sender}", ev.Sender);
-            return;
-        }
-        var user = GetOrAddUser(userId);
-
-        var parsedPresence = ParseContent<PresenceContent>(ev.Content.Value);
-        if (parsedPresence == null || !Enum.IsDefined(parsedPresence.Presence))
-        {
-            Logger.LogWarning("Received presence event with no valid content.");
-            return;
-        }
-
-        var statusMessage = string.IsNullOrEmpty(parsedPresence.StatusMsg) ? null : parsedPresence.StatusMsg;
-        bool changed;
-        lock (user)
-        {
-            changed = user.Presence != parsedPresence.Presence || user.StatusMessage != statusMessage
-                || user.CurrentlyActive != parsedPresence.CurrentlyActive;
-            user.Presence = parsedPresence.Presence;
-            user.StatusMessage = statusMessage;
-            user.CurrentlyActive = parsedPresence.CurrentlyActive;
-            if (parsedPresence.LastActiveAgo is >= 0 and <= MaxLastActiveAgoMs and var ago)
-                user.LastActiveAt = DateTimeOffset.UtcNow.AddMilliseconds(-ago);
-            // Our own profile comes from the profile itself, see FetchOwnProfileAsync.
-            if (parsedPresence.AvatarUrl != null && user != CurrentUser)
-                user.AvatarUrl = parsedPresence.AvatarUrl;
-            if (parsedPresence.DisplayName != null && user != CurrentUser)
-                user.ProfileName = parsedPresence.DisplayName;
-        }
-
-        // Keeps a text set on another device; our next PUT would clear it otherwise.
-        if (user == CurrentUser)
-            _requestedStatusMessage = statusMessage;
-        if (changed && _hasSynced)
-            _updates.Writer.TryWrite(new PresenceChanged(user));
-    }
-
-    private void HandleEphemeralReceived(Room room, List<BasicEvent> events)
-    {
-        foreach (var e in events.Where(ev => ev != null))
-        {
-            try
-            {
-                if (e.Type == "m.receipt")
-                    HandleReceiptsReceived(room, e.Content);
-                else if (e.Type == "m.typing")
-                    HandleTypingReceived(room, e.Content);
-                else
-                    Diagnostics.ReportUnhandled(Logger, UnhandledKind.EphemeralEvent, e.Type, e);
-            }
-            catch (Exception ex) when (IsEventError(ex))
-            {
-                Logger.LogWarning(ex, "Could not interpret {Type} in room {RoomId}.", e.Type, room.RoomId.Full);
-            }
-        }
-    }
-
-    /// <summary>Each typing event replaces the whole list of users who are typing.</summary>
-    private void HandleTypingReceived(Room room, JsonElement? content)
-    {
-        if (content is not { ValueKind: JsonValueKind.Object } typing
-            || !typing.TryGetProperty("user_ids", out var userIds) || userIds.ValueKind != JsonValueKind.Array)
-            return;
-        List<RoomUser> users = [];
-        foreach (var id in userIds.EnumerateArray())
-        {
-            if (id.ValueKind == JsonValueKind.String && UserId.TryParse(id.GetString(), out var userId) && userId != null
-                && !userId.Equals(CurrentUser.UserId) && !IsIgnored(userId))
-                users.Add(GetOrAddUser(GetOrAddUser(userId), room));
-        }
-        room.TypingUsers = users;
-    }
-
-    /// <summary>
-    /// Takes the receipts that cover the main timeline: the current user's for <see cref="Room.HasUnread"/>, other users'
-    /// public ones for <see cref="Room.ReadReceipts"/>.
-    /// </summary>
-    /// <summary>The largest time <see cref="DateTimeOffset.FromUnixTimeMilliseconds"/> takes, the end of the year 9999.</summary>
-    private const long MaxUnixTimeMs = 253_402_300_799_999;
-
-    private void HandleReceiptsReceived(Room room, JsonElement? content)
-    {
-        if (content is not { ValueKind: JsonValueKind.Object } receipts)
-            return;
-        Dictionary<string, ReadReceipt>? othersByUserId = null;
-        var othersChanged = false;
-        foreach (var target in receipts.EnumerateObject())
-        {
-            if (target.Value.ValueKind != JsonValueKind.Object)
-                continue;
-            foreach (var type in target.Value.EnumerateObject())
-            {
-                if (type.Name is not ("m.read" or "m.read.private") || type.Value.ValueKind != JsonValueKind.Object)
-                    continue;
-                foreach (var user in type.Value.EnumerateObject())
-                {
-                    var (userIdText, receipt) = (user.Name, user.Value);
-                    // Receipts for a single thread don't cover the main timeline.
-                    if (receipt.ValueKind == JsonValueKind.Object && receipt.TryGetProperty("thread_id", out var thread)
-                        && thread.ValueKind == JsonValueKind.String && thread.GetString() != "main")
-                        continue;
-                    if (userIdText == CurrentUser.UserId.Full)
-                    {
-                        lock (room.TimelineLock)
-                            room.ReadState.SetReceipt(target.Name);
-                        continue;
-                    }
-                    if (type.Name != "m.read" || !UserId.TryParse(userIdText, out var userId) || userId == null)
-                        continue;
-                    var timestamp = receipt.ValueKind == JsonValueKind.Object && receipt.TryGetProperty("ts", out var ts)
-                        && ts.ValueKind == JsonValueKind.Number && ts.TryGetInt64(out var milliseconds)
-                        && milliseconds is >= 0 and <= MaxUnixTimeMs ? DateTimeOffset.FromUnixTimeMilliseconds(milliseconds) : default;
-                    othersByUserId ??= room.ReadReceipts.ToDictionary(r => r.User.User.UserId.Full, StringComparer.Ordinal);
-                    // A user can have an unthreaded and a main timeline receipt; the newer one counts.
-                    if (othersByUserId.TryGetValue(userIdText, out var existing) && existing.Timestamp > timestamp)
-                        continue;
-                    string messageId;
-                    lock (room.TimelineLock)
-                        messageId = room.ReadState.MessageAtOrBefore(target.Name) ?? target.Name;
-                    if (existing?.MessageId == messageId)
-                        continue;
-                    othersByUserId[userIdText] = new ReadReceipt(GetOrAddUser(GetOrAddUser(userId), room), messageId, timestamp);
-                    othersChanged = true;
-                }
-            }
-        }
-        if (othersChanged)
-            room.ReadReceipts = othersByUserId!.Values.ToList();
-    }
-
-    /// <summary>Returns whether the room's members changed.</summary>
-    /// <param name="fromTimeline">
-    /// Whether the events come from the timeline, where each one is a change. The state section also brings members
-    /// the client just didn't know yet.
-    /// </param>
-    private bool HandleStateReceived(MatrixId roomId, List<RoomEvent> events, bool fromTimeline)
-    {
-        ArgumentNullException.ThrowIfNull(roomId, nameof(roomId));
-        ArgumentNullException.ThrowIfNull(events, nameof(events));
-        var room = GetOrAddRoom(roomId);
-        var membersChanged = false;
-
-        foreach (var e in events)
-        {
-            // Encryption cannot be disabled by clearing/redacting its content or
-            // by advertising an algorithm this text-only client cannot interpret.
-            if (e?.Type == "m.room.encryption" && e.StateKey == "")
-            {
-                lock (room)
-                    room.HasEncryptionState = true;
-            }
-            if (e == null || e.StateKey == null || string.IsNullOrEmpty(e.Type) ||
-                e.Content is not { ValueKind: JsonValueKind.Object })
-            {
-                Logger.LogWarning("Received malformed state event in room {RoomId}. Type {Type}", roomId.Full, e?.Type);
-                continue;
-            }
-
-            var stateEvent = new RoomStateEvent(e);
-            lock (room)
-            {
-                room.StateEvents = room.StateEvents.SetItem((e.Type, e.StateKey), stateEvent);
-            }
-
-            try
-            {
-                membersChanged |= ApplyStateEvent(room, e, fromTimeline);
-            }
-            catch (Exception ex) when (IsEventError(ex))
-            {
-                // One malformed/redacted event must not discard the rest of the sync.
-                Logger.LogWarning(ex, "Could not interpret state event {Type} in room {RoomId}.", e.Type, roomId.Full);
-            }
-        }
-        return membersChanged;
-    }
-
-    /// <summary>Returns whether the room's members changed.</summary>
-    private bool ApplyStateEvent(Room room, RoomEvent e, bool fromTimeline)
-    {
-        switch (e.Type)
-        {
-            case "m.room.member":
-                return HandleRoomMemberEvent(room, e, fromTimeline);
-            case "m.room.name" when e.StateKey == "":
-                var name = ParseContent<RoomNameContent>(e.Content!.Value)?.Name;
-                lock (room)
-                    room.Name = string.IsNullOrWhiteSpace(name) ? null : name;
-                break;
-            case "m.room.topic" when e.StateKey == "":
-                var topic = ParseContent<RoomTopicContent>(e.Content!.Value)?.Topic;
-                lock (room)
-                    room.Topic = string.IsNullOrWhiteSpace(topic) ? null : topic;
-                break;
-            case "m.room.avatar" when e.StateKey == "":
-                var url = ParseContent<RoomAvatarContent>(e.Content!.Value)?.Url;
-                lock (room)
-                    room.AvatarUrl = string.IsNullOrWhiteSpace(url) ? null : url;
-                break;
-            case "m.room.canonical_alias" when e.StateKey == "":
-                var parsed = ParseContent<CanonicalAliasContent>(e.Content!.Value);
-                RoomAlias.TryParse(parsed?.Alias, out MatrixId? alias);
-                var altAliases = parsed?.AltAliases?.Select(a => RoomAlias.TryParse(a, out MatrixId? id) ? id : null).Where(id => id != null).Select(id => id!).ToList();
-                lock (room)
-                {
-                    room.CanonicalAlias = alias;
-                    if (altAliases != null)
-                        room.AltAliases = room.AltAliases?.Union(altAliases).ToList() ?? altAliases;
-                }
-                break;
-            case "m.room.encryption":
-                if (e.StateKey == "")
-                    HandleRoomEncryptionEvent(room, e.Content);
-                break;
-            case "m.room.create" when e.StateKey == "":
-                // The room type is set at creation and never changes.
-                if (IsSpaceType(e.Content!.Value) && room.Space == null)
-                {
-                    lock (room)
-                        room.Space = new Space(room);
-                }
-                break;
-            case "m.space.child":
-                // Read from Room.StateEvents after the sync, see UpdateSpaceLinks.
-                break;
-            case "m.room.power_levels":
-                // Room.PowerLevels reads it from Room.StateEvents.
-                break;
-            case "m.room.tombstone":
-                // Read from Room.StateEvents after the sync, see UpdateReplacedRooms.
-                break;
-            default:
-                // Room.StateEvents keeps the raw content of every state event.
-                Diagnostics.ReportUnhandled(Logger, UnhandledKind.StateEvent, e.Type, e);
-                break;
-        }
-        return false;
-    }
-
-    /// <summary>Who removed the current user from a room they left, from their member event in the leave section. Null if they left by themselves.</summary>
-    private RoomRemoval? ReadRemoval(Room room, JsonElement leftRoom)
-    {
-        var ownId = CurrentUser.UserId.Full;
-        RoomEvent? memberEvent = null;
-        // The timeline holds the newest events; the state section the state before them.
-        foreach (var section in (string[])["state", "timeline"])
-        {
-            if (leftRoom.ValueKind != JsonValueKind.Object || !leftRoom.TryGetProperty(section, out var part)
-                || part.ValueKind != JsonValueKind.Object || !part.TryGetProperty("events", out var events) || events.ValueKind != JsonValueKind.Array)
-                continue;
-            foreach (var e in events.EnumerateArray())
-            {
-                if (e.ValueKind == JsonValueKind.Object && e.TryGetProperty("type", out var type) && type.ValueKind == JsonValueKind.String
-                    && type.GetString() == "m.room.member" && e.TryGetProperty("state_key", out var stateKey)
-                    && stateKey.ValueKind == JsonValueKind.String && stateKey.GetString() == ownId)
-                {
-                    try
-                    {
-                        memberEvent = e.Deserialize<RoomEvent>();
-                    }
-                    catch (JsonException ex)
-                    {
-                        Logger.LogWarning(ex, "Could not read the own member event when leaving room {RoomId}.", room.RoomId.Full);
-                    }
-                }
-            }
-        }
-        if (memberEvent?.Content is not { ValueKind: JsonValueKind.Object } content || memberEvent.Sender == ownId
-            || !UserId.TryParse(memberEvent.Sender, out var senderId) || senderId == null)
-            return null;
-        var isBanned = content.TryGetProperty("membership", out var membership) && membership.ValueKind == JsonValueKind.String
-            && membership.GetString() == "ban";
-        return new RoomRemoval(GetOrAddUser(GetOrAddUser(senderId), room), Room.ReadReason(content), isBanned);
-    }
-
-    /// <summary>Returns whether this changed the room's members, see <see cref="HandleStateReceived"/>.</summary>
-    private bool HandleRoomMemberEvent(Room room, RoomEvent e, bool fromTimeline)
-    {
-        var roomMember = ParseContent<RoomMemberContent>((JsonElement)e.Content!);
-        if (roomMember == null || !Enum.IsDefined(roomMember.Membership))
-        {
-            Logger.LogWarning("Received invalid m.room.member content in room {RoomId}.", room.RoomId.Full);
-            return false;
-        }
-        var userIdStr = e.StateKey ?? e.Sender;
-        if (!UserId.TryParse(userIdStr, out MatrixId? userId) || userId == null)
-        {
-            Logger.LogWarning("Received m.room.member event with invalid user ID: {UserId} in room {RoomId}.", userIdStr, room.RoomId.Full);
-            return false;
-        }
-        var wasKnown = room.Users.TryGetValue(userId.Full, out var known) && known.Membership != null;
-        var user = GetOrAddUser(userId);
-        RoomUser? roomUser = GetOrAddUser(user, room);
-        Encryption?.OnMembershipChanged(room.RoomId.Full, roomMember.Membership);
-
-        var changed = roomUser.RoomName != roomMember.DisplayName || roomUser.AvatarUrl != roomMember.AvatarUrl ||
-            roomUser.Membership != roomMember.Membership;
-        // A profile change reaches us as new member events in every room. A name for one room looks the same.
-        if (wasKnown && user == CurrentUser && (roomUser.RoomName != roomMember.DisplayName || roomUser.AvatarUrl != roomMember.AvatarUrl))
-            _ownMemberChanged = true;
-        if (changed)
-        {
-            lock (roomUser)
-            {
-                roomUser.RoomName = roomMember.DisplayName;
-                roomUser.AvatarUrl = roomMember.AvatarUrl;
-                roomUser.Membership = roomMember.Membership;
-            }
-        }
-
-        return fromTimeline || (wasKnown && changed);
-    }
-
-    /// <summary>
-    /// Adds members loaded with <see cref="Room.GetMembersAsync"/> or with a history page. Members the client already
-    /// knows stay as they are: the sync keeps them current, and the loaded list may be older. A history page shows the
-    /// members as they were back then, so it only fills in names and pictures; their membership stays unknown until the
-    /// sync or the full member list brings it.
-    /// </summary>
-    internal void AddLoadedMembers(Room room, List<RoomEvent> events, bool isCurrentState = true)
-    {
-        foreach (var e in events)
-        {
-            if (e?.Type != "m.room.member" || e.StateKey == null || e.Content is not { ValueKind: JsonValueKind.Object } content ||
-                !UserId.TryParse(e.StateKey, out MatrixId? userId) || userId == null)
-                continue;
-            if (room.Users.TryGetValue(userId.Full, out var known) && known.Membership != null)
-                continue;
-            RoomMemberContent? member;
-            try
-            {
-                member = ParseContent<RoomMemberContent>(content);
-            }
-            catch (JsonException ex)
-            {
-                Logger.LogWarning(ex, "Could not interpret loaded member {UserId} in room {RoomId}.", userId.Full, room.RoomId.Full);
-                continue;
-            }
-            if (member == null || !Enum.IsDefined(member.Membership))
-                continue;
-            var roomUser = GetOrAddUser(GetOrAddUser(userId), room);
-            lock (roomUser)
-            {
-                roomUser.RoomName = member.DisplayName;
-                roomUser.AvatarUrl = member.AvatarUrl;
-                if (isCurrentState)
-                    roomUser.Membership = member.Membership;
-            }
-            if (isCurrentState)
-            {
-                // Keeps who changed the membership and why, for the list of banned users.
-                lock (room)
-                {
-                    if (!room.StateEvents.ContainsKey((e.Type, e.StateKey)))
-                        room.StateEvents = room.StateEvents.SetItem((e.Type, e.StateKey), new RoomStateEvent(e));
-                }
-            }
-        }
-    }
-
-    private void HandleInviteEncryptionState(string roomIdString, SyncInvitedRoom? invitedRoom)
-    {
-        if (invitedRoom?.InviteState?.Events is not { } events ||
-            !RoomId.TryParse(roomIdString, out var roomId) || roomId == null)
-            return;
-
-        foreach (var ev in events)
-        {
-            if (ev?.Type != "m.room.encryption" || ev.StateKey != "")
-                continue;
-
-            var room = GetOrAddRoom(roomId);
-            lock (room)
-                room.HasEncryptionState = true;
-            try
-            {
-                HandleRoomEncryptionEvent(room, ev.Content);
-            }
-            catch (Exception ex) when (IsEventError(ex))
-            {
-                Logger.LogWarning(ex, "Could not interpret encryption invite state in room {RoomId}.", roomId.Full);
-            }
-        }
-    }
-
-    /// <summary>Reads the invite preview. Returns null when it doesn't hold the invite itself, so nobody can be named as inviter.</summary>
-    private RoomInvite? ReadInvite(string roomIdString, SyncInvitedRoom? invitedRoom)
-    {
-        if (!RoomId.TryParse(roomIdString, out var roomId) || roomId == null)
-        {
-            Logger.LogWarning("Received invite for room with invalid ID: {RoomId}", roomIdString);
-            return null;
-        }
-
-        var events = invitedRoom?.InviteState?.Events?.Where(e => e != null).ToList() ?? [];
-        T? Parse<T>(StrippedStateEvent e) where T : class
-        {
-            try
-            {
-                return ParseContent<T>(e.Content);
-            }
-            catch (Exception ex) when (IsEventError(ex))
-            {
-                Logger.LogWarning(ex, "Could not interpret {Type} in the invite to room {RoomId}.", e.Type, roomId.Full);
-                return null;
-            }
-        }
-        StrippedStateEvent? RoomState(string type) => events.FirstOrDefault(e => e.Type == type && e.StateKey == "");
-
-        var ownMember = events.FirstOrDefault(e => e.Type == "m.room.member" && e.StateKey == CurrentUser.UserId.Full);
-        if (ownMember == null || !UserId.TryParse(ownMember.Sender, out var inviterId) || inviterId == null)
-        {
-            Logger.LogWarning("The invite to room {RoomId} doesn't say who sent it. Ignoring it.", roomId.Full);
-            return null;
-        }
-        var inviter = new RoomUser(GetOrAddUser(inviterId));
-        if (events.FirstOrDefault(e => e.Type == "m.room.member" && e.StateKey == inviterId.Full) is { } inviterMember &&
-            Parse<RoomMemberContent>(inviterMember) is { } inviterContent)
-        {
-            inviter.RoomName = string.IsNullOrWhiteSpace(inviterContent.DisplayName) ? null : inviterContent.DisplayName;
-            inviter.AvatarUrl = inviterContent.AvatarUrl;
-        }
-
-        foreach (var e in events)
-        {
-            if (e.Type is not ("m.room.member" or "m.room.encryption" or "m.room.name" or "m.room.topic" or "m.room.avatar" or "m.room.canonical_alias" or "m.room.create"))
-                Diagnostics.ReportUnhandled(Logger, UnhandledKind.InviteStateEvent, e.Type, e);
-        }
-
-        var name = RoomState("m.room.name") is { } nameEvent ? Parse<RoomNameContent>(nameEvent)?.Name : null;
-        var topic = RoomState("m.room.topic") is { } topicEvent ? Parse<RoomTopicContent>(topicEvent)?.Topic : null;
-        var avatarUrl = RoomState("m.room.avatar") is { } avatarEvent ? Parse<RoomAvatarContent>(avatarEvent)?.Url : null;
-        MatrixId? alias = null;
-        if (RoomState("m.room.canonical_alias") is { } aliasEvent)
-            RoomAlias.TryParse(Parse<CanonicalAliasContent>(aliasEvent)?.Alias, out alias);
-
-        var invite = new RoomInvite(this, roomId, inviter,
-            roomName: string.IsNullOrWhiteSpace(name) ? null : name,
-            topic: string.IsNullOrWhiteSpace(topic) ? null : topic,
-            avatarUrl: string.IsNullOrWhiteSpace(avatarUrl) ? null : avatarUrl,
-            canonicalAlias: alias,
-            isDirect: Parse<RoomMemberContent>(ownMember)?.IsDirect == true,
-            isEncrypted: RoomState("m.room.encryption") != null,
-            isSpace: RoomState("m.room.create") is { } createEvent && IsSpaceType(createEvent.Content));
-        Logger.LogInformation("Received {Invite}", invite);
-        return invite;
-    }
-
-    /// <summary>Returns whether the room's members changed.</summary>
-    private bool HandleTimelineReceived(MatrixId roomId, SyncTimeline timeline, List<Update> updates)
-    {
-        ArgumentNullException.ThrowIfNull(roomId, nameof(roomId));
-        var room = GetOrAddRoom(roomId);
-        var membersChanged = false;
-
-        lock (room.TimelineLock)
-        {
-            var cache = room.Cache;
-            // A limited timeline skipped events since the previous sync. The cache holds no gaps, so it starts over,
-            // and a history walk crosses the gap.
-            if (timeline.Limited == true)
-            {
-                cache.Clear();
-                room.ReadState.Clear();
-                updates.Add(new RoomChanged(room, RoomChange.MessagesSkipped));
-            }
-            var wasEmpty = cache.IsEmpty;
-            foreach (var e in timeline.Events ?? [])
-            {
-                if (e == null)
-                {
-                    Logger.LogWarning("Received null timeline event in room {RoomId}.", roomId.Full);
-                    continue;
-                }
-                var isOwn = e.Sender == CurrentUser.UserId.Full;
-                var isMessage = false;
-                var isThreadReply = false;
-                try
-                {
-                    // The presence of state_key (including "") identifies state, not
-                    // a hardcoded list of event types. State precedes message dispatch.
-                    if (e.StateKey != null)
-                        membersChanged |= HandleStateReceived(roomId, [e], fromTimeline: true);
-                    else if (!cache.Contains(e.EventId) && ReadEntry(room, e, live: true) is { } entry)
-                    {
-                        AddLiveEntry(room, entry, updates);
-                        isMessage = entry is MessageEntry { IsDeleted: false };
-                        isThreadReply = entry is MessageEntry { ThreadRootId: not null };
-                    }
-                }
-                catch (Exception ex) when (IsEventError(ex))
-                {
-                    Logger.LogWarning(ex, "Could not interpret timeline event {Type} in room {RoomId}.", e.Type, roomId.Full);
-                }
-                room.ReadState.Add(e.EventId, isOwn, isMessage, isThreadReply);
-            }
-            // History walks continue from the first events the sync delivers for a room.
-            if (wasEmpty)
-                cache.OlderToken = timeline.PrevBatch;
-            cache.Trim();
-        }
-        return membersChanged;
-    }
-
-    /// <summary>Adds an event from the sync to the room's cache and reports what it changed.</summary>
-    private void AddLiveEntry(Room room, TimelineEntry entry, List<Update> updates)
-    {
-        var cache = room.Cache;
-        var redacted = entry is RedactionEntry redaction ? cache.Find(redaction.TargetId) : null;
-        var targetId = entry switch
-        {
-            EditEntry edit => edit.TargetId,
-            ReactionEntry reaction => reaction.TargetId,
-            RedactionEntry => redacted switch
-            {
-                MessageEntry message => message.EventId,
-                EditEntry edit => edit.TargetId,
-                ReactionEntry reaction => reaction.TargetId,
-                _ => null,
-            },
-            _ => null,
-        };
-        var target = targetId == null ? null : cache.FindMessage(targetId);
-        var before = target == null ? null : cache.Build(target);
-        cache.Append(entry);
-
-        if (entry is MessageEntry newMessage)
-        {
-            // A message deleted before we saw it never comes out as new. History shows where it was.
-            if (newMessage.IsDeleted)
-                return;
-            updates.Add(new NewMessage(cache.Build(newMessage)));
-            AddThreadChange(room, newMessage, updates);
-            return;
-        }
-        if (targetId == null)
-        {
-            Logger.LogDebug("Event {EventId} in room {RoomId} deletes an event the client never saw.", entry.EventId, room.RoomId.Full);
-            return;
-        }
-        if (target == null || before == null)
-        {
-            // Edits and reactions of edits or reactions aren't changes to a message.
-            if (cache.Find(targetId) != null)
-                return;
-            // Without the message, the client can't tell whether the change took effect. It reports it anyway.
-            MessageChange? unknownChange = entry switch
-            {
-                EditEntry => MessageChange.Edited,
-                ReactionEntry => MessageChange.Reactions,
-                RedactionEntry when redacted is EditEntry => MessageChange.Edited,
-                RedactionEntry when redacted is ReactionEntry => MessageChange.Reactions,
-                _ => null,
-            };
-            if (unknownChange != null)
-                updates.Add(new MessageChanged(new MessageReference(room, targetId), null, unknownChange.Value));
-            return;
-        }
-
-        if (entry is EditEntry editEntry && !TimelineCache.IsValidEdit(target, editEntry))
-        {
-            Logger.LogDebug("Ignoring invalid edit {EventId} of message {TargetId} in room {RoomId}.", editEntry.EventId, target.EventId, room.RoomId.Full);
-            return;
-        }
-        var after = cache.Build(target);
-        MessageChange? change = entry switch
-        {
-            EditEntry or RedactionEntry when redacted is not MessageEntry && after.CurrentEditId != before.CurrentEditId => MessageChange.Edited,
-            ReactionEntry reaction when !before.HasReaction(reaction.Key, reaction.User) && after.HasReaction(reaction.Key, reaction.User) => MessageChange.Reactions,
-            RedactionEntry when redacted is MessageEntry && !before.IsDeleted => MessageChange.Deleted,
-            RedactionEntry when redacted is ReactionEntry reaction && before.HasReaction(reaction.Key, reaction.User) && !after.HasReaction(reaction.Key, reaction.User) => MessageChange.Reactions,
-            _ => null,
-        };
-        if (change == null)
-            return;
-        updates.Add(new MessageChanged(new MessageReference(room, target.EventId), after, change.Value));
-        if (change != MessageChange.Reactions)
-            AddThreadChange(room, target, updates);
-    }
-
-    /// <summary>Reports the thread root as changed when one of its replies was added, edited or deleted.</summary>
-    private static void AddThreadChange(Room room, MessageEntry reply, List<Update> updates)
-    {
-        if (reply.ThreadRootId is not { } rootId)
-            return;
-        var root = room.Cache.FindMessage(rootId);
-        updates.Add(new MessageChanged(new MessageReference(room, rootId), root == null ? null : room.Cache.Build(root), MessageChange.Thread));
-    }
-
-    /// <summary>Reads a page of history, newest event first, and returns the entries for a cache in the same order.</summary>
-    internal List<TimelineEntry> ReadHistoryEntries(Room room, List<RoomEvent> events)
-    {
-        List<TimelineEntry> entries = [];
-        foreach (var e in events)
-        {
-            try
-            {
-                if (e.StateKey == null && ReadEntry(room, e, live: false) is { } entry)
-                    entries.Add(entry);
-            }
-            catch (Exception ex) when (IsEventError(ex))
-            {
-                Logger.LogWarning(ex, "Could not interpret event {Type} in the history of room {RoomId}.", e.Type, room.RoomId.Full);
-            }
-        }
-        return entries;
-    }
-
-    /// <summary>
-    /// Reads a room event that isn't state, decrypting it if needed. Returns null for events the cache doesn't keep.
-    /// <paramref name="live"/> is true for events from the sync and false for history.
-    /// </summary>
-    private TimelineEntry? ReadEntry(Room room, RoomEvent e, bool live)
-    {
-        // The server stops sending events of ignored users, but a sync or page may have started before.
-        if (IsIgnored(e.Sender))
-            return null;
-        var isEncrypted = e.Type == "m.room.encrypted";
-        if (e.Unsigned?.RedactedBecause != null)
-        {
-            if (isEncrypted || e.Type == "m.room.message")
-                return CreateTombstone(room, e, isEncrypted);
-            Logger.LogDebug("Skipping event {EventId} in room {RoomId}: it was deleted.", e.EventId, room.RoomId.Full);
-            return null;
-        }
-
-        if (isEncrypted)
-        {
-            if (DecryptRoomEvent(room, e) is not { } decrypted)
-                return null;
-            e = decrypted;
-        }
-
-        if (e.Content is not { ValueKind: JsonValueKind.Object } content)
-        {
-            Logger.LogWarning("Received event {Type} without object content in room {RoomId}.", e.Type, room.RoomId.Full);
-            return null;
-        }
-
-        switch (e.Type)
-        {
-            case "m.room.message":
-                // Decrypted content stays out of the logs.
-                var messageContent = ParseContent<RoomMessageContent>(content, withExamples: !isEncrypted);
-                if (messageContent == null)
-                    return null;
-                return messageContent.RelatesTo?.RelType == "m.replace"
-                    ? ReadEdit(room, e, messageContent, isEncrypted)
-                    : ReadMessage(room, e, messageContent, isEncrypted);
-            case "m.reaction":
-                return ReadReaction(room, e, ParseContent<ReactionContent>(content, withExamples: !isEncrypted));
-            case "m.room.redaction" when !isEncrypted:
-                return ReadRedaction(room, e, ParseContent<RedactionContent>(content));
-            default:
-                if (live)
-                    Diagnostics.ReportUnhandled(Logger, UnhandledKind.TimelineEvent, e.Type, isEncrypted ? null : e);
-                return null;
-        }
-    }
-
-    private MessageEntry? ReadMessage(Room room, RoomEvent e, RoomMessageContent content, bool isEncrypted)
-    {
-        if (content.MsgType == "m.server_notice" && !room.IsServerNoticeRoom)
-        {
-            Logger.LogDebug("Ignoring server notice {EventId} outside the server notices room {RoomId}.", e.EventId, room.RoomId.Full);
-            return null;
-        }
-        if (GetRoomUser(room, e.Sender) is not { } sender)
-            return null;
-        var kind = ToMessageKind(content.MsgType);
-        if (kind == MessageKind.Unknown)
-            Diagnostics.ReportUnhandled(Logger, UnhandledKind.MsgType, content.MsgType, isEncrypted ? null : e);
-        ReportUnhandledRelation(content.RelatesTo, isEncrypted ? null : e);
-
-        var relatesTo = content.RelatesTo;
-        var threadRootId = relatesTo?.RelType == "m.thread" ? relatesTo.EventId : null;
-        // A thread message carries a reply to the previous thread message as a fallback for clients without threads.
-        var replyToId = threadRootId != null && relatesTo!.IsFallingBack == true ? null : relatesTo?.InReplyTo?.EventId;
-
-        var message = new MessageEntry(e.EventId, sender, DateTimeOffset.FromUnixTimeMilliseconds(e.OriginServerTs),
-            sender.User.UserId.Equals(CurrentUser.UserId), isEncrypted, replyToId, threadRootId,
-            ToMessageContent(room, e, content),
-            IsDeleted: false, BundledEdit: null, BundledThread: null, TransactionId: e.Unsigned?.TransactionId);
-
-        if (e.Unsigned?.Relations?.Replace is { } bundledEdit && ReadBundledEdit(room, bundledEdit) is { } edit && edit.TargetId == message.EventId
-            && TimelineCache.IsValidEdit(message, edit))
-        {
-            message = message with { BundledEdit = edit.Edit };
-        }
-        if (e.Unsigned?.Relations?.Thread is { } thread)
-        {
-            var latestReply = thread.LatestEvent is { } latest ? ReadEntry(room, latest, live: false) as MessageEntry : null;
-            message = message with { BundledThread = new BundledThreadSummary(thread.Count, latestReply, thread.CurrentUserParticipated) };
-        }
-        return message;
-    }
-
-    /// <summary>A deleted message in history. Its content and relations are gone.</summary>
-    private MessageEntry? CreateTombstone(Room room, RoomEvent e, bool isEncrypted)
-    {
-        if (GetRoomUser(room, e.Sender) is not { } sender)
-            return null;
-        return new MessageEntry(e.EventId, sender, DateTimeOffset.FromUnixTimeMilliseconds(e.OriginServerTs),
-            sender.User.UserId.Equals(CurrentUser.UserId), isEncrypted, null, null, MessageContent.Deleted,
-            IsDeleted: true, BundledEdit: null, BundledThread: null);
-    }
-
-    private EditEntry? ReadBundledEdit(Room room, RoomEvent edit)
-    {
-        var isEncrypted = edit.Type == "m.room.encrypted";
-        if (isEncrypted)
-        {
-            if (DecryptRoomEvent(room, edit) is not { } decrypted)
-                return null;
-            edit = decrypted;
-        }
-        if (edit.Type != "m.room.message" || edit.Content is not { ValueKind: JsonValueKind.Object } content ||
-            ParseContent<RoomMessageContent>(content, withExamples: !isEncrypted) is not { RelatesTo.RelType: "m.replace" } editContent)
-        {
-            return null;
-        }
-        return ReadEdit(room, edit, editContent, isEncrypted);
-    }
-
-    private EditEntry? ReadEdit(Room room, RoomEvent e, RoomMessageContent content, bool isEncrypted)
-    {
-        if (content.RelatesTo?.EventId is not { } targetId || content.NewContent is not { } newContent)
-        {
-            Logger.LogDebug("Ignoring edit {EventId} in room {RoomId}: it has no target or no new content.", e.EventId, room.RoomId.Full);
-            return null;
-        }
-        return new EditEntry(e.EventId, targetId, e.Sender, isEncrypted, new MessageEdit(e.EventId, DateTimeOffset.FromUnixTimeMilliseconds(e.OriginServerTs),
-            ToMessageContent(room, e, newContent)));
-    }
-
-    private ReactionEntry? ReadReaction(Room room, RoomEvent e, ReactionContent? content)
-    {
-        if (content?.RelatesTo is not { RelType: "m.annotation" } relation)
-        {
-            Diagnostics.ReportUnhandled(Logger, UnhandledKind.Relation, content?.RelatesTo.RelType ?? "m.reaction without relation", e);
-            return null;
-        }
-        return GetRoomUser(room, e.Sender) is { } user ? new ReactionEntry(e.EventId, relation.EventId, relation.Key, user) : null;
-    }
-
-    private RedactionEntry? ReadRedaction(Room room, RoomEvent e, RedactionContent? content)
-    {
-        if ((content?.Redacts ?? e.Redacts) is not { } redactedId)
-        {
-            Logger.LogWarning("Received redaction {EventId} without a target in room {RoomId}.", e.EventId, room.RoomId.Full);
-            return null;
-        }
-        return GetRoomUser(room, e.Sender) is { } redactedBy ? new RedactionEntry(e.EventId, redactedId, redactedBy) : null;
-    }
-
-    /// <param name="e">The message or edit event the content belongs to, for logging.</param>
-    private MessageContent ToMessageContent(Room room, RoomEvent e, MessageBodyContent content)
-    {
-        var kind = ToMessageKind(content.MsgType);
-        // Required by the spec, but an explicit null passes deserialization.
-        var body = content.Body ?? "";
-        var html = content.Format == "org.matrix.custom.html" ? content.FormattedBody : null;
-        if (content is RoomMessageContent { RelatesTo.InReplyTo: not null })
-        {
-            body = ReplyFallback.StripFromBody(body);
-            html = html == null ? null : ReplyFallback.StripFromHtml(html);
-        }
-        Attachment? attachment = null;
-        if (kind is MessageKind.Image or MessageKind.File or MessageKind.Audio or MessageKind.Video)
-        {
-            attachment = Attachment.FromContent(this, kind, content);
-            if (attachment == null)
-            {
-                Logger.LogWarning("Message {EventId} in room {RoomId} is a {MsgType} without a usable file.", e.EventId, room.RoomId.Full, content.MsgType);
-            }
-            else if (string.IsNullOrEmpty(content.FileName) || content.FileName == body)
-            {
-                // Without a separate file name, the body holds the file name and there is no caption.
-                body = "";
-                html = null;
-            }
-        }
-        var mentionedUsers = content.Mentions?.UserIds?
-            .Select(id => GetRoomUser(room, id))
-            .OfType<RoomUser>()
-            .ToList() ?? [];
-        return new MessageContent(kind, body, html, mentionedUsers, attachment);
-    }
-
-    private static MessageKind ToMessageKind(string msgType) => msgType switch
-    {
-        "m.text" => MessageKind.Text,
-        "m.notice" or "m.server_notice" => MessageKind.Notice,
-        "m.emote" => MessageKind.Emote,
-        "m.image" => MessageKind.Image,
-        "m.file" => MessageKind.File,
-        "m.audio" => MessageKind.Audio,
-        "m.video" => MessageKind.Video,
-        _ => MessageKind.Unknown,
-    };
-
-    private RoomUser? GetRoomUser(Room room, string? userId)
-    {
-        if (!UserId.TryParse(userId, out var parsed) || parsed == null)
-        {
-            Logger.LogWarning("Received an event with invalid user ID {UserId} in room {RoomId}.", userId, room.RoomId.Full);
-            return null;
-        }
-        return GetOrAddUser(GetOrAddUser(parsed), room);
-    }
-
-    /// <summary>Decrypts an m.room.encrypted event, or reports why it can't and returns null.</summary>
-    internal RoomEvent? DecryptRoomEvent(Room room, RoomEvent e)
-    {
-        string failure;
-        if (Encryption == null)
-        {
-            Logger.LogDebug("Ignoring encrypted event {EventId} in room {RoomId}: encryption is not enabled.", e.EventId, room.RoomId.Full);
-            failure = "encryption is not enabled for this client";
-        }
-        else if (Encryption.DecryptRoomEvent(room.RoomId.Full, e, out var engineFailure) is { } decrypted)
-        {
-            return decrypted;
-        }
-        else
-        {
-            failure = engineFailure ?? "unknown error";
-        }
-
-        // A reaction we can't decrypt isn't worth an issue.
-        if (_reportMessages && !IsAnnotation(e))
-        {
-            ReportIssue(ClientIssueKind.DecryptionFailed,
-                $"Could not decrypt event {e.EventId} from {e.Sender} in room {room.RoomId.Full}: {failure}.",
-                room, e.Sender, e.EventId);
-        }
-        return null;
-    }
-
-    private static bool IsAnnotation(RoomEvent e)
-        => e.Content is { ValueKind: JsonValueKind.Object } content &&
-           content.TryGetProperty("m.relates_to", out var relatesTo) && relatesTo.ValueKind == JsonValueKind.Object &&
-           relatesTo.TryGetProperty("rel_type", out var relType) && relType.ValueKind == JsonValueKind.String &&
-           relType.GetString() == "m.annotation";
+    internal const long MaxLastActiveAgoMs = 100L * 365 * 24 * 60 * 60 * 1000;
 
     internal void ReportIssue(ClientIssueKind kind, string message, Room? room = null, string? userId = null,
         string? eventId = null, Exception? exception = null)
@@ -2575,35 +1059,6 @@ public sealed class MatrixClient : IAsyncDisposable
         _updates.Writer.TryWrite(new ClientIssue(kind, message, room, user, eventId, exception));
     }
 
-    private void HandleRoomEncryptionEvent(Room room, JsonElement? content)
-    {
-        if (content is not { ValueKind: JsonValueKind.Object })
-        {
-            Logger.LogWarning("Received encryption state without object content in room {RoomId}.", room.RoomId.Full);
-            return;
-        }
-
-        var encryptionEvent = ParseContent<RoomEncryptionContent>(content.Value);
-        if(encryptionEvent == null)
-        {
-            Logger.LogWarning("Received m.room.encryption event deserialize returned null in room {RoomId}.", room.RoomId.Full);
-            return;
-        }
-
-        if (string.IsNullOrWhiteSpace(encryptionEvent.Algorithm))
-        {
-            Logger.LogWarning("Received encryption state without an algorithm in room {RoomId}.", room.RoomId.Full);
-            return;
-        }
-
-        lock (room)
-        {
-            room.Encryption = new RoomEncryption(encryptionEvent.Algorithm);
-        }
-        if (encryptionEvent.Algorithm != "m.megolm.v1.aes-sha2")
-            Logger.LogWarning("Received unknown encryption algorithm {Algorithm} in room {RoomId}.", encryptionEvent.Algorithm, room.RoomId.Full);
-    }
-
     internal User GetOrAddUser(MatrixId id)
     {
         return _users.GetOrAdd(id.Full, (_) => new User(id));
@@ -2611,11 +1066,11 @@ public sealed class MatrixClient : IAsyncDisposable
 
     internal Room GetOrAddRoom(MatrixId id)
     {
-        return _rooms.GetOrAdd(id.Full, (_) => new Room(id, this));
+        return KnownRooms.GetOrAdd(id.Full, (_) => new Room(id, this));
     }
 
     internal bool IsRoomEncrypted(MatrixId id)
-        => _rooms.TryGetValue(id.Full, out var room) && room.IsEncrypted;
+        => KnownRooms.TryGetValue(id.Full, out var room) && room.IsEncrypted;
 
     internal RoomUser GetOrAddUser(User user, Room room)
     {
@@ -2633,98 +1088,6 @@ public sealed class MatrixClient : IAsyncDisposable
             roomUser = new RoomUser(user, room);
             room.Users = room.Users.Add(user.UserId.Full, roomUser);
             return roomUser;
-        }
-    }
-
-    private void HandleAccountDataReceived(MatrixId? roomId, List<BasicEvent> accountData, List<Update> updates)
-    {
-        var kind = roomId == null ? UnhandledKind.AccountData : UnhandledKind.RoomAccountData;
-        foreach (var ev in accountData)
-        {
-            if (ev == null)
-                continue;
-            try
-            {
-                // Element writes the unstable name of MSC3230.
-                if (roomId != null && ev.Type is "m.space_order" or "org.matrix.msc3230.space_order")
-                {
-                    var room = GetOrAddRoom(roomId);
-                    var order = ev.Content is { ValueKind: JsonValueKind.Object } content && content.TryGetProperty("order", out var value)
-                        ? ReadOrder(value) : null;
-                    lock (room)
-                        room.SpaceOrder = order;
-                    continue;
-                }
-                if (roomId != null && ev.Type == "m.tag")
-                {
-                    var room = GetOrAddRoom(roomId);
-                    JsonElement? tags = ev.Content is { ValueKind: JsonValueKind.Object } content && content.TryGetProperty("tags", out var value) &&
-                        value.ValueKind == JsonValueKind.Object ? value : null;
-                    lock (room)
-                    {
-                        room.HasFavouriteTag = tags?.TryGetProperty("m.favourite", out _) == true;
-                        room.HasLowPriorityTag = tags?.TryGetProperty("m.lowpriority", out _) == true;
-                        room.IsServerNoticeRoom = tags?.TryGetProperty("m.server_notice", out _) == true;
-                    }
-                    continue;
-                }
-                if (roomId == null && ev.Type == "m.direct")
-                {
-                    _directRooms = ReadDirectRooms(ev.Content);
-                    continue;
-                }
-                if (roomId == null && ev.Type == "m.ignored_user_list")
-                {
-                    // Our own changes are applied already, so only those from other apps differ.
-                    var ignored = ReadIgnoredUsers(ev.Content);
-                    if (!ignored.SetEquals(_ignoredUsers))
-                    {
-                        _ignoredUsers = ignored;
-                        if (_hasSynced)
-                            updates.Add(new IgnoredUsersChanged());
-                    }
-                    continue;
-                }
-                Diagnostics.ReportUnhandled(Logger, kind, ev.Type, ev);
-            }
-            catch (Exception ex) when (IsEventError(ex))
-            {
-                Logger.LogWarning(ex, "Could not interpret account data {Type}.", ev.Type);
-            }
-        }
-    }
-
-    /// <summary>Room IDs by user ID. Entries that aren't lists of strings are skipped.</summary>
-    private static ImmutableDictionary<string, ImmutableList<string>> ReadDirectRooms(JsonElement? content)
-    {
-        var directRooms = ImmutableDictionary.CreateBuilder<string, ImmutableList<string>>(StringComparer.Ordinal);
-        if (content is not { ValueKind: JsonValueKind.Object } users)
-            return directRooms.ToImmutable();
-        foreach (var user in users.EnumerateObject())
-        {
-            if (user.Value.ValueKind != JsonValueKind.Array)
-                continue;
-            directRooms[user.Name] = [.. user.Value.EnumerateArray()
-                .Where(roomId => roomId.ValueKind == JsonValueKind.String).Select(roomId => roomId.GetString()!)];
-        }
-        return directRooms.ToImmutable();
-    }
-
-    /// <summary>
-    /// Sets <see cref="Room.IsDirect"/> from m.direct. Rooms joined or left in this sync already got their own update.
-    /// </summary>
-    private void UpdateDirectRooms(HashSet<Room> joinedOrLeft, List<Update> updates)
-    {
-        var directRoomIds = _directRooms.Values.SelectMany(roomIds => roomIds).ToHashSet(StringComparer.Ordinal);
-        foreach (var room in _rooms.Values)
-        {
-            var isDirect = room.Space == null && directRoomIds.Contains(room.RoomId.Full);
-            if (isDirect == room.IsDirect)
-                continue;
-            lock (room)
-                room.IsDirect = isDirect;
-            if (_hasSynced && room.IsJoined && !joinedOrLeft.Contains(room))
-                updates.Add(new RoomChanged(room, RoomChange.Direct));
         }
     }
 
@@ -2749,9 +1112,9 @@ public sealed class MatrixClient : IAsyncDisposable
         var roomId = await PostCreateRoomAsync(content, cancellationToken).ConfigureAwait(false);
         Logger.LogInformation("Created direct chat {RoomId} with {UserId}.", roomId.Full, userId.Full);
         var isRecorded = await AddDirectRoomAsync(userId, roomId, cancellationToken).ConfigureAwait(false);
-        await WaitForSyncAsync(() => _rooms.TryGetValue(roomId.Full, out var room) && room.IsJoined && (room.IsDirect || !isRecorded),
+        await WaitForSyncAsync(() => KnownRooms.TryGetValue(roomId.Full, out var room) && room.IsJoined && (room.IsDirect || !isRecorded),
             cancellationToken).ConfigureAwait(false);
-        return _rooms[roomId.Full];
+        return KnownRooms[roomId.Full];
     }
 
     /// <summary>
@@ -2797,8 +1160,8 @@ public sealed class MatrixClient : IAsyncDisposable
         }
         var roomId = await PostCreateRoomAsync(content, cancellationToken).ConfigureAwait(false);
         Logger.LogInformation("Created room {RoomId}.", roomId.Full);
-        await WaitForSyncAsync(() => _rooms.TryGetValue(roomId.Full, out var room) && room.IsJoined, cancellationToken).ConfigureAwait(false);
-        return _rooms[roomId.Full];
+        await WaitForSyncAsync(() => KnownRooms.TryGetValue(roomId.Full, out var room) && room.IsJoined, cancellationToken).ConfigureAwait(false);
+        return KnownRooms[roomId.Full];
     }
 
     private async Task<MatrixId> PostCreateRoomAsync(JsonObject content, CancellationToken cancellationToken)
@@ -2829,8 +1192,8 @@ public sealed class MatrixClient : IAsyncDisposable
         if (!RoomId.TryParse(joined.RoomId, out var roomId) || roomId == null)
             throw new InvalidOperationException($"The server joined a room with an invalid ID: {joined.RoomId}");
         Logger.LogInformation("Joined room {RoomId}.", roomId.Full);
-        await WaitForSyncAsync(() => _rooms.TryGetValue(roomId.Full, out var room) && room.IsJoined, cancellationToken).ConfigureAwait(false);
-        return _rooms[roomId.Full];
+        await WaitForSyncAsync(() => KnownRooms.TryGetValue(roomId.Full, out var room) && room.IsJoined, cancellationToken).ConfigureAwait(false);
+        return KnownRooms[roomId.Full];
     }
 
     private Room? FindDirectRoom(MatrixId userId)
@@ -2838,7 +1201,7 @@ public sealed class MatrixClient : IAsyncDisposable
         if (!_directRooms.TryGetValue(userId.Full, out var roomIds))
             return null;
         return roomIds
-            .Select(roomId => _rooms.GetValueOrDefault(roomId))
+            .Select(roomId => KnownRooms.GetValueOrDefault(roomId))
             .OfType<Room>()
             .Where(room => IsListed(room) && !HasLeft(room, userId))
             .OrderByDescending(room => room.LatestMessage?.Timestamp)
@@ -2848,16 +1211,21 @@ public sealed class MatrixClient : IAsyncDisposable
             => room.Users.TryGetValue(userId.Full, out var member) && member.Membership is Membership.Leave or Membership.Ban;
     }
 
-    /// <summary>Returns once a sync has been handled after which the condition holds, or right away if it holds now.</summary>
+    /// <summary>
+    /// Returns once a sync has been handled after which the condition holds, or right away if it holds now. Throws the
+    /// error that ended the sync.
+    /// </summary>
     internal async Task WaitForSyncAsync(Func<bool> condition, CancellationToken cancellationToken)
     {
         var waiter = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _syncWaiters[waiter] = condition;
         try
         {
-            // Checked after adding the waiter, so a sync in between isn't missed.
+            // Checked after adding the waiter, so a sync or the end of the sync in between isn't missed.
             if (condition())
                 return;
+            if (_syncFailure is { } failure)
+                ExceptionDispatchInfo.Throw(failure);
             using var linked = HttpClientHelper.Link(HttpClientParameters, cancellationToken);
             await waiter.Task.WaitAsync(linked?.Token ?? HttpClientParameters.CancellationToken).ConfigureAwait(false);
         }
@@ -2867,7 +1235,7 @@ public sealed class MatrixClient : IAsyncDisposable
         }
     }
 
-    private void CompleteSyncWaiters()
+    internal void CompleteSyncWaiters()
     {
         foreach (var (waiter, condition) in _syncWaiters)
         {
@@ -2904,17 +1272,6 @@ public sealed class MatrixClient : IAsyncDisposable
         }
     }
 
-    private static bool IsSpaceType(JsonElement createContent)
-        => createContent.ValueKind == JsonValueKind.Object && createContent.TryGetProperty("type", out var type)
-            && type.ValueKind == JsonValueKind.String && type.GetString() == "m.space";
-
-    // Edits, reactions, threads and replies are handled; other relation types of messages are not.
-    private void ReportUnhandledRelation(RelatesTo? relatesTo, RoomEvent? example)
-    {
-        if (relatesTo?.RelType is { } relType && relType != "m.thread")
-            Diagnostics.ReportUnhandled(Logger, UnhandledKind.Relation, relType, example);
-    }
-
     private MatrixDiagnostics Diagnostics => HttpClientParameters.Diagnostics;
 
     /// <summary>
@@ -2923,7 +1280,7 @@ public sealed class MatrixClient : IAsyncDisposable
     /// </summary>
     internal static bool IsEventError(Exception ex) => ex is not OperationCanceledException;
 
-    private T? ParseContent<T>(JsonElement content, bool withExamples = true)
+    internal T? ParseContent<T>(JsonElement content, bool withExamples = true)
     {
         var parsed = JsonSerializer.Deserialize<T>(content);
         Diagnostics.ReportUnknownFields<T>(Logger, content, withExamples);

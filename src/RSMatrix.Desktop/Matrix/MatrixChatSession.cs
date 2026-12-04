@@ -37,8 +37,6 @@ public sealed class MatrixChatSession : IChatSession
     private readonly Task _pumps;
 
     private readonly ConcurrentDictionary<string, Room> _rooms = new(StringComparer.Ordinal);
-    // RSMatrix doesn't deliver reactions, so only the ones sent here are known, and only they can be taken back.
-    private readonly ConcurrentDictionary<(string RoomId, string TargetEventId, string Key), string> _sentReactionIds = new();
     // The UI refers to media by mxc:// URI. Files of messages download through their attachment, which can decrypt them.
     private readonly ConcurrentDictionary<string, Attachment> _attachmentsByUri = new(StringComparer.Ordinal);
 
@@ -150,17 +148,15 @@ public sealed class MatrixChatSession : IChatSession
 
     public async Task SendReactionAsync(string roomId, string targetEventId, string key, CancellationToken cancellationToken)
     {
-        var reactionId = await GetRoom(roomId).SendReactionAsync(targetEventId, key, cancellationToken).ConfigureAwait(false);
-        _sentReactionIds[(roomId, targetEventId, key)] = reactionId;
+        await GetRoom(roomId).SendReactionAsync(targetEventId, key, cancellationToken).ConfigureAwait(false);
         _events.Writer.TryWrite(new ReactionReceived(roomId, targetEventId, key, CurrentUser));
     }
 
     public async Task RemoveReactionAsync(string roomId, string targetEventId, string key, CancellationToken cancellationToken)
     {
-        if (!_sentReactionIds.TryGetValue((roomId, targetEventId, key), out var reactionId))
-            throw new InvalidOperationException("Only reactions sent in this session can be removed.");
-        await GetRoom(roomId).RedactEventAsync(reactionId, cancellationToken: cancellationToken).ConfigureAwait(false);
-        _sentReactionIds.TryRemove((roomId, targetEventId, key), out _);
+        var message = await GetRoom(roomId).GetMessageAsync(targetEventId, cancellationToken).ConfigureAwait(false)
+            ?? throw new InvalidOperationException("The server doesn't have this message anymore.");
+        await message.RemoveReactionAsync(key, cancellationToken).ConfigureAwait(false);
         _events.Writer.TryWrite(new ReactionRemoved(roomId, targetEventId, key, CurrentUser));
     }
 

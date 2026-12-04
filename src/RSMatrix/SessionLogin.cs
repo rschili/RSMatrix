@@ -1,0 +1,298 @@
+using Microsoft.Extensions.Logging;
+using RSMatrix.Crypto;
+using RSMatrix.Http;
+using RSMatrix.Models;
+
+namespace RSMatrix;
+
+/// <summary>
+/// Gets a working session before the client starts: finds the homeserver, logs in with the password, or checks a stored
+/// session, and keeps the session file up to date.
+/// </summary>
+internal static class SessionLogin
+{
+    /// <summary>Logs in with the password, replacing a session the store held for the user, and starts the client.</summary>
+    internal static async Task<MatrixClient> LoginAsync(HttpClientParameters http, CancellationTokenSource lifetime,
+        string userId, string password, string? deviceId, string? deviceDisplayName, string? storeDirectory, Uri? homeserver,
+        string? recoveryKey, OptionalUpdates optionalUpdates)
+    {
+        var requestedUserId = ParseUserId(userId);
+        ArgumentException.ThrowIfNullOrEmpty(password);
+        if (deviceId != null && string.IsNullOrWhiteSpace(deviceId))
+            throw new ArgumentException("Device ID cannot be empty.", nameof(deviceId));
+        if (deviceId == null && storeDirectory == null)
+            throw new ArgumentException("Without a store directory, the device ID is required. Otherwise every start creates another device on the account.", nameof(deviceId));
+        if (homeserver != null && (!homeserver.IsAbsoluteUri || (homeserver.Scheme != Uri.UriSchemeHttps && homeserver.Scheme != Uri.UriSchemeHttp)))
+            throw new ArgumentException("The homeserver must be an absolute http or https URL, like https://matrix.example.org.", nameof(homeserver));
+
+        // Fail on a busy store before creating a session on the server.
+        var store = storeDirectory != null ? SessionStore.Open(storeDirectory, requestedUserId.Full) : null;
+        try
+        {
+            // Without a session that worked before, a failure here is more likely a wrong configuration
+            // than an outage, so it is reported right away instead of retried.
+            http.BaseUri = homeserver != null ? ToBaseUri(homeserver) : await DiscoverHomeserverAsync(http, requestedUserId).ConfigureAwait(false);
+            // Logged out first, so a login with the same device ID creates the device anew instead of taking over its keys.
+            if (store?.Session is { } previous)
+                await TryLogOutAsync(http with { BaseUri = previous.Homeserver, BearerToken = previous.AccessToken }, previous.DeviceId).ConfigureAwait(false);
+
+            var login = await PasswordLoginAsync(http, requestedUserId, password, deviceId, deviceDisplayName ?? "RSMatrix", retry: false).ConfigureAwait(false);
+            if (!UserId.TryParse(login.UserId, out var confirmedUserId) || confirmedUserId == null)
+                throw new InvalidOperationException($"The server confirmed the login with an invalid user ID: {login.UserId}");
+
+            // The server may spell the user ID differently than it was given, for example with other letter cases.
+            if (store != null && confirmedUserId.Full != store.UserId)
+            {
+                store.Dispose();
+                store = null;
+                try
+                {
+                    store = SessionStore.Open(storeDirectory!, confirmedUserId.Full);
+                }
+                catch
+                {
+                    await TryLogOutAsync(http, login.DeviceId).ConfigureAwait(false);
+                    throw;
+                }
+                if (store.Session is { } previousOfConfirmed && previousOfConfirmed.DeviceId != login.DeviceId)
+                    await TryLogOutAsync(http with { BaseUri = previousOfConfirmed.Homeserver, BearerToken = previousOfConfirmed.AccessToken },
+                        previousOfConfirmed.DeviceId).ConfigureAwait(false);
+            }
+
+            EncryptionStore? encryptionStore = null;
+            if (store != null)
+            {
+                encryptionStore = EncryptionStore.Create(store.Directory, confirmedUserId.Full, login.DeviceId);
+                store.Save(CreateSessionData(http, confirmedUserId, login.DeviceId, syncToken: null, presence: null));
+            }
+            return await MatrixClient.CreateClientAsync(http, lifetime, confirmedUserId, login.DeviceId, password, recoveryKey, store,
+                encryptionStore, syncToken: null, optionalUpdates).ConfigureAwait(false);
+        }
+        catch
+        {
+            store?.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>Checks a stored session with the server, logs in again after a soft logout, and starts the client.</summary>
+    internal static async Task<MatrixClient> ResumeAsync(HttpClientParameters http, CancellationTokenSource lifetime,
+        StoredSession session, string? password, string? recoveryKey, OptionalUpdates optionalUpdates)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        if (string.IsNullOrEmpty(password))
+            password = null;
+        var userId = ParseUserId(session.UserId);
+        var store = SessionStore.Open(session.StoreDirectory, session.UserId);
+        try
+        {
+            var stored = store.Session;
+            if (stored == null || stored.DeviceId != session.DeviceId)
+                throw new InvalidOperationException($"The store no longer holds the session of {session.UserId} with device {session.DeviceId}.");
+            var deviceId = stored.DeviceId;
+            http.BaseUri = stored.Homeserver;
+            http.BearerToken = stored.AccessToken;
+            http.Logger.LogInformation("Resuming the stored session at {Url}", http.BaseUri);
+            try
+            {
+                var whoAmI = await MatrixRetry.ExecuteAsync(http, "Checking the stored session",
+                    () => MatrixHelper.GetWhoAmIAsync(http)).ConfigureAwait(false);
+                if (whoAmI.UserId != userId.Full || (whoAmI.DeviceId != null && whoAmI.DeviceId != deviceId))
+                    throw new InvalidOperationException(
+                        $"The stored session belongs to {whoAmI.UserId} with device {whoAmI.DeviceId}, not {userId.Full} with device {deviceId}.");
+            }
+            catch (MatrixResponseException ex) when (ex.ErrorCode == "M_UNKNOWN_TOKEN")
+            {
+                http.BearerToken = null;
+                ThrowIfSessionEnded(ex, store);
+                if (password == null)
+                    throw new PasswordRequiredException("The server ended the stored session, so logging in again needs the password. Resume with the password.", ex);
+                http.Logger.LogWarning("The server ended the stored session but allows logging in again (soft logout). Logging in with the same device.");
+                await PasswordLoginAsync(http, userId, password, deviceId, deviceDisplayName: null, retry: true).ConfigureAwait(false);
+            }
+            store.Save(CreateSessionData(http, userId, deviceId, stored.SyncToken, stored.Presence));
+            var encryptionStore = EncryptionStore.Open(store.Directory, userId.Full, deviceId);
+            return await MatrixClient.CreateClientAsync(http, lifetime, userId, deviceId, password, recoveryKey, store, encryptionStore,
+                stored.SyncToken, optionalUpdates).ConfigureAwait(false);
+        }
+        catch
+        {
+            store.Dispose();
+            throw;
+        }
+    }
+
+    private static MatrixId ParseUserId(string userId)
+    {
+        if (string.IsNullOrWhiteSpace(userId))
+            throw new ArgumentException("User ID cannot be null or empty.", nameof(userId));
+        if (!UserId.TryParse(userId, out var parsedUserId) || parsedUserId == null)
+            throw new ArgumentException("The user id seems invalid, it should look like: '@user:example.org'.", nameof(userId));
+        return parsedUserId;
+    }
+
+    /// <summary>
+    /// Throws <see cref="SessionEndedException"/> if the server deleted the device, after discarding the stored session
+    /// and encryption keys, as the spec requires.
+    /// </summary>
+    internal static void ThrowIfSessionEnded(MatrixResponseException error, SessionStore? store)
+    {
+        if (error.SoftLogout)
+            return;
+        store?.Delete();
+        throw new SessionEndedException("The server logged out this device and deleted it. Log in again, which creates a new device.", error);
+    }
+
+    private static string ToBaseUri(Uri homeserver) => homeserver.AbsoluteUri.TrimEnd('/');
+
+    /// <summary>
+    /// Finds the homeserver through the .well-known file on the user ID's host. Without that file, the host itself is
+    /// tried. Either way, the address must answer /versions like a homeserver.
+    /// </summary>
+    private static async Task<string> DiscoverHomeserverAsync(HttpClientParameters http, MatrixId userId)
+    {
+        var logger = http.Logger;
+        if (!Uri.TryCreate($"https://{userId.Domain}", UriKind.Absolute, out var serverName))
+            throw new ArgumentException($"The user ID's server '{userId.Domain}' isn't a valid host name.", nameof(userId));
+        // The .well-known file lives on the host without the server name's port.
+        var hostUri = new UriBuilder(Uri.UriSchemeHttps, serverName.Host).Uri.AbsoluteUri.TrimEnd('/');
+        logger.LogInformation("Looking up the homeserver of {Host}", hostUri);
+        http.BaseUri = hostUri;
+
+        string baseUri;
+        try
+        {
+            var wellKnown = await MatrixHelper.FetchWellKnownUriAsync(http).ConfigureAwait(false);
+            baseUri = wellKnown.HomeServer?.BaseUrl?.TrimEnd('/') ?? "";
+        }
+        catch (MatrixResponseException ex) when (ex.StatusCode == System.Net.HttpStatusCode.NotFound)
+        {
+            logger.LogInformation("{Host} has no .well-known file, trying the host itself as homeserver.", hostUri);
+            baseUri = hostUri;
+        }
+        catch (Exception ex) when (ex is MatrixResponseException { IsTransient: false } or System.Text.Json.JsonException)
+        {
+            throw new InvalidOperationException($"The .well-known file of {hostUri} is broken, so the homeserver can't be found. Enter its address.", ex);
+        }
+
+        if (!Uri.TryCreate(baseUri, UriKind.Absolute, out var parsed) || parsed.Scheme is not ("https" or "http"))
+            throw new InvalidOperationException($"The .well-known file of {hostUri} names no valid homeserver address. Enter its address.");
+        if (IsDowngrade(hostUri, parsed))
+            throw new InvalidOperationException($"The .well-known file of {hostUri} names the unencrypted address {baseUri}. " +
+                "If that is intended, enter it as the homeserver address.");
+
+        logger.LogInformation("Checking the homeserver at {BaseUrl}", baseUri);
+        http.BaseUri = baseUri;
+        try
+        {
+            var versions = await MatrixHelper.FetchSupportedSpecVersionsAsync(http).ConfigureAwait(false);
+            if (versions.Versions is not { Count: > 0 })
+                throw new InvalidOperationException($"{baseUri} lists no Matrix versions.");
+        }
+        catch (Exception ex) when (ex is MatrixResponseException { IsTransient: false } or System.Text.Json.JsonException)
+        {
+            throw new InvalidOperationException($"{baseUri} doesn't answer like a Matrix homeserver. Enter the homeserver's address.", ex);
+        }
+        return baseUri;
+    }
+
+    /// <summary>
+    /// Logs in with the password and sets the new access token. Transient failures are only retried
+    /// when <paramref name="retry"/> is set, i.e. when this server and these credentials worked before.
+    /// </summary>
+    internal static async Task<LoginResponse> PasswordLoginAsync(HttpClientParameters http, MatrixId userId, string password,
+        string? deviceId, string? deviceDisplayName, bool retry)
+    {
+        var logger = http.Logger;
+        Task<T> SendAsync<T>(string operation, Func<Task<T>> action)
+            => retry ? MatrixRetry.ExecuteAsync(http, operation, action) : action();
+
+        var authFlows = await SendAsync("Fetching login flows",
+            () => MatrixHelper.FetchSupportedAuthFlowsAsync(http)).ConfigureAwait(false);
+        var authFlowsList = authFlows.Flows.Select(f => f.Type).ToList();
+        if (!authFlowsList.Contains("m.login.password"))
+        {
+            logger.LogError("The server does not support password based authentication. Supported types: {Types}", string.Join(", ", authFlowsList));
+            throw new InvalidOperationException("The server does not support password based authentication.");
+        }
+
+        var loginResponse = await SendAsync("Logging in",
+            () => MatrixHelper.PasswordLoginAsync(http, userId.Full, password, deviceId, deviceDisplayName)).ConfigureAwait(false);
+        if (string.IsNullOrEmpty(loginResponse.AccessToken) || string.IsNullOrEmpty(loginResponse.DeviceId))
+        {
+            logger.LogError("Failed to login to server.");
+            throw new InvalidOperationException("Failed to login to server.");
+        }
+        http.BearerToken = loginResponse.AccessToken;
+        logger.LogInformation("Logged in as {UserId} with device {DeviceId}", loginResponse.UserId, loginResponse.DeviceId);
+        await UseLoginWellKnownAsync(http, loginResponse.WellKnown).ConfigureAwait(false);
+        return loginResponse;
+    }
+
+    /// <summary>
+    /// Switches to the homeserver address the login response names, if it differs and answers /versions. Otherwise
+    /// the client stays at the address it logged in at.
+    /// </summary>
+    private static async Task UseLoginWellKnownAsync(HttpClientParameters http, WellKnownUriResponse? wellKnown)
+    {
+        if (wellKnown?.HomeServer?.BaseUrl is not { } baseUrl)
+            return;
+        if (!Uri.TryCreate(baseUrl, UriKind.Absolute, out var parsed) || parsed.Scheme is not ("https" or "http"))
+        {
+            http.Logger.LogWarning("The login response names an invalid homeserver address {BaseUrl}, staying at {Current}.", baseUrl, http.BaseUri);
+            return;
+        }
+        var baseUri = ToBaseUri(parsed);
+        if (string.Equals(baseUri, http.BaseUri, StringComparison.OrdinalIgnoreCase))
+            return;
+        if (IsDowngrade(http.BaseUri, parsed))
+        {
+            http.Logger.LogWarning("The login response names the unencrypted homeserver address {BaseUrl}. Staying at {Current}.",
+                baseUri, http.BaseUri);
+            return;
+        }
+        try
+        {
+            var versions = await MatrixHelper.FetchSupportedSpecVersionsAsync(http with { BaseUri = baseUri }).ConfigureAwait(false);
+            if (versions.Versions is not { Count: > 0 })
+                throw new InvalidOperationException($"{baseUri} lists no Matrix versions.");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            http.Logger.LogWarning(ex, "The login response names the homeserver address {BaseUrl}, which doesn't answer like a homeserver. Staying at {Current}.",
+                baseUri, http.BaseUri);
+            return;
+        }
+        http.Logger.LogInformation("The login response moves the homeserver from {Current} to {BaseUrl}.", http.BaseUri, baseUri);
+        http.BaseUri = baseUri;
+    }
+
+    /// <summary>Whether moving from <paramref name="current"/> to <paramref name="next"/> would drop TLS.</summary>
+    private static bool IsDowngrade(string current, Uri next)
+        => current.StartsWith("https://", StringComparison.OrdinalIgnoreCase) && next.Scheme == Uri.UriSchemeHttp;
+
+    /// <summary>Logs out a device we no longer use, so devices don't pile up on the account. Failures are only logged.</summary>
+    private static async Task TryLogOutAsync(HttpClientParameters http, string deviceId)
+    {
+        try
+        {
+            await MatrixHelper.LogoutAsync(http).ConfigureAwait(false);
+            http.Logger.LogInformation("Logged out device {DeviceId}.", deviceId);
+        }
+        catch (Exception ex) when (!http.CancellationToken.IsCancellationRequested)
+        {
+            http.Logger.LogWarning(ex, "Could not log out device {DeviceId}.", deviceId);
+        }
+    }
+
+    internal static SessionData CreateSessionData(HttpClientParameters http, MatrixId userId, string deviceId, string? syncToken,
+        string? presence) => new()
+    {
+        UserId = userId.Full,
+        DeviceId = deviceId,
+        Homeserver = http.BaseUri,
+        AccessToken = http.BearerToken!,
+        SyncToken = syncToken,
+        Presence = presence,
+    };
+}

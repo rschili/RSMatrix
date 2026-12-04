@@ -88,6 +88,25 @@ public class HttpRetryTests
     }
 
     [Test]
+    public async Task CallersCancellation_EndsTheRateLimitWait()
+    {
+        using var handler = new Handler((_, _) => Task.FromResult(Json(HttpStatusCode.TooManyRequests,
+            """{"errcode":"M_LIMIT_EXCEEDED","retry_after_ms":600000}""")));
+        using var caller = new CancellationTokenSource();
+        var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var parameters = Parameters(handler) with
+        {
+            RetryDelayAsync = (delay, token) => { waiting.TrySetResult(); return Task.Delay(delay, token); }
+        };
+
+        var sending = HttpClientHelper.SendAsync(parameters, "/test", cancellationToken: caller.Token);
+        await waiting.Task;
+        caller.Cancel();
+
+        await Assert.ThrowsAsync<OperationCanceledException>(() => sending.WaitAsync(TimeSpan.FromSeconds(10)));
+    }
+
+    [Test]
     public async Task AuthErrorWithoutOptionalMessage_IsTerminal()
     {
         var requests = 0;

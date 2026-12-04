@@ -6,9 +6,14 @@ using SkiaSharp;
 
 namespace RSMatrix.Desktop.ViewModels;
 
-/// <summary>Downloads and decodes images of one session, and keeps them while the session is open.</summary>
+/// <summary>
+/// Downloads and decodes images of one session. Keeps the most recently used images and every avatar while the session
+/// is open.
+/// </summary>
 public sealed class MediaLoader(IChatSession session) : IDisposable
 {
+    internal const int MaxCachedImages = 50;
+
     /// <summary>Images are decoded no wider than this. The timeline shows them smaller.</summary>
     private const int MaxDecodeWidth = 1200;
 
@@ -25,7 +30,8 @@ public sealed class MediaLoader(IChatSession session) : IDisposable
     // Avatars are 36 pixels at most; 96×96 is a size servers keep ready.
     private const int AvatarSize = 96;
 
-    private readonly Dictionary<string, Task<Bitmap?>> _images = new(StringComparer.Ordinal);
+    // The most recently used last. Images that drop out aren't disposed, since a view may still show them.
+    private readonly OrderedDictionary<string, Task<Bitmap?>> _images = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Task<Bitmap?>> _avatars = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, Func<Stream>> _localFiles = new(StringComparer.Ordinal);
     private readonly CancellationTokenSource _lifetime = new();
@@ -42,9 +48,29 @@ public sealed class MediaLoader(IChatSession session) : IDisposable
         return key;
     }
 
+    /// <summary>
+    /// The picture of a sent file moves to the URI the server gave the file, and the local file is no longer needed.
+    /// Returns false if <paramref name="localUri"/> is no local file.
+    /// </summary>
+    public bool HandOverLocalFile(string localUri, string mxcUri)
+    {
+        if (!_localFiles.TryRemove(localUri, out _))
+            return false;
+        if (_images.Remove(localUri, out var image))
+            _images.TryAdd(mxcUri, image);
+        return true;
+    }
+
     /// <summary>An image in a message. Call on the UI thread. Returns null when the image is not available.</summary>
     public Task<Bitmap?> LoadImageAsync(MediaReference media)
-        => GetOrLoad(_images, media.MxcUri, LoadImageAsync);
+    {
+        if (!_images.Remove(media.MxcUri, out var image))
+            image = LoadImageAsync(media.MxcUri);
+        _images.Add(media.MxcUri, image);
+        if (_images.Count > MaxCachedImages)
+            _images.RemoveAt(0);
+        return image;
+    }
 
     /// <summary>A user's or room's picture, cut square. Call on the UI thread. Returns null when there is none.</summary>
     public Task<Bitmap?> LoadAvatarAsync(string mxcUri)

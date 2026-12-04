@@ -673,7 +673,7 @@ public sealed class Room
         {
             var response = await MatrixHelper.GetMessagesAsync(Client.HttpClientParameters, RoomId,
                 new MessagesParameters { Dir = "b", From = token, Limit = limit - messages.Count, Filter = HistoryFilter }, cancellationToken).ConfigureAwait(false);
-            Client.AddLoadedMembers(this, response.State ?? [], isCurrentState: false);
+            Client.SyncHandler.AddLoadedMembers(this, response.State ?? [], isCurrentState: false);
             // An empty page doesn't mean the start: the server may have hidden events and still gives a token to go on.
             var reachedStart = response.End == null || response.End == token;
             lock (TimelineLock)
@@ -681,7 +681,7 @@ public sealed class Room
                 // The sync may have cut the room's cache meanwhile, or another walk extended it.
                 if (cache.Generation != generation || cache.OldestEventId != cacheOldestId)
                     cache = new TimelineCache(this, holdsNewest: false);
-                var entries = Client.ReadHistoryEntries(this, response.Chunk);
+                var entries = Client.EventReader.ReadHistoryEntries(this, response.Chunk);
                 cache.Prepend(entries, response.End, reachedStart);
                 generation = cache.Generation;
                 cacheOldestId = cache.OldestEventId;
@@ -724,7 +724,7 @@ public sealed class Room
         lock (TimelineLock)
         {
             var cache = new TimelineCache(this, holdsNewest: false);
-            var entries = Client.ReadHistoryEntries(this, [e]);
+            var entries = Client.EventReader.ReadHistoryEntries(this, [e]);
             cache.Prepend(entries, null, false);
             return entries.OfType<MessageEntry>().Select(cache.Build).SingleOrDefault();
         }
@@ -759,7 +759,7 @@ public sealed class Room
                 limit - messages.Count, cancellationToken).ConfigureAwait(false);
             lock (TimelineLock)
             {
-                var entries = Client.ReadHistoryEntries(this, response.Chunk);
+                var entries = Client.EventReader.ReadHistoryEntries(this, response.Chunk);
                 cache.Prepend(entries, null, false);
                 var page = entries.OfType<MessageEntry>().Select(cache.Build).ToList();
                 if (skipUntilId != null)
@@ -781,11 +781,15 @@ public sealed class Room
     }
 
     internal async Task<IReadOnlyList<Reaction>> GetReactionsAsync(string messageId, CancellationToken cancellationToken)
+        => Message.ToReactions(await GetReactionEventsAsync(messageId, cancellationToken).ConfigureAwait(false));
+
+    /// <summary>All reaction events of a message, oldest first, from the cache or else from the server.</summary>
+    internal async Task<IReadOnlyList<ReactionEvent>> GetReactionEventsAsync(string messageId, CancellationToken cancellationToken)
     {
         lock (TimelineLock)
         {
             if (Cache.FindMessage(messageId) is { } cached)
-                return Cache.Build(cached).Reactions;
+                return Cache.Build(cached).ReactionEvents;
         }
 
         List<ReactionEvent> reactions = []; // newest first, like the pages
@@ -799,7 +803,7 @@ public sealed class Room
                     limit: 100, cancellationToken).ConfigureAwait(false);
                 lock (TimelineLock)
                 {
-                    reactions.AddRange(Client.ReadHistoryEntries(this, response.Chunk).OfType<ReactionEntry>()
+                    reactions.AddRange(Client.EventReader.ReadHistoryEntries(this, response.Chunk).OfType<ReactionEntry>()
                         .Where(r => r.TargetId == messageId).Select(r => new ReactionEvent(r.EventId, r.Key, r.User)));
                 }
                 token = response.Chunk.Count == 0 ? null : response.NextBatch;
@@ -811,7 +815,7 @@ public sealed class Room
             Client.ReactionRequests.Release();
         }
         reactions.Reverse();
-        return Message.ToReactions(reactions);
+        return reactions;
     }
 
     private static readonly JsonSerializerOptions SourceOptions = new() { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
@@ -865,7 +869,7 @@ public sealed class Room
         {
             var response = await MatrixHelper.GetMessagesAsync(Client.HttpClientParameters, RoomId,
                 new MessagesParameters { Dir = "f", From = token, Limit = 50, Filter = HistoryFilter }, cancellationToken).ConfigureAwait(false);
-            Client.AddLoadedMembers(this, response.State ?? [], isCurrentState: false);
+            Client.SyncHandler.AddLoadedMembers(this, response.State ?? [], isCurrentState: false);
             if (response.Chunk.Count == 0)
                 return null;
             lock (TimelineLock)
@@ -876,7 +880,7 @@ public sealed class Room
                 {
                     if (e.Sender == Client.CurrentUser.UserId.Full)
                         firstUnread = null;
-                    else if (firstUnread == null && Client.ReadHistoryEntries(this, [e]) is [MessageEntry { IsDeleted: false, ThreadRootId: null } entry])
+                    else if (firstUnread == null && Client.EventReader.ReadHistoryEntries(this, [e]) is [MessageEntry { IsDeleted: false, ThreadRootId: null } entry])
                         firstUnread = entry;
                 }
                 if (firstUnread != null)
@@ -1020,7 +1024,7 @@ public sealed class Room
         if (_allMembersLoaded)
             return;
         var response = await MatrixHelper.GetMembersAsync(Client.HttpClientParameters, RoomId, cancellationToken).ConfigureAwait(false);
-        Client.AddLoadedMembers(this, response.Chunk ?? []);
+        Client.SyncHandler.AddLoadedMembers(this, response.Chunk ?? []);
         _allMembersLoaded = true;
     }
 

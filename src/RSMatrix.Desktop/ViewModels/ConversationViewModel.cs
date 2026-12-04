@@ -429,9 +429,10 @@ public abstract partial class ConversationViewModel : ObservableObject
     /// </summary>
     internal bool AddLiveMessage(ChatMessage message)
     {
-        if (message.TransactionId is { } transactionId && FindUnconfirmed(transactionId) is { } sent)
+        if (message.TransactionId is { } transactionId && FindSent(transactionId) is { } sent)
         {
             Timeline.ConfirmSent(sent, message.EventId);
+            UseServerMedia(sent, message);
             return false;
         }
         var viewModel = CreateMessageViewModel(message);
@@ -444,8 +445,24 @@ public abstract partial class ConversationViewModel : ObservableObject
         return true;
     }
 
-    private MessageViewModel? FindUnconfirmed(string transactionId)
-        => Timeline.Items.OfType<MessageViewModel>().FirstOrDefault(m => !m.IsSent && m.TransactionId == transactionId);
+    private MessageViewModel? FindSent(string transactionId)
+        => Timeline.Items.OfType<MessageViewModel>().FirstOrDefault(m => m.TransactionId == transactionId);
+
+    /// <summary>A sent file shows from the local file until the server's copy of its message arrives.</summary>
+    private void UseServerMedia(MessageViewModel sent, ChatMessage echo)
+    {
+        if (FindMediaUri(sent.Message.Content) is { } localUri && FindMediaUri(echo.Content) is { } serverUri
+            && Chat.Media.HandOverLocalFile(localUri, serverUri))
+            sent.ApplyContent(echo);
+    }
+
+    private static string? FindMediaUri(MessageDocument content)
+        => content.Blocks.Select(block => block switch
+        {
+            ImageBlock image => image.Image.MxcUri,
+            FileBlock file => file.MxcUri,
+            _ => null,
+        }).FirstOrDefault(uri => uri != null);
 
     /// <summary>Called for each message added to the timeline, sent or received.</summary>
     protected virtual void OnMessageAdded(ChatMessage message)

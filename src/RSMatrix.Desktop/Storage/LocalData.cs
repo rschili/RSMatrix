@@ -47,7 +47,10 @@ public sealed class LocalData
     public void SaveSettings(AppSettings settings)
     {
         System.IO.Directory.CreateDirectory(Directory);
-        File.WriteAllText(_settingsPath, JsonSerializer.Serialize(settings, JsonOptions));
+        // Written next to the file and moved over it, so a crash leaves either the old or the new settings.
+        var temporaryPath = _settingsPath + ".tmp";
+        File.WriteAllText(temporaryPath, JsonSerializer.Serialize(settings, JsonOptions));
+        File.Move(temporaryPath, _settingsPath, overwrite: true);
     }
 
     /// <summary>RSMatrix's store directory, with one session per account.</summary>

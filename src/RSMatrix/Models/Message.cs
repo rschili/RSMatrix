@@ -194,13 +194,15 @@ public sealed class Message
         => Room.SendReactionAsync(Id, key, cancellationToken);
 
     /// <summary>
-    /// Removes our reaction with this key, by deleting the reaction event. Does nothing if the client hasn't seen
-    /// such a reaction from us, for example when the sync hasn't delivered a reaction we just sent.
+    /// Removes our reaction with this key, by deleting the reaction event. Without <see cref="HasAllReactions"/>, this
+    /// asks the server for the message's reactions first. Does nothing if there is no such reaction from us, for example
+    /// when the sync hasn't delivered a reaction we just sent.
     /// </summary>
     public async Task RemoveReactionAsync(string key, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrEmpty(key);
-        foreach (var reaction in ReactionEvents)
+        var reactions = HasAllReactions ? ReactionEvents : await Room.GetReactionEventsAsync(Id, cancellationToken).ConfigureAwait(false);
+        foreach (var reaction in reactions)
         {
             if (reaction.Key == key && reaction.User.User.UserId.Equals(Room.Client.CurrentUser.UserId))
                 await Room.RedactEventAsync(reaction.EventId, cancellationToken: cancellationToken).ConfigureAwait(false);

@@ -375,6 +375,23 @@ public class HistoryTests
         await Assert.That(string.Join(",", reactions.Select(r => r.Key))).IsEqualTo("👍,🎉");
         await Assert.That(context.Requests.Count).IsEqualTo(2);
     }
+
+    [Test]
+    public async Task RemoveReaction_AsksTheServer_ForMessagesWithoutAllReactions()
+    {
+        using var context = new MatrixTestContext();
+        Serve(context,
+            ("/event/%24m", Text("$m", "old")),
+            ("/relations/%24m/m.annotation", Relations(null,
+                Reaction("$theirs", "$m", "👍"),
+                Reaction("$mine", "$m", "👍", sender: "@bot:example.org"))),
+            ("/redact/%24mine/", """{"event_id":"$redaction"}"""));
+        var message = (await context.Room().GetMessageAsync("$m"))!;
+
+        await message.RemoveReactionAsync("👍");
+
+        await Assert.That(context.Requests.Single(r => r.Path.Contains("/redact/")).Path).Contains("/redact/%24mine/");
+    }
     [Test]
     public async Task Walk_DoesNotJoinTheCache_WhenTheSyncSkippedEventsMeanwhile()
     {

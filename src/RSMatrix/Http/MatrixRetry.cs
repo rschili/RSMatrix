@@ -32,18 +32,18 @@ internal static class MatrixRetry
         return retryAfter is { } minimum && minimum > delay ? minimum : delay;
     }
 
-    internal static async Task DelayAsync(HttpClientParameters parameters, TimeSpan delay)
+    internal static async Task DelayAsync(HttpClientParameters parameters, TimeSpan delay, CancellationToken cancellationToken)
     {
         // Task.Delay has a finite maximum. Don't truncate a long server-requested wait.
         var remaining = delay;
         while (remaining > TimeSpan.Zero)
         {
-            parameters.CancellationToken.ThrowIfCancellationRequested();
+            cancellationToken.ThrowIfCancellationRequested();
             var chunk = remaining > TimeSpan.FromDays(1) ? TimeSpan.FromDays(1) : remaining;
-            await parameters.RetryDelayAsync(chunk, parameters.CancellationToken).ConfigureAwait(false);
+            await parameters.RetryDelayAsync(chunk, cancellationToken).ConfigureAwait(false);
             remaining -= chunk;
         }
-        parameters.CancellationToken.ThrowIfCancellationRequested();
+        cancellationToken.ThrowIfCancellationRequested();
     }
 
     internal static async Task<T> ExecuteAsync<T>(HttpClientParameters parameters, string operation, Func<Task<T>> action,
@@ -66,7 +66,7 @@ internal static class MatrixRetry
                 parameters.Logger.LogWarning(ex,
                     "{Operation} failed transiently. Retrying in {Delay}s with the existing Matrix session.",
                     operation, delay.TotalSeconds);
-                await DelayAsync(parameters, delay).ConfigureAwait(false);
+                await DelayAsync(parameters, delay, parameters.CancellationToken).ConfigureAwait(false);
             }
         }
     }

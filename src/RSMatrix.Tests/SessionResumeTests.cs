@@ -322,6 +322,28 @@ public class SessionResumeTests
     }
 
     [Test]
+    public async Task WaitForSync_ThrowsTheErrorThatEndedTheSync()
+    {
+        var directory = NewDirectory();
+        try
+        {
+            var server = new FakeServer { HardLogoutOnSync = 2, HoldSync = 2 };
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            await using var client = await LoginAsync(server, directory);
+            var waiting = client.WaitForSyncAsync(() => false, CancellationToken.None);
+
+            server.ReleaseSync.SetResult();
+
+            await Assert.ThrowsAsync<SessionEndedException>(() => waiting.WaitAsync(timeout.Token));
+            await Assert.ThrowsAsync<SessionEndedException>(() => client.WaitForSyncAsync(() => false, CancellationToken.None));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Test]
     public async Task SoftLogoutDuringSync_LogsInAgainAndSavesNewToken()
     {
         var directory = NewDirectory();
@@ -613,6 +635,9 @@ public class SessionResumeTests
         public string? RejectedSyncToken { get; init; }
         public int? HangOnSync { get; init; }
         public int? HardLogoutOnSync { get; init; }
+        /// <summary>The sync with this number waits for <see cref="ReleaseSync"/>.</summary>
+        public int? HoldSync { get; init; }
+        public TaskCompletionSource ReleaseSync { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         /// <summary>The device keys the client published, so a second server instance can answer like the first.</summary>
         public JsonNode? DeviceKeys { get; set; }
         public int KeyUploads { get; private set; }
@@ -708,6 +733,8 @@ public class SessionResumeTests
                 if (RejectedSyncToken != null && request.RequestUri.Query.Contains($"since={RejectedSyncToken}"))
                     return Json("""{"errcode":"M_UNKNOWN","error":"Invalid stream token"}""", HttpStatusCode.BadRequest);
                 var syncCount = ++_acceptedSyncs;
+                if (syncCount == HoldSync)
+                    await ReleaseSync.Task.WaitAsync(cancellationToken);
                 if (syncCount == HangOnSync)
                 {
                     SyncHanging.TrySetResult();

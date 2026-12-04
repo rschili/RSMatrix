@@ -183,7 +183,7 @@ internal static class HttpClientHelper
                 parameters.Logger.LogWarning(
                     "{Path} was rate limited (HTTP {Status}, {ErrorCode}). Server retry delay: {RetryAfter}; retrying in {Delay}s.",
                     debugPath, (int?)error.StatusCode, error.ErrorCode, error.RetryAfter, delay.TotalSeconds);
-                await MatrixRetry.DelayAsync(parameters, delay).ConfigureAwait(false);
+                await MatrixRetry.DelayAsync(parameters, delay, cancellationToken).ConfigureAwait(false);
                 continue;
             }
 
