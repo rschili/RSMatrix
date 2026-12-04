@@ -25,7 +25,10 @@ internal static class CanonicalJson
         userSignatures[keyId] = signature;
     }
 
-    /// <summary>Checks the signature of <paramref name="userId"/>'s Ed25519 key <paramref name="keyId"/>.</summary>
+    /// <summary>
+    /// Checks the signature of <paramref name="userId"/>'s Ed25519 key <paramref name="keyId"/>. False for values that
+    /// aren't canonical JSON, like ones with duplicate properties or fractional numbers.
+    /// </summary>
     public static bool Verify(JsonElement value, string userId, string keyId, byte[] publicKey)
     {
         if (value.ValueKind != JsonValueKind.Object ||
@@ -38,7 +41,7 @@ internal static class CanonicalJson
             var node = JsonNode.Parse(value.GetRawText())!.AsObject();
             return Ed25519KeyPair.Verify(publicKey, EncodeForSigning(node), CryptoPrimitives.FromBase64(signature.GetString()!));
         }
-        catch (FormatException)
+        catch (Exception ex) when (ex is FormatException or JsonException or ArgumentException)
         {
             return false;
         }

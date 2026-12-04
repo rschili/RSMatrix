@@ -953,6 +953,9 @@ public sealed class MatrixClient : IAsyncDisposable
 
         if (!Uri.TryCreate(baseUri, UriKind.Absolute, out var parsed) || parsed.Scheme is not ("https" or "http"))
             throw new InvalidOperationException($"The .well-known file of {hostUri} names no valid homeserver address. Enter its address.");
+        if (IsDowngrade(hostUri, parsed))
+            throw new InvalidOperationException($"The .well-known file of {hostUri} names the unencrypted address {baseUri}. " +
+                "If that is intended, enter it as the homeserver address.");
 
         logger.LogInformation("Checking the homeserver at {BaseUrl}", baseUri);
         http.BaseUri = baseUri;
@@ -1018,6 +1021,12 @@ public sealed class MatrixClient : IAsyncDisposable
         var baseUri = ToBaseUri(parsed);
         if (string.Equals(baseUri, http.BaseUri, StringComparison.OrdinalIgnoreCase))
             return;
+        if (IsDowngrade(http.BaseUri, parsed))
+        {
+            http.Logger.LogWarning("The login response names the unencrypted homeserver address {BaseUrl}. Staying at {Current}.",
+                baseUri, http.BaseUri);
+            return;
+        }
         try
         {
             var versions = await MatrixHelper.FetchSupportedSpecVersionsAsync(http with { BaseUri = baseUri }).ConfigureAwait(false);
@@ -1033,6 +1042,10 @@ public sealed class MatrixClient : IAsyncDisposable
         http.Logger.LogInformation("The login response moves the homeserver from {Current} to {BaseUrl}.", http.BaseUri, baseUri);
         http.BaseUri = baseUri;
     }
+
+    /// <summary>Whether moving from <paramref name="current"/> to <paramref name="next"/> would drop TLS.</summary>
+    private static bool IsDowngrade(string current, Uri next)
+        => current.StartsWith("https://", StringComparison.OrdinalIgnoreCase) && next.Scheme == Uri.UriSchemeHttp;
 
     /// <summary>Logs out a device we no longer use, so devices don't pile up on the account. Failures are only logged.</summary>
     private static async Task TryLogOutAsync(HttpClientParameters http, string deviceId)
@@ -1109,7 +1122,7 @@ public sealed class MatrixClient : IAsyncDisposable
             user.Presence = response.Presence;
             user.StatusMessage = string.IsNullOrEmpty(response.StatusMessage) ? null : response.StatusMessage;
             user.CurrentlyActive = response.CurrentlyActive;
-            user.LastActiveAt = response.LastActiveAgo is { } ago ? DateTimeOffset.UtcNow.AddMilliseconds(-ago) : null;
+            user.LastActiveAt = response.LastActiveAgo is >= 0 and <= MaxLastActiveAgoMs and var ago ? DateTimeOffset.UtcNow.AddMilliseconds(-ago) : null;
         }
         _requestedStatusMessage = user.StatusMessage;
     }
@@ -1417,8 +1430,15 @@ public sealed class MatrixClient : IAsyncDisposable
             foreach (var pair in invites)
             {
                 HandleInviteEncryptionState(pair.Key, pair.Value);
-                if (ReadInvite(pair.Key, pair.Value) is { } invite)
-                    updates.Add((Request)invite);
+                try
+                {
+                    if (ReadInvite(pair.Key, pair.Value) is { } invite)
+                        updates.Add((Request)invite);
+                }
+                catch (Exception ex) when (IsEventError(ex))
+                {
+                    Logger.LogWarning(ex, "Could not interpret the invite to room {RoomId}.", pair.Key);
+                }
             }
         }
 
@@ -1428,8 +1448,8 @@ public sealed class MatrixClient : IAsyncDisposable
             await AddOwnProfileChangeAsync(updates).ConfigureAwait(false);
         }
 
-        // Malformed events are skipped at their own boundary. Delivery failures or
-        // unexpected processing errors must propagate, not advance the sync token.
+        // Events that can't be read are skipped at their own boundary. Delivery failures must propagate and not advance
+        // the sync token.
         foreach (var update in updates)
             await _updates.Writer.WriteAsync(update, cancellationToken).ConfigureAwait(false);
         _hasSynced = true;
@@ -1663,86 +1683,98 @@ public sealed class MatrixClient : IAsyncDisposable
     private void HandlePresenceReceived(List<BasicEvent> events)
     {
         ArgumentNullException.ThrowIfNull(events, nameof(events));
-        foreach(var ev in events)
+        foreach (var ev in events)
         {
-            if (ev == null)
-            {
-                Logger.LogWarning("Received null presence event.");
-                continue;
-            }
-            if(ev.Type != "m.presence")
-            {
-                Diagnostics.ReportUnhandled(Logger, UnhandledKind.PresenceEvent, ev.Type, ev);
-                continue;
-            }
-
-            if (ev.Content is not { ValueKind: JsonValueKind.Object })
-            {
-                Logger.LogWarning("Received presence event without object content.");
-                continue;
-            }
-
-            var userId = UserId.TryParse(ev.Sender, out MatrixId? id) ? id : null;
-            if(userId == null)
-            {
-                Logger.LogWarning("Received presence event with invalid sender ID: {Sender}", ev.Sender);
-                continue;
-            }
-            var user = GetOrAddUser(userId);
-
-            PresenceContent? parsedPresence;
             try
             {
-                parsedPresence = ParseContent<PresenceContent>(ev.Content.Value);
+                HandlePresenceEvent(ev);
             }
-            catch (JsonException ex)
+            catch (Exception ex) when (IsEventError(ex))
             {
-                Logger.LogWarning(ex, "Could not interpret presence event from {Sender}.", ev.Sender);
-                continue;
+                Logger.LogWarning(ex, "Could not interpret presence event from {Sender}.", ev?.Sender);
             }
-            if (parsedPresence == null || !Enum.IsDefined(parsedPresence.Presence))
-            {
-                Logger.LogWarning("Received presence event with no valid content.");
-                continue;
-            }
-
-            var statusMessage = string.IsNullOrEmpty(parsedPresence.StatusMsg) ? null : parsedPresence.StatusMsg;
-            bool changed;
-            lock (user)
-            {
-                changed = user.Presence != parsedPresence.Presence || user.StatusMessage != statusMessage
-                    || user.CurrentlyActive != parsedPresence.CurrentlyActive;
-                user.Presence = parsedPresence.Presence;
-                user.StatusMessage = statusMessage;
-                user.CurrentlyActive = parsedPresence.CurrentlyActive;
-                if (parsedPresence.LastActiveAgo is { } ago)
-                    user.LastActiveAt = DateTimeOffset.UtcNow.AddMilliseconds(-ago);
-                // Our own profile comes from the profile itself, see FetchOwnProfileAsync.
-                if (parsedPresence.AvatarUrl != null && user != CurrentUser)
-                    user.AvatarUrl = parsedPresence.AvatarUrl;
-                if (parsedPresence.DisplayName != null && user != CurrentUser)
-                    user.ProfileName = parsedPresence.DisplayName;
-            }
-
-            // Keeps a text set on another device; our next PUT would clear it otherwise.
-            if (user == CurrentUser)
-                _requestedStatusMessage = statusMessage;
-            if (changed && _hasSynced)
-                _updates.Writer.TryWrite(new PresenceChanged(user));
         }
     }
 
-    
+    /// <summary>About a century. Larger values come from broken or hostile servers and would overflow the date.</summary>
+    private const long MaxLastActiveAgoMs = 100L * 365 * 24 * 60 * 60 * 1000;
+
+    private void HandlePresenceEvent(BasicEvent? ev)
+    {
+        if (ev == null)
+        {
+            Logger.LogWarning("Received null presence event.");
+            return;
+        }
+        if (ev.Type != "m.presence")
+        {
+            Diagnostics.ReportUnhandled(Logger, UnhandledKind.PresenceEvent, ev.Type, ev);
+            return;
+        }
+
+        if (ev.Content is not { ValueKind: JsonValueKind.Object })
+        {
+            Logger.LogWarning("Received presence event without object content.");
+            return;
+        }
+
+        var userId = UserId.TryParse(ev.Sender, out MatrixId? id) ? id : null;
+        if (userId == null)
+        {
+            Logger.LogWarning("Received presence event with invalid sender ID: {Sender}", ev.Sender);
+            return;
+        }
+        var user = GetOrAddUser(userId);
+
+        var parsedPresence = ParseContent<PresenceContent>(ev.Content.Value);
+        if (parsedPresence == null || !Enum.IsDefined(parsedPresence.Presence))
+        {
+            Logger.LogWarning("Received presence event with no valid content.");
+            return;
+        }
+
+        var statusMessage = string.IsNullOrEmpty(parsedPresence.StatusMsg) ? null : parsedPresence.StatusMsg;
+        bool changed;
+        lock (user)
+        {
+            changed = user.Presence != parsedPresence.Presence || user.StatusMessage != statusMessage
+                || user.CurrentlyActive != parsedPresence.CurrentlyActive;
+            user.Presence = parsedPresence.Presence;
+            user.StatusMessage = statusMessage;
+            user.CurrentlyActive = parsedPresence.CurrentlyActive;
+            if (parsedPresence.LastActiveAgo is >= 0 and <= MaxLastActiveAgoMs and var ago)
+                user.LastActiveAt = DateTimeOffset.UtcNow.AddMilliseconds(-ago);
+            // Our own profile comes from the profile itself, see FetchOwnProfileAsync.
+            if (parsedPresence.AvatarUrl != null && user != CurrentUser)
+                user.AvatarUrl = parsedPresence.AvatarUrl;
+            if (parsedPresence.DisplayName != null && user != CurrentUser)
+                user.ProfileName = parsedPresence.DisplayName;
+        }
+
+        // Keeps a text set on another device; our next PUT would clear it otherwise.
+        if (user == CurrentUser)
+            _requestedStatusMessage = statusMessage;
+        if (changed && _hasSynced)
+            _updates.Writer.TryWrite(new PresenceChanged(user));
+    }
+
     private void HandleEphemeralReceived(Room room, List<BasicEvent> events)
     {
         foreach (var e in events.Where(ev => ev != null))
         {
-            if (e.Type == "m.receipt")
-                HandleReceiptsReceived(room, e.Content);
-            else if (e.Type == "m.typing")
-                HandleTypingReceived(room, e.Content);
-            else
-                Diagnostics.ReportUnhandled(Logger, UnhandledKind.EphemeralEvent, e.Type, e);
+            try
+            {
+                if (e.Type == "m.receipt")
+                    HandleReceiptsReceived(room, e.Content);
+                else if (e.Type == "m.typing")
+                    HandleTypingReceived(room, e.Content);
+                else
+                    Diagnostics.ReportUnhandled(Logger, UnhandledKind.EphemeralEvent, e.Type, e);
+            }
+            catch (Exception ex) when (IsEventError(ex))
+            {
+                Logger.LogWarning(ex, "Could not interpret {Type} in room {RoomId}.", e.Type, room.RoomId.Full);
+            }
         }
     }
 
@@ -1766,6 +1798,9 @@ public sealed class MatrixClient : IAsyncDisposable
     /// Takes the receipts that cover the main timeline: the current user's for <see cref="Room.HasUnread"/>, other users'
     /// public ones for <see cref="Room.ReadReceipts"/>.
     /// </summary>
+    /// <summary>The largest time <see cref="DateTimeOffset.FromUnixTimeMilliseconds"/> takes, the end of the year 9999.</summary>
+    private const long MaxUnixTimeMs = 253_402_300_799_999;
+
     private void HandleReceiptsReceived(Room room, JsonElement? content)
     {
         if (content is not { ValueKind: JsonValueKind.Object } receipts)
@@ -1796,7 +1831,8 @@ public sealed class MatrixClient : IAsyncDisposable
                     if (type.Name != "m.read" || !UserId.TryParse(userIdText, out var userId) || userId == null)
                         continue;
                     var timestamp = receipt.ValueKind == JsonValueKind.Object && receipt.TryGetProperty("ts", out var ts)
-                        && ts.TryGetInt64(out var milliseconds) ? DateTimeOffset.FromUnixTimeMilliseconds(milliseconds) : default;
+                        && ts.ValueKind == JsonValueKind.Number && ts.TryGetInt64(out var milliseconds)
+                        && milliseconds is >= 0 and <= MaxUnixTimeMs ? DateTimeOffset.FromUnixTimeMilliseconds(milliseconds) : default;
                     othersByUserId ??= room.ReadReceipts.ToDictionary(r => r.User.User.UserId.Full, StringComparer.Ordinal);
                     // A user can have an unthreaded and a main timeline receipt; the newer one counts.
                     if (othersByUserId.TryGetValue(userIdText, out var existing) && existing.Timestamp > timestamp)
@@ -1853,7 +1889,7 @@ public sealed class MatrixClient : IAsyncDisposable
             {
                 membersChanged |= ApplyStateEvent(room, e, fromTimeline);
             }
-            catch (JsonException ex)
+            catch (Exception ex) when (IsEventError(ex))
             {
                 // One malformed/redacted event must not discard the rest of the sync.
                 Logger.LogWarning(ex, "Could not interpret state event {Type} in room {RoomId}.", e.Type, roomId.Full);
@@ -2063,7 +2099,7 @@ public sealed class MatrixClient : IAsyncDisposable
             {
                 HandleRoomEncryptionEvent(room, ev.Content);
             }
-            catch (JsonException ex)
+            catch (Exception ex) when (IsEventError(ex))
             {
                 Logger.LogWarning(ex, "Could not interpret encryption invite state in room {RoomId}.", roomId.Full);
             }
@@ -2086,7 +2122,7 @@ public sealed class MatrixClient : IAsyncDisposable
             {
                 return ParseContent<T>(e.Content);
             }
-            catch (JsonException ex)
+            catch (Exception ex) when (IsEventError(ex))
             {
                 Logger.LogWarning(ex, "Could not interpret {Type} in the invite to room {RoomId}.", e.Type, roomId.Full);
                 return null;
@@ -2175,7 +2211,7 @@ public sealed class MatrixClient : IAsyncDisposable
                         isThreadReply = entry is MessageEntry { ThreadRootId: not null };
                     }
                 }
-                catch (Exception ex) when (ex is JsonException or ArgumentOutOfRangeException)
+                catch (Exception ex) when (IsEventError(ex))
                 {
                     Logger.LogWarning(ex, "Could not interpret timeline event {Type} in room {RoomId}.", e.Type, roomId.Full);
                 }
@@ -2285,7 +2321,7 @@ public sealed class MatrixClient : IAsyncDisposable
                 if (e.StateKey == null && ReadEntry(room, e, live: false) is { } entry)
                     entries.Add(entry);
             }
-            catch (Exception ex) when (ex is JsonException or ArgumentOutOfRangeException)
+            catch (Exception ex) when (IsEventError(ex))
             {
                 Logger.LogWarning(ex, "Could not interpret event {Type} in the history of room {RoomId}.", e.Type, room.RoomId.Full);
             }
@@ -2444,7 +2480,8 @@ public sealed class MatrixClient : IAsyncDisposable
     private MessageContent ToMessageContent(Room room, RoomEvent e, MessageBodyContent content)
     {
         var kind = ToMessageKind(content.MsgType);
-        var body = content.Body;
+        // Required by the spec, but an explicit null passes deserialization.
+        var body = content.Body ?? "";
         var html = content.Format == "org.matrix.custom.html" ? content.FormattedBody : null;
         if (content is RoomMessageContent { RelatesTo.InReplyTo: not null })
         {
@@ -2606,47 +2643,54 @@ public sealed class MatrixClient : IAsyncDisposable
         {
             if (ev == null)
                 continue;
-            // Element writes the unstable name of MSC3230.
-            if (roomId != null && ev.Type is "m.space_order" or "org.matrix.msc3230.space_order")
+            try
             {
-                var room = GetOrAddRoom(roomId);
-                var order = ev.Content is { ValueKind: JsonValueKind.Object } content && content.TryGetProperty("order", out var value)
-                    ? ReadOrder(value) : null;
-                lock (room)
-                    room.SpaceOrder = order;
-                continue;
-            }
-            if (roomId != null && ev.Type == "m.tag")
-            {
-                var room = GetOrAddRoom(roomId);
-                JsonElement? tags = ev.Content is { ValueKind: JsonValueKind.Object } content && content.TryGetProperty("tags", out var value) &&
-                    value.ValueKind == JsonValueKind.Object ? value : null;
-                lock (room)
+                // Element writes the unstable name of MSC3230.
+                if (roomId != null && ev.Type is "m.space_order" or "org.matrix.msc3230.space_order")
                 {
-                    room.HasFavouriteTag = tags?.TryGetProperty("m.favourite", out _) == true;
-                    room.HasLowPriorityTag = tags?.TryGetProperty("m.lowpriority", out _) == true;
-                    room.IsServerNoticeRoom = tags?.TryGetProperty("m.server_notice", out _) == true;
+                    var room = GetOrAddRoom(roomId);
+                    var order = ev.Content is { ValueKind: JsonValueKind.Object } content && content.TryGetProperty("order", out var value)
+                        ? ReadOrder(value) : null;
+                    lock (room)
+                        room.SpaceOrder = order;
+                    continue;
                 }
-                continue;
-            }
-            if (roomId == null && ev.Type == "m.direct")
-            {
-                _directRooms = ReadDirectRooms(ev.Content);
-                continue;
-            }
-            if (roomId == null && ev.Type == "m.ignored_user_list")
-            {
-                // Our own changes are applied already, so only those from other apps differ.
-                var ignored = ReadIgnoredUsers(ev.Content);
-                if (!ignored.SetEquals(_ignoredUsers))
+                if (roomId != null && ev.Type == "m.tag")
                 {
-                    _ignoredUsers = ignored;
-                    if (_hasSynced)
-                        updates.Add(new IgnoredUsersChanged());
+                    var room = GetOrAddRoom(roomId);
+                    JsonElement? tags = ev.Content is { ValueKind: JsonValueKind.Object } content && content.TryGetProperty("tags", out var value) &&
+                        value.ValueKind == JsonValueKind.Object ? value : null;
+                    lock (room)
+                    {
+                        room.HasFavouriteTag = tags?.TryGetProperty("m.favourite", out _) == true;
+                        room.HasLowPriorityTag = tags?.TryGetProperty("m.lowpriority", out _) == true;
+                        room.IsServerNoticeRoom = tags?.TryGetProperty("m.server_notice", out _) == true;
+                    }
+                    continue;
                 }
-                continue;
+                if (roomId == null && ev.Type == "m.direct")
+                {
+                    _directRooms = ReadDirectRooms(ev.Content);
+                    continue;
+                }
+                if (roomId == null && ev.Type == "m.ignored_user_list")
+                {
+                    // Our own changes are applied already, so only those from other apps differ.
+                    var ignored = ReadIgnoredUsers(ev.Content);
+                    if (!ignored.SetEquals(_ignoredUsers))
+                    {
+                        _ignoredUsers = ignored;
+                        if (_hasSynced)
+                            updates.Add(new IgnoredUsersChanged());
+                    }
+                    continue;
+                }
+                Diagnostics.ReportUnhandled(Logger, kind, ev.Type, ev);
             }
-            Diagnostics.ReportUnhandled(Logger, kind, ev.Type, ev);
+            catch (Exception ex) when (IsEventError(ex))
+            {
+                Logger.LogWarning(ex, "Could not interpret account data {Type}.", ev.Type);
+            }
         }
     }
 
@@ -2872,6 +2916,12 @@ public sealed class MatrixClient : IAsyncDisposable
     }
 
     private MatrixDiagnostics Diagnostics => HttpClientParameters.Diagnostics;
+
+    /// <summary>
+    /// Whether an exception from reading one event means skipping that event. Everything except cancellation does, so one
+    /// bad event from another user or server can't stop the sync.
+    /// </summary>
+    internal static bool IsEventError(Exception ex) => ex is not OperationCanceledException;
 
     private T? ParseContent<T>(JsonElement content, bool withExamples = true)
     {

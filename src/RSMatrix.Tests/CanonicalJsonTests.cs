@@ -43,4 +43,15 @@ public class CanonicalJsonTests
         value["extra"] = "changed";
         await Assert.That(CanonicalJson.Verify(JsonSerializer.SerializeToElement(value), "domain", "ed25519:1", key.PublicKey)).IsFalse();
     }
+
+    [Test]
+    [Arguments("""{"a":1,"a":2,"signatures":{"domain":{"ed25519:1":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}}}""", false)]
+    [Arguments("""{"a":1.5,"signatures":{"domain":{"ed25519:1":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}}}""", false)]
+    [Arguments("""{"signatures":{"domain":{"ed25519:1":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}}}""", true)]
+    public async Task Verify_IsFalse_ForValuesThatArentCanonicalJson_OrKeysOffTheCurve(string input, bool invalidKey)
+    {
+        // 32 bytes of 0xFF aren't a point on the curve.
+        var publicKey = invalidKey ? Enumerable.Repeat((byte)0xFF, 32).ToArray() : Ed25519KeyPair.Generate().PublicKey;
+        await Assert.That(CanonicalJson.Verify(JsonSerializer.Deserialize<JsonElement>(input), "domain", "ed25519:1", publicKey)).IsFalse();
+    }
 }

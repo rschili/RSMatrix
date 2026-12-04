@@ -96,6 +96,7 @@ public class LoginTests
     [Arguments(HttpStatusCode.OK, """{"m.homeserver":{"base_url":"not a url"}}""", "names no valid homeserver address")]
     [Arguments(HttpStatusCode.OK, "{}", "is broken")]
     [Arguments(HttpStatusCode.Forbidden, "{}", "is broken")]
+    [Arguments(HttpStatusCode.OK, """{"m.homeserver":{"base_url":"http://matrix.example.org"}}""", "names the unencrypted address http://matrix.example.org")]
     public async Task Discovery_FailsWithAClearMessage(HttpStatusCode status, string wellKnown, string expectedMessage)
     {
         using var handler = new LoginHandler(failInitialization: false, wellKnownStatus: status, wellKnown: wellKnown, versionsHost: "example.org");
@@ -112,6 +113,7 @@ public class LoginTests
     [Arguments("""{"m.homeserver":{"base_url":"https://matrix.example.org/"}}""", null, "https://matrix.example.org")]
     [Arguments("""{"m.homeserver":{"base_url":"https://matrix.example.org"}}""", "example.org", "https://example.org")]
     [Arguments("""{"m.homeserver":{"base_url":"not a url"}}""", null, "https://example.org")]
+    [Arguments("""{"m.homeserver":{"base_url":"http://matrix.example.org"}}""", null, "https://example.org")]
     public async Task Login_MovesToTheHomeserverTheLoginResponseNames_WhenItAnswers(string loginWellKnown, string? versionsHost, string expectedHomeserver)
     {
         using var handler = new LoginHandler(failInitialization: false, versionsHost: versionsHost, loginWellKnown: loginWellKnown);
@@ -122,6 +124,18 @@ public class LoginTests
 
         await Assert.That(client.Homeserver).IsEqualTo(new Uri(expectedHomeserver));
         await Assert.That(handler.Requests.Last(r => r.Contains("/sync"))).StartsWith(expectedHomeserver + "/");
+    }
+
+    [Test]
+    public async Task Login_AtAnHttpHomeserver_FollowsTheLoginResponseToAnotherHttpAddress()
+    {
+        using var handler = new LoginHandler(failInitialization: false, loginWellKnown: """{"m.homeserver":{"base_url":"http://matrix.example.org"}}""");
+        using var lifetime = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await using var client = await MatrixClient.LoginWithHttpClientAsync("@bot:example.org", "test-password", lifetime.Token,
+            "fixed-device", null, null, new Uri("http://example.org"), NullLogger.Instance, null, new HttpClient(handler, disposeHandler: false),
+            (_, _) => Task.CompletedTask);
+
+        await Assert.That(client.Homeserver).IsEqualTo(new Uri("http://matrix.example.org"));
     }
 
     [Test]

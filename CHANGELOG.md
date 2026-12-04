@@ -18,6 +18,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 - Desktop app: "View source…" in the message menu was always disabled.
+- A malformed event from another user or server is now skipped and logged. Before, it could stop the sync for good.
 
 ## [2.0.1] - 2026-12-02
 

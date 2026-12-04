@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using Avalonia.Media.Imaging;
 using RSMatrix.Desktop.Chat;
 using RSMatrix.Desktop.Content;
+using SkiaSharp;
 
 namespace RSMatrix.Desktop.ViewModels;
 
@@ -13,6 +14,9 @@ public sealed class MediaLoader(IChatSession session) : IDisposable
 
     /// <summary>The viewer decodes up to this width, which is plenty for zooming in and bounds the memory.</summary>
     private const int MaxFullDecodeWidth = 4096;
+
+    /// <summary>100 megapixels, up to 400 MB while decoding. Enough for photos of high-resolution cameras.</summary>
+    internal const long MaxPixels = 100_000_000;
 
     // The timeline shows images at up to 400×320; twice that stays sharp on high-DPI screens. Servers keep 800×600 ready.
     private const int ImageThumbnailWidth = 800;
@@ -126,15 +130,22 @@ public sealed class MediaLoader(IChatSession session) : IDisposable
 
     private static Bitmap Decode(byte[] bytes, int maxWidth)
     {
+        var width = ReadDecodableWidth(bytes);
         using var stream = new MemoryStream(bytes);
-        var bitmap = new Bitmap(stream);
-        if (bitmap.PixelSize.Width <= maxWidth)
-            return bitmap;
-        using (bitmap)
-        {
-            var height = Math.Max(1, (int)((long)bitmap.PixelSize.Height * maxWidth / bitmap.PixelSize.Width));
-            return bitmap.CreateScaledBitmap(new Avalonia.PixelSize(maxWidth, height));
-        }
+        return width > maxWidth ? Bitmap.DecodeToWidth(stream, maxWidth) : new Bitmap(stream);
+    }
+
+    /// <summary>
+    /// The image's width from its header, without decoding it. Throws for images that aren't readable or have more than
+    /// <see cref="MaxPixels"/>: a small file can claim a huge size, and decoding it would take gigabytes of memory.
+    /// </summary>
+    internal static int ReadDecodableWidth(byte[] bytes)
+    {
+        using var codec = SKCodec.Create(new SKMemoryStream(bytes)) ?? throw new InvalidDataException("The image can't be read.");
+        var (width, height) = (codec.Info.Width, codec.Info.Height);
+        if ((long)width * height > MaxPixels)
+            throw new InvalidDataException($"The image has {width} × {height} pixels, more than this app shows.");
+        return width;
     }
 
     public void Dispose()

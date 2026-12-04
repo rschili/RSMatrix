@@ -422,6 +422,67 @@ public class EncryptionEngineTests
             .IsEqualTo(CryptoPrimitives.ToBase64(fixture.AliceIdentity.Master.PublicKey));
     }
 
+    [Test]
+    public async Task MegolmPayloadWithDuplicateProperties_IsAFailedDecryption_AndTheNextMessageArrives()
+    {
+        using var fixture = await EncryptedRoomFixture.StartAsync();
+        var session = new MegolmOutboundSession();
+        fixture.Store.Data.InboundGroupSessions[session.SessionId] = new InboundGroupSession
+        {
+            RoomId = "!room:example.org",
+            SenderUserId = "@alice:example.org",
+            SenderKey = fixture.AliceIdentityKey,
+            Export = MegolmInboundSession.FromSessionKey(session.ExportSessionKey()).Export(),
+            SenderCrossSigned = true
+        };
+        await fixture.ProcessEncryptedEvent("$duplicate", "@alice:example.org", fixture.EncryptFromAlice(session, """
+            {"type":"m.room.message","room_id":"!room:example.org","room_id":"!room:example.org",
+             "content":{"msgtype":"m.text","body":"duplicate"}}
+            """));
+        await fixture.ProcessEncryptedEvent("$next", "@alice:example.org", fixture.EncryptFromAlice(session, "next"));
+
+        var updates = fixture.Context.ReadUpdates().Select(update => update.Value).ToList();
+        await Assert.That(updates.OfType<ClientIssue>().Single().EventId).IsEqualTo("$duplicate");
+        await Assert.That(updates.OfType<NewMessage>().Single().Message.Body).IsEqualTo("next");
+    }
+
+    [Test]
+    public async Task DeviceWithASigningKeyOffTheCurve_IsIgnored_AndSendingWorks()
+    {
+        using var fixture = await EncryptedRoomFixture.StartAsync(f => f.AliceSigningKeyOffCurve = true);
+        await fixture.Context.Room().SendMessageAsync("hello");
+
+        await Assert.That(fixture.Context.Requests.Count(r => r.Path.Contains("/send/m.room.encrypted/"))).IsEqualTo(1);
+        await Assert.That(fixture.Context.Requests.Any(r => r.Path.EndsWith("/keys/claim"))).IsFalse();
+    }
+
+    [Test]
+    public async Task OlmMessageWithBrokenSenderDeviceKeys_IsDiscarded_AndTheSyncGoesOn()
+    {
+        using var fixture = await EncryptedRoomFixture.StartAsync();
+        var mallory = OlmAccount.Create();
+        var signingKey = CryptoPrimitives.ToBase64(mallory.SigningKey);
+        var identityKey = CryptoPrimitives.ToBase64(mallory.IdentityKey);
+        var signature = CryptoPrimitives.ToBase64(new byte[64]);
+        var payload = """
+            {"type":"m.dummy","content":{},"sender":"@mallory:example.org","recipient":"@bot:example.org",
+             "keys":{"ed25519":"SIGNING_KEY"},"recipient_keys":{"ed25519":"BOT_KEY"},
+             "sender_device_keys":{"user_id":"@mallory:example.org","user_id":"@mallory:example.org","device_id":"MALLORY",
+               "keys":{"ed25519:MALLORY":"SIGNING_KEY","curve25519:MALLORY":"IDENTITY_KEY"},
+               "signatures":{"@mallory:example.org":{"ed25519:MALLORY":"SIGNATURE"}}}}
+            """.Replace("SIGNING_KEY", signingKey).Replace("BOT_KEY", fixture.OwnDeviceKey("ed25519"))
+            .Replace("IDENTITY_KEY", identityKey).Replace("SIGNATURE", signature);
+        await fixture.Context.Process("""
+            {"next_batch":"next","to_device":{"events":[TO_DEVICE]},
+             "rooms":{"join":{"!room:example.org":{"timeline":{"events":[
+               {"type":"m.room.message","sender":"@alice:example.org","event_id":"$message","origin_server_ts":1700000000000,
+                "content":{"msgtype":"m.text","body":"hello"}}]}}}}}
+            """.Replace("TO_DEVICE", fixture.EncryptOlmToBot(mallory, "@mallory:example.org", payload)));
+
+        await Assert.That(fixture.Context.ReadMessages().Single().Body).IsEqualTo("hello");
+        await Assert.That(fixture.Context.Logs.Any(l => l.Message.Contains("invalid sender_device_keys"))).IsTrue();
+    }
+
     private const string BotUser = "@bot:example.org";
 
     private static string SingleKey(JsonNode key) => key["keys"]!.AsObject().Single().Value!.GetValue<string>();
@@ -479,6 +540,9 @@ public class EncryptionEngineTests
         /// <summary>Our cross-signing keys and device keys as uploaded, so the server returns them like a real one.</summary>
         private JsonObject? _uploadedSigningKeys;
         private JsonObject? _ownDeviceKeys;
+        private readonly List<string> _ownOneTimeKeys = [];
+        /// <summary>Alice's device publishes an ed25519 key that isn't a point on the curve.</summary>
+        public bool AliceSigningKeyOffCurve { get; set; }
         public List<string> SavedRecoveryKeys { get; } = [];
         /// <summary>The server asks for the password before accepting signing keys, as when they replace existing ones.</summary>
         public bool RequirePasswordForSigningKeys { get; set; }
@@ -520,21 +584,44 @@ public class EncryptionEngineTests
             }.ToJsonString();
         }
 
+        /// <param name="body">The message text, or a whole payload when it starts with '{'.</param>
         public string EncryptFromAlice(MegolmOutboundSession session, string body)
         {
-            var payload = new JsonObject
+            var payload = body.TrimStart().StartsWith('{') ? body : new JsonObject
             {
                 ["type"] = "m.room.message",
                 ["room_id"] = "!room:example.org",
                 ["content"] = new JsonObject { ["msgtype"] = "m.text", ["body"] = body }
-            };
+            }.ToJsonString();
             return new JsonObject
             {
                 ["algorithm"] = EncryptionEngine.MegolmAlgorithm,
                 ["sender_key"] = AliceIdentityKey,
                 ["device_id"] = "ALICE",
                 ["session_id"] = session.SessionId,
-                ["ciphertext"] = session.Encrypt(System.Text.Encoding.UTF8.GetBytes(payload.ToJsonString()))
+                ["ciphertext"] = session.Encrypt(System.Text.Encoding.UTF8.GetBytes(payload))
+            }.ToJsonString();
+        }
+
+        /// <summary>Our published device key, like <c>ed25519</c> or <c>curve25519</c>.</summary>
+        public string OwnDeviceKey(string algorithm) => _ownDeviceKeys!["keys"]![$"{algorithm}:BOT"]!.GetValue<string>();
+
+        /// <summary>A to-device event with the raw payload, encrypted over a new Olm session with one of our one-time keys.</summary>
+        public string EncryptOlmToBot(OlmAccount sender, string senderId, string payload)
+        {
+            var identityKey = OwnDeviceKey("curve25519");
+            var session = sender.CreateOutboundSession(CryptoPrimitives.FromBase64(identityKey), CryptoPrimitives.FromBase64(_ownOneTimeKeys[^1]));
+            var (type, body) = session.Encrypt(System.Text.Encoding.UTF8.GetBytes(payload));
+            return new JsonObject
+            {
+                ["type"] = "m.room.encrypted",
+                ["sender"] = senderId,
+                ["content"] = new JsonObject
+                {
+                    ["algorithm"] = EncryptionEngine.OlmAlgorithm,
+                    ["sender_key"] = CryptoPrimitives.ToBase64(sender.IdentityKey),
+                    ["ciphertext"] = new JsonObject { [identityKey] = new JsonObject { ["type"] = type, ["body"] = body } }
+                }
             }.ToJsonString();
         }
 
@@ -569,6 +656,8 @@ public class EncryptionEngineTests
             {
                 if (JsonNode.Parse(body)!["device_keys"] is JsonObject deviceKeys)
                     _ownDeviceKeys = deviceKeys;
+                if (JsonNode.Parse(body)!["one_time_keys"] is JsonObject oneTimeKeys)
+                    _ownOneTimeKeys.AddRange(oneTimeKeys.Select(k => k.Value!["key"]!.GetValue<string>()));
                 return MatrixTestContext.Json("""{"one_time_key_counts":{"signed_curve25519":50}}""");
             }
             if (path.EndsWith("/members"))
@@ -618,7 +707,8 @@ public class EncryptionEngineTests
                 ["keys"] = new JsonObject
                 {
                     ["curve25519:ALICE"] = AliceIdentityKey,
-                    ["ed25519:ALICE"] = CryptoPrimitives.ToBase64(_aliceSigningKey.PublicKey)
+                    ["ed25519:ALICE"] = CryptoPrimitives.ToBase64(AliceSigningKeyOffCurve ? Enumerable.Repeat((byte)0xFF, 32).ToArray()
+                        : _aliceSigningKey.PublicKey)
                 }
             };
             CanonicalJson.Sign(keys, userId, "ed25519:ALICE", data => _aliceSigningKey.Sign(data));

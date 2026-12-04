@@ -67,8 +67,17 @@ internal sealed class Ed25519KeyPair
     {
         if (publicKey.Length != 32 || signature.Length != 64)
             return false;
+        Ed25519PublicKeyParameters key;
+        try
+        {
+            key = new Ed25519PublicKeyParameters(publicKey);
+        }
+        catch (ArgumentException)
+        {
+            return false; // Not a point on the curve.
+        }
         var signer = new Ed25519Signer();
-        signer.Init(false, new Ed25519PublicKeyParameters(publicKey));
+        signer.Init(false, key);
         signer.BlockUpdate(data);
         return signer.VerifySignature(signature);
     }

@@ -102,6 +102,15 @@ public class MegolmTests
     }
 
     [Test]
+    public async Task SessionKeyWithASigningKeyOffTheCurve_IsRejected()
+    {
+        var key = CryptoPrimitives.FromBase64(new MegolmOutboundSession().ExportSessionKey());
+        Array.Fill(key, (byte)0xFF, MegolmFormat.ExportLength - 32, 32);
+        await Assert.ThrowsAsync<CryptographicException>(() =>
+            Task.FromResult(MegolmInboundSession.FromSessionKey(CryptoPrimitives.ToBase64(key))));
+    }
+
+    [Test]
     public async Task TamperedSessionKey_IsRejected()
     {
         var key = CryptoPrimitives.FromBase64(new MegolmOutboundSession().ExportSessionKey());

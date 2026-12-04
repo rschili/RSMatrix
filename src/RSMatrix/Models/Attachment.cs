@@ -58,7 +58,7 @@ public sealed class Attachment
             return null;
         var info = content.Info;
         var thumbnail = info?.ThumbnailFile != null ? MediaSource.FromEncryptedFile(info.ThumbnailFile) : MediaSource.FromUrl(info?.ThumbnailUrl);
-        var fileName = string.IsNullOrEmpty(content.FileName) ? content.Body : content.FileName;
+        var fileName = string.IsNullOrEmpty(content.FileName) ? content.Body ?? "" : content.FileName;
         return new Attachment(client, kind, file, thumbnail, fileName, info);
     }
 

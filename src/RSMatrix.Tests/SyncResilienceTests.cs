@@ -134,15 +134,81 @@ public class SyncResilienceTests
     }
 
     [Test]
-    public async Task UnexpectedProcessingFailure_FaultsSyncInsteadOfAdvancing()
+    public async Task UnexpectedFailureInOneEvent_SkipsIt_AndTheSyncAdvances()
     {
         using var context = new MatrixTestContext(new ThrowOnPresenceLogger());
-        context.Send = (_, _) => Task.FromResult(MatrixTestContext.Json("""
-            {"next_batch":"must_not_advance","presence":{"events":[{"type":"m.presence","sender":"@alice:example.org"}]}}
-            """));
+        context.Send = (_, _) => Task.FromResult(context.Requests.Count(r => r.Path.Contains("/sync")) == 1
+            ? MatrixTestContext.Json("""
+              {"next_batch":"after_failure","presence":{"events":[{"type":"m.presence","sender":"@alice:example.org"}]}}
+              """)
+            : MatrixTestContext.Json("""{"errcode":"M_UNKNOWN_TOKEN"}""", HttpStatusCode.Unauthorized));
         await context.Client.SyncAsync();
-        await Assert.ThrowsAsync<InvalidOperationException>(async () => await context.Client.Updates.Completion);
-        await Assert.That(context.Requests.Count).IsEqualTo(1);
+        var syncs = context.Requests.Where(r => r.Path.Contains("/sync")).ToList();
+        await Assert.That(syncs.Count).IsEqualTo(2);
+        await Assert.That(syncs[1].Path.Contains("since=after_failure")).IsTrue();
+    }
+
+    [Test]
+    public async Task MessageWithNullBody_IsReadAsEmpty_AndLaterEventsArrive()
+    {
+        using var context = new MatrixTestContext();
+        const string reply = """
+            {"type":"m.room.message","sender":"@alice:example.org","event_id":"$reply","origin_server_ts":1700000000001,
+             "content":{"msgtype":"m.text","body":null,"m.relates_to":{"m.in_reply_to":{"event_id":"$message"}}}}
+            """;
+        const string edit = """
+            {"type":"m.room.message","sender":"@alice:example.org","event_id":"$edit","origin_server_ts":1700000000002,
+             "content":{"msgtype":"m.text","body":null,"m.new_content":{"msgtype":"m.text","body":null},
+                        "m.relates_to":{"rel_type":"m.replace","event_id":"$message"}}}
+            """;
+        const string file = """
+            {"type":"m.room.message","sender":"@alice:example.org","event_id":"$file","origin_server_ts":1700000000003,
+             "content":{"msgtype":"m.file","body":null,"url":"mxc://example.org/file"}}
+            """;
+        await context.Process("""
+            {"next_batch":"next","rooms":{"join":{"!room:example.org":{"timeline":{"events":[{{Message}},{{Reply}},{{Edit}},{{File}},{{Later}}]}}}}}
+            """.Replace("{{Message}}", Message).Replace("{{Reply}}", reply).Replace("{{Edit}}", edit).Replace("{{File}}", file)
+            .Replace("{{Later}}", Message.Replace("$message", "$later")));
+
+        var messages = context.ReadMessages();
+        await Assert.That(messages.Select(m => m.Id)).IsEquivalentTo(["$message", "$reply", "$file", "$later"]);
+        await Assert.That(messages.Single(m => m.Id == "$reply").Body).IsEqualTo("");
+        await Assert.That(messages.Single(m => m.Id == "$file").Attachment!.FileName).IsEqualTo("");
+        await Assert.That((await context.Room().GetMessagesAsync(4)).Single(m => m.Id == "$message").Body).IsEqualTo("");
+    }
+
+    [Test]
+    public async Task ReceiptsWithUnusableTimestamps_AreKeptWithoutTime()
+    {
+        using var context = new MatrixTestContext();
+        await context.Process("""
+            {"next_batch":"next","rooms":{"join":{"!room:example.org":{"timeline":{"events":[{{Message}}]},
+             "ephemeral":{"events":[{"type":"m.receipt","content":{"$message":{"m.read":{
+               "@carol:example.org":{"ts":"abc"},"@dave:example.org":{"ts":9223372036854775807},"@erin:example.org":{"ts":-5}}}}}]}}}}}
+            """.Replace("{{Message}}", Message));
+
+        var receipts = context.Room().ReadReceipts;
+        await Assert.That(receipts.Select(r => r.User.User.UserId.Full))
+            .IsEquivalentTo(["@carol:example.org", "@dave:example.org", "@erin:example.org"]);
+        await Assert.That(receipts.All(r => r.MessageId == "$message" && r.Timestamp == default)).IsTrue();
+    }
+
+    [Test]
+    [Arguments(9223372036854775807L)]
+    [Arguments(-1L)]
+    public async Task PresenceWithUnusableLastActiveTime_KeepsTheRest(long lastActiveAgo)
+    {
+        using var context = new MatrixTestContext();
+        await context.Process($$$"""
+            {"next_batch":"next","presence":{"events":[{"type":"m.presence","sender":"@alice:example.org",
+             "content":{"presence":"online","status_msg":"here","last_active_ago":{{{lastActiveAgo}}}}}]}}
+            """);
+
+        Models.UserId.TryParse("@alice:example.org", out var aliceId);
+        var alice = context.Client.GetOrAddUser(aliceId!);
+        await Assert.That(alice.Presence).IsEqualTo(Models.Presence.Online);
+        await Assert.That(alice.StatusMessage).IsEqualTo("here");
+        await Assert.That(alice.LastActiveAt).IsNull();
     }
 
     private sealed class ThrowOnPresenceLogger : ILogger

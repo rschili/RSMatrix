@@ -639,16 +639,25 @@ internal sealed class EncryptionEngine
             {
                 if (ev?.Content is not { ValueKind: JsonValueKind.Object } content)
                     continue;
-                if (ev.Type == "m.room.encrypted")
-                    changed |= await HandleEncryptedToDeviceAsync(ev.Sender, content).ConfigureAwait(false);
-                else if (ev.Type == "m.room_key.withheld")
-                    HandleWithheld(ev.Sender, content);
-                else if (ev.Type?.StartsWith("m.key.verification.", StringComparison.Ordinal) == true)
-                    await HandleVerificationMessageAsync(ev.Sender, ev.Type, content).ConfigureAwait(false);
-                else if (ev.Type == "m.secret.request")
-                    await HandleSecretRequestAsync(ev.Sender, content).ConfigureAwait(false);
-                else
-                    _http.Diagnostics.ReportUnhandled(Logger, UnhandledKind.ToDeviceEvent, ev.Type, ev);
+                try
+                {
+                    if (ev.Type == "m.room.encrypted")
+                        changed |= await HandleEncryptedToDeviceAsync(ev.Sender, content).ConfigureAwait(false);
+                    else if (ev.Type == "m.room_key.withheld")
+                        HandleWithheld(ev.Sender, content);
+                    else if (ev.Type?.StartsWith("m.key.verification.", StringComparison.Ordinal) == true)
+                        await HandleVerificationMessageAsync(ev.Sender, ev.Type, content).ConfigureAwait(false);
+                    else if (ev.Type == "m.secret.request")
+                        await HandleSecretRequestAsync(ev.Sender, content).ConfigureAwait(false);
+                    else
+                        _http.Diagnostics.ReportUnhandled(Logger, UnhandledKind.ToDeviceEvent, ev.Type, ev);
+                }
+                catch (Exception ex) when (MatrixClient.IsEventError(ex))
+                {
+                    // An Olm session may have advanced before the failure, so the store is saved either way.
+                    changed = true;
+                    Logger.LogWarning(ex, "Could not handle the to-device event {Type} from {Sender}.", ev.Type, ev.Sender);
+                }
             }
             if (response.DeviceLists?.Changed is { Count: > 0 } changedUsers)
                 changed |= await RecheckUntrustedSessionsAsync(changedUsers).ConfigureAwait(false);
@@ -1280,7 +1289,7 @@ internal sealed class EncryptionEngine
                 Unsigned = encrypted.Unsigned
             };
         }
-        catch (Exception ex) when (ex is CryptographicException or FormatException or JsonException or InvalidOperationException)
+        catch (Exception ex) when (ex is CryptographicException or FormatException or JsonException or InvalidOperationException or ArgumentException)
         {
             failure = ex is CryptographicException ? $"decryption failed: {ex.Message.TrimEnd('.')}" : "the decrypted content is invalid";
             Logger.LogWarning(ex, "Cannot decrypt event {EventId} in {RoomId}.", encrypted.EventId, roomId);
