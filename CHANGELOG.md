@@ -2,7 +2,7 @@
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
-## [Unreleased]
+## [2.1.0] - 2026-12-04
 
 ### Added
 - Desktop app: start a direct chat from a member's right-click menu, by double-clicking a member or a message's sender, or with "New direct message…" in the "+" menu. A new direct chat tells you while the other person hasn't joined yet or has left.

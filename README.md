@@ -1,6 +1,6 @@
 # RSMatrix
 
-[![NuGet](https://img.shields.io/nuget/v/RSMatrix)](https://www.nuget.org/packages/RSMatrix)
+[![NuGet](https://img.shields.io/nuget/v/RSMatrix)](https://www.nuget.org/packages/RSMatrix) [![Build](https://github.com/rschili/RSMatrix/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/rschili/RSMatrix/actions/workflows/ci.yml)
 
 A .NET library for the [Matrix](https://matrix.org) chat protocol, and a desktop chat app built on it.
 
