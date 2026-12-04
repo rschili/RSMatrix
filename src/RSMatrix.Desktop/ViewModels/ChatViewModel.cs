@@ -285,7 +285,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     /// <summary>Opens the upload dialog for a file to send to the selected room or thread.</summary>
     public void OpenUpload(UploadSource source)
     {
-        if (SelectedConversation is not { } conversation || !conversation.Room.Permissions.SendMessages)
+        if (SelectedConversation is not { } conversation || !conversation.Room.CanSendMessages)
             return;
         UploadViewModel? upload = null;
         upload = new UploadViewModel(source, _session.MaxUploadSize, conversation.SendFileAsync, () =>
@@ -587,6 +587,18 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             ReportIssue($"Joining the room failed: {ex.Message}");
+        }
+    }
+
+    internal async Task JoinReplacementRoomAsync(RoomViewModel room)
+    {
+        try
+        {
+            OpenWhenJoined(await _session.JoinReplacementRoomAsync(room.RoomId, _lifetime.Token));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            ReportIssue($"Joining the new room failed: {ex.Message}", room);
         }
     }
 

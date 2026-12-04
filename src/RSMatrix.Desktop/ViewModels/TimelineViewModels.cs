@@ -38,8 +38,7 @@ public sealed partial class MessageViewModel : TimelineItemViewModel
     private readonly Func<MessageViewModel, string, Task>? _toggleReaction;
 
     /// <param name="toggleReaction">Adds or takes back the current user's reaction with the given key.</param>
-    public MessageViewModel(ChatMessage message, string currentUserId, IAsyncRelayCommand<MessageViewModel?>? retryCommand = null,
-        Func<MessageViewModel, string, Task>? toggleReaction = null)
+    public MessageViewModel(ChatMessage message, string currentUserId, Func<MessageViewModel, string, Task>? toggleReaction = null)
     {
         _toggleReaction = toggleReaction;
         EventId = message.EventId;
@@ -49,9 +48,9 @@ public sealed partial class MessageViewModel : TimelineItemViewModel
         IsEncrypted = message.IsEncrypted;
         ThreadRootId = message.ThreadRootId;
         ReplyToEventId = message.ReplyToEventId;
+        TransactionId = message.TransactionId;
         Source = message.Source;
         IsOwn = message.Sender.UserId == currentUserId;
-        RetryCommand = retryCommand;
         SetReactions(message.Reactions ?? [], currentUserId);
     }
 
@@ -127,23 +126,16 @@ public sealed partial class MessageViewModel : TimelineItemViewModel
     [ObservableProperty]
     public partial bool IsGroupStart { get; set; } = true;
 
+    /// <summary>The ID this client sent the message with, to recognize its echo from the session.</summary>
+    public string? TransactionId { get; }
+
+    /// <summary>A message of this client the server hasn't confirmed yet. It shows faded.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(StatusText))]
     public partial bool IsPending { get; set; }
 
+    /// <summary>Why the server didn't take a message of this client. It stays in the timeline as "Not sent".</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(StatusText))]
     public partial string? SendError { get; set; }
-
-    public string? StatusText => SendError != null ? "Not sent" : IsPending ? "Sending…" : null;
-
-    public IAsyncRelayCommand<MessageViewModel?>? RetryCommand { get; }
-
-    /// <summary>The file of a message this client sends, for sending it again after a failure.</summary>
-    internal OutgoingFile? OutgoingFile { get; set; }
-
-    /// <summary>The users a text message of this client names, for sending it again after a failure.</summary>
-    internal IReadOnlyList<TextMention> OutgoingMentions { get; set; } = [];
 
     /// <summary>The message this one replies to, once it is loaded.</summary>
     [ObservableProperty]
@@ -542,10 +534,17 @@ public sealed class RoomTimeline(RoomMessages messages, Func<DateOnly> getToday)
             Append(message);
     }
 
-    /// <summary>Records the event ID of a sent message. Drops it if the sync already delivered the echo.</summary>
+    /// <summary>
+    /// Records the event ID of a sent message, from the send's answer or the sync's echo, whichever comes first. Drops
+    /// it if the sync already delivered the echo as a message of its own.
+    /// </summary>
     public void ConfirmSent(MessageViewModel pending, string eventId)
     {
+        if (pending.IsSent)
+            return;
         pending.IsPending = false;
+        // A send that failed after the server got the message: the echo shows it arrived.
+        pending.SendError = null;
         if (Messages.Contains(eventId))
         {
             Remove(pending);

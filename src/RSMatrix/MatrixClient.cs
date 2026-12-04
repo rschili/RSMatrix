@@ -1492,29 +1492,34 @@ public sealed class MatrixClient : IAsyncDisposable
     }
 
     /// <summary>
-    /// Sets <see cref="Room.IsReplaced"/>: the room's m.room.tombstone names a joined room, and that room's m.room.create
-    /// names this one as its predecessor. Checking both ends keeps a tombstone from hiding a room behind an unrelated one.
-    /// Rooms joined or left in this sync already got their own update.
+    /// Sets <see cref="Room.ReplacementRoomId"/> from the room's m.room.tombstone, and <see cref="Room.IsReplaced"/> when
+    /// that room is joined and its m.room.create names this one as its predecessor. Checking both ends keeps a tombstone
+    /// from hiding a room behind an unrelated one. Rooms joined or left in this sync already got their own update.
     /// </summary>
     private void UpdateReplacedRooms(HashSet<Room> joinedOrLeft, List<Update> updates)
     {
         foreach (var room in _rooms.Values)
         {
-            var isReplaced = room.Space == null && FindReplacementRoomId(room) is { } replacementId &&
-                _rooms.TryGetValue(replacementId, out var replacement) && replacement.IsJoined &&
-                ReadPredecessorRoomId(replacement) == room.RoomId.Full;
-            if (isReplaced == room.IsReplaced)
+            var replacementId = room.Space == null ? FindReplacementRoomId(room) : null;
+            var isReplaced = replacementId != null && _rooms.TryGetValue(replacementId.Full, out var replacement) &&
+                replacement.IsJoined && ReadPredecessorRoomId(replacement) == room.RoomId.Full;
+            if (isReplaced == room.IsReplaced && Equals(replacementId, room.ReplacementRoomId))
                 continue;
             lock (room)
+            {
+                room.ReplacementRoomId = replacementId;
                 room.IsReplaced = isReplaced;
+            }
             if (_hasSynced && room.IsJoined && !joinedOrLeft.Contains(room))
                 updates.Add(new RoomChanged(room, RoomChange.Replaced));
         }
 
-        static string? FindReplacementRoomId(Room room)
+        static MatrixId? FindReplacementRoomId(Room room)
             => room.StateEvents.GetValueOrDefault(("m.room.tombstone", "")) is { } tombstone &&
-                tombstone.Content.TryGetProperty("replacement_room", out var id) && id.ValueKind == JsonValueKind.String
-                ? id.GetString()
+                tombstone.Content.ValueKind == JsonValueKind.Object &&
+                tombstone.Content.TryGetProperty("replacement_room", out var id) && id.ValueKind == JsonValueKind.String &&
+                RoomId.TryParse(id.GetString(), out var roomId)
+                ? roomId
                 : null;
 
         static string? ReadPredecessorRoomId(Room room)
@@ -2323,7 +2328,7 @@ public sealed class MatrixClient : IAsyncDisposable
         var message = new MessageEntry(e.EventId, sender, DateTimeOffset.FromUnixTimeMilliseconds(e.OriginServerTs),
             sender.User.UserId.Equals(CurrentUser.UserId), isEncrypted, replyToId, threadRootId,
             ToMessageContent(room, e, content),
-            IsDeleted: false, BundledEdit: null, BundledThread: null);
+            IsDeleted: false, BundledEdit: null, BundledThread: null, TransactionId: e.Unsigned?.TransactionId);
 
         if (e.Unsigned?.Relations?.Replace is { } bundledEdit && ReadBundledEdit(room, bundledEdit) is { } edit && edit.TargetId == message.EventId
             && TimelineCache.IsValidEdit(message, edit))
@@ -2731,7 +2736,12 @@ public sealed class MatrixClient : IAsyncDisposable
     {
         if (!RoomLink.TryParse(roomIdAliasOrLink, out var link))
             throw new ArgumentException($"\"{roomIdAliasOrLink}\" is neither a room ID, an alias nor a link to a room.", nameof(roomIdAliasOrLink));
-        var joined = await MatrixHelper.PostJoinRoomAsync(HttpClientParameters, link!.RoomIdOrAlias, link.Via,
+        return await JoinAndWaitAsync(link!.RoomIdOrAlias, link.Via, cancellationToken).ConfigureAwait(false);
+    }
+
+    internal async Task<Room> JoinAndWaitAsync(MatrixId roomIdOrAlias, IReadOnlyList<string> via, CancellationToken cancellationToken)
+    {
+        var joined = await MatrixHelper.PostJoinRoomAsync(HttpClientParameters, roomIdOrAlias, via,
             cancellationToken: cancellationToken).ConfigureAwait(false);
         if (!RoomId.TryParse(joined.RoomId, out var roomId) || roomId == null)
             throw new InvalidOperationException($"The server joined a room with an invalid ID: {joined.RoomId}");

@@ -221,16 +221,17 @@ internal static class MatrixHelper
         await HttpClientHelper.SendAsync(httpClientParameters, path, HttpMethod.Put, content, cancellationToken).ConfigureAwait(false);
     }
 
+    /// <param name="transactionId">Makes the request idempotent; a new one is made when null.</param>
     internal static async Task<EventIdResponse> PutRoomEventAsync(HttpClientParameters httpClientParameters, MatrixId roomId, string eventType, JsonObject content,
-        CancellationToken cancellationToken = default)
+        string? transactionId = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(httpClientParameters, nameof(httpClientParameters));
         ArgumentNullException.ThrowIfNull(roomId, nameof(roomId));
         ArgumentException.ThrowIfNullOrEmpty(eventType, nameof(eventType));
         ArgumentNullException.ThrowIfNull(content, nameof(content));
 
-        var txnId = httpClientParameters.NextTransactionId();
-        var path = $"/_matrix/client/v3/rooms/{Uri.EscapeDataString(roomId.Full)}/send/{Uri.EscapeDataString(eventType)}/{txnId}";
+        var txnId = transactionId ?? httpClientParameters.NextTransactionId();
+        var path = $"/_matrix/client/v3/rooms/{Uri.EscapeDataString(roomId.Full)}/send/{Uri.EscapeDataString(eventType)}/{Uri.EscapeDataString(txnId)}";
         return await HttpClientHelper.SendAsync<EventIdResponse>(httpClientParameters, path, HttpMethod.Put, JsonContent.Create(content),
             cancellationToken).ConfigureAwait(false);
     }
@@ -243,7 +244,8 @@ internal static class MatrixHelper
             cancellationToken);
     }
 
-    internal static async Task<EventIdResponse> PutRedactionAsync(HttpClientParameters httpClientParameters, MatrixId roomId, string eventId, string? reason)
+    internal static async Task<EventIdResponse> PutRedactionAsync(HttpClientParameters httpClientParameters, MatrixId roomId, string eventId, string? reason,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(httpClientParameters, nameof(httpClientParameters));
         ArgumentNullException.ThrowIfNull(roomId, nameof(roomId));
@@ -256,7 +258,8 @@ internal static class MatrixHelper
             request, options: new JsonSerializerOptions { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull });
 
         var path = $"/_matrix/client/v3/rooms/{Uri.EscapeDataString(roomId.Full)}/redact/{Uri.EscapeDataString(eventId)}/{txnId}";
-        return await HttpClientHelper.SendAsync<EventIdResponse>(httpClientParameters, path, HttpMethod.Put, content).ConfigureAwait(false);
+        return await HttpClientHelper.SendAsync<EventIdResponse>(httpClientParameters, path, HttpMethod.Put, content, cancellationToken)
+            .ConfigureAwait(false);
     }
 
     /// <summary>

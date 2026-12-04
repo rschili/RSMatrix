@@ -93,8 +93,9 @@ public enum RoomChange
     /// <summary><see cref="Room.PowerLevels"/> changed, and with them maybe <see cref="Room.Permissions"/> and the members' roles.</summary>
     PowerLevels,
     /// <summary>
-    /// <see cref="Room.IsReplaced"/> changed: the user joined the room that replaces this one, or left it again. The room
-    /// left or rejoined <see cref="MatrixClient.Rooms"/>.
+    /// <see cref="Room.ReplacementRoomId"/> or <see cref="Room.IsReplaced"/> changed: the room was upgraded, or the user
+    /// joined the room that replaces it, or left that again. With <see cref="Room.IsReplaced"/> the room left or rejoined
+    /// <see cref="MatrixClient.Rooms"/>.
     /// </summary>
     Replaced,
     /// <summary>

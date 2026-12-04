@@ -60,6 +60,12 @@ public sealed class Room
     public bool IsJoined { get; internal set; }
 
     /// <summary>
+    /// The room that continues this one after an upgrade, or null. Upgraded rooms usually allow no more messages;
+    /// <see cref="JoinReplacementRoomAsync"/> joins the new room. Changes come as <see cref="RoomChange.Replaced"/>.
+    /// </summary>
+    public MatrixId? ReplacementRoomId { get; internal set; }
+
+    /// <summary>
     /// Whether the room was upgraded and the user joined the new room. <see cref="MatrixClient.Rooms"/> leaves such rooms
     /// out. Changes come as <see cref="RoomChange.Replaced"/>.
     /// </summary>
@@ -238,13 +244,25 @@ public sealed class Room
     /// <param name="replyToId">The message this one replies to, shown as a quote.</param>
     /// <param name="threadRootId">The first message of the thread to send to, or null for the main timeline.</param>
     /// <param name="mentions">Users to notify.</param>
+    /// <param name="transactionId">
+    /// An ID the server reports back as <see cref="Message.TransactionId"/>, so the app recognizes its message when the sync
+    /// delivers it before this call returns. Unique per device, like <c>Guid.NewGuid().ToString("N")</c>; a reused ID
+    /// makes the server answer with the earlier message instead of sending. The client makes one when null.
+    /// </param>
     /// <returns>The event ID of the sent message</returns>
+    /// <remarks>
+    /// New messages of a room reach the server in the order of the calls; each waits until the earlier ones finished.
+    /// A failed send throws and doesn't hold back the ones after it.
+    /// </remarks>
     public Task<string> SendMessageAsync(string body, string? html = null, bool notice = false, string? replyToId = null,
-        string? threadRootId = null, IList<MatrixId>? mentions = null)
-        => SendMessageInternalAsync(notice ? "m.notice" : "m.text", body, html, replyToId, mentions, threadRootId, FindThreadFallbackId(threadRootId));
+        string? threadRootId = null, IList<MatrixId>? mentions = null, string? transactionId = null,
+        CancellationToken cancellationToken = default)
+        => SendMessageInternalAsync(notice ? "m.notice" : "m.text", body, html, replyToId, mentions, threadRootId,
+            FindThreadFallbackId(threadRootId), cancellationToken, transactionId);
 
     internal async Task<string> SendMessageInternalAsync(string msgType, string body, string? html,
-        string? replyToId, IList<MatrixId>? mentions, string? threadRootId, string? threadFallbackId)
+        string? replyToId, IList<MatrixId>? mentions, string? threadRootId, string? threadFallbackId, CancellationToken cancellationToken,
+        string? transactionId = null)
     {
         ArgumentException.ThrowIfNullOrEmpty(body);
         var content = new RoomMessageContent
@@ -259,7 +277,9 @@ public sealed class Room
             content.Format = HtmlFormat;
             content.FormattedBody = html;
         }
-        return await SendRoomEventAsync("m.room.message", content).ConfigureAwait(false);
+        using var turn = _sendQueue.Enter();
+        await turn.WaitAsync(cancellationToken).ConfigureAwait(false);
+        return await SendRoomEventAsync("m.room.message", content, cancellationToken, transactionId).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -278,13 +298,14 @@ public sealed class Room
     /// <param name="caption">Plain text shown with the image.</param>
     /// <param name="replyToId">The message this one replies to.</param>
     /// <param name="threadRootId">The first message of the thread to send to, or null for the main timeline.</param>
+    /// <param name="transactionId">See <see cref="SendMessageAsync"/>.</param>
     /// <returns>The event ID of the sent message</returns>
     /// <exception cref="MatrixResponseException">M_TOO_LARGE: the image is over <see cref="MatrixClient.MaxUploadSize"/>.</exception>
     public Task<string> SendImageAsync(Stream content, string mimeType, string fileName, int? width = null, int? height = null,
         ThumbnailUpload? thumbnail = null, string? caption = null, string? replyToId = null, string? threadRootId = null,
-        CancellationToken cancellationToken = default)
+        string? transactionId = null, CancellationToken cancellationToken = default)
         => SendAttachmentAsync("m.image", content, mimeType, fileName, width, height, thumbnail, caption, replyToId, threadRootId,
-            cancellationToken);
+            transactionId, cancellationToken);
 
     /// <summary>
     /// Uploads a file and sends it. Use <see cref="SendImageAsync"/> for images, so others see them in the timeline.
@@ -296,19 +317,24 @@ public sealed class Room
     /// <param name="caption">Plain text shown with the file.</param>
     /// <param name="replyToId">The message this one replies to.</param>
     /// <param name="threadRootId">The first message of the thread to send to, or null for the main timeline.</param>
+    /// <param name="transactionId">See <see cref="SendMessageAsync"/>.</param>
     /// <returns>The event ID of the sent message</returns>
     /// <exception cref="MatrixResponseException">M_TOO_LARGE: the file is over <see cref="MatrixClient.MaxUploadSize"/>.</exception>
     public Task<string> SendFileAsync(Stream content, string mimeType, string fileName, string? caption = null,
-        string? replyToId = null, string? threadRootId = null, CancellationToken cancellationToken = default)
-        => SendAttachmentAsync("m.file", content, mimeType, fileName, null, null, null, caption, replyToId, threadRootId, cancellationToken);
+        string? replyToId = null, string? threadRootId = null, string? transactionId = null, CancellationToken cancellationToken = default)
+        => SendAttachmentAsync("m.file", content, mimeType, fileName, null, null, null, caption, replyToId, threadRootId, transactionId,
+            cancellationToken);
 
     private async Task<string> SendAttachmentAsync(string msgType, Stream content, string mimeType, string fileName, int? width, int? height,
-        ThumbnailUpload? thumbnail, string? caption, string? replyToId, string? threadRootId, CancellationToken cancellationToken)
+        ThumbnailUpload? thumbnail, string? caption, string? replyToId, string? threadRootId, string? transactionId,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(content);
         ArgumentException.ThrowIfNullOrEmpty(mimeType);
         ArgumentException.ThrowIfNullOrEmpty(fileName);
         var encrypt = FindRoomForEncryption() != null;
+        // The upload starts right away; only the message waits for the earlier ones.
+        using var turn = _sendQueue.Enter();
         var http = Client.HttpClientParameters;
         var (file, size) = await MediaHelper.UploadAsync(http, content, mimeType, fileName, encrypt, Client.MaxUploadSize, cancellationToken)
             .ConfigureAwait(false);
@@ -342,7 +368,8 @@ public sealed class Room
             messageContent.File = file.ToEncryptedFileContent();
         else
             messageContent.Url = file.Uri.ToString();
-        return await SendRoomEventAsync("m.room.message", messageContent, cancellationToken).ConfigureAwait(false);
+        await turn.WaitAsync(cancellationToken).ConfigureAwait(false);
+        return await SendRoomEventAsync("m.room.message", messageContent, cancellationToken, transactionId).ConfigureAwait(false);
     }
 
     /// <summary>Clients without threads show a thread message as a reply to the thread's latest message.</summary>
@@ -374,19 +401,21 @@ public sealed class Room
     /// A notice or emote stays one when the client has the message in memory.
     /// </summary>
     /// <returns>The event ID of the edit event</returns>
-    public Task<string> EditMessageAsync(string originalEventId, string newBody, string? newHtml = null, IList<MatrixId>? mentions = null)
+    public Task<string> EditMessageAsync(string originalEventId, string newBody, string? newHtml = null, IList<MatrixId>? mentions = null,
+        CancellationToken cancellationToken = default)
     {
         Message? original;
         lock (TimelineLock)
             original = Cache.FindMessage(originalEventId) is { } entry ? Cache.Build(entry) : null;
-        return EditMessageInternalAsync(originalEventId, original?.Kind ?? MessageKind.Text, newBody, newHtml, mentions, original?.Mentions);
+        return EditMessageInternalAsync(originalEventId, original?.Kind ?? MessageKind.Text, newBody, newHtml, mentions, original?.Mentions,
+            cancellationToken);
     }
 
     /// <param name="previousMentions">
     /// The mentions of the current version, or null when unknown. Only users mentioned for the first time are notified again.
     /// </param>
     internal async Task<string> EditMessageInternalAsync(string originalEventId, MessageKind kind, string newBody, string? newHtml,
-        IList<MatrixId>? mentions, IReadOnlyList<RoomUser>? previousMentions)
+        IList<MatrixId>? mentions, IReadOnlyList<RoomUser>? previousMentions, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrEmpty(originalEventId);
         ArgumentException.ThrowIfNullOrEmpty(newBody);
@@ -409,7 +438,7 @@ public sealed class Room
             newContent.FormattedBody = newHtml;
             content.FormattedBody = $"* {newHtml}";
         }
-        return await SendRoomEventAsync("m.room.message", content).ConfigureAwait(false);
+        return await SendRoomEventAsync("m.room.message", content, cancellationToken).ConfigureAwait(false);
     }
 
     private const string HtmlFormat = "org.matrix.custom.html";
@@ -433,7 +462,7 @@ public sealed class Room
     /// <param name="eventId">The event ID to react to</param>
     /// <param name="key">The reaction key — any string, typically an emoji like 👍</param>
     /// <returns>The event ID of the sent reaction</returns>
-    public async Task<string> SendReactionAsync(string eventId, string key)
+    public async Task<string> SendReactionAsync(string eventId, string key, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrEmpty(eventId, nameof(eventId));
         ArgumentException.ThrowIfNullOrEmpty(key, nameof(key));
@@ -441,7 +470,7 @@ public sealed class Room
         {
             RelatesTo = new ReactionRelatesTo { RelType = "m.annotation", EventId = eventId, Key = key }
         };
-        return await SendRoomEventAsync("m.reaction", reaction).ConfigureAwait(false);
+        return await SendRoomEventAsync("m.reaction", reaction, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Invites a user to the room. The new member comes as <see cref="RoomChange.Members"/>.</summary>
@@ -508,6 +537,21 @@ public sealed class Room
     }
 
     /// <summary>
+    /// Joins the room that continues this one after an upgrade (<see cref="ReplacementRoomId"/>) and returns it once the
+    /// sync has delivered it. This room then is <see cref="IsReplaced"/> and leaves <see cref="MatrixClient.Rooms"/>.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The room wasn't upgraded.</exception>
+    public Task<Room> JoinReplacementRoomAsync(CancellationToken cancellationToken = default)
+    {
+        var tombstone = StateEvents.GetValueOrDefault(("m.room.tombstone", ""));
+        if (ReplacementRoomId is not { } replacementRoomId || tombstone == null)
+            throw new InvalidOperationException($"Room {RoomId.Full} wasn't upgraded.");
+        // The server of whoever upgraded the room is in the new room.
+        IReadOnlyList<string> via = UserId.TryParse(tombstone.Sender, out var sender) ? [sender!.Domain.ToString()] : [];
+        return Client.JoinAndWaitAsync(replacementRoomId, via, cancellationToken);
+    }
+
+    /// <summary>
     /// Marks the room as favourite or low priority, or neither, and returns once the sync has the change, so
     /// <see cref="Priority"/> holds the new value by then. Setting one removes the other, as other clients do.
     /// </summary>
@@ -549,9 +593,10 @@ public sealed class Room
     /// <param name="eventId">The event ID to redact</param>
     /// <param name="reason">Optional reason for the redaction</param>
     /// <returns>The event ID of the redaction event</returns>
-    public async Task<string> RedactEventAsync(string eventId, string? reason = null)
+    public async Task<string> RedactEventAsync(string eventId, string? reason = null, CancellationToken cancellationToken = default)
     {
-        var response = await MatrixHelper.PutRedactionAsync(Client.HttpClientParameters, RoomId, eventId, reason).ConfigureAwait(false);
+        var response = await MatrixHelper.PutRedactionAsync(Client.HttpClientParameters, RoomId, eventId, reason, cancellationToken)
+            .ConfigureAwait(false);
         return response.EventId ?? "";
     }
 
@@ -909,7 +954,10 @@ public sealed class Room
 
     private static readonly JsonSerializerOptions SendOptions = new() { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
 
-    private async Task<string> SendRoomEventAsync(string eventType, object content, CancellationToken cancellationToken = default)
+    private readonly SendQueue _sendQueue = new();
+
+    private async Task<string> SendRoomEventAsync(string eventType, object content, CancellationToken cancellationToken,
+        string? transactionId = null)
     {
         var json = JsonSerializer.SerializeToNode(content, SendOptions)!.AsObject();
         if (FindRoomForEncryption() is { } room)
@@ -917,7 +965,8 @@ public sealed class Room
             json = await Client.Encryption!.EncryptRoomEventAsync(room, eventType, json).ConfigureAwait(false);
             eventType = "m.room.encrypted";
         }
-        var response = await MatrixHelper.PutRoomEventAsync(Client.HttpClientParameters, RoomId, eventType, json, cancellationToken).ConfigureAwait(false);
+        var response = await MatrixHelper.PutRoomEventAsync(Client.HttpClientParameters, RoomId, eventType, json, transactionId, cancellationToken)
+            .ConfigureAwait(false);
         return response.EventId ?? "";
     }
 

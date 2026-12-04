@@ -8,7 +8,7 @@ internal abstract record TimelineEntry(string EventId);
 /// <param name="BundledEdit">The latest edit the server bundled into the message, checked against it already.</param>
 internal sealed record MessageEntry(string EventId, RoomUser Sender, DateTimeOffset Timestamp, bool IsOwn, bool IsEncrypted,
     string? ReplyToId, string? ThreadRootId, MessageContent Content, bool IsDeleted, MessageEdit? BundledEdit,
-    BundledThreadSummary? BundledThread) : TimelineEntry(EventId);
+    BundledThreadSummary? BundledThread, string? TransactionId = null) : TimelineEntry(EventId);
 
 internal sealed record EditEntry(string EventId, string TargetId, string SenderId, bool IsEncrypted, MessageEdit Edit) : TimelineEntry(EventId);
 
@@ -191,7 +191,7 @@ internal sealed class TimelineCache(Room room, bool holdsNewest)
         if (message.IsDeleted || related.Any(r => r is RedactionEntry))
         {
             return new Message(message.EventId, room, message.Sender, message.Timestamp, message.IsOwn, message.IsEncrypted, null, null,
-                MessageContent.Deleted, isDeleted: true, hasAllReactions: holdsNewest);
+                MessageContent.Deleted, isDeleted: true, hasAllReactions: holdsNewest, transactionId: message.TransactionId);
         }
 
         var edits = related.OfType<EditEntry>().Where(e => IsValidEdit(message, e) && !IsDeleted(e.EventId)).Select(e => e.Edit);
@@ -205,7 +205,7 @@ internal sealed class TimelineCache(Room room, bool holdsNewest)
 
         return new Message(message.EventId, room, message.Sender, message.Timestamp, message.IsOwn, message.IsEncrypted,
             message.ReplyToId, message.ThreadRootId, message.Content, currentEdit, reactions, BuildThread(message, related),
-            hasAllReactions: holdsNewest);
+            hasAllReactions: holdsNewest, transactionId: message.TransactionId);
     }
 
     private ThreadSummary? BuildThread(MessageEntry root, IReadOnlyList<TimelineEntry> related)

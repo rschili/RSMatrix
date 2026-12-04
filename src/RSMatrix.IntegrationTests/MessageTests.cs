@@ -82,4 +82,25 @@ public class MessageTests
         await Assert.That(history[2].IsDeleted).IsTrue();
         await Assert.That(history[2].Body).IsEmpty();
     }
+
+    [Test]
+    public async Task TransactionId_ComesBack_OnlyToTheSendingDevice()
+    {
+        await using var server = new LocalHomeserver();
+        var token = server.CancellationToken;
+        var aliceName = await server.RegisterUserAsync("alice");
+        var bobName = await server.RegisterUserAsync("bob");
+        var alice = await server.LoginClientAsync(aliceName);
+        var aliceElsewhere = await server.LoginClientAsync(aliceName);
+        var bob = await server.LoginClientAsync(bobName);
+        UserId.TryParse($"@{bobName}:localhost", out var bobId);
+        var room = await alice.CreateRoomAsync("Notes", invite: [bobId!], cancellationToken: token);
+        await AcceptInviteAsync(bob, room.RoomId.Full, token);
+
+        var eventId = await room.SendMessageAsync("Hello", transactionId: "rsmatrix-test-1", cancellationToken: token);
+
+        await Assert.That((await ReceiveAsync(alice, eventId, token)).TransactionId).IsEqualTo("rsmatrix-test-1");
+        await Assert.That((await ReceiveAsync(aliceElsewhere, eventId, token)).TransactionId).IsNull();
+        await Assert.That((await ReceiveAsync(bob, eventId, token)).TransactionId).IsNull();
+    }
 }

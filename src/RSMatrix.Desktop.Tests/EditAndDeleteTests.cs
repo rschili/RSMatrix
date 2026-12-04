@@ -131,6 +131,81 @@ public class EditAndDeleteTests
         await Assert.That(room.Issue).IsEqualTo("The message could not be deleted: Refused.");
     }
 
+    [Test]
+    public async Task A_Sent_Message_Is_Pending_Until_The_Server_Confirms_It_And_A_Failed_One_Stays_As_Not_Sent()
+    {
+        var session = new SendSession();
+        await using var chat = new ChatViewModel(session, _ => { });
+        chat.Apply(new MessageReceived(Room, Text("$alice", Alice, "Hi")));
+        var room = chat.Rooms.Single();
+
+        room.Draft = "First";
+        var first = room.SendCommand.ExecuteAsync(null);
+        var pending = room.Timeline.Items.OfType<MessageViewModel>().Last();
+        await Assert.That(pending.IsPending).IsTrue();
+        session.Answers.Dequeue().SetResult("$first");
+        await first;
+        await Assert.That(pending.IsPending).IsFalse();
+        await Assert.That(pending.EventId).IsEqualTo("$first");
+
+        room.Draft = "Second";
+        var second = room.SendCommand.ExecuteAsync(null);
+        var failed = room.Timeline.Items.OfType<MessageViewModel>().Last();
+        session.Answers.Dequeue().SetException(new InvalidOperationException("Offline."));
+        await second;
+        await Assert.That(failed.IsPending).IsFalse();
+        await Assert.That(failed.SendError).IsEqualTo("Offline.");
+        await Assert.That(failed.Body).IsEqualTo("Second");
+    }
+
+    [Test]
+    public async Task The_Sync_Echo_Confirms_A_Message_Before_The_Send_Returns()
+    {
+        var session = new SendSession();
+        await using var chat = new ChatViewModel(session, _ => { });
+        chat.Apply(new MessageReceived(Room, Text("$alice", Alice, "Hi")));
+        var room = chat.Rooms.Single();
+        room.Draft = "Hello";
+        var sending = room.SendCommand.ExecuteAsync(null);
+        var pending = room.Timeline.Items.OfType<MessageViewModel>().Last();
+
+        // Another device of ours sends the same text meanwhile; it has no transaction ID of this client.
+        chat.Apply(new MessageReceived(Room, Text("$phone", Me, "Hello")));
+        await Assert.That(pending.IsPending).IsTrue();
+
+        chat.Apply(new MessageReceived(Room, Text("$hello", Me, "Hello") with { TransactionId = pending.TransactionId }));
+        await Assert.That(pending.IsPending).IsFalse();
+        await Assert.That(pending.EventId).IsEqualTo("$hello");
+
+        session.Answers.Dequeue().SetResult("$hello");
+        await sending;
+        await Assert.That(room.Timeline.Items.OfType<MessageViewModel>().Select(m => m.Body).ToList())
+            .IsEquivalentTo(["Hi", "Hello", "Hello"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        await Assert.That(room.Timeline.Items.OfType<MessageViewModel>().Select(m => m.EventId).ToList())
+            .IsEquivalentTo(["$alice", "$hello", "$phone"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+    }
+
+    [Test]
+    public async Task The_Sync_Echo_Of_A_Message_That_Failed_To_Send_Shows_It_Arrived()
+    {
+        var session = new SendSession();
+        await using var chat = new ChatViewModel(session, _ => { });
+        chat.Apply(new MessageReceived(Room, Text("$alice", Alice, "Hi")));
+        var room = chat.Rooms.Single();
+        room.Draft = "Hello";
+        var sending = room.SendCommand.ExecuteAsync(null);
+        var message = room.Timeline.Items.OfType<MessageViewModel>().Last();
+        session.Answers.Dequeue().SetException(new TimeoutException("The answer got lost."));
+        await sending;
+        await Assert.That(message.SendError).IsNotNull();
+
+        chat.Apply(new MessageReceived(Room, Text("$hello", Me, "Hello") with { TransactionId = message.TransactionId }));
+
+        await Assert.That(message.SendError).IsNull();
+        await Assert.That(message.EventId).IsEqualTo("$hello");
+        await Assert.That(room.Timeline.MessageCount).IsEqualTo(2);
+    }
+
     private static ChatViewModel Chat(EditSession session)
     {
         var chat = new ChatViewModel(session, _ => { });
@@ -147,6 +222,20 @@ public class EditAndDeleteTests
 
     private static ChatMessage Text(string eventId, ChatUser sender, string body)
         => new(Room.RoomId, eventId, sender, Noon, ChatMessageKind.Text, body, PlainTextParser.Parse(body), IsEncrypted: false);
+
+    /// <summary>Each sent message waits for an answer from <see cref="Answers"/>.</summary>
+    private sealed class SendSession : TestChatSession
+    {
+        public Queue<TaskCompletionSource<string>> Answers { get; } = [];
+
+        public override Task<string> SendTextAsync(string roomId, string text, IReadOnlyList<TextMention> mentions, string? replyToEventId,
+            string? threadRootId, string transactionId, CancellationToken cancellationToken)
+        {
+            var answer = new TaskCompletionSource<string>();
+            Answers.Enqueue(answer);
+            return answer.Task;
+        }
+    }
 
     /// <summary>Records edits, deletions and typing; <see cref="Fail"/> makes edits and deletions throw.</summary>
     private sealed class EditSession : TestChatSession

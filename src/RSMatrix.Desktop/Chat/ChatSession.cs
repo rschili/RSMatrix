@@ -26,8 +26,12 @@ public interface IChatSession : IAsyncDisposable
     /// <param name="mentions">Users named in the text, who get notified.</param>
     /// <param name="replyToEventId">The message this one replies to, or null.</param>
     /// <param name="threadRootId">The thread to send to, or null for the room's main timeline.</param>
+    /// <param name="transactionId">
+    /// Unique per message. The message comes back from the session with it as <see cref="ChatMessage.TransactionId"/>,
+    /// possibly before this call returns.
+    /// </param>
     Task<string> SendTextAsync(string roomId, string text, IReadOnlyList<TextMention> mentions, string? replyToEventId,
-        string? threadRootId, CancellationToken cancellationToken);
+        string? threadRootId, string transactionId, CancellationToken cancellationToken);
 
     /// <summary>The largest file in bytes the server accepts, or null when it doesn't say.</summary>
     long? MaxUploadSize { get; }
@@ -35,8 +39,9 @@ public interface IChatSession : IAsyncDisposable
     /// <summary>Uploads a file or image and sends it. Returns the event ID of the sent message.</summary>
     /// <param name="replyToEventId">The message this one replies to, or null.</param>
     /// <param name="threadRootId">The thread to send to, or null for the room's main timeline.</param>
+    /// <param name="transactionId">See <see cref="SendTextAsync"/>.</param>
     Task<string> SendFileAsync(string roomId, OutgoingFile file, string? replyToEventId, string? threadRootId,
-        CancellationToken cancellationToken);
+        string transactionId, CancellationToken cancellationToken);
 
     /// <summary>Replaces the text of the current user's message. The change comes back as <see cref="MessageUpdated"/>.</summary>
     Task EditMessageAsync(string roomId, string eventId, string text, IReadOnlyList<TextMention> mentions,
@@ -182,6 +187,12 @@ public interface IChatSession : IAsyncDisposable
     /// Throws <see cref="ArgumentException"/> for text that is no room.
     /// </summary>
     Task<string> JoinRoomAsync(string roomIdAliasOrLink, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Joins the room that continues an upgraded room and returns its ID. The new room comes as <see cref="RoomJoined"/>,
+    /// the old one as <see cref="RoomLeft"/>.
+    /// </summary>
+    Task<string> JoinReplacementRoomAsync(string roomId, CancellationToken cancellationToken);
 
     /// <summary>Creates a private room and returns its ID. The room comes as <see cref="RoomJoined"/>.</summary>
     Task<string> CreateRoomAsync(string name, CancellationToken cancellationToken);
@@ -342,6 +353,8 @@ public sealed record ChatRoomInfo(string RoomId, string Name, bool IsEncrypted, 
     public string? Topic { get; init; }
     /// <summary>The room's main address, like #rsmatrix:example.org, or null when it has none.</summary>
     public string? Alias { get; init; }
+    /// <summary>The room was upgraded and continues in a new room, which the user hasn't joined yet.</summary>
+    public bool IsUpgraded { get; init; }
 }
 
 /// <summary>A link to a room.</summary>
@@ -368,6 +381,7 @@ public enum ChatMessageKind
 /// <param name="Reactions">The reactions when the session delivered the message. Later ones come as events.</param>
 /// <param name="IsEdited">The text is from an edit.</param>
 /// <param name="IsDeleted">The sender or a moderator deleted the message; its text and content are empty.</param>
+/// <param name="TransactionId">The ID this client sent the message with; null for messages from elsewhere.</param>
 public sealed record ChatMessage(
     string RoomId,
     string EventId,
@@ -382,7 +396,8 @@ public sealed record ChatMessage(
     string? Source = null,
     IReadOnlyList<ChatReaction>? Reactions = null,
     bool IsEdited = false,
-    bool IsDeleted = false);
+    bool IsDeleted = false,
+    string? TransactionId = null);
 
 /// <param name="Messages">Oldest first.</param>
 /// <param name="HasMore">False when the page reached the start of the room.</param>

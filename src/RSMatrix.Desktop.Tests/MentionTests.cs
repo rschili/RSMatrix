@@ -147,10 +147,10 @@ public class MentionTests
             => Task.FromResult<IReadOnlyList<ChatMember>>([new(Me, false), new(Sikk, false), new(Sidus, false), new(Carol, false)]);
 
         public override Task<string> SendTextAsync(string roomId, string text, IReadOnlyList<TextMention> mentions,
-            string? replyToEventId, string? threadRootId, CancellationToken cancellationToken)
+            string? replyToEventId, string? threadRootId, string transactionId, CancellationToken cancellationToken)
         {
             Sent.Add((text, mentions.Single()));
-            return base.SendTextAsync(roomId, text, mentions, replyToEventId, threadRootId, cancellationToken);
+            return base.SendTextAsync(roomId, text, mentions, replyToEventId, threadRootId, transactionId, cancellationToken);
         }
     }
 }

@@ -47,6 +47,13 @@ public sealed class Message
     public bool IsOwn { get; }
 
     /// <summary>
+    /// The transaction ID this client sent the message with, as the server reports it back. Null for messages of other
+    /// users and other devices, and after signing in again. Apps pass their own ID to <see cref="Room.SendMessageAsync"/>
+    /// to recognize their message when the sync delivers it before the send returned.
+    /// </summary>
+    public string? TransactionId { get; }
+
+    /// <summary>
     /// Whether the message arrived end-to-end encrypted. A message that is not encrypted
     /// in a room where <see cref="Room.IsEncrypted"/> is true could be read by the server.
     /// </summary>
@@ -117,9 +124,10 @@ public sealed class Message
     internal Message(string id, Room room, RoomUser sender, DateTimeOffset timestamp, bool isOwn, bool isEncrypted,
         string? replyToId, string? threadRootId, MessageContent content, MessageEdit? currentEdit = null,
         IReadOnlyList<ReactionEvent>? reactionEvents = null, ThreadSummary? thread = null, bool isDeleted = false,
-        bool hasAllReactions = false)
+        bool hasAllReactions = false, string? transactionId = null)
     {
         Id = id;
+        TransactionId = transactionId;
         Room = room;
         Sender = sender;
         Timestamp = timestamp;
@@ -154,8 +162,10 @@ public sealed class Message
     /// <param name="quote">Shows this message as a quote above the answer. Without it, the answer just continues the thread or the room.</param>
     /// <param name="mentions">Users to notify.</param>
     /// <returns>The event ID of the sent message</returns>
-    public Task<string> ReplyAsync(string body, string? html = null, bool notice = false, bool quote = true, IList<MatrixId>? mentions = null)
-        => Room.SendMessageInternalAsync(notice ? "m.notice" : "m.text", body, html, quote ? Id : null, mentions, ThreadRootId, Id);
+    public Task<string> ReplyAsync(string body, string? html = null, bool notice = false, bool quote = true, IList<MatrixId>? mentions = null,
+        CancellationToken cancellationToken = default)
+        => Room.SendMessageInternalAsync(notice ? "m.notice" : "m.text", body, html, quote ? Id : null, mentions, ThreadRootId, Id,
+            cancellationToken);
 
     /// <summary>The message this one replies to, see <see cref="Room.GetMessageAsync"/>. Null if this isn't a reply.</summary>
     public Task<Message?> GetReplyToAsync(CancellationToken cancellationToken = default)
@@ -180,20 +190,20 @@ public sealed class Message
     /// The server rejects a second reaction with the same key from the same user with M_DUPLICATE_ANNOTATION.
     /// </summary>
     /// <returns>The event ID of the sent reaction</returns>
-    public Task<string> SendReactionAsync(string key)
-        => Room.SendReactionAsync(Id, key);
+    public Task<string> SendReactionAsync(string key, CancellationToken cancellationToken = default)
+        => Room.SendReactionAsync(Id, key, cancellationToken);
 
     /// <summary>
     /// Removes our reaction with this key, by deleting the reaction event. Does nothing if the client hasn't seen
     /// such a reaction from us, for example when the sync hasn't delivered a reaction we just sent.
     /// </summary>
-    public async Task RemoveReactionAsync(string key)
+    public async Task RemoveReactionAsync(string key, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrEmpty(key);
         foreach (var reaction in ReactionEvents)
         {
             if (reaction.Key == key && reaction.User.User.UserId.Equals(Room.Client.CurrentUser.UserId))
-                await Room.RedactEventAsync(reaction.EventId).ConfigureAwait(false);
+                await Room.RedactEventAsync(reaction.EventId, cancellationToken: cancellationToken).ConfigureAwait(false);
         }
     }
 
@@ -208,16 +218,17 @@ public sealed class Message
     /// Edits this message, which only works for our own messages. Clients without edit support show the new text with a "* " in front.
     /// </summary>
     /// <returns>The event ID of the edit event</returns>
-    public Task<string> EditAsync(string newBody, string? newHtml = null, IList<MatrixId>? mentions = null)
-        => Room.EditMessageInternalAsync(Id, Kind, newBody, newHtml, mentions, Mentions);
+    public Task<string> EditAsync(string newBody, string? newHtml = null, IList<MatrixId>? mentions = null,
+        CancellationToken cancellationToken = default)
+        => Room.EditMessageInternalAsync(Id, Kind, newBody, newHtml, mentions, Mentions, cancellationToken);
 
     /// <summary>
     /// Deletes this message. Others still see that a message was there.
     /// </summary>
     /// <param name="reason">Optional reason for the deletion</param>
     /// <returns>The event ID of the redaction event</returns>
-    public Task<string> RedactAsync(string? reason = null)
-        => Room.RedactEventAsync(Id, reason);
+    public Task<string> RedactAsync(string? reason = null, CancellationToken cancellationToken = default)
+        => Room.RedactEventAsync(Id, reason, cancellationToken);
 
     public override string ToString() => $"{Sender}: {Body}";
 }

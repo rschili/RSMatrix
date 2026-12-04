@@ -103,4 +103,36 @@ public class RoomTests
         var leftRoomIds = sync.GetProperty("rooms").GetProperty("leave").EnumerateObject().Select(room => room.Name).ToList();
         await Assert.That(leftRoomIds).IsEquivalentTo([leftOnly.RoomId.Full]);
     }
+
+    [Test]
+    public async Task UpgradedRoom_NamesItsReplacement_AndJoiningItHidesTheOldRoom()
+    {
+        await using var server = new LocalHomeserver();
+        var aliceName = await server.RegisterUserAsync("alice");
+        var bobName = await server.RegisterUserAsync("bob");
+        var alice = await server.LoginAsync(aliceName);
+        var bob = await server.LoginClientAsync(bobName);
+
+        var created = await LocalHomeserver.RequestAsync(alice, "/_matrix/client/v3/createRoom", HttpMethod.Post,
+            new { preset = "public_chat", name = "Workshop" });
+        var oldRoomId = created.GetProperty("room_id").GetString()!;
+        var oldRoom = await bob.JoinRoomAsync(oldRoomId, server.CancellationToken);
+        await ReceiveUpdateAsync<RoomChanged>(bob, c => c.Room == oldRoom && c.Change == RoomChange.Members, server.CancellationToken);
+
+        var upgraded = await LocalHomeserver.RequestAsync(alice, $"/_matrix/client/v3/rooms/{Uri.EscapeDataString(oldRoomId)}/upgrade",
+            HttpMethod.Post, new { new_version = "11" });
+        var newRoomId = upgraded.GetProperty("replacement_room").GetString()!;
+
+        await ReceiveUpdateAsync<RoomChanged>(bob, c => c.Room == oldRoom && c.Change == RoomChange.Replaced, server.CancellationToken);
+        await Assert.That(oldRoom.ReplacementRoomId!.Full).IsEqualTo(newRoomId);
+        await Assert.That(oldRoom.IsReplaced).IsFalse();
+        await Assert.That(oldRoom.Permissions.SendMessages).IsFalse();
+
+        var newRoom = await oldRoom.JoinReplacementRoomAsync(server.CancellationToken);
+
+        await Assert.That(newRoom.RoomId.Full).IsEqualTo(newRoomId);
+        await Assert.That(newRoom.DisplayName).IsEqualTo("Workshop");
+        await Assert.That(oldRoom.IsReplaced).IsTrue();
+        await Assert.That(bob.Rooms).IsEquivalentTo([newRoom]);
+    }
 }

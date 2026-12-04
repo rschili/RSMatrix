@@ -203,6 +203,37 @@ public class MembershipTests
         await Assert.That(chat.Question).IsNull();
     }
 
+    [Test]
+    public async Task An_Upgraded_Room_Hides_The_Composer_And_Opens_The_New_Room_Once_Joined()
+    {
+        var session = new MembershipSession();
+        await using var chat = new ChatViewModel(session, _ => { });
+        chat.Apply(new RoomJoined(Lounge with { IsUpgraded = true, Permissions = ChatRoomPermissions.All with { SendMessages = false } }, null));
+        var old = chat.Rooms.Single();
+        chat.SelectedConversation = old;
+        await Assert.That(old.CanSendMessages).IsFalse();
+        await Assert.That(old.IsReadOnly).IsFalse();
+
+        await old.JoinReplacementRoomCommand.ExecuteAsync(null);
+        await Assert.That(session.Answers).IsEquivalentTo(["join replacement !lounge:example.org"]);
+
+        chat.Apply(new RoomLeft(Lounge.RoomId));
+        chat.Apply(new RoomJoined(Design, null));
+        await Assert.That(chat.SelectedConversation?.Room.RoomId).IsEqualTo(Design.RoomId);
+    }
+
+    [Test]
+    public async Task A_Failed_Join_Of_The_New_Room_Is_Reported_In_The_Old_Room()
+    {
+        await using var chat = new ChatViewModel(new MembershipSession { Fail = true }, _ => { });
+        chat.Apply(new RoomJoined(Lounge with { IsUpgraded = true }, null));
+        var old = chat.Rooms.Single();
+
+        await old.JoinReplacementRoomCommand.ExecuteAsync(null);
+
+        await Assert.That(old.Issue).IsEqualTo("Joining the new room failed: Gone.");
+    }
+
     private sealed class MembershipSession : TestChatSession
     {
         public List<string> Answers { get; } = [];
@@ -217,6 +248,12 @@ public class MembershipTests
         {
             await Answer($"join {roomIdAliasOrLink}");
             return roomIdAliasOrLink.Contains("lounge", StringComparison.Ordinal) ? Lounge.RoomId : Design.RoomId;
+        }
+
+        public override async Task<string> JoinReplacementRoomAsync(string roomId, CancellationToken cancellationToken)
+        {
+            await Answer($"join replacement {roomId}");
+            return Design.RoomId;
         }
 
         public override async Task<string> CreateRoomAsync(string name, CancellationToken cancellationToken)

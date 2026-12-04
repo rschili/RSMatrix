@@ -31,12 +31,8 @@
     <DataTemplate x:Key="MessageFooter" x:DataType="vm:MessageViewModel">
       <StackPanel Spacing="2">
         <TextBlock Classes="caption tertiary" Text="(edited)" IsVisible="{Binding IsEdited}" />
-        <StackPanel Orientation="Horizontal" Spacing="8"
-                    IsVisible="{Binding StatusText, Converter={x:Static ObjectConverters.IsNotNull}}">
-          <TextBlock Classes="caption tertiary" Text="{Binding StatusText}" />
-          <Button Classes="link" FontSize="{DynamicResource FontSizeCaption}" Content="Retry" Command="{Binding RetryCommand}" CommandParameter="{Binding}"
-                  IsVisible="{Binding SendError, Converter={x:Static ObjectConverters.IsNotNull}}" ToolTip.Tip="{Binding SendError}" />
-        </StackPanel>
+        <TextBlock Classes="caption" Foreground="{DynamicResource ErrorBrush}" Text="Not sent" HorizontalAlignment="Left"
+                   ToolTip.Tip="{Binding SendError}" IsVisible="{Binding SendError, Converter={x:Static ObjectConverters.IsNotNull}}" />
         <ItemsControl Classes="reactions" ItemsSource="{Binding Reactions}" IsVisible="{Binding !!Reactions.Count}" />
         <Button Classes="threadSummary" IsVisible="{Binding Thread.HasReplies, FallbackValue=False}"
                 Command="{Binding $parent[views:TimelineView].((vm:ConversationViewModel)DataContext).OpenThreadCommand}"
@@ -97,7 +93,7 @@
             </Button>
           </StackPanel>
           <Button Classes="icon" ToolTip.Tip="Reply" CommandParameter="{Binding}"
-                  IsVisible="{Binding $parent[views:TimelineView].((vm:ConversationViewModel)DataContext).Room.Permissions.SendMessages}"
+                  IsVisible="{Binding $parent[views:TimelineView].((vm:ConversationViewModel)DataContext).Room.CanSendMessages}"
                   Command="{Binding $parent[views:TimelineView].((vm:ConversationViewModel)DataContext).StartReplyCommand}">
             <Path Classes="icon" Data="{StaticResource ReplyIcon}" />
           </Button>
@@ -107,7 +103,7 @@
             <Button.IsVisible>
               <MultiBinding Converter="{x:Static BoolConverters.And}">
                 <Binding Path="!$parent[views:TimelineView].((vm:ConversationViewModel)DataContext).IsThread" />
-                <Binding Path="$parent[views:TimelineView].((vm:ConversationViewModel)DataContext).Room.Permissions.SendMessages" />
+                <Binding Path="$parent[views:TimelineView].((vm:ConversationViewModel)DataContext).Room.CanSendMessages" />
               </MultiBinding>
             </Button.IsVisible>
           </Button>

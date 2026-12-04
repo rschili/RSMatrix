@@ -263,8 +263,14 @@
               IsVisible="{Binding SelectedConversation, Converter={x:Static ObjectConverters.IsNotNull}}">
         <Panel>
           <TextBlock Classes="secondary" Margin="0,8" Text="You can't send messages in this room."
-                     IsVisible="{Binding !SelectedConversation.Room.Permissions.SendMessages, FallbackValue=False}" />
-          <StackPanel IsVisible="{Binding SelectedConversation.Room.Permissions.SendMessages, FallbackValue=False}">
+                     IsVisible="{Binding SelectedConversation.Room.IsReadOnly, FallbackValue=False}" />
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10" IsVisible="{Binding SelectedConversation.Room.IsUpgraded, FallbackValue=False}">
+            <TextBlock Classes="secondary" Margin="0,8" VerticalAlignment="Center" TextWrapping="Wrap"
+                       Text="This room was upgraded and continues in a new room." />
+            <Button Grid.Column="1" Classes="link" VerticalAlignment="Center" Content="Join the new room"
+                    Command="{Binding SelectedConversation.Room.JoinReplacementRoomCommand}" />
+          </Grid>
+          <StackPanel IsVisible="{Binding SelectedConversation.Room.CanSendMessages, FallbackValue=False}">
             <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8" Margin="0,4,0,2" IsVisible="{Binding SelectedConversation.IsEditing}">
               <Path Classes="icon" Width="13" Height="13" Data="{StaticResource EditIcon}" VerticalAlignment="Center" />
               <TextBlock Grid.Column="1" Classes="caption secondary" VerticalAlignment="Center" Text="Editing message" />

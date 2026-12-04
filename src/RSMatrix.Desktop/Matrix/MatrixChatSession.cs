@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging;
 using RSMatrix.Desktop.Chat;
 using RSMatrix.Desktop.Content;
 using RSMatrix.Desktop.Storage;
+using RSMatrix.Http;
 using RSMatrix.Models;
 using ConnectionChanged = RSMatrix.Desktop.Chat.ConnectionChanged;
 using PresenceChanged = RSMatrix.Desktop.Chat.PresenceChanged;
@@ -102,25 +103,26 @@ public sealed class MatrixChatSession : IChatSession
         => _events.Reader.ReadAllAsync(cancellationToken);
 
     public Task<string> SendTextAsync(string roomId, string text, IReadOnlyList<TextMention> mentions, string? replyToEventId,
-        string? threadRootId, CancellationToken cancellationToken)
+        string? threadRootId, string transactionId, CancellationToken cancellationToken)
         => GetRoom(roomId).SendMessageAsync(text, ToHtml(text, mentions), replyToId: replyToEventId, threadRootId: threadRootId,
-            mentions: ToUserIds(mentions)).WaitAsync(cancellationToken);
+            mentions: ToUserIds(mentions), transactionId: transactionId, cancellationToken: cancellationToken);
 
     public long? MaxUploadSize => _client.MaxUploadSize;
 
     public async Task<string> SendFileAsync(string roomId, OutgoingFile file, string? replyToEventId, string? threadRootId,
-        CancellationToken cancellationToken)
+        string transactionId, CancellationToken cancellationToken)
     {
         var room = GetRoom(roomId);
         await using var content = file.OpenContent();
         if (file.Image is not { } image)
         {
             return await room.SendFileAsync(content, file.MimeType, file.FileName, replyToId: replyToEventId, threadRootId: threadRootId,
-                cancellationToken: cancellationToken).ConfigureAwait(false);
+                transactionId: transactionId, cancellationToken: cancellationToken).ConfigureAwait(false);
         }
         var thumbnail = image.Thumbnail is { } t ? new ThumbnailUpload(t.Content, t.MimeType, t.Width, t.Height) : null;
         return await room.SendImageAsync(content, file.MimeType, file.FileName, image.Width, image.Height, thumbnail,
-            replyToId: replyToEventId, threadRootId: threadRootId, cancellationToken: cancellationToken).ConfigureAwait(false);
+            replyToId: replyToEventId, threadRootId: threadRootId, transactionId: transactionId, cancellationToken: cancellationToken)
+            .ConfigureAwait(false);
     }
 
     public async Task<HistoryPage> LoadHistoryAsync(string roomId, string? beforeEventId, int limit, CancellationToken cancellationToken)
@@ -134,7 +136,7 @@ public sealed class MatrixChatSession : IChatSession
 
     public Task EditMessageAsync(string roomId, string eventId, string text, IReadOnlyList<TextMention> mentions,
         CancellationToken cancellationToken)
-        => GetRoom(roomId).EditMessageAsync(eventId, text, ToHtml(text, mentions), ToUserIds(mentions)).WaitAsync(cancellationToken);
+        => GetRoom(roomId).EditMessageAsync(eventId, text, ToHtml(text, mentions), ToUserIds(mentions), cancellationToken);
 
     /// <summary>Text without mentions goes out as plain text only.</summary>
     private static string? ToHtml(string text, IReadOnlyList<TextMention> mentions)
@@ -144,11 +146,11 @@ public sealed class MatrixChatSession : IChatSession
         => mentions.Count == 0 ? null : mentions.Select(m => m.UserId).Distinct().Select(ToUserId).ToList();
 
     public Task DeleteMessageAsync(string roomId, string eventId, CancellationToken cancellationToken)
-        => GetRoom(roomId).RedactEventAsync(eventId).WaitAsync(cancellationToken);
+        => GetRoom(roomId).RedactEventAsync(eventId, cancellationToken: cancellationToken);
 
     public async Task SendReactionAsync(string roomId, string targetEventId, string key, CancellationToken cancellationToken)
     {
-        var reactionId = await GetRoom(roomId).SendReactionAsync(targetEventId, key).WaitAsync(cancellationToken).ConfigureAwait(false);
+        var reactionId = await GetRoom(roomId).SendReactionAsync(targetEventId, key, cancellationToken).ConfigureAwait(false);
         _sentReactionIds[(roomId, targetEventId, key)] = reactionId;
         _events.Writer.TryWrite(new ReactionReceived(roomId, targetEventId, key, CurrentUser));
     }
@@ -157,7 +159,7 @@ public sealed class MatrixChatSession : IChatSession
     {
         if (!_sentReactionIds.TryGetValue((roomId, targetEventId, key), out var reactionId))
             throw new InvalidOperationException("Only reactions sent in this session can be removed.");
-        await GetRoom(roomId).RedactEventAsync(reactionId).WaitAsync(cancellationToken).ConfigureAwait(false);
+        await GetRoom(roomId).RedactEventAsync(reactionId, cancellationToken: cancellationToken).ConfigureAwait(false);
         _sentReactionIds.TryRemove((roomId, targetEventId, key), out _);
         _events.Writer.TryWrite(new ReactionRemoved(roomId, targetEventId, key, CurrentUser));
     }
@@ -354,6 +356,18 @@ public sealed class MatrixChatSession : IChatSession
 
     public async Task<string> JoinRoomAsync(string roomIdAliasOrLink, CancellationToken cancellationToken)
         => (await _client.JoinRoomAsync(roomIdAliasOrLink, cancellationToken).ConfigureAwait(false)).RoomId.Full;
+
+    public async Task<string> JoinReplacementRoomAsync(string roomId, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return (await GetRoom(roomId).JoinReplacementRoomAsync(cancellationToken).ConfigureAwait(false)).RoomId.Full;
+        }
+        catch (MatrixResponseException ex) when (ex.ErrorCode == "M_FORBIDDEN")
+        {
+            throw new InvalidOperationException("The new room needs an invite. Ask someone who is in it to invite you.", ex);
+        }
+    }
 
     public async Task<string> CreateRoomAsync(string name, CancellationToken cancellationToken)
         => (await _client.CreateRoomAsync(name, cancellationToken: cancellationToken).ConfigureAwait(false)).RoomId.Full;
@@ -605,6 +619,7 @@ public sealed class MatrixChatSession : IChatSession
             IsFavourite = room.Priority == RoomPriority.Favourite,
             Topic = room.Topic,
             Alias = room.CanonicalAlias?.Full,
+            IsUpgraded = room.ReplacementRoomId != null,
         };
     }
 
@@ -631,7 +646,8 @@ public sealed class MatrixChatSession : IChatSession
         var content = message.Html is { } html ? MatrixHtmlParser.Parse(html) : PlainTextParser.Parse(message.Body);
         var chatMessage = new ChatMessage(message.Room.RoomId.Full, message.Id, sender, message.Timestamp, kind,
             message.Body, content, message.IsEncrypted, message.ThreadRootId, message.ReplyToId,
-            Reactions: ToChatReactions(message.Reactions), IsEdited: message.EditedAt != null, IsDeleted: message.IsDeleted);
+            Reactions: ToChatReactions(message.Reactions), IsEdited: message.EditedAt != null, IsDeleted: message.IsDeleted,
+            TransactionId: message.TransactionId);
         if (message.Attachment is not { } attachment)
             return chatMessage;
         _attachmentsByUri[attachment.MxcUri] = attachment;

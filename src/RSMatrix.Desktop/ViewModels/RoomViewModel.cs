@@ -94,7 +94,18 @@ public sealed partial class RoomViewModel : ConversationViewModel
 
     /// <summary>What the current user may do here. Actions they may not take are hidden.</summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanSendMessages), nameof(IsReadOnly))]
     public partial ChatRoomPermissions Permissions { get; private set; } = ChatRoomPermissions.All;
+
+    /// <summary>The room was upgraded; the conversation continues in a new room the user can join.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanSendMessages), nameof(IsReadOnly))]
+    public partial bool IsUpgraded { get; private set; }
+
+    /// <summary>Whether the composer shows. Upgraded rooms point to the new room instead.</summary>
+    public bool CanSendMessages => Permissions.SendMessages && !IsUpgraded;
+
+    public bool IsReadOnly => !Permissions.SendMessages && !IsUpgraded;
 
     public string MemberCountToolTip
     {
@@ -107,6 +118,9 @@ public sealed partial class RoomViewModel : ConversationViewModel
 
     [RelayCommand]
     private void AskToLeave() => Chat.AskToLeave(this);
+
+    [RelayCommand]
+    private Task JoinReplacementRoom() => Chat.JoinReplacementRoomAsync(this);
 
     [RelayCommand]
     private void AskToInvite() => Chat.AskToInvite(this);
@@ -151,6 +165,7 @@ public sealed partial class RoomViewModel : ConversationViewModel
         JoinedMemberCount = info.JoinedMemberCount;
         InvitedMemberCount = info.InvitedMemberCount;
         Permissions = info.Permissions;
+        IsUpgraded = info.IsUpgraded;
         OnPropertyChanged(nameof(ComposerPlaceholder));
     }
 

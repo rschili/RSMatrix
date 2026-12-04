@@ -260,13 +260,13 @@ public abstract partial class ConversationViewModel : ObservableObject
         var replyTo = ReplyingTo?.EventId;
         ReplyingTo = null;
         var message = new ChatMessage(Room.RoomId, "", Chat.CurrentUser, DateTimeOffset.Now, ChatMessageKind.Text,
-            text, MentionText.ToDocument(text, mentions), Room.IsEncrypted, ThreadRootId, replyTo);
+            text, MentionText.ToDocument(text, mentions), Room.IsEncrypted, ThreadRootId, replyTo, TransactionId: NewTransactionId());
         var pending = CreateMessageViewModel(message);
-        pending.OutgoingMentions = mentions;
         pending.IsPending = true;
         Timeline.Append(pending);
         OnMessageAdded(message);
-        await DeliverAsync(pending);
+        await DeliverAsync(pending, () => Chat.Session.SendTextAsync(Room.RoomId, text, mentions, replyTo, ThreadRootId,
+            message.TransactionId!, CancellationToken.None));
     }
 
     private bool CanSend() => !string.IsNullOrWhiteSpace(Draft);
@@ -278,38 +278,35 @@ public abstract partial class ConversationViewModel : ObservableObject
         ReplyingTo = null;
         var localUri = Chat.Media.AddLocalFile(file.OpenContent);
         // Like received ones: images without a caption have an empty body, files show their name.
+        var transactionId = NewTransactionId();
         var message = file.Image is { } image
             ? new ChatMessage(Room.RoomId, "", Chat.CurrentUser, DateTimeOffset.Now, ChatMessageKind.Image, "",
                 new MessageDocument([new ImageBlock(new MediaReference(localUri, file.FileName, image.Width, image.Height))]),
-                Room.IsEncrypted, ThreadRootId, replyTo)
+                Room.IsEncrypted, ThreadRootId, replyTo, TransactionId: transactionId)
             : new ChatMessage(Room.RoomId, "", Chat.CurrentUser, DateTimeOffset.Now, ChatMessageKind.Text, file.FileName,
-                new MessageDocument([new FileBlock(localUri, file.FileName, file.Size)]), Room.IsEncrypted, ThreadRootId, replyTo);
+                new MessageDocument([new FileBlock(localUri, file.FileName, file.Size)]), Room.IsEncrypted, ThreadRootId, replyTo,
+                TransactionId: transactionId);
         var pending = CreateMessageViewModel(message);
-        pending.OutgoingFile = file;
         pending.IsPending = true;
         Timeline.Append(pending);
         OnMessageAdded(message);
-        await DeliverAsync(pending);
+        await DeliverAsync(pending, () => Chat.Session.SendFileAsync(Room.RoomId, file, replyTo, ThreadRootId, transactionId, CancellationToken.None));
     }
 
-    [RelayCommand]
-    private Task RetryAsync(MessageViewModel? message)
-        => message is { SendError: not null } ? DeliverAsync(message) : Task.CompletedTask;
+    private static string NewTransactionId() => Guid.NewGuid().ToString("N");
 
-    private async Task DeliverAsync(MessageViewModel pending)
+    private async Task DeliverAsync(MessageViewModel pending, Func<Task<string>> send)
     {
-        pending.SendError = null;
-        pending.IsPending = true;
         try
         {
-            var eventId = pending.OutgoingFile is { } file
-                ? await Chat.Session.SendFileAsync(Room.RoomId, file, pending.ReplyToEventId, pending.ThreadRootId, CancellationToken.None)
-                : await Chat.Session.SendTextAsync(Room.RoomId, pending.Body, pending.OutgoingMentions, pending.ReplyToEventId,
-                    pending.ThreadRootId, CancellationToken.None);
+            var eventId = await send();
             Timeline.ConfirmSent(pending, eventId);
         }
         catch (Exception ex)
         {
+            // The sync's echo may have confirmed it already.
+            if (pending.IsSent)
+                return;
             pending.IsPending = false;
             pending.SendError = ex.Message;
         }
@@ -426,9 +423,17 @@ public abstract partial class ConversationViewModel : ObservableObject
     [RelayCommand]
     private void ShowRoom() => Chat.SelectedConversation = Room;
 
-    /// <summary>Adds a message from the live sync. Returns false for duplicates.</summary>
+    /// <summary>
+    /// Adds a message from the live sync. Returns false for duplicates, including the echo of a message this client
+    /// sent, which confirms it, also when it arrives before the send returned.
+    /// </summary>
     internal bool AddLiveMessage(ChatMessage message)
     {
+        if (message.TransactionId is { } transactionId && FindUnconfirmed(transactionId) is { } sent)
+        {
+            Timeline.ConfirmSent(sent, message.EventId);
+            return false;
+        }
         var viewModel = CreateMessageViewModel(message);
         if (!Timeline.Append(viewModel))
             return false;
@@ -438,6 +443,9 @@ public abstract partial class ConversationViewModel : ObservableObject
         OnMessageShown(viewModel);
         return true;
     }
+
+    private MessageViewModel? FindUnconfirmed(string transactionId)
+        => Timeline.Items.OfType<MessageViewModel>().FirstOrDefault(m => !m.IsSent && m.TransactionId == transactionId);
 
     /// <summary>Called for each message added to the timeline, sent or received.</summary>
     protected virtual void OnMessageAdded(ChatMessage message)
@@ -450,7 +458,7 @@ public abstract partial class ConversationViewModel : ObservableObject
     }
 
     internal MessageViewModel CreateMessageViewModel(ChatMessage message)
-        => new(message, Chat.CurrentUser.UserId, RetryCommand, ToggleReactionAsync);
+        => new(message, Chat.CurrentUser.UserId, ToggleReactionAsync);
 
     // The change shows up once the session echoes it back.
     private async Task ToggleReactionAsync(MessageViewModel message, string key)
