@@ -222,6 +222,14 @@ public sealed class Room
             }
             : HistoryVisibility.Shared;
 
+    /// <summary>Who can join the room, from m.room.join_rules. Changes come as <see cref="RoomChange.JoinRule"/>.</summary>
+    public JoinRule JoinRule
+        => StateEvents.GetValueOrDefault(("m.room.join_rules", "")) is { } e &&
+            e.Content.ValueKind == JsonValueKind.Object &&
+            e.Content.TryGetProperty("join_rule", out var value) && value.ValueKind == JsonValueKind.String
+            ? JoinRuleHelper.Parse(value.GetString(), JoinRule.Invite)
+            : JoinRule.Invite;
+
     /// <summary>What the current user may do in the room under its <see cref="PowerLevels"/>.</summary>
     public RoomPermissions Permissions => PowerLevels.GetPermissions(Client.CurrentUser.UserId.Full, IsEncrypted);
 
@@ -638,6 +646,21 @@ public sealed class Room
         await MatrixHelper.PutStateEventAsync(Client.HttpClientParameters, RoomId, "m.room.history_visibility", "",
             new JsonObject { ["history_visibility"] = value }, cancellationToken).ConfigureAwait(false);
         await Client.WaitForSyncAsync(() => HistoryVisibility == visibility, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Sets who can join the room (<see cref="JoinRule.Public"/>, <see cref="JoinRule.Invite"/> or <see cref="JoinRule.Knock"/>).
+    /// Needs <see cref="RoomPermissions.ChangeJoinRules"/>. Returns once the sync has the change.
+    /// </summary>
+    public async Task SetJoinRuleAsync(JoinRule joinRule, CancellationToken cancellationToken = default)
+    {
+        if (joinRule is not (JoinRule.Public or JoinRule.Invite or JoinRule.Knock))
+            throw new ArgumentException("Only Public, Invite and Knock join rules can be set directly.", nameof(joinRule));
+        if (JoinRule == joinRule)
+            return;
+        await MatrixHelper.PutStateEventAsync(Client.HttpClientParameters, RoomId, "m.room.join_rules", "",
+            new JsonObject { ["join_rule"] = JoinRuleHelper.ToProtocolValue(joinRule) }, cancellationToken).ConfigureAwait(false);
+        await Client.WaitForSyncAsync(() => JoinRule == joinRule, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>

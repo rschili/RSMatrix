@@ -16,6 +16,8 @@ internal sealed class SyncResponseHandler(MatrixClient client)
     private bool _hasSynced;
     // Set while handling a sync when one of our own member events changed name or picture.
     private bool _ownMemberChanged;
+    // Tracks knock events already delivered as JoinRequest so a resumed or limited sync doesn't repeat them.
+    private readonly Dictionary<(string RoomId, string UserId), string?> _deliveredJoinRequests = new();
     private MatrixDiagnostics Diagnostics => client.HttpClientParameters.Diagnostics;
 
     private static ImmutableHashSet<MatrixId> ReadIgnoredUsers(JsonElement? content)
@@ -40,6 +42,7 @@ internal sealed class SyncResponseHandler(MatrixClient client)
 
         List<Update> updates = [];
         HashSet<Room> joinedOrLeft = [];
+        HashSet<(Room Room, MatrixId UserId)> knockCandidates = [];
         if (response.AccountData?.Events is { } accountData)
             HandleAccountDataReceived(null, accountData, updates);
         if (response.Presence?.Events is { } presence)
@@ -66,9 +69,9 @@ internal sealed class SyncResponseHandler(MatrixClient client)
                 if (roomEvents.AccountData?.Events is { } roomAccountData)
                     HandleAccountDataReceived(roomId, roomAccountData, updates);
                 if (roomEvents.State?.Events is { } state)
-                    membersChanged |= HandleStateReceived(roomId, state, fromTimeline: false);
+                    membersChanged |= HandleStateReceived(roomId, state, fromTimeline: false, knockCandidates);
                 if (roomEvents.Timeline != null)
-                    membersChanged |= HandleTimelineReceived(roomId, roomEvents.Timeline, messageUpdates);
+                    membersChanged |= HandleTimelineReceived(roomId, roomEvents.Timeline, messageUpdates, knockCandidates);
                 // After the timeline, so a receipt finds the event it points at.
                 if (roomEvents.Ephemeral?.Events is { } ephemeral)
                     HandleEphemeralReceived(room, ephemeral);
@@ -143,7 +146,7 @@ internal sealed class SyncResponseHandler(MatrixClient client)
         {
             foreach (var pair in invites)
             {
-                HandleInviteEncryptionState(pair.Key, pair.Value);
+                HandleInviteEncryptionState(pair.Key, pair.Value?.InviteState?.Events);
                 try
                 {
                     if (ReadInvite(pair.Key, pair.Value) is { } invite)
@@ -155,6 +158,11 @@ internal sealed class SyncResponseHandler(MatrixClient client)
                 }
             }
         }
+
+        UpdateKnockedRooms(response.Rooms, updates);
+        if (!_hasSynced)
+            await LoadPendingKnockRequestsAsync(knockCandidates, cancellationToken).ConfigureAwait(false);
+        AddJoinRequests(knockCandidates, updates);
 
         if (_ownMemberChanged)
         {
@@ -168,9 +176,6 @@ internal sealed class SyncResponseHandler(MatrixClient client)
             await client.UpdateWriter.WriteAsync(update, cancellationToken).ConfigureAwait(false);
         _hasSynced = true;
         client.CompleteSyncWaiters();
-
-        if (response.Rooms?.Knocks is { Count: > 0 } knocks)
-            Diagnostics.ReportUnhandled(client.Logger, UnhandledKind.SyncSection, "rooms.knock", knocks.First().Value);
     }
 
     private async Task AddOwnProfileChangeAsync(List<Update> updates)
@@ -233,18 +238,20 @@ internal sealed class SyncResponseHandler(MatrixClient client)
             updates.Add(new RoomChanged(room, RoomChange.Priority));
         if (after.HistoryVisibility != before.HistoryVisibility)
             updates.Add(new RoomChanged(room, RoomChange.HistoryVisibility));
+        if (after.JoinRule != before.JoinRule)
+            updates.Add(new RoomChanged(room, RoomChange.JoinRule));
     }
 
     private sealed record RoomSnapshot(string DisplayName, string? Topic, string? AvatarUrl, bool IsEncrypted,
         (int, int, bool) Unread, IReadOnlyList<RoomUser> TypingUsers, IReadOnlyList<ReadReceipt> ReadReceipts, string? SpaceOrder,
-        (string EventId, string Content)? PowerLevelsState, RoomPriority Priority, HistoryVisibility HistoryVisibility)
+        (string EventId, string Content)? PowerLevelsState, RoomPriority Priority, HistoryVisibility HistoryVisibility, JoinRule JoinRule)
     {
         public static RoomSnapshot Of(Room room)
         {
             var powerLevels = room.StateEvents.GetValueOrDefault(("m.room.power_levels", ""));
             return new(room.DisplayName, room.Topic, room.AvatarUrl, room.IsEncrypted,
                 (room.NotificationCount, room.MentionCount, room.HasUnread), room.TypingUsers, room.ReadReceipts, room.SpaceOrder,
-                powerLevels == null ? null : (powerLevels.EventId, powerLevels.Content.GetRawText()), room.Priority, room.HistoryVisibility);
+                powerLevels == null ? null : (powerLevels.EventId, powerLevels.Content.GetRawText()), room.Priority, room.HistoryVisibility, room.JoinRule);
         }
     }
 
@@ -564,7 +571,8 @@ internal sealed class SyncResponseHandler(MatrixClient client)
     /// Whether the events come from the timeline, where each one is a change. The state section also brings members
     /// the client just didn't know yet.
     /// </param>
-    private bool HandleStateReceived(MatrixId roomId, List<RoomEvent> events, bool fromTimeline)
+    private bool HandleStateReceived(MatrixId roomId, List<RoomEvent> events, bool fromTimeline,
+        HashSet<(Room Room, MatrixId UserId)>? knockCandidates = null)
     {
         ArgumentNullException.ThrowIfNull(roomId, nameof(roomId));
         ArgumentNullException.ThrowIfNull(events, nameof(events));
@@ -595,7 +603,7 @@ internal sealed class SyncResponseHandler(MatrixClient client)
 
             try
             {
-                membersChanged |= ApplyStateEvent(room, e, fromTimeline);
+                membersChanged |= ApplyStateEvent(room, e, fromTimeline, knockCandidates);
             }
             catch (Exception ex) when (MatrixClient.IsEventError(ex))
             {
@@ -607,12 +615,12 @@ internal sealed class SyncResponseHandler(MatrixClient client)
     }
 
     /// <summary>Returns whether the room's members changed.</summary>
-    private bool ApplyStateEvent(Room room, RoomEvent e, bool fromTimeline)
+    private bool ApplyStateEvent(Room room, RoomEvent e, bool fromTimeline, HashSet<(Room Room, MatrixId UserId)>? knockCandidates = null)
     {
         switch (e.Type)
         {
             case "m.room.member":
-                return HandleRoomMemberEvent(room, e, fromTimeline);
+                return HandleRoomMemberEvent(room, e, fromTimeline, knockCandidates);
             case "m.room.name" when e.StateKey == "":
                 var name = client.ParseContent<RoomNameContent>(e.Content!.Value)?.Name;
                 lock (room)
@@ -661,6 +669,9 @@ internal sealed class SyncResponseHandler(MatrixClient client)
                 break;
             case "m.room.history_visibility":
                 // Room.HistoryVisibility reads it from Room.StateEvents.
+                break;
+            case "m.room.join_rules":
+                // Room.JoinRule reads it from Room.StateEvents.
                 break;
             default:
                 // Room.StateEvents keeps the raw content of every state event.
@@ -807,7 +818,7 @@ internal sealed class SyncResponseHandler(MatrixClient client)
     }
 
     /// <summary>Returns whether this changed the room's members, see <see cref="HandleStateReceived"/>.</summary>
-    private bool HandleRoomMemberEvent(Room room, RoomEvent e, bool fromTimeline)
+    private bool HandleRoomMemberEvent(Room room, RoomEvent e, bool fromTimeline, HashSet<(Room Room, MatrixId UserId)>? knockCandidates)
     {
         var roomMember = client.ParseContent<RoomMemberContent>((JsonElement)e.Content!);
         if (roomMember == null || !Enum.IsDefined(roomMember.Membership))
@@ -839,6 +850,16 @@ internal sealed class SyncResponseHandler(MatrixClient client)
                 roomUser.AvatarUrl = roomMember.AvatarUrl;
                 roomUser.Membership = roomMember.Membership;
             }
+        }
+
+        if (roomMember.Membership == Membership.Knock)
+        {
+            if (user != client.CurrentUser)
+                knockCandidates?.Add((room, userId));
+        }
+        else
+        {
+            _deliveredJoinRequests.Remove((room.RoomId.Full, userId.Full));
         }
 
         return fromTimeline || (wasKnown && changed);
@@ -891,10 +912,9 @@ internal sealed class SyncResponseHandler(MatrixClient client)
         }
     }
 
-    private void HandleInviteEncryptionState(string roomIdString, SyncInvitedRoom? invitedRoom)
+    private void HandleInviteEncryptionState(string roomIdString, List<StrippedStateEvent>? events)
     {
-        if (invitedRoom?.InviteState?.Events is not { } events ||
-            !RoomId.TryParse(roomIdString, out var roomId) || roomId == null)
+        if (events is null || !RoomId.TryParse(roomIdString, out var roomId) || roomId == null)
             return;
 
         foreach (var ev in events)
@@ -913,6 +933,136 @@ internal sealed class SyncResponseHandler(MatrixClient client)
             {
                 client.Logger.LogWarning(ex, "Could not interpret encryption invite state in room {RoomId}.", roomId.Full);
             }
+        }
+    }
+
+    private void UpdateKnockedRooms(SyncRooms? rooms, List<Update> updates)
+    {
+        var current = client.KnockedRoomsById;
+        var updated = _hasSynced ? current : ImmutableDictionary<string, KnockedRoom>.Empty.WithComparers(StringComparer.Ordinal);
+        if (_hasSynced && rooms != null)
+        {
+            foreach (var id in (rooms.Joined?.Keys ?? Enumerable.Empty<string>())
+                .Concat(rooms.Invites?.Keys ?? Enumerable.Empty<string>())
+                .Concat(rooms.Leaves?.Keys ?? Enumerable.Empty<string>()))
+            {
+                updated = updated.Remove(id);
+            }
+        }
+
+        if (rooms?.Knocks is { } knocks)
+        {
+            foreach (var (roomIdString, knockedRoom) in knocks)
+            {
+                HandleInviteEncryptionState(roomIdString, knockedRoom?.KnockState?.Events);
+                if (ReadKnockedRoom(roomIdString, knockedRoom, updated.GetValueOrDefault(roomIdString)) is { } entry)
+                    updated = updated.SetItem(entry.RoomId.Full, entry);
+            }
+        }
+
+        var changed = current.Count != updated.Count || updated.Any(pair => !current.TryGetValue(pair.Key, out var existing) || !existing.HasSameInfoAs(pair.Value));
+        if (!changed)
+            return;
+        client.KnockedRoomsById = updated;
+        if (_hasSynced)
+            updates.Add(new KnockedRoomsChanged());
+    }
+
+    private KnockedRoom? ReadKnockedRoom(string roomIdString, SyncKnockedRoom? knockedRoom, KnockedRoom? existing)
+    {
+        if (!RoomId.TryParse(roomIdString, out var roomId) || roomId == null)
+        {
+            client.Logger.LogWarning("Received knocked room with invalid ID: {RoomId}", roomIdString);
+            return null;
+        }
+        var events = knockedRoom?.KnockState?.Events?.Where(e => e != null).ToList() ?? [];
+        T? Parse<T>(StrippedStateEvent e) where T : class
+        {
+            try
+            {
+                return client.ParseContent<T>(e.Content);
+            }
+            catch (Exception ex) when (MatrixClient.IsEventError(ex))
+            {
+                client.Logger.LogWarning(ex, "Could not interpret {Type} in the knock state of room {RoomId}.", e.Type, roomId.Full);
+                return null;
+            }
+        }
+        StrippedStateEvent? RoomState(string type) => events.FirstOrDefault(e => e.Type == type && e.StateKey == "");
+
+        var name = RoomState("m.room.name") is { } nameEvent ? Parse<RoomNameContent>(nameEvent)?.Name : existing?.Name;
+        var topic = RoomState("m.room.topic") is { } topicEvent ? Parse<RoomTopicContent>(topicEvent)?.Topic : existing?.Topic;
+        var avatarUrl = RoomState("m.room.avatar") is { } avatarEvent ? Parse<RoomAvatarContent>(avatarEvent)?.Url : existing?.AvatarUrl;
+        var alias = existing?.CanonicalAlias;
+        if (RoomState("m.room.canonical_alias") is { } aliasEvent)
+            RoomAlias.TryParse(Parse<CanonicalAliasContent>(aliasEvent)?.Alias, out alias);
+        var isEncrypted = RoomState("m.room.encryption") != null || existing?.IsEncrypted == true;
+        var isSpace = RoomState("m.room.create") is { } createEvent ? IsSpaceType(createEvent.Content) : existing?.IsSpace == true;
+
+        return new KnockedRoom(client, roomId,
+            name: string.IsNullOrWhiteSpace(name) ? null : name,
+            topic: string.IsNullOrWhiteSpace(topic) ? null : topic,
+            avatarUrl: string.IsNullOrWhiteSpace(avatarUrl) ? null : avatarUrl,
+            canonicalAlias: alias,
+            isEncrypted: isEncrypted,
+            isSpace: isSpace);
+    }
+
+    /// <summary>
+    /// Lazy-loaded member syncs omit older knocks, so on the first sync we load pending knocks for rooms where the
+    /// current user can moderate them.
+    /// </summary>
+    private async Task LoadPendingKnockRequestsAsync(HashSet<(Room Room, MatrixId UserId)> knockCandidates, CancellationToken cancellationToken)
+    {
+        var ownId = client.CurrentUser.UserId.Full;
+        foreach (var room in client.KnownRooms.Values)
+        {
+            if (!room.IsJoined || room.JoinRule is not (JoinRule.Knock or JoinRule.KnockRestricted))
+                continue;
+            var permissions = room.Permissions;
+            if (!permissions.Invite || room.PowerLevels.GetLevel(ownId) < room.PowerLevels.Kick)
+                continue;
+            try
+            {
+                var response = await Http.MatrixHelper.GetMembersByMembershipAsync(client.HttpClientParameters, room.RoomId, "knock", cancellationToken)
+                    .ConfigureAwait(false);
+                var chunk = response.Chunk ?? [];
+                AddLoadedMembers(room, chunk, isCurrentState: true);
+                foreach (var e in chunk)
+                {
+                    if (e?.Type == "m.room.member" && e.StateKey != null && UserId.TryParse(e.StateKey, out var userId) && userId != null &&
+                        userId != client.CurrentUser.UserId)
+                        knockCandidates.Add((room, userId));
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                client.Logger.LogWarning(ex, "Couldn't load pending join requests for room {RoomId}.", room.RoomId.Full);
+            }
+        }
+    }
+
+    private void AddJoinRequests(HashSet<(Room Room, MatrixId UserId)> knockCandidates, List<Update> updates)
+    {
+        foreach (var (room, userId) in knockCandidates)
+        {
+            if (!room.IsJoined || client.IsIgnored(userId))
+                continue;
+            if (!room.Users.TryGetValue(userId.Full, out var member) || member.Membership != Membership.Knock)
+                continue;
+            var permissions = room.Permissions;
+            if (!permissions.Invite || !permissions.CanKick(userId))
+                continue;
+            var stateEvent = room.StateEvents.GetValueOrDefault(("m.room.member", userId.Full));
+            var eventId = stateEvent?.EventId;
+            var key = (room.RoomId.Full, userId.Full);
+            if (_deliveredJoinRequests.TryGetValue(key, out var deliveredEventId) && deliveredEventId == eventId)
+                continue;
+            _deliveredJoinRequests[key] = eventId;
+            var reason = stateEvent == null ? null : Room.ReadReason(stateEvent.Content);
+            var request = new JoinRequest(room, member, reason);
+            client.Logger.LogInformation("Received {JoinRequest}", request);
+            updates.Add((Request)request);
         }
     }
 
@@ -956,7 +1106,7 @@ internal sealed class SyncResponseHandler(MatrixClient client)
 
         foreach (var e in events)
         {
-            if (e.Type is not ("m.room.member" or "m.room.encryption" or "m.room.name" or "m.room.topic" or "m.room.avatar" or "m.room.canonical_alias" or "m.room.create"))
+            if (e.Type is not ("m.room.member" or "m.room.encryption" or "m.room.name" or "m.room.topic" or "m.room.avatar" or "m.room.canonical_alias" or "m.room.create" or "m.room.join_rules"))
                 Diagnostics.ReportUnhandled(client.Logger, UnhandledKind.InviteStateEvent, e.Type, e);
         }
 
@@ -980,7 +1130,8 @@ internal sealed class SyncResponseHandler(MatrixClient client)
     }
 
     /// <summary>Returns whether the room's members changed.</summary>
-    private bool HandleTimelineReceived(MatrixId roomId, SyncTimeline timeline, List<Update> updates)
+    private bool HandleTimelineReceived(MatrixId roomId, SyncTimeline timeline, List<Update> updates,
+        HashSet<(Room Room, MatrixId UserId)>? knockCandidates = null)
     {
         ArgumentNullException.ThrowIfNull(roomId, nameof(roomId));
         var room = client.GetOrAddRoom(roomId);
@@ -1013,7 +1164,7 @@ internal sealed class SyncResponseHandler(MatrixClient client)
                     // The presence of state_key (including "") identifies state, not
                     // a hardcoded list of event types. State precedes message dispatch.
                     if (e.StateKey != null)
-                        membersChanged |= HandleStateReceived(roomId, [e], fromTimeline: true);
+                        membersChanged |= HandleStateReceived(roomId, [e], fromTimeline: true, knockCandidates);
                     else if (!cache.Contains(e.EventId) && client.EventReader.ReadEntry(room, e, live: true) is { } entry)
                     {
                         if (entry is RedactionEntry redaction && RedactStateEvent(room, redaction.TargetId, out var stateMembersChanged))

@@ -224,6 +224,22 @@ public interface IChatSession : IAsyncDisposable
     /// <summary>The room a link points at, or null when it isn't a link to a room.</summary>
     ChatRoomLink? ReadRoomLink(string link);
 
+    /// <summary>Rooms the current user knocked on and is waiting to be invited to.</summary>
+    IReadOnlyList<ChatKnockedRoom> KnockedRooms { get; }
+
+    /// <summary>Loads a preview of a room by room ID, alias or link.</summary>
+    Task<ChatRoomPreview> GetRoomPreviewAsync(string roomIdAliasOrLink, CancellationToken cancellationToken);
+
+    /// <summary>Knocks on a room to ask for permission to join.</summary>
+    Task KnockRoomAsync(string roomIdAliasOrLink, string? reason, CancellationToken cancellationToken);
+
+    /// <summary>Withdraws a pending knock on a room.</summary>
+    Task WithdrawKnockAsync(string roomId, CancellationToken cancellationToken);
+
+    /// <summary>Searches or browses a server's public room directory, page by page.</summary>
+    Task<ChatPublicRoomsPage> GetPublicRoomsAsync(string? searchTerm, string? server, ChatPublicRoomKind kind, int limit,
+        CancellationToken cancellationToken);
+
     /// <summary>
     /// Joins a room by room ID, alias or link and returns the room's ID. The room comes as <see cref="RoomJoined"/>.
     /// Throws <see cref="ArgumentException"/> for text that is no room.
@@ -269,6 +285,9 @@ public interface IChatSession : IAsyncDisposable
     /// <summary>Sets which messages new members of the room can read. The change comes as <see cref="RoomUpdated"/>.</summary>
     Task SetHistoryVisibilityAsync(string roomId, ChatHistoryVisibility visibility, CancellationToken cancellationToken);
 
+    /// <summary>Sets who can join the room. The change comes as <see cref="RoomUpdated"/>.</summary>
+    Task SetJoinRuleAsync(string roomId, ChatJoinRule joinRule, CancellationToken cancellationToken);
+
     /// <summary>Invites a user. Throws <see cref="ArgumentException"/> when the text isn't a user ID.</summary>
     Task InviteAsync(string roomId, string userId, CancellationToken cancellationToken);
 
@@ -277,6 +296,12 @@ public interface IChatSession : IAsyncDisposable
 
     /// <summary>Rejects an <see cref="InviteReceived"/>. The inviter sees that.</summary>
     Task DeclineInviteAsync(string roomId, CancellationToken cancellationToken);
+
+    /// <summary>Accepts a <see cref="JoinRequestReceived"/> by inviting the user to the room.</summary>
+    Task AcceptJoinRequestAsync(string roomId, string userId, CancellationToken cancellationToken);
+
+    /// <summary>Declines a <see cref="JoinRequestReceived"/> by kicking the user from the knock state.</summary>
+    Task DeclineJoinRequestAsync(string roomId, string userId, string? reason, CancellationToken cancellationToken);
 
     /// <summary>Removes this device from the account. The session ends; dispose it afterwards.</summary>
     Task SignOutAsync();
@@ -378,10 +403,10 @@ public enum ChatRole
 
 /// <summary>What the current user may do in a room.</summary>
 public sealed record ChatRoomPermissions(bool SendMessages, bool SendReactions, bool Invite, bool DeleteOthersMessages,
-    bool ChangeHistoryVisibility)
+    bool ChangeHistoryVisibility, bool ChangeJoinRules = true)
 {
     public static ChatRoomPermissions All { get; } = new(SendMessages: true, SendReactions: true, Invite: true, DeleteOthersMessages: true,
-        ChangeHistoryVisibility: true);
+        ChangeHistoryVisibility: true, ChangeJoinRules: true);
 }
 
 public enum PresenceState
@@ -421,7 +446,34 @@ public sealed record ChatRoomInfo(string RoomId, string Name, bool IsEncrypted, 
     /// <summary>What <see cref="ChatNotificationMode.Default"/> means here: all messages or mentions only.</summary>
     public ChatNotificationMode DefaultNotificationMode { get; init; } = ChatNotificationMode.AllMessages;
     public ChatHistoryVisibility HistoryVisibility { get; init; }
+    public ChatJoinRule JoinRule { get; init; } = ChatJoinRule.Invite;
 }
+
+public enum ChatJoinRule
+{
+    Invite,
+    Public,
+    Knock,
+    Restricted,
+    KnockRestricted,
+}
+
+public enum ChatPublicRoomKind
+{
+    All,
+    Rooms,
+    Spaces,
+}
+
+public sealed record ChatRoomPreview(string RoomId, string DisplayName, string? Topic, string? AvatarUrl, string? CanonicalAlias,
+    int MemberCount, ChatJoinRule JoinRule, bool IsSpace, bool IsWorldReadable, bool? IsEncrypted,
+    bool IsJoined, bool IsKnocked, bool CanJoinRestricted);
+
+public sealed record ChatPublicRoomsPage(IReadOnlyList<ChatRoomPreview> Rooms, int? TotalEstimate, bool HasMore,
+    Func<CancellationToken, Task<ChatPublicRoomsPage>>? NextPage);
+
+public sealed record ChatKnockedRoom(string RoomId, string DisplayName, string? Topic, string? AvatarUrl,
+    string? CanonicalAlias, bool IsEncrypted, bool IsSpace);
 
 /// <summary>Which messages of a room new members can read. Older messages keep the setting they were sent with.</summary>
 public enum ChatHistoryVisibility
@@ -538,6 +590,12 @@ public sealed record RoomLeft(string RoomId, ChatRemoval? Removal = null) : Chat
 
 /// <summary>The user's spaces in their order. Comes at the start and after any change to a space or its rooms.</summary>
 public sealed record SpacesChanged(IReadOnlyList<ChatSpaceInfo> Spaces) : ChatEvent;
+
+/// <summary>Rooms the user knocked on and is waiting to join. Comes at the start and on every change.</summary>
+public sealed record KnockedRoomsChanged(IReadOnlyList<ChatKnockedRoom> Rooms) : ChatEvent;
+
+/// <summary>Someone asked to join a room where the user can invite and kick members.</summary>
+public sealed record JoinRequestReceived(string RoomId, string RoomName, ChatUser From, string? Reason) : ChatEvent;
 
 public sealed record MessageReceived(ChatRoomInfo Room, ChatMessage Message) : ChatEvent;
 

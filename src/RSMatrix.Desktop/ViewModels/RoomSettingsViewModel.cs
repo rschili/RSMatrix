@@ -19,6 +19,7 @@ public sealed partial class RoomSettingsViewModel : ObservableObject
         Room = room;
         _close = close;
         _historyVisibility = room.HistoryVisibility;
+        _joinRule = room.JoinRule;
         room.PropertyChanged += OnRoomChanged;
     }
 
@@ -26,8 +27,13 @@ public sealed partial class RoomSettingsViewModel : ObservableObject
     {
         if (e.PropertyName == nameof(RoomViewModel.HistoryVisibility) && !IsSavingHistoryVisibility)
             ShowHistoryVisibility(Room.HistoryVisibility);
+        else if (e.PropertyName == nameof(RoomViewModel.JoinRule) && !IsSavingJoinRule)
+            ShowJoinRule(Room.JoinRule);
         else if (e.PropertyName == nameof(RoomViewModel.Permissions))
+        {
             OnPropertyChanged(nameof(CanChangeHistoryVisibility));
+            OnPropertyChanged(nameof(CanChangeJoinRule));
+        }
     }
 
     public RoomViewModel Room { get; }
@@ -104,6 +110,75 @@ public sealed partial class RoomSettingsViewModel : ObservableObject
         OnPropertyChanged(nameof(IsInvitedHistory));
         OnPropertyChanged(nameof(IsJoinedHistory));
         OnPropertyChanged(nameof(IsWorldReadableHistory));
+    }
+
+    private ChatJoinRule _joinRule;
+
+    public bool IsInviteJoinRule
+    {
+        get => _joinRule == ChatJoinRule.Invite;
+        set => SelectJoinRule(value, ChatJoinRule.Invite);
+    }
+
+    public bool IsKnockJoinRule
+    {
+        get => _joinRule == ChatJoinRule.Knock;
+        set => SelectJoinRule(value, ChatJoinRule.Knock);
+    }
+
+    public bool IsPublicJoinRule
+    {
+        get => _joinRule == ChatJoinRule.Public;
+        set => SelectJoinRule(value, ChatJoinRule.Public);
+    }
+
+    public bool IsRestrictedJoinRule => _joinRule is ChatJoinRule.Restricted or ChatJoinRule.KnockRestricted;
+
+    public bool CanChangeJoinRule => Room.Permissions.ChangeJoinRules && !IsSavingJoinRule;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanChangeJoinRule))]
+    public partial bool IsSavingJoinRule { get; private set; }
+
+    [ObservableProperty]
+    public partial string? JoinRuleError { get; private set; }
+
+    private void SelectJoinRule(bool isChecked, ChatJoinRule joinRule)
+    {
+        if (isChecked && joinRule != _joinRule)
+            _ = SaveJoinRuleAsync(joinRule);
+    }
+
+    internal async Task SaveJoinRuleAsync(ChatJoinRule joinRule)
+    {
+        ShowJoinRule(joinRule);
+        IsSavingJoinRule = true;
+        JoinRuleError = null;
+        try
+        {
+            await _chat.Session.SetJoinRuleAsync(Room.RoomId, joinRule, _chat.Lifetime);
+        }
+        catch (OperationCanceledException) when (_chat.Lifetime.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            JoinRuleError = $"Saving failed: {ex.Message}";
+            ShowJoinRule(Room.JoinRule);
+        }
+        finally
+        {
+            IsSavingJoinRule = false;
+        }
+    }
+
+    private void ShowJoinRule(ChatJoinRule joinRule)
+    {
+        _joinRule = joinRule;
+        OnPropertyChanged(nameof(IsInviteJoinRule));
+        OnPropertyChanged(nameof(IsKnockJoinRule));
+        OnPropertyChanged(nameof(IsPublicJoinRule));
+        OnPropertyChanged(nameof(IsRestrictedJoinRule));
     }
 
     [ObservableProperty]

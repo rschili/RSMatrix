@@ -23,6 +23,12 @@
     <DataTemplate DataType="vm:RoomSettingsViewModel">
       <views:RoomSettingsDialog />
     </DataTemplate>
+    <DataTemplate DataType="vm:RoomPreviewViewModel">
+      <views:RoomPreviewDialog />
+    </DataTemplate>
+    <DataTemplate DataType="vm:RoomDirectoryViewModel">
+      <views:RoomDirectoryDialog />
+    </DataTemplate>
     <DataTemplate DataType="vm:AccountSettingsViewModel">
       <views:AccountSettingsDialog />
     </DataTemplate>

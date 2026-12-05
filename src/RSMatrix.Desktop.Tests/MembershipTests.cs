@@ -63,14 +63,17 @@ public class MembershipTests
     }
 
     [Test]
-    public async Task Joining_Asks_For_The_Address_And_Opens_The_Room()
+    public async Task Joining_Asks_For_The_Address_Previews_And_Opens_The_Room()
     {
         var session = new MembershipSession();
         await using var chat = new ChatViewModel(session, _ => { });
 
         chat.AskToJoinRoomCommand.Execute(null);
         chat.Question!.InputText = " #lounge:example.org ";
-        await chat.AnswerCommand.ExecuteAsync(Choice(chat, "Join"));
+        await chat.AnswerCommand.ExecuteAsync(Choice(chat, "Continue"));
+        await Assert.That(chat.RoomPreview).IsNotNull();
+        await chat.RoomPreview!.LoadAsync();
+        await chat.RoomPreview.JoinCommand.ExecuteAsync(null);
         await Assert.That(session.Answers).IsEquivalentTo(["join #lounge:example.org"]);
 
         chat.Apply(new RoomJoined(Lounge, null));
@@ -155,7 +158,7 @@ public class MembershipTests
     }
 
     [Test]
-    public async Task A_Room_Link_Opens_A_Joined_Room_And_Asks_For_Others()
+    public async Task A_Room_Link_Opens_A_Joined_Room_And_Previews_Others()
     {
         var session = new MembershipSession();
         await using var chat = new ChatViewModel(session, _ => { });
@@ -164,11 +167,12 @@ public class MembershipTests
         await Assert.That(chat.OpenRoomLink("https://example.org")).IsFalse();
         await Assert.That(chat.OpenRoomLink("https://matrix.to/#/#lounge:example.org")).IsTrue();
         await Assert.That(chat.SelectedConversation?.Room.RoomId).IsEqualTo(Lounge.RoomId);
-        await Assert.That(chat.Question).IsNull();
+        await Assert.That(chat.RoomPreview).IsNull();
 
         await Assert.That(chat.OpenRoomLink("https://matrix.to/#/#design:example.org")).IsTrue();
-        await Assert.That(chat.Question?.Title).IsEqualTo("Join #design:example.org?");
-        await chat.AnswerCommand.ExecuteAsync(Choice(chat, "Join"));
+        await Assert.That(chat.RoomPreview).IsNotNull();
+        await chat.RoomPreview!.LoadAsync();
+        await chat.RoomPreview.JoinCommand.ExecuteAsync(null);
         await Assert.That(session.Answers).IsEquivalentTo(["join https://matrix.to/#/#design:example.org"]);
     }
 
@@ -243,6 +247,16 @@ public class MembershipTests
             => link.StartsWith("https://matrix.to/#/", StringComparison.Ordinal)
                 ? new ChatRoomLink(link[20..], link.EndsWith("#lounge:example.org", StringComparison.Ordinal) ? Lounge.RoomId : null)
                 : null;
+
+        public override Task<ChatRoomPreview> GetRoomPreviewAsync(string roomIdAliasOrLink, CancellationToken cancellationToken)
+        {
+            var isLounge = roomIdAliasOrLink.Contains("lounge", StringComparison.Ordinal);
+            var room = isLounge ? Lounge : Design;
+            return Task.FromResult(new ChatRoomPreview(room.RoomId, room.Name, Topic: null, AvatarUrl: null,
+                CanonicalAlias: isLounge ? "#lounge:example.org" : "#design:example.org", MemberCount: 5,
+                ChatJoinRule.Public, IsSpace: false, IsWorldReadable: false, IsEncrypted: false,
+                IsJoined: false, IsKnocked: false, CanJoinRestricted: false));
+        }
 
         public override async Task<string> JoinRoomAsync(string roomIdAliasOrLink, CancellationToken cancellationToken)
         {

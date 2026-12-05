@@ -8,7 +8,7 @@ namespace RSMatrix.Models;
 /// holds, like invites, come again with the first sync of the next session. Switch over the kinds in a method of its own;
 /// a switch expression over a request gets a compiler warning when a new kind is added.
 /// </summary>
-public union Request(RoomInvite, DeviceVerificationRequest)
+public union Request(RoomInvite, DeviceVerificationRequest, JoinRequest)
 {
     public RoomUser From => Case.From;
 
@@ -136,4 +136,36 @@ public sealed class DeviceVerificationRequest : IRequest
     internal void StopExpiry() => _expiry.CancelAfter(Timeout.InfiniteTimeSpan);
 
     public override string ToString() => $"Verification request from device {DeviceId}";
+}
+
+/// <summary>
+/// Someone knocked on a room where the current user may both invite and kick members. Accepting invites them to the
+/// room; declining kicks them so the knock is withdrawn.
+/// </summary>
+public sealed class JoinRequest : IRequest
+{
+    internal JoinRequest(Room room, RoomUser from, string? reason)
+    {
+        Room = room;
+        From = from;
+        Reason = reason;
+    }
+
+    public Room Room { get; }
+
+    /// <summary>The user who asked to join, with the name and picture they sent with the knock.</summary>
+    public RoomUser From { get; }
+
+    /// <summary>The optional message the user included with their request.</summary>
+    public string? Reason { get; }
+
+    /// <summary>Accepts the request by inviting the user to the room.</summary>
+    public Task AcceptAsync(CancellationToken cancellationToken = default)
+        => Room.InviteAsync(From.User.UserId, cancellationToken: cancellationToken);
+
+    /// <summary>Declines the request by kicking the user from the knock state.</summary>
+    public Task DeclineAsync(string? reason = null, CancellationToken cancellationToken = default)
+        => Room.KickAsync(From.User.UserId, reason, cancellationToken);
+
+    public override string ToString() => $"Join request for {Room.DisplayName} from {From}";
 }

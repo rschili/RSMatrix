@@ -1,7 +1,7 @@
 namespace RSMatrix.Models;
 
 /// <summary>Everything the client receives, as one of a few small records.</summary>
-public union Update(NewMessage, MessageChanged, RoomChanged, SpaceChanged, PresenceChanged, ProfileChanged, IgnoredUsersChanged, InvitesBlockedChanged, NotificationSettingsChanged, Request, ConnectionChanged, EncryptionChanged, ClientIssue);
+public union Update(NewMessage, MessageChanged, RoomChanged, SpaceChanged, PresenceChanged, ProfileChanged, IgnoredUsersChanged, InvitesBlockedChanged, NotificationSettingsChanged, KnockedRoomsChanged, Request, ConnectionChanged, EncryptionChanged, ClientIssue);
 
 public sealed record NewMessage(Message Message);
 
@@ -77,6 +77,12 @@ public sealed record InvitesBlockedChanged;
 /// </summary>
 public sealed record NotificationSettingsChanged;
 
+/// <summary>
+/// <see cref="MatrixClient.KnockedRooms"/> changed: the user knocked on a room, withdrew a knock, or a knock was
+/// accepted or declined.
+/// </summary>
+public sealed record KnockedRoomsChanged;
+
 public enum RoomChange
 {
     /// <summary>The result of <see cref="Room.DisplayName"/> changed.</summary>
@@ -106,6 +112,8 @@ public enum RoomChange
     PowerLevels,
     /// <summary><see cref="Room.HistoryVisibility"/> changed.</summary>
     HistoryVisibility,
+    /// <summary><see cref="Room.JoinRule"/> changed.</summary>
+    JoinRule,
     /// <summary>
     /// <see cref="Room.ReplacementRoomId"/> or <see cref="Room.IsReplaced"/> changed: the room was upgraded, or the user
     /// joined the room that replaces it, or left that again. With <see cref="Room.IsReplaced"/> the room left or rejoined

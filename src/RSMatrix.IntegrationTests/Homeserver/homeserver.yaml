@@ -33,6 +33,8 @@ form_secret: rsmatrix-local-test-form-only
 federation_domain_whitelist: []
 trusted_key_servers: []
 url_preview_enabled: false
+room_list_publication_rules:
+  - action: allow
 
 # Avoid throttling repeated local test runs. These are NOT production limits.
 rc_login:

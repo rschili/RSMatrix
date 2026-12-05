@@ -42,6 +42,7 @@ public sealed class MatrixChatSession : IChatSession
 
     private readonly string? _recoveryKeyFile;
     private readonly ConcurrentDictionary<string, RoomInvite> _invitesByRoomId = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<(string RoomId, string UserId), JoinRequest> _joinRequests = new();
     // The receipts forwarded last per room, so a change forwards only the ones that moved.
     private readonly Dictionary<string, IReadOnlyList<ReadReceipt>> _forwardedReceipts = new(StringComparer.Ordinal);
 
@@ -54,6 +55,7 @@ public sealed class MatrixChatSession : IChatSession
         foreach (var room in client.Rooms)
             AddRoom(room);
         WriteSpaces();
+        WriteKnockedRooms();
         _events.Writer.TryWrite(new ConnectionChanged(ConnectionState.Online, null));
         _pumps = ForwardUpdatesAsync();
     }
@@ -450,6 +452,87 @@ public sealed class MatrixChatSession : IChatSession
             _ => HistoryVisibility.Shared,
         }, cancellationToken);
 
+    public Task SetJoinRuleAsync(string roomId, ChatJoinRule joinRule, CancellationToken cancellationToken)
+        => GetRoom(roomId).SetJoinRuleAsync(joinRule switch
+        {
+            ChatJoinRule.Public => JoinRule.Public,
+            ChatJoinRule.Knock => JoinRule.Knock,
+            _ => JoinRule.Invite,
+        }, cancellationToken);
+
+    public IReadOnlyList<ChatKnockedRoom> KnockedRooms
+        => _client.KnockedRooms.Select(ToChatKnockedRoom).ToList();
+
+    public async Task<ChatRoomPreview> GetRoomPreviewAsync(string roomIdAliasOrLink, CancellationToken cancellationToken)
+        => ToChatRoomPreview(await _client.GetRoomPreviewAsync(roomIdAliasOrLink, cancellationToken).ConfigureAwait(false));
+
+    public async Task KnockRoomAsync(string roomIdAliasOrLink, string? reason, CancellationToken cancellationToken)
+        => await _client.KnockAsync(roomIdAliasOrLink, reason, cancellationToken).ConfigureAwait(false);
+
+    public async Task WithdrawKnockAsync(string roomId, CancellationToken cancellationToken)
+    {
+        if (_client.KnockedRooms.FirstOrDefault(k => k.RoomId.Full == roomId) is { } knocked)
+            await knocked.WithdrawAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<ChatPublicRoomsPage> GetPublicRoomsAsync(string? searchTerm, string? server, ChatPublicRoomKind kind, int limit,
+        CancellationToken cancellationToken)
+    {
+        var sdkKind = kind switch
+        {
+            ChatPublicRoomKind.Rooms => PublicRoomKind.Rooms,
+            ChatPublicRoomKind.Spaces => PublicRoomKind.Spaces,
+            _ => PublicRoomKind.All,
+        };
+        var page = await _client.GetPublicRoomsAsync(searchTerm, server, sdkKind, limit, cancellationToken).ConfigureAwait(false);
+        return ToChatPublicRoomsPage(page);
+    }
+
+    private ChatPublicRoomsPage ToChatPublicRoomsPage(PublicRoomsPage page)
+        => new(page.Rooms.Select(ToChatRoomPreview).ToList(), page.TotalEstimate, page.HasMore,
+            page.HasMore ? async ct => ToChatPublicRoomsPage(await page.GetNextAsync(ct).ConfigureAwait(false)) : null);
+
+    private ChatRoomPreview ToChatRoomPreview(RoomPreview preview)
+    {
+        var roomId = preview.RoomId.Full;
+        var isJoined = preview.Membership == Membership.Join || _rooms.ContainsKey(roomId)
+            || _client.Spaces.Any(s => s.RoomId.Full == roomId);
+        var isKnocked = preview.Membership == Membership.Knock || _client.KnockedRooms.Any(k => k.RoomId.Full == roomId);
+        var canJoinRestricted = preview.AllowedRoomIds.Any(id => _rooms.ContainsKey(id.Full)
+            || _client.Spaces.Any(s => s.RoomId.Full == id.Full));
+        return new ChatRoomPreview(roomId, preview.DisplayName, preview.Topic, preview.AvatarUrl, preview.CanonicalAlias?.Full,
+            preview.MemberCount, ToChatJoinRule(preview.JoinRule), preview.IsSpace, preview.IsWorldReadable, preview.IsEncrypted,
+            isJoined, isKnocked, canJoinRestricted);
+    }
+
+    private static ChatKnockedRoom ToChatKnockedRoom(KnockedRoom room)
+        => new(room.RoomId.Full, room.DisplayName, room.Topic, room.AvatarUrl, room.CanonicalAlias?.Full, room.IsEncrypted, room.IsSpace);
+
+    private static ChatJoinRule ToChatJoinRule(JoinRule rule) => rule switch
+    {
+        JoinRule.Public => ChatJoinRule.Public,
+        JoinRule.Knock => ChatJoinRule.Knock,
+        JoinRule.Restricted => ChatJoinRule.Restricted,
+        JoinRule.KnockRestricted => ChatJoinRule.KnockRestricted,
+        _ => ChatJoinRule.Invite,
+    };
+
+    public async Task AcceptJoinRequestAsync(string roomId, string userId, CancellationToken cancellationToken)
+    {
+        if (_joinRequests.TryRemove((roomId, userId), out var request))
+            await request.AcceptAsync(cancellationToken).ConfigureAwait(false);
+        else
+            await GetRoom(roomId).InviteAsync(ToUserId(userId), cancellationToken: cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task DeclineJoinRequestAsync(string roomId, string userId, string? reason, CancellationToken cancellationToken)
+    {
+        if (_joinRequests.TryRemove((roomId, userId), out var request))
+            await request.DeclineAsync(reason, cancellationToken).ConfigureAwait(false);
+        else
+            await GetRoom(roomId).KickAsync(ToUserId(userId), reason, cancellationToken).ConfigureAwait(false);
+    }
+
     public async Task InviteAsync(string roomId, string userId, CancellationToken cancellationToken)
     {
         try
@@ -482,7 +565,15 @@ public sealed class MatrixChatSession : IChatSession
     {
         RoomInvite invite => KeepInvite(invite),
         DeviceVerificationRequest verification => new DeviceVerificationRequested(new VerificationRequest(verification)),
+        JoinRequest joinRequest => KeepJoinRequest(joinRequest),
     };
+
+    private JoinRequestReceived KeepJoinRequest(JoinRequest joinRequest)
+    {
+        _joinRequests[(joinRequest.Room.RoomId.Full, joinRequest.From.User.UserId.Full)] = joinRequest;
+        return new JoinRequestReceived(joinRequest.Room.RoomId.Full, joinRequest.Room.DisplayName,
+            ToChatUser(joinRequest.From), joinRequest.Reason);
+    }
 
     /// <summary>Puts the SDK's verification request of another device into the app's words.</summary>
     private sealed class VerificationRequest(DeviceVerificationRequest request) : IDeviceVerificationRequest
@@ -604,6 +695,9 @@ public sealed class MatrixChatSession : IChatSession
                     case Models.InvitesBlockedChanged:
                         _events.Writer.TryWrite(new Chat.InvitesBlockedChanged(_client.InvitesBlocked));
                         break;
+                    case Models.KnockedRoomsChanged:
+                        WriteKnockedRooms();
+                        break;
                     case NotificationSettingsChanged:
                         foreach (var room in _rooms.Values)
                             _events.Writer.TryWrite(new RoomUpdated(ToRoomInfo(room)));
@@ -721,6 +815,9 @@ public sealed class MatrixChatSession : IChatSession
                 space.Rooms.Select(room => room.RoomId.Full).ToList()))
             .ToList()));
 
+    private void WriteKnockedRooms()
+        => _events.Writer.TryWrite(new Chat.KnockedRoomsChanged(KnockedRooms));
+
     private ChatRoomInfo ToRoomInfo(Room room)
     {
         var permissions = room.Permissions;
@@ -728,7 +825,7 @@ public sealed class MatrixChatSession : IChatSession
             room.NotificationCount, room.MentionCount, room.HasUnread, room.JoinedMemberCount, room.InvitedMemberCount)
         {
             Permissions = new ChatRoomPermissions(permissions.SendMessages, permissions.SendReactions, permissions.Invite,
-                permissions.DeleteOthersMessages, permissions.ChangeHistoryVisibility),
+                permissions.DeleteOthersMessages, permissions.ChangeHistoryVisibility, permissions.ChangeJoinRules),
             IsFavourite = room.Priority == RoomPriority.Favourite,
             Topic = room.Topic,
             Alias = room.CanonicalAlias?.Full,
@@ -742,6 +839,7 @@ public sealed class MatrixChatSession : IChatSession
                 HistoryVisibility.WorldReadable => ChatHistoryVisibility.WorldReadable,
                 _ => ChatHistoryVisibility.Shared,
             },
+            JoinRule = ToChatJoinRule(room.JoinRule),
         };
     }
 

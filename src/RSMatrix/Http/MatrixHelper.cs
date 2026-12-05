@@ -355,6 +355,43 @@ internal static class MatrixHelper
             cancellationToken: cancellationToken).ConfigureAwait(false);
     }
 
+    internal static async Task<RoomIdResponse> PostKnockRoomAsync(HttpClientParameters httpClientParameters, MatrixId roomIdOrAlias,
+        IReadOnlyList<string>? via = null, string? reason = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(httpClientParameters, nameof(httpClientParameters));
+        ArgumentNullException.ThrowIfNull(roomIdOrAlias, nameof(roomIdOrAlias));
+
+        var query = via is { Count: > 0 } ? "?" + string.Join("&", via.Select(server => $"via={Uri.EscapeDataString(server)}")) : "";
+        var path = $"/_matrix/client/v3/knock/{Uri.EscapeDataString(roomIdOrAlias.Full)}{query}";
+        return await HttpClientHelper.SendAsync<RoomIdResponse>(httpClientParameters, path, HttpMethod.Post, MembershipChangeContent(reason),
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+    }
+
+    internal static async Task<RoomSummaryResponse> GetRoomSummaryAsync(HttpClientParameters httpClientParameters, MatrixId roomIdOrAlias,
+        IReadOnlyList<string>? via = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(httpClientParameters, nameof(httpClientParameters));
+        ArgumentNullException.ThrowIfNull(roomIdOrAlias, nameof(roomIdOrAlias));
+
+        var query = via is { Count: > 0 } ? "?" + string.Join("&", via.Select(server => $"via={Uri.EscapeDataString(server)}")) : "";
+        var path = $"/_matrix/client/v1/room_summary/{Uri.EscapeDataString(roomIdOrAlias.Full)}{query}";
+        return await HttpClientHelper.SendAsync<RoomSummaryResponse>(httpClientParameters, path, cancellationToken: cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    internal static async Task<PublicRoomsResponse> PostPublicRoomsAsync(HttpClientParameters httpClientParameters, JsonObject request,
+        string? server = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(httpClientParameters, nameof(httpClientParameters));
+        ArgumentNullException.ThrowIfNull(request, nameof(request));
+
+        var path = "/_matrix/client/v3/publicRooms";
+        if (!string.IsNullOrWhiteSpace(server))
+            path += $"?server={Uri.EscapeDataString(server)}";
+        return await HttpClientHelper.SendAsync<PublicRoomsResponse>(httpClientParameters, path, HttpMethod.Post,
+            JsonContent.Create(request), cancellationToken: cancellationToken).ConfigureAwait(false);
+    }
+
     /// <summary>Changes another user's membership in a room.</summary>
     /// <param name="action">The endpoint: invite, kick, ban or unban.</param>
     internal static Task PostMembershipActionAsync(HttpClientParameters httpClientParameters, MatrixId roomId, string action,
@@ -410,6 +447,17 @@ internal static class MatrixHelper
         ArgumentNullException.ThrowIfNull(roomId, nameof(roomId));
 
         var path = $"/_matrix/client/v3/rooms/{Uri.EscapeDataString(roomId.Full)}/members?not_membership=leave";
+        return await HttpClientHelper.SendAsync<RoomMembersResponse>(httpClientParameters, path, cancellationToken: cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>The room's members with a specific membership (like "knock").</summary>
+    internal static async Task<RoomMembersResponse> GetMembersByMembershipAsync(HttpClientParameters httpClientParameters, MatrixId roomId,
+        string membership, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(httpClientParameters, nameof(httpClientParameters));
+        ArgumentNullException.ThrowIfNull(roomId, nameof(roomId));
+
+        var path = $"/_matrix/client/v3/rooms/{Uri.EscapeDataString(roomId.Full)}/members?membership={Uri.EscapeDataString(membership)}";
         return await HttpClientHelper.SendAsync<RoomMembersResponse>(httpClientParameters, path, cancellationToken: cancellationToken).ConfigureAwait(false);
     }
 

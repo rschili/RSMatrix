@@ -216,7 +216,7 @@ internal class SyncRooms
     public Dictionary<string, SyncJoinedRoom>? Joined { get; set; }
 
     [JsonPropertyName("knock")]
-    public Dictionary<string, JsonElement>? Knocks { get; set; }
+    public Dictionary<string, SyncKnockedRoom>? Knocks { get; set; }
 
     [JsonPropertyName("leave")]
     public Dictionary<string, JsonElement>? Leaves { get; set; }
@@ -226,6 +226,12 @@ internal class SyncInvitedRoom
 {
     [JsonPropertyName("invite_state")]
     public InviteState? InviteState { get; set; }
+}
+
+internal class SyncKnockedRoom
+{
+    [JsonPropertyName("knock_state")]
+    public InviteState? KnockState { get; set; }
 }
 
 internal class InviteState
@@ -453,4 +459,67 @@ internal class SearchResultItem
 
     [JsonPropertyName("result")]
     public RoomEvent? Result { get; set; }
+}
+
+internal class PublicRoomsResponse
+{
+    [JsonPropertyName("chunk")]
+    public List<PublicRoomsChunk>? Chunk { get; set; }
+
+    [JsonPropertyName("next_batch")]
+    public string? NextBatch { get; set; }
+
+    [JsonPropertyName("prev_batch")]
+    public string? PrevBatch { get; set; }
+
+    [JsonPropertyName("total_room_count_estimate")]
+    public int? TotalRoomCountEstimate { get; set; }
+}
+
+internal class PublicRoomsChunk
+{
+    [JsonPropertyName("room_id")]
+    public string? RoomId { get; set; }
+
+    [JsonPropertyName("name")]
+    public string? Name { get; set; }
+
+    [JsonPropertyName("topic")]
+    public string? Topic { get; set; }
+
+    [JsonPropertyName("avatar_url")]
+    public string? AvatarUrl { get; set; }
+
+    [JsonPropertyName("canonical_alias")]
+    public string? CanonicalAlias { get; set; }
+
+    [JsonPropertyName("num_joined_members")]
+    public int NumJoinedMembers { get; set; }
+
+    [JsonPropertyName("world_readable")]
+    public bool WorldReadable { get; set; }
+
+    [JsonPropertyName("guest_can_join")]
+    public bool GuestCanJoin { get; set; }
+
+    [JsonPropertyName("join_rule")]
+    public string? JoinRule { get; set; }
+
+    [JsonPropertyName("room_type")]
+    public string? RoomType { get; set; }
+}
+
+internal class RoomSummaryResponse : PublicRoomsChunk
+{
+    [JsonPropertyName("allowed_room_ids")]
+    public List<string>? AllowedRoomIds { get; set; }
+
+    [JsonPropertyName("encryption")]
+    public string? Encryption { get; set; }
+
+    [JsonPropertyName("membership")]
+    public string? Membership { get; set; }
+
+    [JsonPropertyName("room_version")]
+    public string? RoomVersion { get; set; }
 }

@@ -60,6 +60,7 @@
                 <MenuItem Header="New direct message…" Command="{Binding AskToOpenDirectChatCommand}" />
                 <MenuItem Header="Create room…" Command="{Binding AskToCreateRoomCommand}" />
                 <MenuItem Header="Join room…" Command="{Binding AskToJoinRoomCommand}" />
+                <MenuItem Header="Browse public rooms…" Command="{Binding OpenRoomDirectoryCommand}" />
               </MenuFlyout>
             </Button.Flyout>
           </Button>
@@ -210,6 +211,27 @@
               <DataTemplate DataType="vm:MoreThreadsViewModel">
                 <Grid ColumnDefinitions="28,*" ColumnSpacing="6">
                   <Button Grid.Column="1" Classes="moreThreads" Content="{Binding Text}" Click="OnMoreThreadsClick" />
+                </Grid>
+              </DataTemplate>
+              <DataTemplate DataType="vm:KnockedRoomViewModel">
+                <Grid ColumnDefinitions="Auto,*" Background="Transparent">
+                  <Grid.ContextMenu>
+                    <ContextMenu>
+                      <MenuItem Header="Cancel request…" Command="{Binding AskToCancelRequestCommand}" />
+                    </ContextMenu>
+                  </Grid.ContextMenu>
+                  <Panel Margin="0,0,10,0" VerticalAlignment="Center" IsVisible="{DynamicResource ShowRoomIcons}">
+                    <controls:AvatarView Width="28" Height="28" IsSquare="True"
+                                         DisplayName="{Binding Name}" ColorSeed="{Binding RoomId}" AvatarUrl="{Binding AvatarUrl}" />
+                  </Panel>
+                  <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                    <Grid ColumnDefinitions="*,Auto" HorizontalAlignment="Left">
+                      <TextBlock Classes="roomName" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                      <Path Grid.Column="1" Classes="icon encrypted" Width="12" Height="12" Margin="5,0,0,0" VerticalAlignment="Center"
+                            Data="{StaticResource EncryptedIcon}" IsVisible="{Binding IsEncrypted}" ToolTip.Tip="End-to-end encrypted" />
+                    </Grid>
+                    <TextBlock Classes="caption secondary" Text="Requested" />
+                  </StackPanel>
                 </Grid>
               </DataTemplate>
             </ListBox.DataTemplates>
@@ -508,6 +530,8 @@
     <views:ImageViewer x:Name="Viewer" Grid.ColumnSpan="4" />
     <!-- Below the question dialog, which asks for confirmations from these -->
     <ContentControl x:Name="RoomSettingsHost" Grid.ColumnSpan="4" Content="{Binding RoomSettings}" />
+    <ContentControl x:Name="RoomPreviewHost" Grid.ColumnSpan="4" Content="{Binding RoomPreview}" />
+    <ContentControl x:Name="RoomDirectoryHost" Grid.ColumnSpan="4" Content="{Binding RoomDirectory}" />
     <ContentControl x:Name="AccountSettingsHost" Grid.ColumnSpan="4" Content="{Binding AccountSettings}" />
     <ContentControl x:Name="ServerInfoHost" Grid.ColumnSpan="4" Content="{Binding ServerInfo}" />
     <ContentControl x:Name="MessageSourceHost" Grid.ColumnSpan="4" Content="{Binding MessageSource}" />

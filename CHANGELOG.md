@@ -20,6 +20,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `MatrixClient.HasRecoveryKey` and `MatrixClient.CreateRecoveryKeyAsync`: check whether the account has a recovery key and create a new one without resetting encryption.
 - Desktop app: "New recovery key…" and "Reset encryption…" on the Devices page in Account settings, and finishing accounts created without a recovery key after emoji verification.
 - Persisted device tracking across restarts (using `/keys/changes`) and automatic recovery from wedged Olm sessions (`m.dummy`).
+- Room previews when entering a room address or clicking a room link.
+- Public room directory to browse and search rooms and spaces on your server or another one.
+- Knocking on rooms to ask to join, with pending requests in the room list.
 
 ## [2.1.0] - 2026-12-04
 

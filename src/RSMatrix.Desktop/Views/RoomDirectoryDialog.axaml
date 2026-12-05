@@ -1,0 +1,81 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:RSMatrix.Desktop.ViewModels"
+             xmlns:controls="using:RSMatrix.Desktop.Controls"
+             x:Class="RSMatrix.Desktop.Views.RoomDirectoryDialog"
+             x:DataType="vm:RoomDirectoryViewModel" Focusable="True">
+  <Panel Classes="dialogBackdrop">
+    <Border Classes="dialog settingsDialog">
+      <DockPanel>
+        <Border DockPanel.Dock="Bottom" Classes="dialogButtons">
+          <Grid ColumnDefinitions="*,Auto">
+            <TextBlock Classes="caption secondary" VerticalAlignment="Center" Text="{Binding SummaryText}"
+                       IsVisible="{Binding HasSummary}" />
+            <Button Grid.Column="1" MinWidth="88" HorizontalAlignment="Right" HorizontalContentAlignment="Center" Content="Close"
+                    Command="{Binding CloseCommand}" ToolTip.Tip="Esc" />
+          </Grid>
+        </Border>
+
+        <!-- Header and search controls -->
+        <StackPanel DockPanel.Dock="Top" Margin="24,20,24,14" Spacing="12">
+          <TextBlock Classes="title" Text="Public rooms" />
+          <Grid ColumnDefinitions="*,180,Auto" ColumnSpacing="8">
+            <TextBox x:Name="QueryBox" Text="{Binding Query}" PlaceholderText="Search rooms and spaces" />
+            <TextBox x:Name="ServerBox" Grid.Column="1" Text="{Binding Server}" PlaceholderText="{Binding ServerPlaceholder}"
+                     ToolTip.Tip="Server to search (leave empty for your own server)" />
+            <Button Grid.Column="2" Classes="accent" MinWidth="84" HorizontalContentAlignment="Center" Content="Search"
+                    Command="{Binding SearchCommand}" />
+          </Grid>
+          <StackPanel Orientation="Horizontal" Spacing="16">
+            <RadioButton GroupName="DirectoryKind" Content="All" IsChecked="{Binding IsAllKind}" />
+            <RadioButton GroupName="DirectoryKind" Content="Rooms" IsChecked="{Binding IsRoomsKind}" />
+            <RadioButton GroupName="DirectoryKind" Content="Spaces" IsChecked="{Binding IsSpacesKind}" />
+          </StackPanel>
+          <TextBlock Classes="error" Text="{Binding ErrorText}" TextWrapping="Wrap" IsVisible="{Binding HasError}" />
+        </StackPanel>
+
+        <Border DockPanel.Dock="Top" Height="1" Background="{DynamicResource DividerBrush}" />
+
+        <ScrollViewer Margin="0,4,0,0">
+          <StackPanel Margin="24,10,24,20" Spacing="4">
+            <TextBlock Classes="secondary" Margin="0,8" Text="Loading rooms…" IsVisible="{Binding IsLoading}" />
+            <TextBlock Classes="secondary" Margin="0,8" Text="No public rooms found." IsVisible="{Binding IsEmpty}" />
+
+            <ItemsControl ItemsSource="{Binding Entries}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:RoomDirectoryEntryViewModel">
+                  <Border Padding="0,10" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,0,1">
+                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+                      <controls:AvatarView Width="36" Height="36" IsSquare="True" VerticalAlignment="Top" Margin="0,2,0,0"
+                                           DisplayName="{Binding DisplayName}" ColorSeed="{Binding ColorSeed}" AvatarUrl="{Binding AvatarUrl}" />
+                      <StackPanel Grid.Column="1" Spacing="2">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                          <Button Classes="link" Padding="0" Command="{Binding PreviewRoomCommand}">
+                            <TextBlock FontWeight="SemiBold" Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis" />
+                          </Button>
+                          <TextBlock Classes="caption secondary" VerticalAlignment="Center" Text="Space" IsVisible="{Binding IsSpace}" />
+                          <TextBlock Classes="caption secondary" VerticalAlignment="Center" Text="{Binding MemberCountText}" />
+                        </StackPanel>
+                        <TextBlock Classes="caption secondary" Text="{Binding Address}" TextTrimming="CharacterEllipsis"
+                                   IsVisible="{Binding HasAddress}" />
+                        <TextBlock Classes="secondary" Text="{Binding Topic}" TextWrapping="Wrap" MaxLines="2"
+                                   TextTrimming="CharacterEllipsis" IsVisible="{Binding HasTopic}" />
+                      </StackPanel>
+                      <Button Grid.Column="2" VerticalAlignment="Center" MinWidth="92" HorizontalContentAlignment="Center"
+                              Content="{Binding ActionText}" Command="{Binding ActCommand}" IsEnabled="{Binding !IsBusy}" />
+                    </Grid>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+
+            <Button Margin="0,12,0,0" HorizontalAlignment="Center" MinWidth="120" HorizontalContentAlignment="Center"
+                    Content="Load more" Command="{Binding LoadMoreCommand}" IsVisible="{Binding CanLoadMore}" />
+            <TextBlock Classes="secondary" Margin="0,12,0,0" HorizontalAlignment="Center" Text="Loading more…"
+                       IsVisible="{Binding IsLoadingMore}" />
+          </StackPanel>
+        </ScrollViewer>
+      </DockPanel>
+    </Border>
+  </Panel>
+</UserControl>

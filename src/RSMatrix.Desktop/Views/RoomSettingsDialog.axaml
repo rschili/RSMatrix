@@ -20,6 +20,7 @@
             <ListBox x:Name="Pages" Classes="sidebar" SelectedIndex="0">
               <ListBoxItem Content="Invited" />
               <ListBoxItem Content="Banned" />
+              <ListBoxItem Content="Access" />
               <ListBoxItem Content="History" />
             </ListBox>
           </DockPanel>
@@ -43,6 +44,26 @@
               <ItemsControl ItemsSource="{Binding Banned}" />
               <TextBlock Text="{Binding ErrorText}" Foreground="{DynamicResource ErrorBrush}" TextWrapping="Wrap"
                          IsVisible="{Binding ErrorText, Converter={x:Static ObjectConverters.IsNotNull}}" />
+            </StackPanel>
+          </ScrollViewer>
+          <ScrollViewer>
+            <StackPanel Classes="settingsPage">
+              <TextBlock Classes="title" Text="Access" />
+              <TextBlock Classes="secondary" TextWrapping="Wrap" Text="Who can join this room." />
+              <StackPanel Spacing="6" IsEnabled="{Binding CanChangeJoinRule}">
+                <RadioButton GroupName="JoinRule" IsChecked="{Binding IsInviteJoinRule}"
+                             Content="Invite only" />
+                <RadioButton GroupName="JoinRule" IsChecked="{Binding IsKnockJoinRule}"
+                             Content="Ask to join" />
+                <RadioButton GroupName="JoinRule" IsChecked="{Binding IsPublicJoinRule}"
+                             Content="Anyone" />
+              </StackPanel>
+              <controls:NoteView IsVisible="{Binding IsRestrictedJoinRule}"
+                                 Text="This room currently allows members of another room or space to join directly. Choosing one of the options above replaces that." />
+              <TextBlock Classes="caption secondary" TextWrapping="Wrap" Text="Your role in this room doesn't allow changing this."
+                         IsVisible="{Binding !Room.Permissions.ChangeJoinRules}" />
+              <TextBlock Classes="error" TextWrapping="Wrap" Text="{Binding JoinRuleError}"
+                         IsVisible="{Binding JoinRuleError, Converter={x:Static ObjectConverters.IsNotNull}}" />
             </StackPanel>
           </ScrollViewer>
           <ScrollViewer>

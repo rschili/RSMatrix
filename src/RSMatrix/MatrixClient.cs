@@ -271,6 +271,15 @@ public sealed class MatrixClient : IAsyncDisposable
     /// </summary>
     public IReadOnlyList<Space> Spaces => SortSpaces(KnownRooms.Values.Where(room => room.IsJoined).Select(room => room.Space).OfType<Space>());
 
+    internal ImmutableDictionary<string, KnockedRoom> KnockedRoomsById { get; set; }
+        = ImmutableDictionary<string, KnockedRoom>.Empty.WithComparers(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Rooms the current user knocked on and is waiting to be invited to. Filled by the first sync; changes come as
+    /// <see cref="KnockedRoomsChanged"/>.
+    /// </summary>
+    public IReadOnlyList<KnockedRoom> KnockedRooms => KnockedRoomsById.Values.OrderBy(r => r.DisplayName, StringComparer.OrdinalIgnoreCase).ToList();
+
     /// <summary>
     /// False while handling a sync without a sync position. It fills the rooms' message cache, but its messages and
     /// their decryption failures happened before the login and aren't reported.
@@ -952,7 +961,7 @@ public sealed class MatrixClient : IAsyncDisposable
                 Timeline = new(),
                 State = new()
                 {
-                    NotTypes = new() { "m.room.join_rules", "m.room.guest_access", "im.vector.modular.widgets" },
+                    NotTypes = new() { "m.room.guest_access", "im.vector.modular.widgets" },
                     LazyLoadMembers = true
                 },
                 AccountData = new()
@@ -1299,6 +1308,51 @@ public sealed class MatrixClient : IAsyncDisposable
             throw new ArgumentException($"\"{roomIdAliasOrLink}\" is neither a room ID, an alias nor a link to a room.", nameof(roomIdAliasOrLink));
         return await JoinAndWaitAsync(link!.RoomIdOrAlias, link.Via, cancellationToken).ConfigureAwait(false);
     }
+
+    /// <summary>
+    /// Loads a room's preview (name, topic, avatar, member count, join rule, encryption) before joining it. Takes a
+    /// room ID, an alias, a matrix.to link or a matrix: URI.
+    /// </summary>
+    /// <exception cref="ArgumentException">The text is neither a room ID, an alias nor a link to a room.</exception>
+    public async Task<RoomPreview> GetRoomPreviewAsync(string roomIdAliasOrLink, CancellationToken cancellationToken = default)
+    {
+        if (!RoomLink.TryParse(roomIdAliasOrLink, out var link))
+            throw new ArgumentException($"\"{roomIdAliasOrLink}\" is neither a room ID, an alias nor a link to a room.", nameof(roomIdAliasOrLink));
+        var summary = await MatrixHelper.GetRoomSummaryAsync(HttpClientParameters, link!.RoomIdOrAlias, link.Via, cancellationToken)
+            .ConfigureAwait(false);
+        return RoomPreview.FromSummary(summary)
+            ?? throw new InvalidOperationException($"The server returned a room summary with an invalid room ID: {summary.RoomId}");
+    }
+
+    /// <summary>
+    /// Knocks on a room to ask for permission to join, and returns once the sync lists it in <see cref="KnockedRooms"/>.
+    /// Takes a room ID, an alias, a matrix.to link or a matrix: URI.
+    /// </summary>
+    /// <exception cref="ArgumentException">The text is neither a room ID, an alias nor a link to a room.</exception>
+    public async Task<KnockedRoom> KnockAsync(string roomIdAliasOrLink, string? reason = null, CancellationToken cancellationToken = default)
+    {
+        if (!RoomLink.TryParse(roomIdAliasOrLink, out var link))
+            throw new ArgumentException($"\"{roomIdAliasOrLink}\" is neither a room ID, an alias nor a link to a room.", nameof(roomIdAliasOrLink));
+        var knocked = await MatrixHelper.PostKnockRoomAsync(HttpClientParameters, link!.RoomIdOrAlias, link.Via, reason, cancellationToken)
+            .ConfigureAwait(false);
+        if (!RoomId.TryParse(knocked.RoomId, out var roomId) || roomId == null)
+            throw new InvalidOperationException($"The server knocked on a room with an invalid ID: {knocked.RoomId}");
+        Logger.LogInformation("Knocked on room {RoomId}.", roomId.Full);
+        await WaitForSyncAsync(() => KnockedRoomsById.ContainsKey(roomId.Full) || (KnownRooms.TryGetValue(roomId.Full, out var room) && room.IsJoined),
+            cancellationToken).ConfigureAwait(false);
+        return KnockedRoomsById.TryGetValue(roomId.Full, out var entry)
+            ? entry
+            : new KnockedRoom(this, roomId, name: null, topic: null, avatarUrl: null, canonicalAlias: null, isEncrypted: false, isSpace: false);
+    }
+
+    /// <summary>
+    /// Searches or browses the public room directory of this server or <paramref name="server"/>, page by page.
+    /// </summary>
+    /// <param name="searchTerm">Optional text to match against room names, topics and aliases.</param>
+    /// <param name="server">Server name whose directory to list, or null for the user's own homeserver.</param>
+    public Task<PublicRoomsPage> GetPublicRoomsAsync(string? searchTerm = null, string? server = null,
+        PublicRoomKind kind = PublicRoomKind.All, int limit = 20, CancellationToken cancellationToken = default)
+        => PublicRoomsPage.LoadAsync(this, searchTerm, server, kind, limit, since: null, cancellationToken);
 
     internal async Task<Room> JoinAndWaitAsync(MatrixId roomIdOrAlias, IReadOnlyList<string> via, CancellationToken cancellationToken)
     {

@@ -76,7 +76,8 @@ public sealed record RoomPowerLevels
             DeleteOthersMessages: level >= Redact && May("m.room.redaction"),
             EnableEncryption: May("m.room.encryption", isState: true),
             ChangePowerLevels: May("m.room.power_levels", isState: true),
-            ChangeHistoryVisibility: May("m.room.history_visibility", isState: true))
+            ChangeHistoryVisibility: May("m.room.history_visibility", isState: true),
+            ChangeJoinRules: May("m.room.join_rules", isState: true))
         {
             PowerLevels = this,
             OwnLevel = level,
@@ -213,7 +214,8 @@ public sealed record RoomPermissions(
     bool DeleteOthersMessages,
     bool EnableEncryption,
     bool ChangePowerLevels,
-    bool ChangeHistoryVisibility)
+    bool ChangeHistoryVisibility,
+    bool ChangeJoinRules)
 {
     internal RoomPowerLevels PowerLevels { get; init; } = new();
     internal long OwnLevel { get; init; }

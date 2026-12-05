@@ -1,0 +1,74 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:RSMatrix.Desktop.ViewModels"
+             xmlns:controls="using:RSMatrix.Desktop.Controls"
+             x:Class="RSMatrix.Desktop.Views.RoomPreviewDialog"
+             x:DataType="vm:RoomPreviewViewModel" Focusable="True">
+  <Panel Classes="dialogBackdrop">
+    <Border Classes="dialog" Width="460" Margin="24">
+      <DockPanel>
+        <Border DockPanel.Dock="Bottom" Classes="dialogButtons">
+          <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+            <Button MinWidth="88" HorizontalContentAlignment="Center" Content="Close"
+                    Command="{Binding CloseCommand}" ToolTip.Tip="Esc" />
+            <Button Classes="accent" MinWidth="88" HorizontalContentAlignment="Center" Content="Open"
+                    Command="{Binding OpenCommand}" IsVisible="{Binding CanOpen}" IsEnabled="{Binding CanAct}" />
+            <Button Classes="accent" MinWidth="88" HorizontalContentAlignment="Center" Content="Join"
+                    Command="{Binding JoinCommand}" IsVisible="{Binding CanJoin}" IsEnabled="{Binding CanAct}" />
+            <Button Classes="accent" MinWidth="104" HorizontalContentAlignment="Center" Content="Ask to join"
+                    Command="{Binding KnockCommand}" IsVisible="{Binding CanKnock}" IsEnabled="{Binding CanAct}" />
+            <Button MinWidth="120" HorizontalContentAlignment="Center" Content="Cancel request"
+                    Command="{Binding CancelKnockCommand}" IsVisible="{Binding CanCancelKnock}" IsEnabled="{Binding CanAct}" />
+            <Button Classes="accent" MinWidth="104" HorizontalContentAlignment="Center" Content="Join anyway"
+                    Command="{Binding JoinCommand}" IsVisible="{Binding CanTryJoinFallback}" IsEnabled="{Binding CanAct}" />
+          </StackPanel>
+        </Border>
+
+        <StackPanel Margin="24,22,24,24" Spacing="16">
+          <TextBlock Classes="secondary" Text="Loading room preview…" IsVisible="{Binding IsLoading}" />
+
+          <StackPanel Spacing="16" IsVisible="{Binding HasPreview}">
+            <!-- Room header -->
+            <Grid ColumnDefinitions="Auto,*">
+              <controls:AvatarView Width="48" Height="48" IsSquare="True"
+                                   DisplayName="{Binding DisplayName}" ColorSeed="{Binding ColorSeed}" AvatarUrl="{Binding AvatarUrl}" />
+              <StackPanel Grid.Column="1" Margin="14,0,0,0" VerticalAlignment="Center" Spacing="3">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                  <TextBlock Classes="title" Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis" MaxWidth="310" />
+                  <Path Classes="icon encrypted" Width="15" Height="15" VerticalAlignment="Center"
+                        Data="{StaticResource EncryptedIcon}" IsVisible="{Binding IsEncrypted}" ToolTip.Tip="End-to-end encrypted" />
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" Spacing="4" IsVisible="{Binding HasAddress}">
+                  <SelectableTextBlock Classes="caption secondary" Text="{Binding Address}" VerticalAlignment="Center" />
+                  <controls:CopyButton Text="{Binding Address}" ToolTip.Tip="Copy address" />
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                  <TextBlock Classes="caption secondary" Text="Space" IsVisible="{Binding IsSpace}" />
+                  <TextBlock Classes="caption secondary" Text="{Binding MemberCountText}" IsVisible="{Binding HasMemberCount}" />
+                  <TextBlock Classes="caption secondary" Text="·" IsVisible="{Binding HasMemberCount}" />
+                  <TextBlock Classes="caption secondary" Text="{Binding JoinRuleText}" />
+                </StackPanel>
+              </StackPanel>
+            </Grid>
+
+            <TextBlock Classes="secondary" Text="{Binding Topic}" TextWrapping="Wrap" IsVisible="{Binding HasTopic}" />
+
+            <StackPanel Spacing="6" IsVisible="{Binding CanKnock}">
+              <TextBlock Classes="caption secondary" Text="Message for moderators (optional)" />
+              <TextBox x:Name="ReasonBox" Text="{Binding KnockReason}" PlaceholderText="Say why you'd like to join"
+                       MaxLength="200" IsEnabled="{Binding CanAct}" />
+            </StackPanel>
+
+            <controls:NoteView IsVisible="{Binding CanCancelKnock}"
+                               Text="Your request to join is pending. You'll receive an invite once a moderator accepts it." />
+
+            <controls:NoteView IsVisible="{Binding IsInviteOnly}"
+                               Text="This room is invite only. Ask a member to invite you." />
+          </StackPanel>
+
+          <TextBlock Classes="error" Text="{Binding ErrorText}" TextWrapping="Wrap" IsVisible="{Binding HasError}" />
+        </StackPanel>
+      </DockPanel>
+    </Border>
+  </Panel>
+</UserControl>
