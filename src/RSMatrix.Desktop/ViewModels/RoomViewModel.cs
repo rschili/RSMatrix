@@ -81,6 +81,74 @@ public sealed partial class RoomViewModel : ConversationViewModel
     public partial bool IsFavourite { get; private set; }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(PinnedCount), nameof(HasPinnedMessages), nameof(PinnedCountToolTip))]
+    public partial bool IsServerNoticeRoom { get; private set; }
+
+    /// <summary>Event IDs pinned in the room, oldest pinned first (newest last).</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(PinnedCount), nameof(HasPinnedMessages), nameof(PinnedCountToolTip))]
+    public partial IReadOnlyList<string> PinnedMessageIds { get; private set; } = [];
+
+    private HashSet<string> _serverNoticeIds = new(StringComparer.Ordinal);
+
+    /// <summary>Number of normal pinned messages in this room (active server notices are shown in a banner instead).</summary>
+    public int PinnedCount => IsServerNoticeRoom
+        ? PinnedMessageIds.Count(id => !_serverNoticeIds.Contains(id))
+        : PinnedMessageIds.Count;
+
+    public bool HasPinnedMessages => PinnedCount > 0;
+
+    public string PinnedCountToolTip => PinnedCount switch
+    {
+        0 => "Pinned messages",
+        1 => "1 pinned message",
+        var count => $"{count} pinned messages",
+    };
+
+    public bool IsPinned(string eventId) => PinnedMessageIds.Contains(eventId, StringComparer.Ordinal);
+
+    internal void SetServerNoticeIds(IEnumerable<string> eventIds)
+    {
+        var updated = new HashSet<string>(eventIds, StringComparer.Ordinal);
+        if (_serverNoticeIds.SetEquals(updated))
+            return;
+        _serverNoticeIds = updated;
+        OnPropertyChanged(nameof(PinnedCount));
+        OnPropertyChanged(nameof(HasPinnedMessages));
+        OnPropertyChanged(nameof(PinnedCountToolTip));
+    }
+
+    internal async Task PinMessageAsync(string eventId)
+    {
+        try
+        {
+            await Chat.Session.PinMessageAsync(RoomId, eventId, Chat.Lifetime);
+        }
+        catch (OperationCanceledException) when (Chat.Lifetime.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            Chat.ReportIssue($"The message could not be pinned: {ex.Message}", this);
+        }
+    }
+
+    internal async Task UnpinMessageAsync(string eventId)
+    {
+        try
+        {
+            await Chat.Session.UnpinMessageAsync(RoomId, eventId, Chat.Lifetime);
+        }
+        catch (OperationCanceledException) when (Chat.Lifetime.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            Chat.ReportIssue($"The message could not be unpinned: {ex.Message}", this);
+        }
+    }
+
+    [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsDefaultNotificationMode), nameof(IsAllMessagesMode), nameof(IsMentionsOnlyMode), nameof(IsMuted))]
     public partial ChatNotificationMode NotificationMode { get; private set; }
 
@@ -223,6 +291,8 @@ public sealed partial class RoomViewModel : ConversationViewModel
         IsUpgraded = info.IsUpgraded;
         HistoryVisibility = info.HistoryVisibility;
         JoinRule = info.JoinRule;
+        IsServerNoticeRoom = info.IsServerNoticeRoom;
+        PinnedMessageIds = info.PinnedMessageIds;
         OnPropertyChanged(nameof(ComposerPlaceholder));
     }
 

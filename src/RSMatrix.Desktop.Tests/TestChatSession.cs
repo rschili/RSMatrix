@@ -26,6 +26,8 @@ internal class TestChatSession : IChatSession
     public virtual Task EditMessageAsync(string roomId, string eventId, string text, IReadOnlyList<TextMention> mentions,
         CancellationToken cancellationToken) => Task.CompletedTask;
     public virtual Task DeleteMessageAsync(string roomId, string eventId, CancellationToken cancellationToken) => Task.CompletedTask;
+    public virtual Task PinMessageAsync(string roomId, string eventId, CancellationToken cancellationToken) => Task.CompletedTask;
+    public virtual Task UnpinMessageAsync(string roomId, string eventId, CancellationToken cancellationToken) => Task.CompletedTask;
     public virtual Task SendReactionAsync(string roomId, string targetEventId, string key, CancellationToken cancellationToken)
         => Task.CompletedTask;
     public virtual Task RemoveReactionAsync(string roomId, string targetEventId, string key, CancellationToken cancellationToken)

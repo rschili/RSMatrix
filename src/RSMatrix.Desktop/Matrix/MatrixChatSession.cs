@@ -164,6 +164,12 @@ public sealed class MatrixChatSession : IChatSession
     public Task DeleteMessageAsync(string roomId, string eventId, CancellationToken cancellationToken)
         => GetRoom(roomId).RedactEventAsync(eventId, cancellationToken: cancellationToken);
 
+    public Task PinMessageAsync(string roomId, string eventId, CancellationToken cancellationToken)
+        => GetRoom(roomId).PinMessageAsync(eventId, cancellationToken);
+
+    public Task UnpinMessageAsync(string roomId, string eventId, CancellationToken cancellationToken)
+        => GetRoom(roomId).UnpinMessageAsync(eventId, cancellationToken);
+
     public async Task SendReactionAsync(string roomId, string targetEventId, string key, CancellationToken cancellationToken)
     {
         await GetRoom(roomId).SendReactionAsync(targetEventId, key, cancellationToken).ConfigureAwait(false);
@@ -420,7 +426,17 @@ public sealed class MatrixChatSession : IChatSession
         }
     }
 
-    public Task LeaveRoomAsync(string roomId, CancellationToken cancellationToken) => GetRoom(roomId).LeaveAsync(cancellationToken);
+    public async Task LeaveRoomAsync(string roomId, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await GetRoom(roomId).LeaveAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (MatrixResponseException ex) when (ex.ErrorCode == "M_CANNOT_LEAVE_SERVER_NOTICE_ROOM")
+        {
+            throw new InvalidOperationException("You can't leave the server notices room.", ex);
+        }
+    }
 
     public Task SetFavouriteAsync(string roomId, bool isFavourite, CancellationToken cancellationToken)
         => GetRoom(roomId).SetPriorityAsync(isFavourite ? RoomPriority.Favourite : RoomPriority.Normal, cancellationToken);
@@ -553,7 +569,14 @@ public sealed class MatrixChatSession : IChatSession
 
     public async Task DeclineInviteAsync(string roomId, CancellationToken cancellationToken)
     {
-        await GetInvite(roomId).DeclineAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await GetInvite(roomId).DeclineAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
+        }
+        catch (MatrixResponseException ex) when (ex.ErrorCode == "M_CANNOT_LEAVE_SERVER_NOTICE_ROOM")
+        {
+            throw new InvalidOperationException("You can't decline the invite to the server notices room.", ex);
+        }
         _invitesByRoomId.TryRemove(roomId, out _);
     }
 
@@ -825,7 +848,7 @@ public sealed class MatrixChatSession : IChatSession
             room.NotificationCount, room.MentionCount, room.HasUnread, room.JoinedMemberCount, room.InvitedMemberCount)
         {
             Permissions = new ChatRoomPermissions(permissions.SendMessages, permissions.SendReactions, permissions.Invite,
-                permissions.DeleteOthersMessages, permissions.ChangeHistoryVisibility, permissions.ChangeJoinRules),
+                permissions.DeleteOthersMessages, permissions.ChangeHistoryVisibility, permissions.ChangeJoinRules, permissions.PinMessages),
             IsFavourite = room.Priority == RoomPriority.Favourite,
             Topic = room.Topic,
             Alias = room.CanonicalAlias?.Full,
@@ -840,6 +863,8 @@ public sealed class MatrixChatSession : IChatSession
                 _ => ChatHistoryVisibility.Shared,
             },
             JoinRule = ToChatJoinRule(room.JoinRule),
+            PinnedMessageIds = room.PinnedMessageIds,
+            IsServerNoticeRoom = room.IsServerNoticeRoom,
         };
     }
 
@@ -868,16 +893,21 @@ public sealed class MatrixChatSession : IChatSession
         var kind = message.Kind switch
         {
             MessageKind.Notice => ChatMessageKind.Notice,
+            MessageKind.ServerNotice => ChatMessageKind.ServerNotice,
             MessageKind.Emote => ChatMessageKind.Emote,
             MessageKind.Sticker => ChatMessageKind.Sticker,
             _ => ChatMessageKind.Text,
         };
         var content = message.Html is { } html ? MatrixHtmlParser.Parse(html) : PlainTextParser.Parse(message.Body);
+        var serverNotice = message.ServerNotice is { } notice
+            ? new ChatServerNotice(notice.Type, notice.LimitType, notice.AdminContact)
+            : null;
         var chatMessage = new ChatMessage(message.Room.RoomId.Full, message.Id, sender, message.Timestamp, kind,
             message.Body, content, message.IsEncrypted, message.ThreadRootId, message.ReplyToId,
             Reactions: ToChatReactions(message.Reactions), IsEdited: message.EditedAt != null, IsDeleted: message.IsDeleted,
             TransactionId: message.TransactionId,
-            MentionsCurrentUser: message.Mentions.Any(user => user.User.UserId.Equals(_client.CurrentUser.UserId)));
+            MentionsCurrentUser: message.Mentions.Any(user => user.User.UserId.Equals(_client.CurrentUser.UserId)),
+            ServerNotice: serverNotice);
         if (message.Attachment is not { } attachment)
             return chatMessage;
         _attachmentsByUri[attachment.MxcUri] = attachment;

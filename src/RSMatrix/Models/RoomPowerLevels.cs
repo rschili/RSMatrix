@@ -77,7 +77,8 @@ public sealed record RoomPowerLevels
             EnableEncryption: May("m.room.encryption", isState: true),
             ChangePowerLevels: May("m.room.power_levels", isState: true),
             ChangeHistoryVisibility: May("m.room.history_visibility", isState: true),
-            ChangeJoinRules: May("m.room.join_rules", isState: true))
+            ChangeJoinRules: May("m.room.join_rules", isState: true),
+            PinMessages: May("m.room.pinned_events", isState: true))
         {
             PowerLevels = this,
             OwnLevel = level,
@@ -215,7 +216,8 @@ public sealed record RoomPermissions(
     bool EnableEncryption,
     bool ChangePowerLevels,
     bool ChangeHistoryVisibility,
-    bool ChangeJoinRules)
+    bool ChangeJoinRules,
+    bool PinMessages)
 {
     internal RoomPowerLevels PowerLevels { get; init; } = new();
     internal long OwnLevel { get; init; }

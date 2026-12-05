@@ -175,8 +175,11 @@ public sealed class Room
 
     internal bool HasFavouriteTag { get; set; }
     internal bool HasLowPriorityTag { get; set; }
-    /// <summary>From the m.server_notice tag. Server notices in other rooms are ignored.</summary>
-    internal bool IsServerNoticeRoom { get; set; }
+    /// <summary>
+    /// Whether the server tagged this room with <c>m.server_notice</c> as the user's server notices room.
+    /// Pinned <see cref="MessageKind.ServerNotice"/> messages here are active notices from the server.
+    /// </summary>
+    public bool IsServerNoticeRoom { get; internal set; }
 
     /// <summary>Set when the room is a space. Spaces aren't listed in <see cref="MatrixClient.Rooms"/>.</summary>
     internal Space? Space { get; set; }
@@ -229,6 +232,41 @@ public sealed class Room
             e.Content.TryGetProperty("join_rule", out var value) && value.ValueKind == JsonValueKind.String
             ? JoinRuleHelper.Parse(value.GetString(), JoinRule.Invite)
             : JoinRule.Invite;
+
+    /// <summary>
+    /// Event IDs pinned in this room, in the order of <c>m.room.pinned_events</c> (oldest pinned first, newest last).
+    /// Load the messages with <see cref="GetMessageAsync"/>. Changes come as <see cref="RoomChange.PinnedMessages"/>.
+    /// </summary>
+    public IReadOnlyList<string> PinnedMessageIds
+    {
+        get
+        {
+            var source = StateEvents.GetValueOrDefault(("m.room.pinned_events", ""));
+            if (_pinnedMessages is { } cached && cached.Source == source)
+                return cached.Ids;
+            var ids = ReadPinnedMessageIds(source);
+            _pinnedMessages = new(source, ids);
+            return ids;
+        }
+    }
+
+    private PinnedMessagesCache? _pinnedMessages;
+    private sealed record PinnedMessagesCache(RoomStateEvent? Source, ImmutableArray<string> Ids);
+
+    private static ImmutableArray<string> ReadPinnedMessageIds(RoomStateEvent? stateEvent)
+    {
+        if (stateEvent?.Content is not { ValueKind: JsonValueKind.Object } content ||
+            !content.TryGetProperty("pinned", out var pinned) || pinned.ValueKind != JsonValueKind.Array)
+            return [];
+        var builder = ImmutableArray.CreateBuilder<string>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var entry in pinned.EnumerateArray())
+        {
+            if (entry.ValueKind == JsonValueKind.String && entry.GetString() is { Length: > 0 } id && seen.Add(id))
+                builder.Add(id);
+        }
+        return builder.ToImmutable();
+    }
 
     /// <summary>What the current user may do in the room under its <see cref="PowerLevels"/>.</summary>
     public RoomPermissions Permissions => PowerLevels.GetPermissions(Client.CurrentUser.UserId.Full, IsEncrypted);
@@ -676,6 +714,45 @@ public sealed class Room
     }
 
     /// <summary>
+    /// Pins a message in the room by appending its event ID to <c>m.room.pinned_events</c>. Does nothing if it is already
+    /// pinned. Needs <see cref="RoomPermissions.PinMessages"/>. Returns once the sync has the change.
+    /// </summary>
+    public async Task PinMessageAsync(string eventId, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(eventId);
+        var current = PinnedMessageIds;
+        if (current.Contains(eventId, StringComparer.Ordinal))
+            return;
+        await WritePinnedMessagesAsync([.. current, eventId], cancellationToken).ConfigureAwait(false);
+        await Client.WaitForSyncAsync(() => PinnedMessageIds.Contains(eventId, StringComparer.Ordinal), cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Removes a message from the room's <c>m.room.pinned_events</c>. Does nothing if it is not pinned. Needs
+    /// <see cref="RoomPermissions.PinMessages"/>. Returns once the sync has the change.
+    /// </summary>
+    public async Task UnpinMessageAsync(string eventId, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(eventId);
+        var current = PinnedMessageIds;
+        if (!current.Contains(eventId, StringComparer.Ordinal))
+            return;
+        await WritePinnedMessagesAsync(current.Where(id => id != eventId), cancellationToken).ConfigureAwait(false);
+        await Client.WaitForSyncAsync(() => !PinnedMessageIds.Contains(eventId, StringComparer.Ordinal), cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    private Task WritePinnedMessagesAsync(IEnumerable<string> eventIds, CancellationToken cancellationToken)
+    {
+        var pinned = new JsonArray();
+        foreach (var id in eventIds)
+            pinned.Add(id);
+        return MatrixHelper.PutStateEventAsync(Client.HttpClientParameters, RoomId, "m.room.pinned_events", "",
+            new JsonObject { ["pinned"] = pinned }, cancellationToken);
+    }
+
+    /// <summary>
     /// Redacts (deletes) an event in the room.
     /// Redaction is irreversible. The server may remove the event content from storage.
     /// </summary>
@@ -932,7 +1009,7 @@ public sealed class Room
         {
             e = await MatrixHelper.GetRoomEventAsync(Client.HttpClientParameters, RoomId, eventId, cancellationToken).ConfigureAwait(false);
         }
-        catch (MatrixResponseException ex) when (ex.ErrorCode == "M_NOT_FOUND")
+        catch (MatrixResponseException ex) when (ex.ErrorCode is "M_NOT_FOUND" or "M_FORBIDDEN")
         {
             return null;
         }

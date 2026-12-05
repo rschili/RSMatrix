@@ -114,6 +114,8 @@ public enum RoomChange
     HistoryVisibility,
     /// <summary><see cref="Room.JoinRule"/> changed.</summary>
     JoinRule,
+    /// <summary><see cref="Room.PinnedMessageIds"/> changed: a message was pinned, unpinned or reordered.</summary>
+    PinnedMessages,
     /// <summary>
     /// <see cref="Room.ReplacementRoomId"/> or <see cref="Room.IsReplaced"/> changed: the room was upgraded, or the user
     /// joined the room that replaces it, or left that again. With <see cref="Room.IsReplaced"/> the room left or rejoined

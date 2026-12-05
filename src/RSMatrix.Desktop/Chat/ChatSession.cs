@@ -50,6 +50,12 @@ public interface IChatSession : IAsyncDisposable
     /// <summary>Deletes a message. Others see that a message was there. Comes back as <see cref="MessageUpdated"/>.</summary>
     Task DeleteMessageAsync(string roomId, string eventId, CancellationToken cancellationToken);
 
+    /// <summary>Pins a message in the room. The updated list comes back as <see cref="RoomUpdated"/>.</summary>
+    Task PinMessageAsync(string roomId, string eventId, CancellationToken cancellationToken);
+
+    /// <summary>Removes a message from the room's pinned messages. The updated list comes back as <see cref="RoomUpdated"/>.</summary>
+    Task UnpinMessageAsync(string roomId, string eventId, CancellationToken cancellationToken);
+
     /// <summary>Reacts to a message. The reaction comes back as a <see cref="ReactionReceived"/> event.</summary>
     Task SendReactionAsync(string roomId, string targetEventId, string key, CancellationToken cancellationToken);
 
@@ -403,10 +409,10 @@ public enum ChatRole
 
 /// <summary>What the current user may do in a room.</summary>
 public sealed record ChatRoomPermissions(bool SendMessages, bool SendReactions, bool Invite, bool DeleteOthersMessages,
-    bool ChangeHistoryVisibility, bool ChangeJoinRules = true)
+    bool ChangeHistoryVisibility, bool ChangeJoinRules = true, bool PinMessages = true)
 {
     public static ChatRoomPermissions All { get; } = new(SendMessages: true, SendReactions: true, Invite: true, DeleteOthersMessages: true,
-        ChangeHistoryVisibility: true, ChangeJoinRules: true);
+        ChangeHistoryVisibility: true, ChangeJoinRules: true, PinMessages: true);
 }
 
 public enum PresenceState
@@ -447,6 +453,10 @@ public sealed record ChatRoomInfo(string RoomId, string Name, bool IsEncrypted, 
     public ChatNotificationMode DefaultNotificationMode { get; init; } = ChatNotificationMode.AllMessages;
     public ChatHistoryVisibility HistoryVisibility { get; init; }
     public ChatJoinRule JoinRule { get; init; } = ChatJoinRule.Invite;
+    /// <summary>Event IDs pinned in the room, oldest pinned first (newest last).</summary>
+    public IReadOnlyList<string> PinnedMessageIds { get; init; } = [];
+    /// <summary>Whether the server tagged this room as the user's server notices room.</summary>
+    public bool IsServerNoticeRoom { get; init; }
 }
 
 public enum ChatJoinRule
@@ -517,10 +527,14 @@ public enum ChatMessageKind
 {
     Text,
     Notice,
+    ServerNotice,
     Emote,
     Image,
     Sticker,
 }
+
+/// <summary>Details of an official notice from the homeserver (<see cref="ChatMessageKind.ServerNotice"/>).</summary>
+public sealed record ChatServerNotice(string? Type, string? LimitType, string? AdminContact);
 
 /// <param name="Body">Plain text, used for previews and copying.</param>
 /// <param name="ThreadRootId">Event ID of the thread's first message when this is a reply in a thread.</param>
@@ -530,6 +544,7 @@ public enum ChatMessageKind
 /// <param name="IsDeleted">The sender or a moderator deleted the message; its text and content are empty.</param>
 /// <param name="TransactionId">The ID this client sent the message with; null for messages from elsewhere.</param>
 /// <param name="MentionsCurrentUser">The sender mentioned the current user.</param>
+/// <param name="ServerNotice">Details when <see cref="Kind"/> is <see cref="ChatMessageKind.ServerNotice"/>.</param>
 public sealed record ChatMessage(
     string RoomId,
     string EventId,
@@ -545,7 +560,8 @@ public sealed record ChatMessage(
     bool IsEdited = false,
     bool IsDeleted = false,
     string? TransactionId = null,
-    bool MentionsCurrentUser = false);
+    bool MentionsCurrentUser = false,
+    ChatServerNotice? ServerNotice = null);
 
 /// <param name="Messages">Oldest first.</param>
 /// <param name="HasMore">False when the page reached the start of the room, or the newest message when loading newer ones.</param>

@@ -459,6 +459,10 @@ public abstract partial class ConversationViewModel : ObservableObject
     internal bool CanDelete(MessageViewModel message)
         => message.IsSent && !message.IsDeleted && (message.IsOwn || Room.Permissions.DeleteOthersMessages);
 
+    /// <summary>Sent messages, when the user may pin in the room. Deleted ones can still be unpinned.</summary>
+    internal bool CanPin(MessageViewModel message)
+        => Room.Permissions.PinMessages && message.IsSent && (!message.IsDeleted || Room.IsPinned(message.EventId));
+
     [RelayCommand]
     private void Delete(MessageViewModel? message)
     {

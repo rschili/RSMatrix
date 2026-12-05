@@ -336,13 +336,26 @@ public partial class TimelineView : UserControl
         if (sender is not Button { DataContext: MessageViewModel message } button)
             return;
         var menu = new MenuFlyout { Placement = PlacementMode.BottomEdgeAlignedRight };
-        if (DataContext is ConversationViewModel conversation && conversation.CanDelete(message))
+        var hasTopActions = false;
+        if (DataContext is ConversationViewModel conversation)
         {
-            if (message.CanEdit)
-                menu.Items.Add(CreateMenuItem("Edit", "EditIcon", () => conversation.StartEditCommand.Execute(message)));
-            menu.Items.Add(CreateMenuItem("Delete…", "DeleteIcon", () => conversation.DeleteCommand.Execute(message)));
-            menu.Items.Add(new Separator());
+            if (conversation.CanPin(message))
+            {
+                var isPinned = conversation.Room.IsPinned(message.EventId);
+                menu.Items.Add(CreateMenuItem(isPinned ? "Unpin" : "Pin", "PinIcon",
+                    () => _ = isPinned ? conversation.Room.UnpinMessageAsync(message.EventId) : conversation.Room.PinMessageAsync(message.EventId)));
+                hasTopActions = true;
+            }
+            if (conversation.CanDelete(message))
+            {
+                if (message.CanEdit)
+                    menu.Items.Add(CreateMenuItem("Edit", "EditIcon", () => conversation.StartEditCommand.Execute(message)));
+                menu.Items.Add(CreateMenuItem("Delete…", "DeleteIcon", () => conversation.DeleteCommand.Execute(message)));
+                hasTopActions = true;
+            }
         }
+        if (hasTopActions)
+            menu.Items.Add(new Separator());
         menu.Items.Add(CreateMenuItem("Copy text", "CopyIcon", () => CopyAsync(message.Body)));
         menu.Items.Add(CreateMenuItem("Copy message ID", "IdIcon", () => CopyAsync(message.EventId)));
         menu.Items.Add(new Separator());

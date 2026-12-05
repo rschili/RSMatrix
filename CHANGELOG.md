@@ -23,6 +23,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Room previews when entering a room address or clicking a room link.
 - Public room directory to browse and search rooms and spaces on your server or another one.
 - Knocking on rooms to ask to join, with pending requests in the room list.
+- Pinned messages and server notices support.
 
 ## [2.1.0] - 2026-12-04
 

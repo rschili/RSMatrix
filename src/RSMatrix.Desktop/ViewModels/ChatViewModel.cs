@@ -39,6 +39,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         Media = new MediaLoader(session, avatarCache);
         Presence = new OwnPresenceViewModel(session, _getNow, message => ReportIssue(message), _lifetime.Token);
         Search = new SearchViewModel(this);
+        PinnedMessages = new PinnedMessagesViewModel(this);
         _security = session.Security;
         ShowSecurityScreen(null);
     }
@@ -101,6 +102,9 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     /// <summary>The search box above the selected room and its results.</summary>
     public SearchViewModel Search { get; }
 
+    /// <summary>The pinned messages popup for the selected room.</summary>
+    public PinnedMessagesViewModel PinnedMessages { get; }
+
     /// <summary>Asks the view to put the keyboard focus into the composer.</summary>
     public event Action? ComposerFocusRequested;
 
@@ -141,7 +145,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
 
     /// <summary>The room or thread shown on the right.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(WindowTitle), nameof(SelectedSidebarEntry), nameof(Issue), nameof(IdentityChangeNotices))]
+    [NotifyPropertyChangedFor(nameof(WindowTitle), nameof(SelectedSidebarEntry), nameof(Issue), nameof(IdentityChangeNotices), nameof(ServerNotices))]
     public partial ConversationViewModel? SelectedConversation { get; set; }
 
     /// <summary>
@@ -1021,9 +1025,26 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
 
     private string? _generalIssue;
     private readonly List<IdentityChangeNotice> _generalIdentityChanges = [];
+    private readonly Dictionary<string, List<ServerNoticeBanner>> _serverNoticesByRoom = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _dismissedServerNoticeIds = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, int> _serverNoticeLoadGenerations = new(StringComparer.Ordinal);
 
     /// <summary>The latest problem of the open room, or else the latest one that concerns no room, until dismissed.</summary>
     public string? Issue => SelectedConversation?.Room.Issue ?? _generalIssue;
+
+    /// <summary>Active notices pinned in the user's server notices room, shown across all rooms until unpinned or dismissed.</summary>
+    public IReadOnlyList<ServerNoticeBanner> ServerNotices
+    {
+        get
+        {
+            var selectedRoomId = SelectedConversation?.Room.RoomId;
+            return _serverNoticesByRoom.Values
+                .SelectMany(list => list)
+                .Where(notice => !_dismissedServerNoticeIds.Contains(notice.EventId))
+                .Select(notice => notice with { ShowOpenRoom = selectedRoomId != notice.RoomId })
+                .ToList();
+        }
+    }
 
     /// <summary>
     /// Active notices about other users whose encryption changed, separate from <see cref="Issue"/> so other messages
@@ -1093,11 +1114,19 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             case RoomUpdated updated when _roomsById.TryGetValue(updated.Room.RoomId, out var room):
                 var (wasDirect, hadUnread, wasFavourite) = (room.IsDirect, room.HasUnread, room.IsFavourite);
                 var memberCounts = (room.JoinedMemberCount, room.InvitedMemberCount);
+                var wasPinned = room.PinnedMessageIds;
+                var wasPinPermission = room.Permissions.PinMessages;
+                var wasServerNotice = room.IsServerNoticeRoom;
                 GetOrAddRoom(updated.Room);
                 if (room.IsDirect != wasDirect || room.HasUnread != hadUnread || room.IsFavourite != wasFavourite)
                     RefreshSidebar();
                 if (room == _membersRoom && memberCounts != (room.JoinedMemberCount, room.InvitedMemberCount))
                     _ = LoadMembersAsync();
+                var pinsChanged = !room.PinnedMessageIds.SequenceEqual(wasPinned, StringComparer.Ordinal);
+                if (pinsChanged || room.Permissions.PinMessages != wasPinPermission)
+                    PinnedMessages.OnRoomUpdated(room);
+                if (room.IsServerNoticeRoom != wasServerNotice || (room.IsServerNoticeRoom && pinsChanged))
+                    _ = RefreshServerNoticesAsync(room);
                 break;
             case RoomLeft left when _roomsById.TryGetValue(left.RoomId, out var room):
                 RemoveRoom(room);
@@ -1208,6 +1237,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         UpdateSeenRoom();
         MarkSelectedRoomAsReadIfSeen();
         Search.OnRoomSelected(value?.Room);
+        PinnedMessages.OnRoomSelected(value?.Room);
         if (IsMemberListOpen && value?.Room != _membersRoom)
             _ = LoadMembersAsync();
         if (value == null)
@@ -1348,6 +1378,71 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         else
             _generalIdentityChanges.RemoveAll(existing => existing.UserId == notice.UserId);
         OnPropertyChanged(nameof(IdentityChangeNotices));
+    }
+
+    [RelayCommand]
+    private void DismissServerNotice(ServerNoticeBanner? notice)
+    {
+        if (notice == null)
+            return;
+        _dismissedServerNoticeIds.Add(notice.EventId);
+        OnPropertyChanged(nameof(ServerNotices));
+    }
+
+    [RelayCommand]
+    private void OpenServerNoticeRoom(ServerNoticeBanner? notice)
+    {
+        if (notice == null || !_roomsById.TryGetValue(notice.RoomId, out var room))
+            return;
+        SelectedRoomGroup = GroupOf(room);
+        SelectedConversation = room;
+    }
+
+    private async Task RefreshServerNoticesAsync(RoomViewModel room)
+    {
+        var generation = _serverNoticeLoadGenerations.GetValueOrDefault(room.RoomId) + 1;
+        _serverNoticeLoadGenerations[room.RoomId] = generation;
+        if (!room.IsServerNoticeRoom || room.PinnedMessageIds.Count == 0)
+        {
+            room.SetServerNoticeIds([]);
+            if (_serverNoticesByRoom.Remove(room.RoomId))
+                OnPropertyChanged(nameof(ServerNotices));
+            return;
+        }
+
+        try
+        {
+            var notices = new List<ServerNoticeBanner>();
+            var noticeIds = new List<string>();
+            foreach (var eventId in room.PinnedMessageIds.Reverse())
+            {
+                var message = await _session.GetMessageAsync(room.RoomId, eventId, _lifetime.Token);
+                if (_serverNoticeLoadGenerations.GetValueOrDefault(room.RoomId) != generation || !_roomsById.ContainsKey(room.RoomId))
+                    return;
+                if (message is not { Kind: ChatMessageKind.ServerNotice, IsDeleted: false })
+                    continue;
+                noticeIds.Add(message.EventId);
+                var adminContact = string.IsNullOrWhiteSpace(message.ServerNotice?.AdminContact)
+                    ? null : message.ServerNotice.AdminContact.Trim();
+                notices.Add(new ServerNoticeBanner(room.RoomId, message.EventId, message.Body, adminContact));
+            }
+            if (_serverNoticeLoadGenerations.GetValueOrDefault(room.RoomId) != generation || !_roomsById.ContainsKey(room.RoomId))
+                return;
+            room.SetServerNoticeIds(noticeIds);
+            if (notices.Count > 0)
+                _serverNoticesByRoom[room.RoomId] = notices;
+            else
+                _serverNoticesByRoom.Remove(room.RoomId);
+            OnPropertyChanged(nameof(ServerNotices));
+            PinnedMessages.OnRoomUpdated(room);
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            ReportIssue($"Server notices could not be loaded: {ex.Message}", room);
+        }
     }
 
     [RelayCommand]
@@ -1501,12 +1596,18 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             room.AddReceivedMessage(latestMessage);
         MoveToSortedPosition(room);
         RefreshSidebar();
+        if (room.IsServerNoticeRoom && room.PinnedMessageIds.Count > 0)
+            _ = RefreshServerNoticesAsync(room);
     }
 
     private void RemoveRoom(RoomViewModel room)
     {
         if (RoomSettings?.Room == room)
             RoomSettings = null;
+        PinnedMessages.OnRoomRemoved(room);
+        _serverNoticeLoadGenerations.Remove(room.RoomId);
+        if (_serverNoticesByRoom.Remove(room.RoomId))
+            OnPropertyChanged(nameof(ServerNotices));
         _roomsById.Remove(room.RoomId);
         Rooms.Remove(room);
         if (SelectedConversation?.Room == room)
@@ -1562,3 +1663,9 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
 
 /// <summary>A banner telling the user that someone's encryption changed, shown until dismissed.</summary>
 public sealed record IdentityChangeNotice(string UserId, string? RoomId, string Text);
+
+/// <summary>An active server notice pinned in the server notices room, shown in a banner until unpinned or dismissed.</summary>
+public sealed record ServerNoticeBanner(string RoomId, string EventId, string Text, string? AdminContact, bool ShowOpenRoom = true)
+{
+    public bool HasAdminContact => AdminContact != null;
+}

@@ -242,13 +242,17 @@ internal sealed class TimelineEventReader(MatrixClient client)
             .Select(id => GetRoomUser(room, id))
             .OfType<RoomUser>()
             .ToList() ?? [];
-        return new MessageContent(kind, body, html, mentionedUsers, attachment);
+        var serverNotice = kind == MessageKind.ServerNotice && content is RoomMessageContent notice
+            ? new ServerNotice(notice.ServerNoticeType, notice.LimitType, notice.AdminContact)
+            : null;
+        return new MessageContent(kind, body, html, mentionedUsers, attachment, serverNotice);
     }
 
     private static MessageKind ToMessageKind(string msgType) => msgType switch
     {
         "m.text" => MessageKind.Text,
-        "m.notice" or "m.server_notice" => MessageKind.Notice,
+        "m.notice" => MessageKind.Notice,
+        "m.server_notice" => MessageKind.ServerNotice,
         "m.emote" => MessageKind.Emote,
         "m.image" => MessageKind.Image,
         "m.file" => MessageKind.File,

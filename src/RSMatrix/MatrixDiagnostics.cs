@@ -56,7 +56,6 @@ internal sealed class MatrixDiagnostics
         [(UnhandledKind.AccountData, "m.key_backup")] = "The encryption engine reads the key backup preference when it needs it.",
         [(UnhandledKind.SyncSection, "rooms.knock")] = "Knocking isn't supported yet.",
         [(UnhandledKind.StateEvent, "m.space.parent")] = "Rooms belong to a space through the space's own m.space.child events.",
-        [(UnhandledKind.StateEvent, "m.room.pinned_events")] = "Pinned messages aren't supported yet.",
         [(UnhandledKind.StateEvent, "im.vector.modular.widgets")] = "Widgets are not planned.",
         [(UnhandledKind.StateEvent, "m.call.member")] = "Calls are not planned.",
         [(UnhandledKind.StateEvent, "org.matrix.msc3401.call.member")] = "Calls are not planned.",

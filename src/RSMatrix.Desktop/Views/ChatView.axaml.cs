@@ -33,6 +33,8 @@ public partial class ChatView : UserControl
         AddHandler(KeyDownEvent, OnActivity, RoutingStrategies.Tunnel, handledEventsToo: true);
         AddHandler(MediaImageView.ViewRequestedEvent, OnImageViewRequested);
         AddHandler(RichTextBlock.LinkClickedEvent, OnLinkClicked);
+        PinnedPopupBorder.AddHandler(MediaImageView.ViewRequestedEvent, OnPinnedImageViewRequested);
+        PinnedPopupBorder.AddHandler(RichTextBlock.LinkClickedEvent, OnPinnedLinkClicked);
         Composer.AddHandler(TextBox.PastingFromClipboardEvent, OnComposerPasting);
         Composer.PropertyChanged += OnComposerPropertyChanged;
         Composer.LostFocus += (_, _) => _viewModel?.SelectedConversation?.CloseMentionSuggestions();
@@ -165,10 +167,26 @@ public partial class ChatView : UserControl
             e.Handled = true;
     }
 
+    private void OnPinnedLinkClicked(object? sender, LinkClickedEventArgs e)
+    {
+        if (_viewModel?.OpenRoomLink(e.Link) == true)
+        {
+            _viewModel.PinnedMessages.IsOpen = false;
+            e.Handled = true;
+        }
+    }
+
     private void OnImageViewRequested(object? sender, RoutedEventArgs e)
     {
         if (e.Source is MediaImageView { Media: { } media } && MediaImageView.GetLoader(this) is { } loader)
             Viewer.Open(media, loader);
+    }
+
+    private void OnPinnedImageViewRequested(object? sender, RoutedEventArgs e)
+    {
+        if (_viewModel != null)
+            _viewModel.PinnedMessages.IsOpen = false;
+        OnImageViewRequested(sender, e);
     }
 
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)

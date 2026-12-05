@@ -240,18 +240,22 @@ internal sealed class SyncResponseHandler(MatrixClient client)
             updates.Add(new RoomChanged(room, RoomChange.HistoryVisibility));
         if (after.JoinRule != before.JoinRule)
             updates.Add(new RoomChanged(room, RoomChange.JoinRule));
+        if (!after.PinnedMessageIds.SequenceEqual(before.PinnedMessageIds, StringComparer.Ordinal))
+            updates.Add(new RoomChanged(room, RoomChange.PinnedMessages));
     }
 
     private sealed record RoomSnapshot(string DisplayName, string? Topic, string? AvatarUrl, bool IsEncrypted,
         (int, int, bool) Unread, IReadOnlyList<RoomUser> TypingUsers, IReadOnlyList<ReadReceipt> ReadReceipts, string? SpaceOrder,
-        (string EventId, string Content)? PowerLevelsState, RoomPriority Priority, HistoryVisibility HistoryVisibility, JoinRule JoinRule)
+        (string EventId, string Content)? PowerLevelsState, RoomPriority Priority, HistoryVisibility HistoryVisibility, JoinRule JoinRule,
+        IReadOnlyList<string> PinnedMessageIds)
     {
         public static RoomSnapshot Of(Room room)
         {
             var powerLevels = room.StateEvents.GetValueOrDefault(("m.room.power_levels", ""));
             return new(room.DisplayName, room.Topic, room.AvatarUrl, room.IsEncrypted,
                 (room.NotificationCount, room.MentionCount, room.HasUnread), room.TypingUsers, room.ReadReceipts, room.SpaceOrder,
-                powerLevels == null ? null : (powerLevels.EventId, powerLevels.Content.GetRawText()), room.Priority, room.HistoryVisibility, room.JoinRule);
+                powerLevels == null ? null : (powerLevels.EventId, powerLevels.Content.GetRawText()), room.Priority, room.HistoryVisibility, room.JoinRule,
+                room.PinnedMessageIds);
         }
     }
 
@@ -672,6 +676,9 @@ internal sealed class SyncResponseHandler(MatrixClient client)
                 break;
             case "m.room.join_rules":
                 // Room.JoinRule reads it from Room.StateEvents.
+                break;
+            case "m.room.pinned_events":
+                // Room.PinnedMessageIds reads it from Room.StateEvents.
                 break;
             default:
                 // Room.StateEvents keeps the raw content of every state event.

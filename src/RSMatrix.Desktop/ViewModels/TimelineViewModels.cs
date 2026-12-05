@@ -94,13 +94,13 @@ public sealed partial class MessageViewModel : TimelineItemViewModel
     public bool IsSent => EventId.Length > 0;
 
     /// <summary>The current user can change the text: an own text message, sent and not deleted. Captions of files and stickers can't be edited.</summary>
-    public bool CanEdit => IsOwn && IsSent && !IsDeleted && Kind is not (ChatMessageKind.Image or ChatMessageKind.Sticker)
+    public bool CanEdit => IsOwn && IsSent && !IsDeleted && Kind is not (ChatMessageKind.Image or ChatMessageKind.Sticker or ChatMessageKind.ServerNotice)
         && !Content.Blocks.Any(block => block is FileBlock);
 
     /// <summary>The message as last shown, to build an edited or deleted version from.</summary>
     internal ChatMessage Message { get; private set; } = null!;
 
-    public bool IsNotice => Kind == ChatMessageKind.Notice;
+    public bool IsNotice => Kind is ChatMessageKind.Notice or ChatMessageKind.ServerNotice;
 
     public bool IsEmote => Kind == ChatMessageKind.Emote;
 

@@ -4,6 +4,8 @@ public enum MessageKind
 {
     Text,
     Notice,
+    /// <summary>An official notice from the homeserver, in the server notices room. See <see cref="Message.ServerNotice"/>.</summary>
+    ServerNotice,
     Emote,
     /// <summary>An image, see <see cref="Message.Attachment"/>.</summary>
     Image,
@@ -32,6 +34,12 @@ public sealed record ThreadSummary(int ReplyCount, Message? LatestReply, bool Cu
 /// event itself when the client doesn't know what comes before it.
 /// </param>
 public sealed record ReadReceipt(RoomUser User, string MessageId, DateTimeOffset Timestamp);
+
+/// <summary>Details of an official notice from the homeserver (<see cref="MessageKind.ServerNotice"/>).</summary>
+/// <param name="Type">The kind of notice, for example <c>m.server_notice.usage_limit_reached</c>.</param>
+/// <param name="LimitType">Which limit the server reached, for example <c>monthly_active_user</c>. Null for other notices.</param>
+/// <param name="AdminContact">A URI to reach the server administrator, for example <c>mailto:admin@example.org</c>.</param>
+public sealed record ServerNotice(string? Type, string? LimitType, string? AdminContact);
 
 /// <summary>
 /// A message in a room as it was when the client built this object: edits applied, deletion, reactions and thread.
@@ -86,6 +94,9 @@ public sealed class Message
     /// attachments without a file the client can use; those keep the sender's text in <see cref="Body"/>.
     /// </summary>
     public Attachment? Attachment => _content.Attachment;
+
+    /// <summary>Details of an <see cref="MessageKind.ServerNotice"/> message. Null for other kinds.</summary>
+    public ServerNotice? ServerNotice => _content.ServerNotice;
 
     public IReadOnlyList<RoomUser> Mentions => _content.Mentions;
 
@@ -237,10 +248,25 @@ public sealed class Message
     public Task<string> RedactAsync(string? reason = null, CancellationToken cancellationToken = default)
         => Room.RedactEventAsync(Id, reason, cancellationToken);
 
+    /// <summary>
+    /// Pins this message in the room. Does nothing if it is already pinned. Needs <see cref="RoomPermissions.PinMessages"/>.
+    /// Returns once the sync has the change.
+    /// </summary>
+    public Task PinAsync(CancellationToken cancellationToken = default)
+        => Room.PinMessageAsync(Id, cancellationToken);
+
+    /// <summary>
+    /// Removes this message from the room's pinned messages. Does nothing if it is not pinned. Needs
+    /// <see cref="RoomPermissions.PinMessages"/>. Returns once the sync has the change.
+    /// </summary>
+    public Task UnpinAsync(CancellationToken cancellationToken = default)
+        => Room.UnpinMessageAsync(Id, cancellationToken);
+
     public override string ToString() => $"{Sender}: {Body}";
 }
 
-internal sealed record MessageContent(MessageKind Kind, string Body, string? Html, IReadOnlyList<RoomUser> Mentions, Attachment? Attachment = null)
+internal sealed record MessageContent(MessageKind Kind, string Body, string? Html, IReadOnlyList<RoomUser> Mentions,
+    Attachment? Attachment = null, ServerNotice? ServerNotice = null)
 {
     public static MessageContent Deleted { get; } = new(MessageKind.Unknown, "", null, []);
 }

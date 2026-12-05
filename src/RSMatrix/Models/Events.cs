@@ -279,6 +279,15 @@ internal class RoomMessageContent : MessageBodyContent
 
     [JsonPropertyName("m.new_content")]
     public NewMessageContent? NewContent { get; set; }
+
+    [JsonPropertyName("server_notice_type")]
+    public string? ServerNoticeType { get; set; }
+
+    [JsonPropertyName("admin_contact")]
+    public string? AdminContact { get; set; }
+
+    [JsonPropertyName("limit_type")]
+    public string? LimitType { get; set; }
 }
 
 internal class NewMessageContent : MessageBodyContent;
