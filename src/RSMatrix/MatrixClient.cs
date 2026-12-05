@@ -321,6 +321,13 @@ public sealed class MatrixClient : IAsyncDisposable
 
     private static readonly SpecVersion ProfileFieldDeletionVersion = new(1, 16, null, null);
 
+    /// <summary>From m.push_rules. Replaced as a whole by the sync.</summary>
+    internal PushRules PushRules { get; set; } = PushRules.Empty;
+
+    /// <summary>The notification settings for the whole account. Each room has its own in <see cref="Room.NotificationMode"/>.</summary>
+    public NotificationSettings NotificationSettings => _notificationSettings ??= new NotificationSettings(this);
+    private NotificationSettings? _notificationSettings;
+
     internal ImmutableHashSet<MatrixId> IgnoredUserIds { get; set; } = [];
 
     /// <summary>

@@ -38,6 +38,7 @@
             <ListBoxItem Content="Text" />
             <ListBoxItem Content="Room list" />
             <ListBoxItem Content="Presence" />
+            <ListBoxItem Content="Notifications" />
           </ListBox>
         </Border>
 
@@ -119,6 +120,17 @@
                 </ComboBox>
                 <TextBlock Classes="caption secondary" TextWrapping="Wrap" MaxWidth="460" HorizontalAlignment="Left"
                            Text="Without mouse or keyboard input in the app for that long, others see you as away. You're back online with the next input. This only applies while your presence is set to Online." />
+              </StackPanel>
+            </StackPanel>
+          </ScrollViewer>
+
+          <ScrollViewer>
+            <StackPanel Classes="settingsPage">
+              <TextBlock Classes="title" Text="Notifications" />
+              <StackPanel Spacing="6">
+                <CheckBox IsChecked="{Binding PlaySound}" Content="Play a sound for new messages" />
+                <TextBlock Classes="caption secondary" TextWrapping="Wrap" MaxWidth="460" HorizontalAlignment="Left"
+                           Text="For direct messages, mentions and invites, and for every message in rooms set to All messages. Never for the room you're looking at. Which messages notify is set per room in its right-click menu, and for your account in Account settings." />
               </StackPanel>
             </StackPanel>
           </ScrollViewer>

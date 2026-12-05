@@ -160,6 +160,19 @@ public sealed class Room
     /// </summary>
     public RoomPriority Priority => HasFavouriteTag ? RoomPriority.Favourite : HasLowPriorityTag ? RoomPriority.Low : RoomPriority.Normal;
 
+    /// <summary>
+    /// Which messages of the room notify the user, as set in any Matrix app. Changes come as
+    /// <see cref="NotificationSettingsChanged"/>.
+    /// </summary>
+    public RoomNotificationMode NotificationMode => Client.PushRules.GetRoomMode(RoomId.Full);
+
+    /// <summary>
+    /// What <see cref="RoomNotificationMode.Default"/> means here, <see cref="RoomNotificationMode.AllMessages"/> or
+    /// <see cref="RoomNotificationMode.MentionsOnly"/>. The account has one default for rooms with two members and one
+    /// for larger rooms. By default all messages notify in both; with a sound only in rooms with two members.
+    /// </summary>
+    public RoomNotificationMode DefaultNotificationMode => Client.PushRules.GetDefaultMode(IsEncrypted, JoinedMemberCount == 2);
+
     internal bool HasFavouriteTag { get; set; }
     internal bool HasLowPriorityTag { get; set; }
     /// <summary>From the m.server_notice tag. Server notices in other rooms are ignored.</summary>
@@ -562,6 +575,19 @@ public sealed class Room
         await SetTagAsync("m.lowpriority", lowPriority, HasLowPriorityTag, cancellationToken).ConfigureAwait(false);
         await Client.WaitForSyncAsync(() => HasFavouriteTag == favourite && HasLowPriorityTag == lowPriority, cancellationToken)
             .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Sets which messages of the room notify the user, for all their apps and devices. Returns once the sync has the change.
+    /// </summary>
+    public async Task SetNotificationModeAsync(RoomNotificationMode mode, CancellationToken cancellationToken = default)
+    {
+        if (!Enum.IsDefined(mode))
+            throw new ArgumentOutOfRangeException(nameof(mode));
+        if (NotificationMode == mode)
+            return;
+        await PushRules.SetRoomModeAsync(Client, RoomId.Full, mode, cancellationToken).ConfigureAwait(false);
+        await Client.WaitForSyncAsync(() => NotificationMode == mode, cancellationToken).ConfigureAwait(false);
     }
 
     private Task SetTagAsync(string tag, bool isWanted, bool isSet, CancellationToken cancellationToken)

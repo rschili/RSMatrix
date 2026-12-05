@@ -16,6 +16,7 @@
         <Border DockPanel.Dock="Left" Width="190" Background="{DynamicResource SidebarBackgroundBrush}">
           <ListBox x:Name="Pages" Classes="sidebar" Margin="0,12" SelectedIndex="0">
             <ListBoxItem Content="Profile" />
+            <ListBoxItem Content="Notifications" />
             <ListBoxItem Content="Ignored users" />
             <ListBoxItem Content="Devices" />
           </ListBox>
@@ -25,6 +26,23 @@
         <Carousel SelectedIndex="{Binding #Pages.SelectedIndex}">
           <ScrollViewer>
             <views:ProfilePage DataContext="{Binding Profile}" />
+          </ScrollViewer>
+          <ScrollViewer>
+            <StackPanel Classes="settingsPage">
+              <TextBlock Classes="title" Text="Notifications" />
+              <TextBlock Classes="secondary" TextWrapping="Wrap"
+                         Text="These apply to all your apps and devices. Rooms can have their own setting in their right-click menu." />
+              <StackPanel Spacing="6" IsEnabled="{Binding !IsSavingNotifications}">
+                <CheckBox IsChecked="{Binding NotificationsEnabled}" Content="Notifications for this account" />
+                <TextBlock Classes="caption secondary" TextWrapping="Wrap" MaxWidth="460" HorizontalAlignment="Left"
+                           Text="When off, nothing notifies you on any device, and rooms show no unread counts." />
+                <CheckBox IsChecked="{Binding BotMessagesNotify}" IsEnabled="{Binding NotificationsEnabled}" Margin="0,8,0,0"
+                          Content="Notify for messages from bots" />
+                <TextBlock Classes="caption secondary" TextWrapping="Wrap" MaxWidth="460" HorizontalAlignment="Left"
+                           Text="Bots send their messages as notices. When off, they don't notify or count as unread." />
+              </StackPanel>
+              <TextBlock Classes="error" TextWrapping="Wrap" Text="{Binding NotificationsError}" IsVisible="{Binding NotificationsError, Converter={x:Static ObjectConverters.IsNotNull}}" />
+            </StackPanel>
           </ScrollViewer>
           <ScrollViewer>
             <StackPanel Classes="settingsPage">

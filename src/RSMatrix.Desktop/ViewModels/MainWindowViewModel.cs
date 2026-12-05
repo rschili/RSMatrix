@@ -84,8 +84,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
     {
         Login = null;
         var settings = _localData.LoadSettings();
-        Chat = new ChatViewModel(session, OnSessionEnded, OpenSettings, OpenAbout, avatarCache: new AvatarCache(_localData.AvatarCacheDirectory))
+        Chat = new ChatViewModel(session, OnSessionEnded, OpenSettings, OpenAbout, avatarCache: new AvatarCache(_localData.AvatarCacheDirectory),
+            playNotificationSound: NotificationSound.Play)
         {
+            PlaySound = settings.PlaySound,
             IsMemberListOpen = settings.IsMemberListOpen,
             RoomListWidth = settings.RoomListWidth,
             RoomIdToOpenAtStart = settings.LastRoomId,
@@ -104,7 +106,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private void OpenSettings()
     {
         var settings = _localData.LoadSettings();
-        Settings ??= new SettingsViewModel(settings.Appearance, settings.Presence.IdleMinutes, Appearance.GetFontFamilies(), CloseSettings);
+        Settings ??= new SettingsViewModel(settings.Appearance, settings.Presence.IdleMinutes, settings.PlaySound, Appearance.GetFontFamilies(),
+            CloseSettings);
     }
 
     private void OpenAbout() => About ??= new AboutViewModel(() => About = null);
@@ -117,10 +120,14 @@ public sealed partial class MainWindowViewModel : ObservableObject
         var settings = _localData.LoadSettings();
         settings.Appearance = result.Appearance;
         settings.Presence = settings.Presence with { IdleMinutes = result.IdleMinutes };
+        settings.PlaySound = result.PlaySound;
         _localData.SaveSettings(settings);
         Appearance.Apply(Application.Current!, result.Appearance);
         if (Chat != null)
+        {
             Chat.Presence.IdleMinutes = result.IdleMinutes;
+            Chat.PlaySound = result.PlaySound;
+        }
     }
 
     partial void OnChatChanged(ChatViewModel? oldValue, ChatViewModel? newValue)

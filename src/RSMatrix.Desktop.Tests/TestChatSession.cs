@@ -87,6 +87,19 @@ internal class TestChatSession : IChatSession
     public virtual Task<string> OpenDirectChatAsync(string userId, CancellationToken cancellationToken) => throw new NotSupportedException();
     public virtual Task LeaveRoomAsync(string roomId, CancellationToken cancellationToken) => Task.CompletedTask;
     public virtual Task SetFavouriteAsync(string roomId, bool isFavourite, CancellationToken cancellationToken) => Task.CompletedTask;
+    public virtual ChatNotificationSettings NotificationSettings { get; set; } = new(Enabled: true, BotMessagesNotify: false);
+    public virtual Task SetNotificationsEnabledAsync(bool enabled, CancellationToken cancellationToken)
+    {
+        NotificationSettings = NotificationSettings with { Enabled = enabled };
+        return Task.CompletedTask;
+    }
+    public virtual Task SetBotMessagesNotifyAsync(bool notify, CancellationToken cancellationToken)
+    {
+        NotificationSettings = NotificationSettings with { BotMessagesNotify = notify };
+        return Task.CompletedTask;
+    }
+    public virtual Task SetNotificationModeAsync(string roomId, ChatNotificationMode mode, CancellationToken cancellationToken)
+        => Task.CompletedTask;
     public virtual Task InviteAsync(string roomId, string userId, CancellationToken cancellationToken) => Task.CompletedTask;
     public virtual Task AcceptInviteAsync(string roomId, CancellationToken cancellationToken) => Task.CompletedTask;
     public virtual Task DeclineInviteAsync(string roomId, CancellationToken cancellationToken) => Task.CompletedTask;

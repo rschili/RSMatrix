@@ -381,6 +381,24 @@ public sealed class MatrixChatSession : IChatSession
     public Task SetFavouriteAsync(string roomId, bool isFavourite, CancellationToken cancellationToken)
         => GetRoom(roomId).SetPriorityAsync(isFavourite ? RoomPriority.Favourite : RoomPriority.Normal, cancellationToken);
 
+    public ChatNotificationSettings NotificationSettings
+        => new(_client.NotificationSettings.Enabled, _client.NotificationSettings.BotMessagesNotify);
+
+    public Task SetNotificationsEnabledAsync(bool enabled, CancellationToken cancellationToken)
+        => _client.NotificationSettings.SetEnabledAsync(enabled, cancellationToken);
+
+    public Task SetBotMessagesNotifyAsync(bool notify, CancellationToken cancellationToken)
+        => _client.NotificationSettings.SetBotMessagesNotifyAsync(notify, cancellationToken);
+
+    public Task SetNotificationModeAsync(string roomId, ChatNotificationMode mode, CancellationToken cancellationToken)
+        => GetRoom(roomId).SetNotificationModeAsync(mode switch
+        {
+            ChatNotificationMode.AllMessages => RoomNotificationMode.AllMessages,
+            ChatNotificationMode.MentionsOnly => RoomNotificationMode.MentionsOnly,
+            ChatNotificationMode.Mute => RoomNotificationMode.Mute,
+            _ => RoomNotificationMode.Default,
+        }, cancellationToken);
+
     public Task InviteAsync(string roomId, string userId, CancellationToken cancellationToken)
         => GetRoom(roomId).InviteAsync(ToUserId(userId), cancellationToken: cancellationToken);
 
@@ -519,6 +537,10 @@ public sealed class MatrixChatSession : IChatSession
                     case Models.IgnoredUsersChanged:
                         _events.Writer.TryWrite(new Chat.IgnoredUsersChanged());
                         break;
+                    case NotificationSettingsChanged:
+                        foreach (var room in _rooms.Values)
+                            _events.Writer.TryWrite(new RoomUpdated(ToRoomInfo(room)));
+                        break;
                     case Models.ProfileChanged:
                         _events.Writer.TryWrite(new ProfileChanged(CurrentUser));
                         break;
@@ -628,8 +650,18 @@ public sealed class MatrixChatSession : IChatSession
             Topic = room.Topic,
             Alias = room.CanonicalAlias?.Full,
             IsUpgraded = room.ReplacementRoomId != null,
+            NotificationMode = ToChatNotificationMode(room.NotificationMode),
+            DefaultNotificationMode = ToChatNotificationMode(room.DefaultNotificationMode),
         };
     }
+
+    private static ChatNotificationMode ToChatNotificationMode(RoomNotificationMode mode) => mode switch
+    {
+        RoomNotificationMode.AllMessages => ChatNotificationMode.AllMessages,
+        RoomNotificationMode.MentionsOnly => ChatNotificationMode.MentionsOnly,
+        RoomNotificationMode.Mute => ChatNotificationMode.Mute,
+        _ => ChatNotificationMode.Default,
+    };
 
     /// <summary>Direct chats rarely have a picture of their own; like other clients, show the other person's instead.</summary>
     private string? GetRoomAvatarUrl(Room room)
@@ -655,7 +687,8 @@ public sealed class MatrixChatSession : IChatSession
         var chatMessage = new ChatMessage(message.Room.RoomId.Full, message.Id, sender, message.Timestamp, kind,
             message.Body, content, message.IsEncrypted, message.ThreadRootId, message.ReplyToId,
             Reactions: ToChatReactions(message.Reactions), IsEdited: message.EditedAt != null, IsDeleted: message.IsDeleted,
-            TransactionId: message.TransactionId);
+            TransactionId: message.TransactionId,
+            MentionsCurrentUser: message.Mentions.Any(user => user.User.UserId.Equals(_client.CurrentUser.UserId)));
         if (message.Attachment is not { } attachment)
             return chatMessage;
         _attachmentsByUri[attachment.MxcUri] = attachment;

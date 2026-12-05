@@ -291,6 +291,39 @@ internal static class MatrixHelper
     private static string RoomTagPath(MatrixId userId, MatrixId roomId, string tag)
         => $"/_matrix/client/v3/user/{Uri.EscapeDataString(userId.Full)}/rooms/{Uri.EscapeDataString(roomId.Full)}/tags/{Uri.EscapeDataString(tag)}";
 
+    /// <summary>Creates or replaces one of the user's push rules. A new rule becomes the most important of its kind.</summary>
+    internal static Task PutPushRuleAsync(HttpClientParameters httpClientParameters, string kind, string ruleId, JsonObject rule,
+        CancellationToken cancellationToken)
+        => HttpClientHelper.SendAsync(httpClientParameters, PushRulePath(kind, ruleId), HttpMethod.Put, JsonContent.Create(rule),
+            cancellationToken);
+
+    /// <summary>Deletes one of the user's push rules. A rule that is gone already counts as deleted.</summary>
+    internal static async Task DeletePushRuleAsync(HttpClientParameters httpClientParameters, string kind, string ruleId,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            await HttpClientHelper.SendAsync(httpClientParameters, PushRulePath(kind, ruleId), HttpMethod.Delete,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+        }
+        catch (MatrixResponseException ex) when (ex.ErrorCode == "M_NOT_FOUND")
+        {
+        }
+    }
+
+    internal static Task PutPushRuleEnabledAsync(HttpClientParameters httpClientParameters, string kind, string ruleId, bool enabled,
+        CancellationToken cancellationToken)
+        => HttpClientHelper.SendAsync(httpClientParameters, PushRulePath(kind, ruleId) + "/enabled", HttpMethod.Put,
+            JsonContent.Create(new JsonObject { ["enabled"] = enabled }), cancellationToken);
+
+    internal static Task PutPushRuleActionsAsync(HttpClientParameters httpClientParameters, string kind, string ruleId, JsonArray actions,
+        CancellationToken cancellationToken)
+        => HttpClientHelper.SendAsync(httpClientParameters, PushRulePath(kind, ruleId) + "/actions", HttpMethod.Put,
+            JsonContent.Create(new JsonObject { ["actions"] = actions }), cancellationToken);
+
+    private static string PushRulePath(string kind, string ruleId)
+        => $"/_matrix/client/v3/pushrules/global/{kind}/{Uri.EscapeDataString(ruleId)}";
+
     private static string AccountDataPath(MatrixId userId, string type)
         => $"/_matrix/client/v3/user/{Uri.EscapeDataString(userId.Full)}/account_data/{Uri.EscapeDataString(type)}";
 

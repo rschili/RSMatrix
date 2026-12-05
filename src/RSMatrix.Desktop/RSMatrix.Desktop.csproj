@@ -15,6 +15,7 @@
     <AvaloniaResource Include="Assets\icon.ico" />
     <AvaloniaResource Include="Assets\Fonts\NotoColorEmoji.ttf" />
     <AvaloniaResource Include="Assets\LayoutPreviews\*.png" />
+    <AvaloniaResource Include="Assets\Sounds\notification.wav" />
   </ItemGroup>
 
   <ItemGroup>

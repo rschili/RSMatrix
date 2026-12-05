@@ -1,7 +1,7 @@
 namespace RSMatrix.Models;
 
 /// <summary>Everything the client receives, as one of a few small records.</summary>
-public union Update(NewMessage, MessageChanged, RoomChanged, SpaceChanged, PresenceChanged, ProfileChanged, IgnoredUsersChanged, Request, ConnectionChanged, EncryptionChanged, ClientIssue);
+public union Update(NewMessage, MessageChanged, RoomChanged, SpaceChanged, PresenceChanged, ProfileChanged, IgnoredUsersChanged, NotificationSettingsChanged, Request, ConnectionChanged, EncryptionChanged, ClientIssue);
 
 public sealed record NewMessage(Message Message);
 
@@ -64,6 +64,12 @@ public sealed record ProfileChanged(User User);
 /// <see cref="MatrixClient.IgnoreUserAsync"/>, don't report it.
 /// </summary>
 public sealed record IgnoredUsersChanged;
+
+/// <summary>
+/// The user's notification settings changed, in this app or another: <see cref="MatrixClient.NotificationSettings"/>,
+/// <see cref="Room.NotificationMode"/> or <see cref="Room.DefaultNotificationMode"/> of any room. They hold the new values.
+/// </summary>
+public sealed record NotificationSettingsChanged;
 
 public enum RoomChange
 {

@@ -14,6 +14,8 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     private readonly Action? _onSettingsRequested;
     private readonly Action? _onAboutRequested;
     private readonly Func<DateTimeOffset> _getNow;
+    private readonly Action _playNotificationSound;
+    private DateTimeOffset _lastNotificationSound;
     private readonly Dictionary<string, RoomViewModel> _roomsById = new(StringComparer.Ordinal);
     private readonly CancellationTokenSource _lifetime = new();
     private bool _isInitialSyncDone;
@@ -25,8 +27,10 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
 
     /// <param name="onSessionEnded">Called with an error message, or null when the user signed out.</param>
     public ChatViewModel(IChatSession session, Action<string?> onSessionEnded, Action? onSettingsRequested = null,
-        Action? onAboutRequested = null, Func<DateTimeOffset>? getNow = null, AvatarCache? avatarCache = null)
+        Action? onAboutRequested = null, Func<DateTimeOffset>? getNow = null, AvatarCache? avatarCache = null,
+        Action? playNotificationSound = null)
     {
+        _playNotificationSound = playNotificationSound ?? (() => { });
         _session = session;
         _onSessionEnded = onSessionEnded;
         _onSettingsRequested = onSettingsRequested;
@@ -188,6 +192,58 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         ConnectionState.Reconnecting => "Reconnecting…",
         _ => ConnectionDetail == null ? "Disconnected" : $"Disconnected: {ConnectionDetail}",
     };
+
+    /// <summary>Plays a sound for messages that notify, from the app settings.</summary>
+    public bool PlaySound { get; set; } = true;
+
+    /// <summary>
+    /// Whether a new message from someone else gets a sound. Like Element: the user's notification settings decide, the
+    /// same ones their other apps use, and nothing sounds for the room or thread the user is looking at.
+    /// </summary>
+    internal bool ShouldPlaySound(RoomViewModel room, ChatMessage message)
+    {
+        var settings = _session.NotificationSettings;
+        if (!PlaySound || !settings.Enabled)
+            return false;
+        if (IsWindowActive && IsShowing(room, message.ThreadRootId))
+            return false;
+        if (message.Kind == ChatMessageKind.Notice && !settings.BotMessagesNotify)
+            return false;
+        return room.NotificationMode switch
+        {
+            ChatNotificationMode.Mute => false,
+            ChatNotificationMode.AllMessages => true,
+            ChatNotificationMode.MentionsOnly => message.MentionsCurrentUser,
+            // The server's defaults ask for a sound in direct chats and for mentions, not for other messages.
+            _ => message.MentionsCurrentUser || (room.IsDirect && room.DefaultNotificationMode == ChatNotificationMode.AllMessages),
+        };
+    }
+
+    private bool IsShowing(RoomViewModel room, string? threadRootId) => threadRootId == null
+        ? SelectedConversation == room
+        : SelectedConversation is ThreadViewModel thread && thread.Room == room && thread.ThreadRootId == threadRootId;
+
+    /// <summary>At most one sound a second, so a pile of messages after a sleep or a reconnect sounds once.</summary>
+    private void PlayNotificationSound()
+    {
+        var now = _getNow();
+        if (now - _lastNotificationSound < TimeSpan.FromSeconds(1))
+            return;
+        _lastNotificationSound = now;
+        _playNotificationSound();
+    }
+
+    internal async Task SetNotificationModeAsync(RoomViewModel room, ChatNotificationMode mode)
+    {
+        try
+        {
+            await _session.SetNotificationModeAsync(room.RoomId, mode, _lifetime.Token);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            ReportIssue($"Changing the notifications of {room.Name} failed: {ex.Message}", room);
+        }
+    }
 
     /// <summary>The window has the keyboard focus. Set by the view.</summary>
     [ObservableProperty]
@@ -475,6 +531,8 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         ], quote: invite.Topic);
         _inviteQuestions[invite.RoomId] = question;
         Ask(question);
+        if (_isInitialSyncDone && PlaySound && _session.NotificationSettings.Enabled)
+            PlayNotificationSound();
     }
 
     /// <param name="accept">Null to answer later; the invite comes again in the next session.</param>
@@ -1220,8 +1278,13 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             thread.CountUnread();
         if (room == SelectedConversation)
             MarkSelectedRoomAsReadIfSeen();
-        if (!IsWindowActive && _isInitialSyncDone && message.Sender.UserId != CurrentUser.UserId)
-            HasMessagesWhileAway = true;
+        if (_isInitialSyncDone && message.Sender.UserId != CurrentUser.UserId)
+        {
+            if (!IsWindowActive)
+                HasMessagesWhileAway = true;
+            if (ShouldPlaySound(room, message))
+                PlayNotificationSound();
+        }
         MoveToSortedPosition(room);
         RefreshSidebar();
     }

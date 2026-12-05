@@ -2,6 +2,12 @@
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
+## [Unreleased]
+
+### Added
+- Desktop app: notification sounds, and notification settings per room ("Notifications" in the room's right-click menu) and for the account. They are stored on the server, so Element shows the same.
+- `MatrixClient.NotificationSettings`, `Room.NotificationMode` and `Room.SetNotificationModeAsync`: the user's notification settings, read from and written to their push rules.
+
 ## [2.1.0] - 2026-12-04
 
 ### Added

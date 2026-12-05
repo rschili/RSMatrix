@@ -1077,6 +1077,13 @@ internal sealed class SyncResponseHandler(MatrixClient client)
                     client.DirectRooms = ReadDirectRooms(ev.Content);
                     continue;
                 }
+                if (roomId == null && ev.Type == "m.push_rules")
+                {
+                    client.PushRules = PushRules.Read(ev.Content);
+                    if (_hasSynced)
+                        updates.Add(new NotificationSettingsChanged());
+                    continue;
+                }
                 if (roomId == null && ev.Type == "m.ignored_user_list")
                 {
                     // Our own changes are applied already, so only those from other apps differ.

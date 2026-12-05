@@ -72,6 +72,23 @@ public sealed partial class RoomViewModel : ConversationViewModel
     [ObservableProperty]
     public partial bool IsFavourite { get; private set; }
 
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsDefaultNotificationMode), nameof(IsAllMessagesMode), nameof(IsMentionsOnlyMode), nameof(IsMuted))]
+    public partial ChatNotificationMode NotificationMode { get; private set; }
+
+    /// <summary>What <see cref="ChatNotificationMode.Default"/> means here: all messages or mentions only.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DefaultNotificationModeText))]
+    public partial ChatNotificationMode DefaultNotificationMode { get; private set; } = ChatNotificationMode.AllMessages;
+
+    public bool IsDefaultNotificationMode => NotificationMode == ChatNotificationMode.Default;
+    public bool IsAllMessagesMode => NotificationMode == ChatNotificationMode.AllMessages;
+    public bool IsMentionsOnlyMode => NotificationMode == ChatNotificationMode.MentionsOnly;
+    public bool IsMuted => NotificationMode == ChatNotificationMode.Mute;
+
+    public string DefaultNotificationModeText
+        => DefaultNotificationMode == ChatNotificationMode.MentionsOnly ? "Mentions only" : "All messages";
+
     /// <summary>The room's picture as an mxc:// URI, or null for the letter badge.</summary>
     [ObservableProperty]
     public partial string? AvatarUrl { get; private set; }
@@ -131,6 +148,9 @@ public sealed partial class RoomViewModel : ConversationViewModel
     [RelayCommand]
     private Task ToggleFavourite() => Chat.SetFavouriteAsync(this, !IsFavourite);
 
+    [RelayCommand]
+    private Task SetNotificationMode(ChatNotificationMode mode) => Chat.SetNotificationModeAsync(this, mode);
+
     /// <summary>The latest problem with this room, shown while it is open, until dismissed.</summary>
     public string? Issue { get; internal set; }
 
@@ -161,6 +181,8 @@ public sealed partial class RoomViewModel : ConversationViewModel
         Address = info.Alias ?? info.RoomId;
         IsDirect = info.IsDirect;
         IsFavourite = info.IsFavourite;
+        NotificationMode = info.NotificationMode;
+        DefaultNotificationMode = info.DefaultNotificationMode;
         AvatarUrl = info.AvatarUrl;
         JoinedMemberCount = info.JoinedMemberCount;
         InvitedMemberCount = info.InvitedMemberCount;

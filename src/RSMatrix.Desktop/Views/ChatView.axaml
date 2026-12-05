@@ -144,6 +144,23 @@
                     <ContextMenu>
                       <MenuItem Header="Favourite" ToggleType="CheckBox" IsChecked="{Binding IsFavourite, Mode=OneWay}"
                                 Command="{Binding ToggleFavouriteCommand}" />
+                      <MenuItem Header="Notifications">
+                        <MenuItem ToggleType="Radio" GroupName="NotificationMode" IsChecked="{Binding IsDefaultNotificationMode, Mode=OneWay}"
+                                  Command="{Binding SetNotificationModeCommand}" CommandParameter="{x:Static chat:ChatNotificationMode.Default}">
+                          <MenuItem.Header>
+                            <StackPanel>
+                              <TextBlock Text="Use default" />
+                              <TextBlock Classes="caption secondary" Text="{Binding DefaultNotificationModeText}" />
+                            </StackPanel>
+                          </MenuItem.Header>
+                        </MenuItem>
+                        <MenuItem Header="All messages" ToggleType="Radio" GroupName="NotificationMode" IsChecked="{Binding IsAllMessagesMode, Mode=OneWay}"
+                                  Command="{Binding SetNotificationModeCommand}" CommandParameter="{x:Static chat:ChatNotificationMode.AllMessages}" />
+                        <MenuItem Header="Mentions only" ToggleType="Radio" GroupName="NotificationMode" IsChecked="{Binding IsMentionsOnlyMode, Mode=OneWay}"
+                                  Command="{Binding SetNotificationModeCommand}" CommandParameter="{x:Static chat:ChatNotificationMode.MentionsOnly}" />
+                        <MenuItem Header="Mute" ToggleType="Radio" GroupName="NotificationMode" IsChecked="{Binding IsMuted, Mode=OneWay}"
+                                  Command="{Binding SetNotificationModeCommand}" CommandParameter="{x:Static chat:ChatNotificationMode.Mute}" />
+                      </MenuItem>
                       <Separator />
                       <MenuItem Header="Invite…" Command="{Binding AskToInviteCommand}" IsVisible="{Binding Permissions.Invite}" />
                       <MenuItem Header="Room settings…" Command="{Binding OpenRoomSettingsCommand}" />

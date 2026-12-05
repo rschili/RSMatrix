@@ -11,10 +11,11 @@ public sealed partial class SettingsViewModel : ObservableObject
     private readonly Action<SettingsDialogResult?> _onClosed;
 
     /// <param name="onClosed">Called with the new settings after Save, or null after Cancel.</param>
-    public SettingsViewModel(AppearanceSettings appearance, int idleMinutes, IReadOnlyList<string> fontFamilies,
+    public SettingsViewModel(AppearanceSettings appearance, int idleMinutes, bool playSound, IReadOnlyList<string> fontFamilies,
         Action<SettingsDialogResult?> onClosed)
     {
         _onClosed = onClosed;
+        PlaySound = playSound;
         IdleTime = IdleTimes.FirstOrDefault(t => t.Minutes == idleMinutes) ?? IdleTimes.First(t => t.Minutes == PresenceSettings.DefaultIdleMinutes);
         FontFamilies = fontFamilies.Contains(appearance.FontFamily) ? fontFamilies : [.. fontFamilies, appearance.FontFamily];
         Theme = Themes.FirstOrDefault(t => t.Value == appearance.Theme) ?? Themes[0];
@@ -92,6 +93,9 @@ public sealed partial class SettingsViewModel : ObservableObject
     [ObservableProperty]
     public partial IdleTimeOption IdleTime { get; set; }
 
+    [ObservableProperty]
+    public partial bool PlaySound { get; set; }
+
     [RelayCommand]
     private void Save() => _onClosed(new SettingsDialogResult(new AppearanceSettings
     {
@@ -101,7 +105,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         FontSize = FontSize,
         ShowRoomIcons = ShowRoomIcons,
         ShowRoomPreviews = ShowRoomPreviews,
-    }, IdleTime.Minutes));
+    }, IdleTime.Minutes, PlaySound));
 
     [RelayCommand]
     private void Cancel() => _onClosed(null);
@@ -112,4 +116,5 @@ public sealed record ThemeOption(ThemePreference Value, string Label);
 public sealed record IdleTimeOption(int Minutes, string Label);
 
 /// <param name="IdleMinutes">See <see cref="PresenceSettings.IdleMinutes"/>.</param>
-public sealed record SettingsDialogResult(AppearanceSettings Appearance, int IdleMinutes);
+/// <param name="PlaySound">See <see cref="AppSettings.PlaySound"/>.</param>
+public sealed record SettingsDialogResult(AppearanceSettings Appearance, int IdleMinutes, bool PlaySound);

@@ -79,7 +79,7 @@ public class MatrixDiagnosticsTests
     {
         using var context = new MatrixTestContext(diagnostics: new MatrixDiagnostics(DiagnosticsMode.Unhandled));
         await context.Process("""
-        {"next_batch":"next","account_data":{"events":[{"type":"m.push_rules","content":{}}]},
+        {"next_batch":"next","account_data":{"events":[{"type":"org.example.settings","content":{}}]},
          "rooms":{"join":{"!room:example.org":{"timeline":{"events":[
           {"type":"m.sticker","sender":"@alice:example.org","event_id":"$s","origin_server_ts":1700000000000,"content":{"body":"cat"}},
           {"type":"m.room.message","sender":"@alice:example.org","event_id":"$i","origin_server_ts":1700000000000,
@@ -95,7 +95,7 @@ public class MatrixDiagnosticsTests
 
         var warnings = context.Logs.Where(l => l.Level == LogLevel.Warning).Select(l => l.Message).ToList();
         await Assert.That(warnings).IsEquivalentTo([
-            "Unhandled AccountData: m.push_rules",
+            "Unhandled AccountData: org.example.settings",
             "Unhandled TimelineEvent: m.sticker",
             "Unhandled MsgType: org.example.custom",
             "Unhandled Relation: m.reference",

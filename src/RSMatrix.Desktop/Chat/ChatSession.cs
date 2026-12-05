@@ -212,6 +212,21 @@ public interface IChatSession : IAsyncDisposable
     /// <summary>Marks the room as favourite or takes that back. The change comes as <see cref="RoomUpdated"/>.</summary>
     Task SetFavouriteAsync(string roomId, bool isFavourite, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// The notification settings of the account, shared with the user's other apps. Changes come as <see cref="RoomUpdated"/>
+    /// for every room, since they change rooms' default too.
+    /// </summary>
+    ChatNotificationSettings NotificationSettings { get; }
+
+    /// <summary>Turns notifications on or off for the whole account, on all the user's apps and devices.</summary>
+    Task SetNotificationsEnabledAsync(bool enabled, CancellationToken cancellationToken);
+
+    /// <summary>Sets whether messages from bots notify like other messages, on all the user's apps and devices.</summary>
+    Task SetBotMessagesNotifyAsync(bool notify, CancellationToken cancellationToken);
+
+    /// <summary>Sets which messages of the room notify the user. The change comes as <see cref="RoomUpdated"/>.</summary>
+    Task SetNotificationModeAsync(string roomId, ChatNotificationMode mode, CancellationToken cancellationToken);
+
     /// <summary>Invites a user. Throws <see cref="ArgumentException"/> when the text isn't a user ID.</summary>
     Task InviteAsync(string roomId, string userId, CancellationToken cancellationToken);
 
@@ -358,6 +373,25 @@ public sealed record ChatRoomInfo(string RoomId, string Name, bool IsEncrypted, 
     public string? Alias { get; init; }
     /// <summary>The room was upgraded and continues in a new room, which the user hasn't joined yet.</summary>
     public bool IsUpgraded { get; init; }
+    public ChatNotificationMode NotificationMode { get; init; }
+    /// <summary>What <see cref="ChatNotificationMode.Default"/> means here: all messages or mentions only.</summary>
+    public ChatNotificationMode DefaultNotificationMode { get; init; } = ChatNotificationMode.AllMessages;
+}
+
+/// <param name="Enabled">False when the user turned off notifications for the account.</param>
+/// <param name="BotMessagesNotify">Messages from bots (notices) notify like other messages.</param>
+public sealed record ChatNotificationSettings(bool Enabled, bool BotMessagesNotify);
+
+/// <summary>Which messages of a room notify the user.</summary>
+public enum ChatNotificationMode
+{
+    /// <summary>The room follows the account's default, see <see cref="ChatRoomInfo.DefaultNotificationMode"/>.</summary>
+    Default,
+    /// <summary>Every message, with a sound.</summary>
+    AllMessages,
+    MentionsOnly,
+    /// <summary>Nothing, mentions included.</summary>
+    Mute,
 }
 
 /// <summary>A link to a room.</summary>
@@ -384,6 +418,7 @@ public enum ChatMessageKind
 /// <param name="IsEdited">The text is from an edit.</param>
 /// <param name="IsDeleted">The sender or a moderator deleted the message; its text and content are empty.</param>
 /// <param name="TransactionId">The ID this client sent the message with; null for messages from elsewhere.</param>
+/// <param name="MentionsCurrentUser">The sender mentioned the current user.</param>
 public sealed record ChatMessage(
     string RoomId,
     string EventId,
@@ -398,7 +433,8 @@ public sealed record ChatMessage(
     IReadOnlyList<ChatReaction>? Reactions = null,
     bool IsEdited = false,
     bool IsDeleted = false,
-    string? TransactionId = null);
+    string? TransactionId = null,
+    bool MentionsCurrentUser = false);
 
 /// <param name="Messages">Oldest first.</param>
 /// <param name="HasMore">False when the page reached the start of the room.</param>
