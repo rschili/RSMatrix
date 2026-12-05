@@ -2,7 +2,7 @@
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
-## [Unreleased]
+## [2.2.0] - 2026-12-06
 
 ### Added
 - Desktop app: notification sounds, and notification settings per room ("Notifications" in the room's right-click menu) and for the account. They are stored on the server, so Element shows the same.
