@@ -371,6 +371,52 @@ public class ChatViewModelTests
         await Assert.That(string.Join(",", recent.Keys)).IsEqualTo("🚀,❤️,🍪");
     }
 
+    [Test]
+    public async Task IdentityChanged_StaysVisibleUntilDismissed_AndIsNotOverwrittenByOtherIssues()
+    {
+        var otherRoom = new ChatRoomInfo("!other:example.org", "Other", IsEncrypted: true, IsDirect: false);
+        var bob = new ChatUser("@bob:example.org", "Bob");
+        await using var chat = CreateChat();
+        chat.Apply(new RoomJoined(Room, null));
+        chat.Apply(new RoomJoined(otherRoom, null));
+        chat.SelectedConversation = chat.Rooms.Single(r => r.RoomId == Room.RoomId);
+
+        chat.Apply(new IdentityChanged(Alice, [Room.RoomId, otherRoom.RoomId]));
+        chat.Apply(new IdentityChanged(bob, [Room.RoomId]));
+        chat.Apply(new IssueReported("Some messages couldn't be decrypted.", Room.RoomId));
+        chat.Apply(new IssueReported("General failure.", null));
+
+        await Assert.That(chat.IdentityChangeNotices.Count).IsEqualTo(2);
+        await Assert.That(chat.IdentityChangeNotices[0].UserId).IsEqualTo(Alice.UserId);
+        await Assert.That(chat.IdentityChangeNotices[1].UserId).IsEqualTo(bob.UserId);
+        await Assert.That(chat.Issue).IsEqualTo("Some messages couldn't be decrypted.");
+
+        chat.DismissIssueCommand.Execute(null);
+        await Assert.That(chat.IdentityChangeNotices.Count).IsEqualTo(2);
+
+        chat.DismissIdentityChangeCommand.Execute(chat.IdentityChangeNotices[0]);
+        await Assert.That(chat.IdentityChangeNotices.Select(n => n.UserId).Single()).IsEqualTo(bob.UserId);
+
+        // Still visible in the other room until dismissed there.
+        chat.SelectedConversation = chat.Rooms.Single(r => r.RoomId == otherRoom.RoomId);
+        await Assert.That(chat.IdentityChangeNotices.Select(n => n.UserId).Single()).IsEqualTo(Alice.UserId);
+    }
+
+    [Test]
+    public async Task IdentityChanged_WithoutKnownRooms_ShowsUntilDismissed()
+    {
+        await using var chat = CreateChat();
+        chat.Apply(new RoomJoined(Room, null));
+        chat.SelectedConversation = chat.Rooms.Single();
+
+        chat.Apply(new IdentityChanged(Alice, []));
+        chat.Apply(new IssueReported("Other error", null));
+
+        await Assert.That(chat.IdentityChangeNotices.Select(n => n.UserId).Single()).IsEqualTo(Alice.UserId);
+        chat.DismissIdentityChangeCommand.Execute(chat.IdentityChangeNotices[0]);
+        await Assert.That(chat.IdentityChangeNotices.Count).IsEqualTo(0);
+    }
+
     private static ChatViewModel CreateChat(string? roomIdToOpenAtStart = null)
         => new(new TestChatSession(), _ => { }, getNow: () => Noon) { RoomIdToOpenAtStart = roomIdToOpenAtStart };
 

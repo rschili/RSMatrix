@@ -336,22 +336,52 @@ public abstract partial class ConversationViewModel : ObservableObject
                 TransactionId: transactionId);
         var pending = CreateMessageViewModel(message);
         pending.IsPending = true;
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(Chat.Lifetime);
+        var upload = new UploadProgressViewModel(file.Size, () =>
+        {
+            try
+            {
+                cancellation.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+        });
+        pending.Upload = upload;
+        var progress = new Progress<long>(upload.Report);
+        var trackedFile = file with { OpenContent = () => new ReadProgressStream(file.OpenContent(), progress) };
         Timeline.Append(pending);
         OnMessageAdded(message);
-        await DeliverAsync(pending, () => Chat.Session.SendFileAsync(Room.RoomId, file, replyTo, ThreadRootId, transactionId, CancellationToken.None));
+        await DeliverAsync(pending,
+            () => Chat.Session.SendFileAsync(Room.RoomId, trackedFile, replyTo, ThreadRootId, transactionId, cancellation.Token),
+            cancellation.Token, localUri);
     }
 
     private static string NewTransactionId() => Guid.NewGuid().ToString("N");
 
-    private async Task DeliverAsync(MessageViewModel pending, Func<Task<string>> send)
+    internal virtual void RemovePending(MessageViewModel pending) => Timeline.Remove(pending);
+
+    private async Task DeliverAsync(MessageViewModel pending, Func<Task<string>> send,
+        CancellationToken cancellationToken = default, string? localUri = null)
     {
         try
         {
             var eventId = await send();
             Timeline.ConfirmSent(pending, eventId);
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            pending.Upload = null;
+            if (pending.IsSent)
+                return;
+            RemovePending(pending);
+            Room.RefreshPreview();
+            if (localUri != null)
+                Chat.Media.RemoveLocalFile(localUri);
+        }
         catch (Exception ex)
         {
+            pending.Upload = null;
             // The sync's echo may have confirmed it already.
             if (pending.IsSent)
                 return;

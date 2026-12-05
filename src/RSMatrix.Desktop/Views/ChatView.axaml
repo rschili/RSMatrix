@@ -278,6 +278,23 @@
             </Button>
           </Grid>
         </Border>
+        <ItemsControl ItemsSource="{Binding IdentityChangeNotices}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate DataType="vm:IdentityChangeNotice">
+              <Border Classes="banner">
+                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                  <Path Classes="icon warning" Data="{StaticResource WarningIcon}" />
+                  <TextBlock Grid.Column="1" Text="{Binding Text}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                  <Button Grid.Column="2" Classes="icon" Padding="4" ToolTip.Tip="Dismiss"
+                          Command="{Binding $parent[views:ChatView].((vm:ChatViewModel)DataContext).DismissIdentityChangeCommand}"
+                          CommandParameter="{Binding}">
+                    <Path Classes="icon" Width="12" Height="12" Data="{StaticResource CloseIcon}" />
+                  </Button>
+                </Grid>
+              </Border>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
         <controls:NoteView Margin="20,10,20,0" Text="{Binding SelectedConversation.Room.DirectChatNote, FallbackValue={x:Null}}"
                            IsVisible="{Binding SelectedConversation.Room.DirectChatNote, Converter={x:Static ObjectConverters.IsNotNull}, FallbackValue=False}" />
       </StackPanel>
@@ -496,6 +513,7 @@
     <ContentControl x:Name="MessageSourceHost" Grid.ColumnSpan="4" Content="{Binding MessageSource}" />
     <ContentControl x:Name="DeviceVerificationRequestHost" Grid.ColumnSpan="4" Content="{Binding DeviceVerificationRequest}" />
     <ContentControl x:Name="RecoveryKeyHost" Grid.ColumnSpan="4" Content="{Binding RecoveryKey}" />
+    <ContentControl x:Name="ChangePasswordHost" Grid.ColumnSpan="4" Content="{Binding ChangePassword}" />
     <Panel Grid.ColumnSpan="4" IsVisible="{Binding Question, Converter={x:Static ObjectConverters.IsNotNull}}">
       <views:QuestionDialog />
     </Panel>

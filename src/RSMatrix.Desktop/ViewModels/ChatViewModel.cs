@@ -141,7 +141,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
 
     /// <summary>The room or thread shown on the right.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(WindowTitle), nameof(SelectedSidebarEntry), nameof(Issue))]
+    [NotifyPropertyChangedFor(nameof(WindowTitle), nameof(SelectedSidebarEntry), nameof(Issue), nameof(IdentityChangeNotices))]
     public partial ConversationViewModel? SelectedConversation { get; set; }
 
     /// <summary>
@@ -492,6 +492,28 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             RequestComposerFocus();
         });
         RecoveryKey = dialog;
+    }
+
+    /// <summary>The open Change password dialog, if any.</summary>
+    [ObservableProperty]
+    public partial ChangePasswordViewModel? ChangePassword { get; private set; }
+
+    internal void OpenChangePassword()
+    {
+        ChangePasswordViewModel? dialog = null;
+        dialog = new ChangePasswordViewModel(_session, _lifetime.Token, signedOutOthers =>
+        {
+            if (signedOutOthers && AccountSettings != null)
+                _ = AccountSettings.Devices.LoadAsync();
+        }, () =>
+        {
+            if (ChangePassword != dialog)
+                return;
+            ChangePassword = null;
+            if (AccountSettings == null)
+                RequestComposerFocus();
+        });
+        ChangePassword = dialog;
     }
 
     /// <summary>The question shown over the chat, if any. Further questions wait until it is answered.</summary>
@@ -891,9 +913,40 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     }
 
     private string? _generalIssue;
+    private readonly List<IdentityChangeNotice> _generalIdentityChanges = [];
 
     /// <summary>The latest problem of the open room, or else the latest one that concerns no room, until dismissed.</summary>
     public string? Issue => SelectedConversation?.Room.Issue ?? _generalIssue;
+
+    /// <summary>
+    /// Active notices about other users whose encryption changed, separate from <see cref="Issue"/> so other messages
+    /// don't overwrite them.
+    /// </summary>
+    public IReadOnlyList<IdentityChangeNotice> IdentityChangeNotices => SelectedConversation?.Room is { } room
+        ? [.. room.IdentityChanges, .. _generalIdentityChanges.Where(n => !room.IdentityChanges.Any(r => r.UserId == n.UserId))]
+        : [.. _generalIdentityChanges];
+
+    private void RecordIdentityChange(IdentityChanged changed)
+    {
+        var name = changed.User.DisplayName == changed.User.UserId
+            ? changed.User.UserId
+            : $"{changed.User.DisplayName} ({changed.User.UserId})";
+        var text = $"{name}'s encryption changed. Only messages from their new devices are trusted now.";
+        var placedInRoom = false;
+        foreach (var roomId in changed.RoomIds)
+        {
+            if (!_roomsById.TryGetValue(roomId, out var room))
+                continue;
+            room.AddIdentityChange(new IdentityChangeNotice(changed.User.UserId, roomId, text));
+            placedInRoom = true;
+        }
+        if (!placedInRoom)
+        {
+            _generalIdentityChanges.RemoveAll(existing => existing.UserId == changed.User.UserId);
+            _generalIdentityChanges.Add(new IdentityChangeNotice(changed.User.UserId, null, text));
+        }
+        OnPropertyChanged(nameof(IdentityChangeNotices));
+    }
 
     /// <summary>Reads session events until the session ends. Runs on the UI thread.</summary>
     public async Task RunAsync()
@@ -940,6 +993,9 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
                 break;
             case IgnoredUsersChanged:
                 OnIgnoredUsersChanged();
+                break;
+            case InvitesBlockedChanged:
+                AccountSettings?.RefreshInvitesBlocked();
                 break;
             case SpacesChanged changed:
                 ApplySpaces(changed.Spaces);
@@ -992,6 +1048,9 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
                 break;
             case ReceiptReceived receipt when _roomsById.TryGetValue(receipt.RoomId, out var room):
                 room.Timeline.Messages.ApplyReceipt(receipt.EventId, receipt.User);
+                break;
+            case IdentityChanged changed:
+                RecordIdentityChange(changed);
                 break;
             case IssueReported issue:
                 ReportIssue(issue.Message, issue.RoomId is { } issueRoomId ? _roomsById.GetValueOrDefault(issueRoomId) : null);
@@ -1146,6 +1205,18 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         else
             _generalIssue = null;
         OnPropertyChanged(nameof(Issue));
+    }
+
+    [RelayCommand]
+    private void DismissIdentityChange(IdentityChangeNotice? notice)
+    {
+        if (notice == null)
+            return;
+        if (notice.RoomId is { } roomId && _roomsById.TryGetValue(roomId, out var room))
+            room.DismissIdentityChange(notice.UserId);
+        else
+            _generalIdentityChanges.RemoveAll(existing => existing.UserId == notice.UserId);
+        OnPropertyChanged(nameof(IdentityChangeNotices));
     }
 
     [RelayCommand]
@@ -1357,3 +1428,6 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         }
     }
 }
+
+/// <summary>A banner telling the user that someone's encryption changed, shown until dismissed.</summary>
+public sealed record IdentityChangeNotice(string UserId, string? RoomId, string Text);

@@ -133,6 +133,10 @@ public sealed partial class MessageViewModel : TimelineItemViewModel
     [ObservableProperty]
     public partial bool IsPending { get; set; }
 
+    /// <summary>Set while a file or image is uploading, with progress and a cancel action.</summary>
+    [ObservableProperty]
+    public partial UploadProgressViewModel? Upload { get; internal set; }
+
     /// <summary>The message lights up for a moment after jumping to it.</summary>
     [ObservableProperty]
     public partial bool IsHighlighted { get; set; }
@@ -264,6 +268,35 @@ public sealed partial class MessageViewModel : TimelineItemViewModel
             return new MessageDocument([new ParagraphBlock([prefix, .. first.Inlines]), .. content.Blocks.Skip(1)]);
         return new MessageDocument([new ParagraphBlock([prefix]), .. content.Blocks]);
     }
+}
+
+/// <summary>Progress and cancellation for a file or image that is being uploaded.</summary>
+public sealed partial class UploadProgressViewModel : ObservableObject
+{
+    private readonly Action _cancel;
+
+    public UploadProgressViewModel(long totalBytes, Action cancel)
+    {
+        TotalBytes = totalBytes;
+        _cancel = cancel;
+    }
+
+    public long TotalBytes { get; }
+
+    public bool IsIndeterminate => TotalBytes <= 0;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(StatusText))]
+    public partial long UploadedBytes { get; private set; }
+
+    public string StatusText => TotalBytes > 0
+        ? $"Uploading {Controls.FileRowView.FormatSize(Math.Min(UploadedBytes, TotalBytes))} of {Controls.FileRowView.FormatSize(TotalBytes)}"
+        : "Uploading…";
+
+    internal void Report(long bytes) => UploadedBytes = TotalBytes > 0 ? Math.Min(bytes, TotalBytes) : bytes;
+
+    [RelayCommand]
+    private void Cancel() => _cancel();
 }
 
 /// <summary>All users who reacted to a message with the same key.</summary>
@@ -568,6 +601,7 @@ public sealed class RoomTimeline(RoomMessages messages, Func<DateOnly> getToday)
         if (pending.IsSent)
             return;
         pending.IsPending = false;
+        pending.Upload = null;
         // A send that failed after the server got the message: the echo shows it arrived.
         pending.SendError = null;
         if (Messages.Contains(eventId))
@@ -591,7 +625,7 @@ public sealed class RoomTimeline(RoomMessages messages, Func<DateOnly> getToday)
         return true;
     }
 
-    private void Remove(MessageViewModel message)
+    internal void Remove(MessageViewModel message)
     {
         var index = Items.IndexOf(message);
         if (index < 0)

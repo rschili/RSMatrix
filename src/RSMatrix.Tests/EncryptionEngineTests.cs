@@ -449,6 +449,7 @@ public class EncryptionEngineTests
         await fixture.Context.Room().SendMessageAsync("second");
 
         var issue = ClientIssueTests.ReadAll(fixture.Context.Client).Single(i => i.Kind == ClientIssueKind.IdentityChanged);
+        await Assert.That(issue.UserId?.Full).IsEqualTo("@alice:example.org");
         await Assert.That(issue.Message.Contains("@alice:example.org")).IsTrue();
         await Assert.That(fixture.Store.Data.PinnedMasterKeys["@alice:example.org"])
             .IsEqualTo(CryptoPrimitives.ToBase64(fixture.AliceIdentity.Master.PublicKey));

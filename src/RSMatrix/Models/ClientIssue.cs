@@ -28,16 +28,21 @@ public sealed class ClientIssue
     /// <summary>The user involved, like the sender of an undecryptable event.</summary>
     public RoomUser? User { get; }
 
+    /// <summary>The ID of the user involved, even when the issue concerns no single room.</summary>
+    public MatrixId? UserId { get; }
+
     public string? EventId { get; }
 
     public Exception? Exception { get; }
 
-    internal ClientIssue(ClientIssueKind kind, string message, Room? room, RoomUser? user, string? eventId, Exception? exception)
+    internal ClientIssue(ClientIssueKind kind, string message, Room? room, RoomUser? user, MatrixId? userId,
+        string? eventId, Exception? exception)
     {
         Kind = kind;
         Message = message;
         Room = room;
         User = user;
+        UserId = userId;
         EventId = eventId;
         Exception = exception;
     }

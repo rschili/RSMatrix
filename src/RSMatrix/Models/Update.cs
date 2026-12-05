@@ -1,7 +1,7 @@
 namespace RSMatrix.Models;
 
 /// <summary>Everything the client receives, as one of a few small records.</summary>
-public union Update(NewMessage, MessageChanged, RoomChanged, SpaceChanged, PresenceChanged, ProfileChanged, IgnoredUsersChanged, NotificationSettingsChanged, Request, ConnectionChanged, EncryptionChanged, ClientIssue);
+public union Update(NewMessage, MessageChanged, RoomChanged, SpaceChanged, PresenceChanged, ProfileChanged, IgnoredUsersChanged, InvitesBlockedChanged, NotificationSettingsChanged, Request, ConnectionChanged, EncryptionChanged, ClientIssue);
 
 public sealed record NewMessage(Message Message);
 
@@ -64,6 +64,12 @@ public sealed record ProfileChanged(User User);
 /// <see cref="MatrixClient.IgnoreUserAsync"/>, don't report it.
 /// </summary>
 public sealed record IgnoredUsersChanged;
+
+/// <summary>
+/// Another app changed whether room invites are blocked. <see cref="MatrixClient.InvitesBlocked"/> already holds the
+/// new value. Calls on this client, like <see cref="MatrixClient.SetInvitesBlockedAsync"/>, don't report it.
+/// </summary>
+public sealed record InvitesBlockedChanged;
 
 /// <summary>
 /// The user's notification settings changed, in this app or another: <see cref="MatrixClient.NotificationSettings"/>,

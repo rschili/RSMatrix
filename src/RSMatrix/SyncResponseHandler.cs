@@ -1210,6 +1210,21 @@ internal sealed class SyncResponseHandler(MatrixClient client)
                     }
                     continue;
                 }
+                if (roomId == null && ev.Type == "m.invite_permission_config")
+                {
+                    // Our own changes are applied already, so only those from other apps differ.
+                    var blocked = ev.Content is { ValueKind: JsonValueKind.Object } root &&
+                        root.TryGetProperty("default_action", out var action) &&
+                        action.ValueKind == JsonValueKind.String &&
+                        action.GetString() == "block";
+                    if (blocked != client.InvitesBlocked)
+                    {
+                        client.InvitesBlocked = blocked;
+                        if (_hasSynced)
+                            updates.Add(new InvitesBlockedChanged());
+                    }
+                    continue;
+                }
                 Diagnostics.ReportUnhandled(client.Logger, kind, ev.Type, ev);
             }
             catch (Exception ex) when (MatrixClient.IsEventError(ex))

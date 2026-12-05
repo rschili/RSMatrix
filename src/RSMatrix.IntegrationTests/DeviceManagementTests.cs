@@ -1,3 +1,4 @@
+using RSMatrix.Http;
 using RSMatrix.Models;
 
 namespace RSMatrix.IntegrationTests;
@@ -33,5 +34,56 @@ public class DeviceManagementTests
         devices = await first.GetDevicesAsync();
         await Assert.That(devices.Select(d => d.DeviceId)).DoesNotContain(unverifiedDevice);
         await Assert.That(devices.Select(d => d.DeviceId)).Contains(verifiedDevice);
+    }
+
+    [Test]
+    public async Task ChangePassword_ChangesThePassword_AndSignsOutOtherDevices()
+    {
+        await using var server = new LocalHomeserver();
+        var user = await server.RegisterUserAsync("pwuser");
+        var first = await server.LoginClientAsync(user, Path.Combine(server.StoreRoot, "first"), $"FIRST{Guid.NewGuid():N}");
+        var otherDevice = $"OTHER{Guid.NewGuid():N}";
+        await server.LoginClientAsync(user, Path.Combine(server.StoreRoot, "other"), otherDevice);
+
+        await Assert.That(first.Capabilities.ChangePassword).IsTrue();
+        await Assert.That(async () => await first.ChangePasswordAsync("wrong-password", "new-test-password-123"))
+            .Throws<ArgumentException>().WithMessageContaining("The password is wrong.");
+
+        const string newPassword = "new-test-password-123";
+        await first.ChangePasswordAsync(LocalHomeserver.Password, newPassword, signOutOtherDevices: true);
+
+        var devices = await first.GetDevicesAsync();
+        await Assert.That(devices.Select(d => d.DeviceId)).DoesNotContain(otherDevice);
+
+        var fullUserId = first.CurrentUser.UserId.Full;
+        await using var relogin = await MatrixClient.LoginAsync(fullUserId, newPassword, CancellationToken.None,
+            deviceId: $"RELOGIN{Guid.NewGuid():N}", homeserver: server.BaseUri);
+        await Assert.That(relogin.CurrentUser.UserId.Full).IsEqualTo(fullUserId);
+    }
+
+    [Test]
+    public async Task BlockInvites_RejectsInvitesWithMInviteBlocked_UntilUnblocked()
+    {
+        await using var server = new LocalHomeserver();
+        var alice = await server.RegisterUserAsync("invblocka");
+        var bob = await server.RegisterUserAsync("invblockb");
+        var aliceClient = await server.LoginClientAsync(alice);
+        var bobClient = await server.LoginClientAsync(bob);
+
+        await Assert.That(aliceClient.Capabilities.BlockInvites).IsTrue();
+        await Assert.That(aliceClient.InvitesBlocked).IsFalse();
+
+        await aliceClient.SetInvitesBlockedAsync(true);
+        await Assert.That(aliceClient.InvitesBlocked).IsTrue();
+
+        var room = await bobClient.CreateRoomAsync("Invite Block Test");
+        var aliceId = aliceClient.CurrentUser.UserId;
+        var error = await Assert.That(async () => await room.InviteAsync(aliceId)).Throws<MatrixResponseException>();
+        await Assert.That(error!.ErrorCode).IsEqualTo("M_INVITE_BLOCKED");
+
+        await aliceClient.SetInvitesBlockedAsync(false);
+        await Assert.That(aliceClient.InvitesBlocked).IsFalse();
+
+        await room.InviteAsync(aliceId);
     }
 }

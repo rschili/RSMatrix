@@ -41,6 +41,9 @@ public sealed class MatrixClient : IAsyncDisposable
     internal HttpClientParameters HttpClientParameters { get; private set; }
     internal Capabilities ServerCapabilities { get; private set; }
 
+    /// <summary>What the homeserver lets the current user do, read once at login and resume.</summary>
+    public ServerCapabilities Capabilities { get; }
+
     /// <summary>The ID of our sync filter on the server, set during initialization.</summary>
     internal string? FilterId { get; private set; }
 
@@ -213,6 +216,27 @@ public sealed class MatrixClient : IAsyncDisposable
         Logger.LogInformation("Deleted device {DeviceId}.", deviceId);
     }
 
+    /// <summary>
+    /// Changes the account's password. Servers ask for the current password; servers that want a confirmation in the
+    /// browser instead are not supported. See <see cref="Capabilities"/> (<see cref="ServerCapabilities.ChangePassword"/>).
+    /// </summary>
+    /// <param name="signOutOtherDevices">Signs out all other devices of the account when true. This device stays signed in.</param>
+    /// <exception cref="ArgumentException">The server refused the current password.</exception>
+    /// <exception cref="InvalidOperationException">The server wants a confirmation other than the password.</exception>
+    public async Task ChangePasswordAsync(string currentPassword, string newPassword, bool signOutOtherDevices = true,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(currentPassword);
+        ArgumentException.ThrowIfNullOrEmpty(newPassword);
+        ObjectDisposedException.ThrowIf(_disposed != 0, this);
+        await UserInteractiveAuth.SendWithPasswordAsync(
+            auth => MatrixHelper.ChangePasswordAsync(HttpClientParameters, newPassword, signOutOtherDevices, auth, cancellationToken),
+            CurrentUser.UserId.Full, currentPassword, "change the password").ConfigureAwait(false);
+        if (_password != null)
+            _password = newPassword;
+        Logger.LogInformation("Changed the account password (sign out other devices: {SignOutOtherDevices}).", signOutOtherDevices);
+    }
+
     private EncryptionEngine RequireEncryption()
         => Encryption ?? throw new InvalidOperationException("Encryption needs a store directory; log in with one.");
 
@@ -344,6 +368,40 @@ public sealed class MatrixClient : IAsyncDisposable
     }
 
     private static readonly SpecVersion ProfileFieldDeletionVersion = new(1, 16, null, null);
+    private static readonly SpecVersion InviteBlockingVersion = new(1, 18, null, null);
+
+    private volatile bool _invitesBlocked;
+
+    /// <summary>
+    /// Whether room invites are blocked for the account, from <c>m.invite_permission_config</c>. Changes from other apps
+    /// come as <see cref="InvitesBlockedChanged"/>.
+    /// </summary>
+    public bool InvitesBlocked
+    {
+        get => _invitesBlocked;
+        internal set => _invitesBlocked = value;
+    }
+
+    /// <summary>
+    /// Blocks or allows room invites for the account, through <c>m.invite_permission_config</c>. When blocked, the server
+    /// rejects invites to this user with <c>M_INVITE_BLOCKED</c>. See <see cref="Capabilities"/>
+    /// (<see cref="ServerCapabilities.BlockInvites"/>).
+    /// </summary>
+    public async Task SetInvitesBlockedAsync(bool blocked, CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed != 0, this);
+        // Starts from the server's copy, so fields other apps added stay.
+        var current = await MatrixHelper.GetAccountDataAsync(HttpClientParameters, CurrentUser.UserId, "m.invite_permission_config", cancellationToken)
+            .ConfigureAwait(false);
+        var content = current is { ValueKind: JsonValueKind.Object } existing ? JsonObject.Create(existing)! : new JsonObject();
+        if (blocked)
+            content["default_action"] = "block";
+        else
+            content.Remove("default_action");
+        await MatrixHelper.PutAccountDataAsync(HttpClientParameters, CurrentUser.UserId, "m.invite_permission_config", content, cancellationToken)
+            .ConfigureAwait(false);
+        _invitesBlocked = blocked;
+    }
 
     /// <summary>From m.push_rules. Replaced as a whole by the sync.</summary>
     internal PushRules PushRules { get; set; } = PushRules.Empty;
@@ -487,7 +545,8 @@ public sealed class MatrixClient : IAsyncDisposable
     private MatrixClient(HttpClientParameters parameters,
         MatrixId userId,
         IList<SpecVersion> supportedSpecVersions,
-        Capabilities capabilities)
+        Capabilities capabilities,
+        IReadOnlyDictionary<string, bool>? unstableFeatures = null)
     {
         HttpClientParameters = parameters ?? throw new ArgumentNullException(nameof(parameters));
         ArgumentNullException.ThrowIfNull(userId);
@@ -496,6 +555,12 @@ public sealed class MatrixClient : IAsyncDisposable
         CurrentUser = GetOrAddUser(userId);
         SupportedSpecVersions = supportedSpecVersions ?? throw new ArgumentNullException(nameof(supportedSpecVersions));
         ServerCapabilities = capabilities ?? throw new ArgumentNullException(nameof(capabilities));
+        var blockInvites = SupportedSpecVersions.Any(v => v.CompareTo(InviteBlockingVersion) >= 0)
+            || (unstableFeatures?.TryGetValue("org.matrix.msc4380.stable", out var supported) == true && supported);
+        Capabilities = new ServerCapabilities(
+            ChangePassword: ServerCapabilities.ChangePassword?.Enabled ?? true,
+            SetDisplayName: ServerCapabilities.SetDisplayName?.Enabled ?? true,
+            BlockInvites: blockInvites);
         EventReader = new TimelineEventReader(this);
         SyncHandler = new SyncResponseHandler(this);
     }
@@ -707,7 +772,7 @@ public sealed class MatrixClient : IAsyncDisposable
         var serverCapabilities = await MatrixRetry.ExecuteAsync(http, "Fetching capabilities",
             () => MatrixHelper.FetchCapabilitiesAsync(http)).ConfigureAwait(false);
         var maxUploadSize = await FetchMaxUploadSizeAsync(http).ConfigureAwait(false);
-        var client = new MatrixClient(http, userId, parsedVersions, serverCapabilities.Capabilities)
+        var client = new MatrixClient(http, userId, parsedVersions, serverCapabilities.Capabilities, versions.UnstableFeatures)
         {
             MaxUploadSize = maxUploadSize,
             _password = password,
@@ -1069,10 +1134,15 @@ public sealed class MatrixClient : IAsyncDisposable
     internal void ReportIssue(ClientIssueKind kind, string message, Room? room = null, string? userId = null,
         string? eventId = null, Exception? exception = null)
     {
+        MatrixId? parsedUserId = null;
         RoomUser? user = null;
-        if (room != null && userId != null && UserId.TryParse(userId, out var parsedUserId) && parsedUserId != null)
-            user = GetOrAddUser(GetOrAddUser(parsedUserId), room);
-        _updates.Writer.TryWrite(new ClientIssue(kind, message, room, user, eventId, exception));
+        if (userId != null && UserId.TryParse(userId, out var id) && id != null)
+        {
+            parsedUserId = id;
+            if (room != null)
+                user = GetOrAddUser(GetOrAddUser(id), room);
+        }
+        _updates.Writer.TryWrite(new ClientIssue(kind, message, room, user, parsedUserId, eventId, exception));
     }
 
     internal User GetOrAddUser(MatrixId id)

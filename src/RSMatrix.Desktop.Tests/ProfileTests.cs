@@ -1,3 +1,4 @@
+using RSMatrix.Desktop.Chat;
 using RSMatrix.Desktop.ViewModels;
 
 namespace RSMatrix.Desktop.Tests;
@@ -33,5 +34,96 @@ public class ProfileTests
         await Assert.That(profile.ErrorText).IsEqualTo("That file isn't a picture.");
         await Assert.That(profile.NewPicture).IsNull();
         await Assert.That(profile.SaveCommand.CanExecute(null)).IsFalse();
+    }
+
+    [Test]
+    public async Task ChangePassword_ValidatesMatch_CallsSession_AndClosesDialog()
+    {
+        var session = new AccountActionsSession();
+        await using var chat = new ChatViewModel(session, _ => { });
+        chat.OpenAccountSettingsCommand.Execute(null);
+        await Assert.That(chat.AccountSettings!.Profile.CanChangePassword).IsTrue();
+
+        chat.AccountSettings.Profile.ChangePasswordCommand.Execute(null);
+        var dialog = chat.ChangePassword!;
+        dialog.CurrentPassword = "old";
+        dialog.NewPassword = "new-1";
+        dialog.ConfirmPassword = "new-2";
+
+        await dialog.SaveCommand.ExecuteAsync(null);
+        await Assert.That(dialog.ErrorText).IsEqualTo("The new passwords don't match.");
+        await Assert.That(chat.ChangePassword).IsSameReferenceAs(dialog);
+
+        dialog.ConfirmPassword = "new-1";
+        dialog.SignOutOtherDevices = false;
+        await dialog.SaveCommand.ExecuteAsync(null);
+
+        await Assert.That(chat.ChangePassword).IsNull();
+        await Assert.That(session.PasswordChange).IsEqualTo(("old", "new-1", false));
+    }
+
+    [Test]
+    public async Task ChangePassword_IsHiddenWhenServerDisablesIt()
+    {
+        var session = new AccountActionsSession { AllowPasswordChange = false };
+        await using var chat = new ChatViewModel(session, _ => { });
+        chat.OpenAccountSettingsCommand.Execute(null);
+
+        await Assert.That(chat.AccountSettings!.Profile.CanChangePassword).IsFalse();
+    }
+
+    [Test]
+    public async Task InvitesBlocked_Saves_RevertsOnError_AndFollowsRemoteChanges()
+    {
+        var session = new AccountActionsSession();
+        await using var chat = new ChatViewModel(session, _ => { });
+        chat.OpenAccountSettingsCommand.Execute(null);
+        var settings = chat.AccountSettings!;
+
+        await Assert.That(settings.CanBlockInvites).IsTrue();
+        await Assert.That(settings.InvitesBlocked).IsFalse();
+
+        settings.InvitesBlocked = true;
+        await WaitUntil(() => !settings.IsSavingInvitesBlocked);
+        await Assert.That(session.InvitesBlocked).IsTrue();
+        await Assert.That(settings.InvitesBlockedError).IsNull();
+
+        session.FailSetInvitesBlocked = true;
+        settings.InvitesBlocked = false;
+        await WaitUntil(() => !settings.IsSavingInvitesBlocked);
+        await Assert.That(settings.InvitesBlocked).IsTrue();
+        await Assert.That(settings.InvitesBlockedError).Contains("boom");
+
+        session.InvitesBlocked = false;
+        chat.Apply(new InvitesBlockedChanged(false));
+        await Assert.That(settings.InvitesBlocked).IsFalse();
+    }
+
+    private static async Task WaitUntil(Func<bool> condition)
+    {
+        for (var i = 0; i < 100 && !condition(); i++)
+            await Task.Delay(10);
+    }
+
+    private sealed class AccountActionsSession : TestChatSession
+    {
+        public bool AllowPasswordChange { get; init; } = true;
+        public bool FailSetInvitesBlocked { get; set; }
+        public (string Current, string New, bool SignOutOthers)? PasswordChange { get; private set; }
+
+        public override bool CanChangePassword => AllowPasswordChange;
+
+        public override Task ChangePasswordAsync(string currentPassword, string newPassword, bool signOutOtherDevices, CancellationToken cancellationToken)
+        {
+            PasswordChange = (currentPassword, newPassword, signOutOtherDevices);
+            return Task.CompletedTask;
+        }
+
+        public override Task SetInvitesBlockedAsync(bool blocked, CancellationToken cancellationToken)
+        {
+            if (FailSetInvitesBlocked)
+                throw new InvalidOperationException("boom");
+            return base.SetInvitesBlockedAsync(blocked, cancellationToken);
+        }
     }
 }

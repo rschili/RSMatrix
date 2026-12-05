@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using SkiaSharp;
 
 namespace RSMatrix.Desktop.Content;
@@ -57,11 +58,209 @@ public static class ImageShrinker
         return new EncodedImage(data.ToArray(), transparent ? "image/png" : "image/jpeg", upright.Width, upright.Height);
     }
 
+    /// <summary>
+    /// Removes EXIF, XMP and similar metadata from JPEG, PNG and WebP images without re-encoding pixels when possible.
+    /// Non-animated images with a stored rotation are turned upright first so removing EXIF doesn't leave them sideways.
+    /// </summary>
+    public static byte[] StripMetadata(byte[] content)
+    {
+        using var codec = SKCodec.Create(new SKMemoryStream(content));
+        if (codec == null)
+            return content;
+        if (codec.FrameCount <= 1 && codec.EncodedOrigin is not (SKEncodedOrigin.Default or SKEncodedOrigin.TopLeft)
+            && TryReencodeUpright(codec) is { } oriented)
+            return oriented;
+        return codec.EncodedFormat switch
+        {
+            SKEncodedImageFormat.Jpeg => StripJpegMetadata(content) ?? (codec.FrameCount <= 1 ? TryReencodeUpright(codec) : null) ?? content,
+            SKEncodedImageFormat.Png => StripPngMetadata(content),
+            SKEncodedImageFormat.Webp => StripWebpMetadata(content),
+            _ => content,
+        };
+    }
+
+    private static byte[]? TryReencodeUpright(SKCodec codec)
+    {
+        var quality = codec.EncodedFormat switch
+        {
+            SKEncodedImageFormat.Jpeg => JpegQuality,
+            SKEncodedImageFormat.Png => 100,
+            SKEncodedImageFormat.Webp => 90,
+            _ => -1,
+        };
+        if (quality < 0)
+            return null;
+        using var decoded = SKBitmap.Decode(codec);
+        if (decoded == null)
+            return null;
+        using var rgba = ToRgba(decoded);
+        using var upright = Orient(rgba, codec.EncodedOrigin);
+        using var data = upright.Encode(codec.EncodedFormat, quality);
+        return data?.ToArray();
+    }
+
+    private static byte[]? StripJpegMetadata(byte[] content)
+    {
+        if (content.Length < 4 || content[0] != 0xFF || content[1] != 0xD8)
+            return null;
+        using var output = new MemoryStream(content.Length);
+        output.Write(content, 0, 2);
+        var pos = 2;
+        var stripped = false;
+        while (pos < content.Length)
+        {
+            if (content[pos] != 0xFF)
+                return null;
+            while (pos < content.Length && content[pos] == 0xFF)
+                pos++;
+            if (pos >= content.Length)
+                return null;
+            var marker = content[pos++];
+            if (marker == 0xD9)
+            {
+                output.WriteByte(0xFF);
+                output.WriteByte(0xD9);
+                return stripped || pos < content.Length ? output.ToArray() : content;
+            }
+            if (marker is 0x01 or (>= 0xD0 and <= 0xD7) or 0xD8)
+            {
+                output.WriteByte(0xFF);
+                output.WriteByte(marker);
+                continue;
+            }
+            if (pos + 2 > content.Length)
+                return null;
+            var length = (content[pos] << 8) | content[pos + 1];
+            if (length < 2 || pos + length > content.Length)
+                return null;
+            var segmentStart = pos;
+            pos += length;
+
+            if (marker == 0xDA)
+            {
+                output.WriteByte(0xFF);
+                output.WriteByte(0xDA);
+                output.Write(content, segmentStart, length);
+                var scanStart = pos;
+                while (pos < content.Length)
+                {
+                    if (content[pos] != 0xFF)
+                    {
+                        pos++;
+                        continue;
+                    }
+                    var ffPos = pos;
+                    while (pos < content.Length && content[pos] == 0xFF)
+                        pos++;
+                    if (pos >= content.Length)
+                        return null;
+                    var next = content[pos];
+                    // Byte stuffing (0x00) and restart markers (0xD0..0xD7) stay inside the scan data.
+                    if (next == 0x00 || next is >= 0xD0 and <= 0xD7)
+                    {
+                        pos++;
+                        continue;
+                    }
+                    pos = ffPos;
+                    break;
+                }
+                output.Write(content, scanStart, pos - scanStart);
+                continue;
+            }
+
+            if (ShouldStripJpegMarker(marker, content.AsSpan(segmentStart + 2, length - 2)))
+            {
+                stripped = true;
+                continue;
+            }
+            output.WriteByte(0xFF);
+            output.WriteByte(marker);
+            output.Write(content, segmentStart, length);
+        }
+        return null;
+    }
+
+    private static bool ShouldStripJpegMarker(byte marker, ReadOnlySpan<byte> payload) => marker switch
+    {
+        0xE1 => true, // APP1: EXIF and XMP
+        0xE2 => !payload.StartsWith("ICC_PROFILE\0"u8), // keep color profiles, drop thumbnails/MPF
+        >= 0xE3 and <= 0xED => true, // APP3..APP13 (IPTC, Photoshop, etc.)
+        0xEF => true, // APP15
+        0xFE => true, // COM: comments
+        _ => false, // keep APP0 (JFIF), APP14 (Adobe color transform) and coding tables
+    };
+
+    private static ReadOnlySpan<byte> PngSignature => [0x89, (byte)'P', (byte)'N', (byte)'G', 0x0D, 0x0A, 0x1A, 0x0A];
+
+    private static byte[] StripPngMetadata(byte[] content)
+    {
+        if (content.Length < 8 || !content.AsSpan(0, 8).SequenceEqual(PngSignature))
+            return content;
+        using var output = new MemoryStream(content.Length);
+        output.Write(content, 0, 8);
+        var pos = 8;
+        var stripped = false;
+        while (pos + 12 <= content.Length)
+        {
+            var length = BinaryPrimitives.ReadUInt32BigEndian(content.AsSpan(pos, 4));
+            if (length > content.Length - pos - 12)
+                return content;
+            var chunkSize = 12 + (int)length;
+            var type = content.AsSpan(pos + 4, 4);
+            if (type.SequenceEqual("eXIf"u8) || type.SequenceEqual("tEXt"u8) || type.SequenceEqual("zTXt"u8)
+                || type.SequenceEqual("iTXt"u8) || type.SequenceEqual("tIME"u8))
+                stripped = true;
+            else
+                output.Write(content, pos, chunkSize);
+            pos += chunkSize;
+            if (type.SequenceEqual("IEND"u8))
+                break;
+        }
+        return stripped ? output.ToArray() : content;
+    }
+
+    private static byte[] StripWebpMetadata(byte[] content)
+    {
+        if (content.Length < 12 || !content.AsSpan(0, 4).SequenceEqual("RIFF"u8) || !content.AsSpan(8, 4).SequenceEqual("WEBP"u8))
+            return content;
+        using var output = new MemoryStream(content.Length);
+        output.Write(content, 0, 12);
+        var pos = 12;
+        var stripped = false;
+        var vp8xFlagsOffset = -1;
+        while (pos + 8 <= content.Length)
+        {
+            var fourCc = content.AsSpan(pos, 4);
+            var size = BinaryPrimitives.ReadUInt32LittleEndian(content.AsSpan(pos + 4, 4));
+            var paddedSize = size + (size & 1);
+            if (paddedSize > content.Length - pos - 8)
+                return content;
+            var chunkSize = 8 + (int)paddedSize;
+            if (fourCc.SequenceEqual("EXIF"u8) || fourCc.SequenceEqual("XMP "u8))
+            {
+                stripped = true;
+            }
+            else
+            {
+                if (fourCc.SequenceEqual("VP8X"u8) && size >= 10)
+                    vp8xFlagsOffset = (int)output.Position + 8;
+                output.Write(content, pos, chunkSize);
+            }
+            pos += chunkSize;
+        }
+        if (!stripped)
+            return content;
+        var result = output.ToArray();
+        BinaryPrimitives.WriteUInt32LittleEndian(result.AsSpan(4, 4), (uint)(result.Length - 8));
+        if (vp8xFlagsOffset >= 0)
+            result[vp8xFlagsOffset] = (byte)(result[vp8xFlagsOffset] & ~0x0C); // clear EXIF (0x08) and XMP (0x04) flags
+        return result;
+    }
+
     private static bool IsSideways(SKEncodedOrigin origin) => origin is SKEncodedOrigin.LeftTop or SKEncodedOrigin.RightTop
         or SKEncodedOrigin.RightBottom or SKEncodedOrigin.LeftBottom;
 
-    /// <summary>Halves the size step by step before the last scaling, since a single big step would look grainy.</summary>
-    private static SKBitmap Scale(SKBitmap source, int width, int height)
+    private static SKBitmap ToRgba(SKBitmap source)
     {
         var info = new SKImageInfo(source.Width, source.Height, SKColorType.Rgba8888, SKAlphaType.Premul);
         var current = new SKBitmap(info);
@@ -70,6 +269,14 @@ public static class ImageShrinker
             current.Dispose();
             throw new InvalidDataException("The image can't be converted.");
         }
+        return current;
+    }
+
+    /// <summary>Halves the size step by step before the last scaling, since a single big step would look grainy.</summary>
+    private static SKBitmap Scale(SKBitmap source, int width, int height)
+    {
+        var current = ToRgba(source);
+        var info = current.Info;
         while (current.Width / 2 >= width && current.Height / 2 >= height)
             current = Replace(current, current.Resize(info.WithSize(current.Width / 2, current.Height / 2), SKSamplingOptions.Default));
         if (current.Width != width || current.Height != height)

@@ -131,6 +131,15 @@ public interface IChatSession : IAsyncDisposable
     /// <summary>Shows the user's messages again, except those sent while they were ignored.</summary>
     Task UnignoreUserAsync(string userId, CancellationToken cancellationToken);
 
+    /// <summary>Whether the server enforces blocking all invites.</summary>
+    bool CanBlockInvites { get; }
+
+    /// <summary>Whether room invites are blocked for the account. Changes from other apps come as <see cref="InvitesBlockedChanged"/>.</summary>
+    bool InvitesBlocked { get; }
+
+    /// <summary>Blocks or allows room invites for the account, across all apps and devices.</summary>
+    Task SetInvitesBlockedAsync(bool blocked, CancellationToken cancellationToken);
+
     /// <summary>Returns the whole file, or null when it is not available.</summary>
     Task<byte[]?> DownloadMediaAsync(string mxcUri, CancellationToken cancellationToken);
 
@@ -161,6 +170,14 @@ public interface IChatSession : IAsyncDisposable
 
     /// <summary>Removes the picture from the user's profile.</summary>
     Task RemoveAvatarAsync(CancellationToken cancellationToken);
+
+    /// <summary>Whether the server allows changing the account's password through the app.</summary>
+    bool CanChangePassword { get; }
+
+    /// <summary>
+    /// Changes the account's password. Throws <see cref="ArgumentException"/> when <paramref name="currentPassword"/> is wrong.
+    /// </summary>
+    Task ChangePasswordAsync(string currentPassword, string newPassword, bool signOutOtherDevices, CancellationToken cancellationToken);
 
     /// <summary>The user's devices, this one first, then by last activity.</summary>
     Task<IReadOnlyList<ChatDevice>> GetDevicesAsync(CancellationToken cancellationToken);
@@ -554,6 +571,9 @@ public sealed record ConnectionChanged(ConnectionState State, string? Detail) : 
 /// <summary>The current user ignored someone or stopped ignoring them in another app. Loaded timelines need loading again.</summary>
 public sealed record IgnoredUsersChanged : ChatEvent;
 
+/// <summary>Another app changed whether room invites are blocked for the account.</summary>
+public sealed record InvitesBlockedChanged(bool Blocked) : ChatEvent;
+
 /// <summary>The current user changed their name or picture in another app.</summary>
 public sealed record ProfileChanged(ChatUser User) : ChatEvent;
 
@@ -565,6 +585,10 @@ public sealed record DeviceVerificationRequested(IDeviceVerificationRequest Requ
 
 /// <summary>Another app set up or reset the account's encryption, so this device needs to be verified again.</summary>
 public sealed record DeviceSecurityChanged(DeviceSecurity Security) : ChatEvent;
+
+/// <summary>Another user's encryption keys changed, usually because they reset encryption.</summary>
+/// <param name="RoomIds">Joined encrypted rooms where the user is a known member; empty when none is known yet.</param>
+public sealed record IdentityChanged(ChatUser User, IReadOnlyList<string> RoomIds) : ChatEvent;
 
 /// <summary>A problem the session keeps running through, like a message that could not be decrypted.</summary>
 public sealed record IssueReported(string Message, string? RoomId) : ChatEvent;

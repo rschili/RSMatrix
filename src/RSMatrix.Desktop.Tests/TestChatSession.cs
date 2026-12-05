@@ -65,6 +65,13 @@ internal class TestChatSession : IChatSession
     public virtual Task UnbanAsync(string roomId, string userId, CancellationToken cancellationToken) => Task.CompletedTask;
     public virtual Task IgnoreUserAsync(string userId, CancellationToken cancellationToken) => Task.CompletedTask;
     public virtual Task UnignoreUserAsync(string userId, CancellationToken cancellationToken) => Task.CompletedTask;
+    public virtual bool CanBlockInvites => true;
+    public virtual bool InvitesBlocked { get; set; }
+    public virtual Task SetInvitesBlockedAsync(bool blocked, CancellationToken cancellationToken)
+    {
+        InvitesBlocked = blocked;
+        return Task.CompletedTask;
+    }
 
     public virtual Task<byte[]?> DownloadMediaAsync(string mxcUri, CancellationToken cancellationToken) => Task.FromResult<byte[]?>(null);
     public virtual Task DownloadMediaAsync(string mxcUri, Stream destination, CancellationToken cancellationToken) => Task.CompletedTask;
@@ -80,6 +87,9 @@ internal class TestChatSession : IChatSession
     }
     public virtual Task SetAvatarAsync(EncodedImage picture, CancellationToken cancellationToken) => Task.CompletedTask;
     public virtual Task RemoveAvatarAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    public virtual bool CanChangePassword => true;
+    public virtual Task ChangePasswordAsync(string currentPassword, string newPassword, bool signOutOtherDevices, CancellationToken cancellationToken)
+        => Task.CompletedTask;
 
     public virtual bool HasRecoveryKey => true;
     public virtual Task<string> SetUpEncryptionAsync(CancellationToken cancellationToken = default) => throw new NotSupportedException();

@@ -73,6 +73,14 @@ public sealed class MediaLoader : IDisposable
         return true;
     }
 
+    /// <summary>Drops a local file whose upload was canceled.</summary>
+    public void RemoveLocalFile(string localUri)
+    {
+        _localFiles.TryRemove(localUri, out _);
+        if (_images.Remove(localUri, out var image) && image.IsCompletedSuccessfully)
+            image.Result?.Dispose();
+    }
+
     /// <summary>An image in a message. Call on the UI thread. Returns null when the image is not available.</summary>
     public Task<Bitmap?> LoadImageAsync(MediaReference media)
     {
@@ -264,5 +272,97 @@ internal sealed class ProgressStream(Stream inner, IProgress<long> progress) : S
     {
         _written += count;
         progress.Report(_written);
+    }
+}
+
+/// <summary>Passes reads on and reports the bytes read so far, keeping seek support so retries can start over.</summary>
+internal sealed class ReadProgressStream : Stream
+{
+    private readonly Stream _inner;
+    private readonly IProgress<long> _progress;
+    private readonly long _start;
+    private long _read;
+
+    public ReadProgressStream(Stream inner, IProgress<long> progress)
+    {
+        _inner = inner;
+        _progress = progress;
+        _start = inner.CanSeek ? inner.Position : 0;
+    }
+
+    public override bool CanRead => _inner.CanRead;
+    public override bool CanSeek => _inner.CanSeek;
+    public override bool CanWrite => false;
+    public override long Length => _inner.Length;
+    public override long Position
+    {
+        get => _inner.Position;
+        set
+        {
+            _inner.Position = value;
+            ResetProgress();
+        }
+    }
+
+    public override int Read(byte[] buffer, int offset, int count)
+    {
+        var read = _inner.Read(buffer, offset, count);
+        Report(read);
+        return read;
+    }
+
+    public override int Read(Span<byte> buffer)
+    {
+        var read = _inner.Read(buffer);
+        Report(read);
+        return read;
+    }
+
+    public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+    {
+        var read = await _inner.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
+        Report(read);
+        return read;
+    }
+
+    public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+        => ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+
+    public override long Seek(long offset, SeekOrigin origin)
+    {
+        var position = _inner.Seek(offset, origin);
+        ResetProgress();
+        return position;
+    }
+
+    public override void Flush() => _inner.Flush();
+    public override void SetLength(long value) => throw new NotSupportedException();
+    public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+            _inner.Dispose();
+        base.Dispose(disposing);
+    }
+
+    public override async ValueTask DisposeAsync()
+    {
+        await _inner.DisposeAsync().ConfigureAwait(false);
+        await base.DisposeAsync().ConfigureAwait(false);
+    }
+
+    private void Report(int count)
+    {
+        if (count <= 0)
+            return;
+        _read += count;
+        _progress.Report(_read);
+    }
+
+    private void ResetProgress()
+    {
+        _read = Math.Max(0, _inner.Position - _start);
+        _progress.Report(_read);
     }
 }

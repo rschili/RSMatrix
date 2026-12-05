@@ -252,6 +252,13 @@ public sealed class MatrixChatSession : IChatSession
     public Task UnignoreUserAsync(string userId, CancellationToken cancellationToken)
         => _client.UnignoreUserAsync(ToUserId(userId), cancellationToken);
 
+    public bool CanBlockInvites => _client.Capabilities.BlockInvites;
+
+    public bool InvitesBlocked => _client.InvitesBlocked;
+
+    public Task SetInvitesBlockedAsync(bool blocked, CancellationToken cancellationToken)
+        => _client.SetInvitesBlockedAsync(blocked, cancellationToken);
+
     private static MatrixId ToUserId(string userId)
         => UserId.TryParse(userId.Trim(), out var id) && id != null
             ? id : throw new ArgumentException($"\"{userId}\" isn't a Matrix ID like @alice:example.org.", nameof(userId));
@@ -366,6 +373,11 @@ public sealed class MatrixChatSession : IChatSession
     public Task SignOutDeviceAsync(string deviceId, string password, CancellationToken cancellationToken)
         => _client.DeleteDeviceAsync(deviceId, password, cancellationToken);
 
+    public bool CanChangePassword => _client.Capabilities.ChangePassword;
+
+    public Task ChangePasswordAsync(string currentPassword, string newPassword, bool signOutOtherDevices, CancellationToken cancellationToken)
+        => _client.ChangePasswordAsync(currentPassword, newPassword, signOutOtherDevices, cancellationToken);
+
     public ChatRoomLink? ReadRoomLink(string link)
     {
         if (!RoomLink.TryParse(link, out var roomLink))
@@ -395,7 +407,16 @@ public sealed class MatrixChatSession : IChatSession
         => (await _client.CreateRoomAsync(name, cancellationToken: cancellationToken).ConfigureAwait(false)).RoomId.Full;
 
     public async Task<string> OpenDirectChatAsync(string userId, CancellationToken cancellationToken)
-        => (await _client.GetOrCreateDirectRoomAsync(ToUserId(userId), cancellationToken).ConfigureAwait(false)).RoomId.Full;
+    {
+        try
+        {
+            return (await _client.GetOrCreateDirectRoomAsync(ToUserId(userId), cancellationToken).ConfigureAwait(false)).RoomId.Full;
+        }
+        catch (MatrixResponseException ex) when (ex.ErrorCode == "M_INVITE_BLOCKED")
+        {
+            throw new InvalidOperationException($"{userId.Trim()} doesn't accept invites.", ex);
+        }
+    }
 
     public Task LeaveRoomAsync(string roomId, CancellationToken cancellationToken) => GetRoom(roomId).LeaveAsync(cancellationToken);
 
@@ -429,8 +450,17 @@ public sealed class MatrixChatSession : IChatSession
             _ => HistoryVisibility.Shared,
         }, cancellationToken);
 
-    public Task InviteAsync(string roomId, string userId, CancellationToken cancellationToken)
-        => GetRoom(roomId).InviteAsync(ToUserId(userId), cancellationToken: cancellationToken);
+    public async Task InviteAsync(string roomId, string userId, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await GetRoom(roomId).InviteAsync(ToUserId(userId), cancellationToken: cancellationToken).ConfigureAwait(false);
+        }
+        catch (MatrixResponseException ex) when (ex.ErrorCode == "M_INVITE_BLOCKED")
+        {
+            throw new InvalidOperationException($"{userId.Trim()} doesn't accept invites.", ex);
+        }
+    }
 
     public async Task AcceptInviteAsync(string roomId, CancellationToken cancellationToken)
     {
@@ -554,6 +584,10 @@ public sealed class MatrixChatSession : IChatSession
                     case Request request:
                         _events.Writer.TryWrite(ToChatEvent(request));
                         break;
+                    case ClientIssue { Kind: ClientIssueKind.IdentityChanged, UserId: { } changedUserId } issue:
+                        _logger.LogWarning("{Issue}", issue);
+                        _events.Writer.TryWrite(ToIdentityChanged(changedUserId));
+                        break;
                     case ClientIssue issue:
                         _logger.LogWarning("{Issue}", issue);
                         var issueText = issue.Kind == ClientIssueKind.DecryptionFailed
@@ -566,6 +600,9 @@ public sealed class MatrixChatSession : IChatSession
                         break;
                     case Models.IgnoredUsersChanged:
                         _events.Writer.TryWrite(new Chat.IgnoredUsersChanged());
+                        break;
+                    case Models.InvitesBlockedChanged:
+                        _events.Writer.TryWrite(new Chat.InvitesBlockedChanged(_client.InvitesBlocked));
                         break;
                     case NotificationSettingsChanged:
                         foreach (var room in _rooms.Values)
@@ -645,6 +682,22 @@ public sealed class MatrixChatSession : IChatSession
 
     private ChatMessage? GetLatestMessage(Room room)
         => room.LatestMessage is { IsDeleted: false } message ? ToChatMessage(message) : null;
+
+    private IdentityChanged ToIdentityChanged(MatrixId userId)
+    {
+        var id = userId.Full;
+        ChatUser? user = null;
+        var roomIds = new List<string>();
+        foreach (var room in _rooms.Values)
+        {
+            if (!room.Users.TryGetValue(id, out var member))
+                continue;
+            user ??= ToChatUser(member);
+            if (room.IsEncrypted && member.Membership is Membership.Join or Membership.Invite)
+                roomIds.Add(room.RoomId.Full);
+        }
+        return new IdentityChanged(user ?? new ChatUser(id, id), roomIds);
+    }
 
     private void AddRoom(Room room)
     {

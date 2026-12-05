@@ -52,6 +52,15 @@
               <TextBlock Classes="caption secondary" TextWrapping="Wrap" IsVisible="{Binding !HasNoIgnoredUsers}"
                          Text="You don't see their messages, reactions or invites in any room." />
               <ItemsControl ItemsSource="{Binding IgnoredUsers}" />
+              <StackPanel Spacing="6" Margin="0,8,0,0" IsVisible="{Binding CanBlockInvites}">
+                <TextBlock Classes="caption secondary" Text="Invites" />
+                <CheckBox IsChecked="{Binding InvitesBlocked}" IsEnabled="{Binding !IsSavingInvitesBlocked}"
+                          Content="Block all invites" />
+                <TextBlock Classes="caption secondary" TextWrapping="Wrap" MaxWidth="460" HorizontalAlignment="Left"
+                           Text="Reject room invites from everyone, on all your apps and devices." />
+                <TextBlock Classes="error" TextWrapping="Wrap" Text="{Binding InvitesBlockedError}"
+                           IsVisible="{Binding InvitesBlockedError, Converter={x:Static ObjectConverters.IsNotNull}}" />
+              </StackPanel>
             </StackPanel>
           </ScrollViewer>
           <ScrollViewer>

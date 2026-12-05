@@ -32,5 +32,9 @@
                IsVisible="{Binding ErrorText, Converter={x:Static ObjectConverters.IsNotNull}}" />
     <Button MinWidth="88" HorizontalAlignment="Left" HorizontalContentAlignment="Center" Classes="accent" Content="Save"
             Command="{Binding SaveCommand}" ToolTip.Tip="Enter" />
+    <StackPanel Spacing="8" Margin="0,8,0,0" IsVisible="{Binding CanChangePassword}">
+      <TextBlock Classes="caption secondary" Text="Password" />
+      <Button HorizontalAlignment="Left" Content="Change password…" Command="{Binding ChangePasswordCommand}" />
+    </StackPanel>
   </StackPanel>
 </UserControl>

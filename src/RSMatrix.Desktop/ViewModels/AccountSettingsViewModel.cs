@@ -20,11 +20,54 @@ public sealed partial class AccountSettingsViewModel : ObservableObject
         _isLoading = true;
         NotificationsEnabled = notifications.Enabled;
         BotMessagesNotify = notifications.BotMessagesNotify;
+        InvitesBlocked = chat.Session.InvitesBlocked;
         _isLoading = false;
     }
 
     // Set while the checkboxes take the session's values, which aren't changes of the user.
     private bool _isLoading;
+
+    public bool CanBlockInvites => _chat.Session.CanBlockInvites;
+
+    /// <summary>Whether room invites are blocked for the whole account. Saved right away.</summary>
+    [ObservableProperty]
+    public partial bool InvitesBlocked { get; set; }
+
+    [ObservableProperty]
+    public partial bool IsSavingInvitesBlocked { get; private set; }
+
+    [ObservableProperty]
+    public partial string? InvitesBlockedError { get; private set; }
+
+    partial void OnInvitesBlockedChanged(bool value)
+    {
+        if (!_isLoading)
+            _ = SaveInvitesBlockedAsync(value);
+    }
+
+    private async Task SaveInvitesBlockedAsync(bool blocked)
+    {
+        IsSavingInvitesBlocked = true;
+        InvitesBlockedError = null;
+        try
+        {
+            await _chat.Session.SetInvitesBlockedAsync(blocked, _chat.Lifetime);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            InvitesBlockedError = $"Saving failed: {ex.Message}";
+        }
+        RefreshInvitesBlocked();
+        IsSavingInvitesBlocked = false;
+    }
+
+    /// <summary>Reads the invite blocking flag again, after a change here or in another app.</summary>
+    internal void RefreshInvitesBlocked()
+    {
+        _isLoading = true;
+        InvitesBlocked = _chat.Session.InvitesBlocked;
+        _isLoading = false;
+    }
 
     /// <summary>Notifications for the whole account, on all the user's apps and devices. Saved right away.</summary>
     [ObservableProperty]
@@ -83,7 +126,7 @@ public sealed partial class AccountSettingsViewModel : ObservableObject
     {
         _chat.OnProfileSaved();
         Profile = CreateProfile();
-    });
+    }, _chat.OpenChangePassword);
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasNoIgnoredUsers))]

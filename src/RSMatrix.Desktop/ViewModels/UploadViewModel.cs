@@ -174,7 +174,7 @@ public sealed partial class UploadViewModel : ObservableObject
             return new OutgoingFile(FileName, GuessMimeType(FileName), _source.Size, _source.OpenContent);
 
         var shrunk = Shrink ? _shrunk : null;
-        var content = shrunk?.Content ?? original;
+        var content = shrunk?.Content ?? ImageShrinker.StripMetadata(original);
         var (width, height) = shrunk != null ? (shrunk.Width, shrunk.Height) : (image.Width, image.Height);
         var fileName = shrunk == null ? FileName : Path.ChangeExtension(FileName, shrunk.MimeType == "image/png" ? ".png" : ".jpg");
         EncodedImage? thumbnail = null;

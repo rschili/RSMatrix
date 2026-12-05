@@ -170,6 +170,19 @@ public sealed partial class RoomViewModel : ConversationViewModel
     /// <summary>The latest problem with this room, shown while it is open, until dismissed.</summary>
     public string? Issue { get; internal set; }
 
+    private readonly List<IdentityChangeNotice> _identityChanges = [];
+
+    /// <summary>Notices about members whose encryption changed, shown until dismissed.</summary>
+    internal IReadOnlyList<IdentityChangeNotice> IdentityChanges => _identityChanges;
+
+    internal void AddIdentityChange(IdentityChangeNotice notice)
+    {
+        _identityChanges.RemoveAll(existing => existing.UserId == notice.UserId);
+        _identityChanges.Add(notice);
+    }
+
+    internal void DismissIdentityChange(string userId) => _identityChanges.RemoveAll(existing => existing.UserId == userId);
+
     /// <summary>Who else is typing, like "Alice is typing…", or null.</summary>
     [ObservableProperty]
     public partial string? TypingText { get; internal set; }
@@ -577,6 +590,12 @@ public sealed partial class RoomViewModel : ConversationViewModel
         foreach (var message in _unsentWhileAway.Where(m => !m.IsSent))
             Timeline.Append(message);
         _unsentWhileAway.Clear();
+    }
+
+    internal override void RemovePending(MessageViewModel pending)
+    {
+        base.RemovePending(pending);
+        _unsentWhileAway.Remove(pending);
     }
 
     protected override void OnMessageAdded(ChatMessage message)

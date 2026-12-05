@@ -81,6 +81,21 @@ internal static class MatrixHelper
 
     private static string DevicePath(string deviceId) => $"/_matrix/client/v3/devices/{Uri.EscapeDataString(deviceId)}";
 
+    /// <param name="auth">The authentication object, or null for the first try.</param>
+    internal static Task ChangePasswordAsync(HttpClientParameters parameters, string newPassword, bool logoutDevices,
+        JsonObject? auth, CancellationToken cancellationToken)
+    {
+        var body = new JsonObject
+        {
+            ["new_password"] = newPassword,
+            ["logout_devices"] = logoutDevices,
+        };
+        if (auth != null)
+            body["auth"] = auth;
+        return HttpClientHelper.SendAsync(parameters, "/_matrix/client/v3/account/password", HttpMethod.Post,
+            JsonContent.Create(body), cancellationToken);
+    }
+
     internal static async Task<WhoAmIResponse> GetWhoAmIAsync(HttpClientParameters parameters)
     {
         ArgumentNullException.ThrowIfNull(parameters);

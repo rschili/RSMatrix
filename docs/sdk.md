@@ -129,7 +129,7 @@ As these are stored unencrypted, protect the directory like a password file.
 
 The store directory is required to use [encryption](https://github.com/rschili/RSMatrix/blob/main/docs/encryption.md).
 
-## Devices
+## Devices and account
 
 Every login creates a device on the account. `LoginAsync` takes a `deviceDisplayName` for it; resuming keeps the device.
 
@@ -139,9 +139,15 @@ foreach (var device in await client.GetDevicesAsync(cancellationToken))
 
 await client.RenameDeviceAsync("QBUAZIFURK", "Work laptop", cancellationToken);
 await client.DeleteDeviceAsync("QBUAZIFURK", password, cancellationToken);
+
+if (client.Capabilities.ChangePassword)
+    await client.ChangePasswordAsync(password, newPassword, signOutOtherDevices: true, cancellationToken);
+
+if (client.Capabilities.BlockInvites)
+    await client.SetInvitesBlockedAsync(true, cancellationToken);
 ```
 
-`GetDevicesAsync` lists this device first, then the others by last activity. `DeleteDeviceAsync` signs out another device and needs the account's password; a wrong one throws `ArgumentException`. `LogoutAsync` signs out this device.
+`GetDevicesAsync` lists this device first, then the others by last activity. `DeleteDeviceAsync` signs out another device and `ChangePasswordAsync` changes the account's password; both need the current password and throw `ArgumentException` when it is wrong. `LogoutAsync` signs out this device. `SetInvitesBlockedAsync` writes `m.invite_permission_config`, and changes from other apps arrive as `InvitesBlockedChanged`.
 
 ## Diagnostics
 

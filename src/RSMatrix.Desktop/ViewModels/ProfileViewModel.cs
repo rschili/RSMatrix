@@ -15,18 +15,26 @@ public sealed partial class ProfileViewModel : ObservableObject
     private readonly ChatUser _saved;
     private readonly CancellationToken _cancellationToken;
     private readonly Action _onSaved;
+    private readonly Action? _openChangePassword;
     private bool _removePicture;
 
-    public ProfileViewModel(IChatSession session, CancellationToken cancellationToken, Action onSaved)
+    public ProfileViewModel(IChatSession session, CancellationToken cancellationToken, Action onSaved,
+        Action? openChangePassword = null)
     {
         _session = session;
         _saved = session.CurrentUser;
         _cancellationToken = cancellationToken;
         _onSaved = onSaved;
+        _openChangePassword = openChangePassword;
         DisplayName = _saved.DisplayName;
     }
 
     public string UserId => _saved.UserId;
+
+    public bool CanChangePassword => _session.CanChangePassword && _openChangePassword != null;
+
+    [RelayCommand]
+    private void ChangePassword() => _openChangePassword?.Invoke();
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(SaveCommand))]
