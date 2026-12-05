@@ -15,6 +15,7 @@ public sealed partial class AccountSettingsViewModel : ObservableObject
         _close = close;
         Profile = CreateProfile();
         RefreshIgnoredUsers();
+        RefreshMutedUsers();
         Devices = new DevicesViewModel(chat);
         var notifications = chat.Session.NotificationSettings;
         _isLoading = true;
@@ -108,13 +109,33 @@ public sealed partial class AccountSettingsViewModel : ObservableObject
             NotificationsError = $"Saving failed: {ex.Message}";
         }
         // Shows what the server has, which is the old value after a failure.
+        RefreshNotifications();
+        IsSavingNotifications = false;
+    }
+
+    /// <summary>Reads the notification switches and muted users again, after a change here or in another app.</summary>
+    internal void RefreshNotifications()
+    {
         var notifications = _chat.Session.NotificationSettings;
         _isLoading = true;
         NotificationsEnabled = notifications.Enabled;
         BotMessagesNotify = notifications.BotMessagesNotify;
         _isLoading = false;
-        IsSavingNotifications = false;
+        RefreshMutedUsers();
     }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasNoMutedUsers))]
+    public partial IReadOnlyList<PersonRowViewModel> MutedUsers { get; private set; } = [];
+
+    public bool HasNoMutedUsers => MutedUsers.Count == 0;
+
+    internal void RefreshMutedUsers()
+        => MutedUsers = _chat.Session.MutedUsers
+            .OrderBy(u => u.DisplayName, StringComparer.CurrentCultureIgnoreCase)
+            .Select(u => new PersonRowViewModel(u, u.DisplayName == u.UserId ? null : u.UserId, "Unmute",
+                row => _ = _chat.SetMutedAsync(row.User, mute: false)))
+            .ToList();
 
     public DevicesViewModel Devices { get; }
 

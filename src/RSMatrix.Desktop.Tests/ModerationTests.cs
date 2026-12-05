@@ -142,6 +142,29 @@ public class ModerationTests
     }
 
     [Test]
+    public async Task Muted_Users_Stay_Quiet_In_Member_List_And_Account_Settings()
+    {
+        var session = new ModerationSession();
+        await using var chat = await OpenMemberListAsync(General, session);
+
+        var erin = Member(chat, "Erin");
+        await Assert.That(erin.MuteText).IsEqualTo("Mute notifications");
+        erin.ToggleMuteCommand.Execute(null);
+        await WaitUntil(() => Member(chat, "Erin").IsMuted);
+        await Assert.That(Member(chat, "Erin").MuteText).IsEqualTo("Unmute notifications");
+        await Assert.That(Member(chat, "Erin").ShowMutedBadge).IsTrue();
+
+        chat.OpenAccountSettingsCommand.Execute(null);
+        var settings = chat.AccountSettings!;
+        await Assert.That(settings.MutedUsers.Select(u => u.User.DisplayName)).IsEquivalentTo(["Erin"]);
+        settings.MutedUsers.Single().ActCommand.Execute(null);
+        await WaitUntil(() => settings.MutedUsers.Count == 0);
+
+        await Assert.That(session.MutedUsers).IsEmpty();
+        await WaitUntil(() => !Member(chat, "Erin").IsMuted);
+    }
+
+    [Test]
     public async Task Being_Removed_Takes_The_Room_Away_And_Says_Who_Did_It()
     {
         await using var chat = new ChatViewModel(new TestChatSession(), _ => { });
@@ -177,8 +200,11 @@ public class ModerationTests
         private readonly List<ChatUser> _invited = [Frank];
         private readonly List<ChatBan> _banned = [new(Mallory, Alice, "Spam links", CanUnban: true)];
         private readonly List<ChatUser> _ignored = [new("@deals:example.org", "Best Deals")];
+        private readonly List<ChatUser> _muted = [];
 
         public override IReadOnlyList<ChatUser> IgnoredUsers => [.. _ignored];
+
+        public override IReadOnlyList<ChatUser> MutedUsers => [.. _muted];
 
         public override Task<IReadOnlyList<ChatMember>> GetMembersAsync(string roomId, CancellationToken cancellationToken)
         {
@@ -192,7 +218,7 @@ public class ModerationTests
             {
                 var canRemove = roomId == General.RoomId && role < ChatRole.Admin;
                 return new(user, isInvited, Role: role, IsIgnored: _ignored.Any(u => u.UserId == user.UserId),
-                    CanKick: canRemove, CanBan: canRemove);
+                    CanKick: canRemove, CanBan: canRemove, IsMuted: _muted.Any(u => u.UserId == user.UserId));
             }
         }
 
@@ -235,6 +261,18 @@ public class ModerationTests
         public override Task UnignoreUserAsync(string userId, CancellationToken cancellationToken)
         {
             _ignored.RemoveAll(u => u.UserId == userId);
+            return Task.CompletedTask;
+        }
+
+        public override Task MuteUserAsync(string userId, CancellationToken cancellationToken)
+        {
+            _muted.Add(Find(userId));
+            return Task.CompletedTask;
+        }
+
+        public override Task UnmuteUserAsync(string userId, CancellationToken cancellationToken)
+        {
+            _muted.RemoveAll(u => u.UserId == userId);
             return Task.CompletedTask;
         }
 

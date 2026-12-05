@@ -20,13 +20,22 @@ public class NotificationSettingsTests
         return $"{{\"rule_id\":\"{ruleId}\",\"default\":{(ruleId.StartsWith('.') ? "true" : "false")},\"enabled\":{(enabled ? "true" : "false")},\"conditions\":{conditions},\"actions\":{actions}}}";
     }
 
+    private static string SenderOverride(string ruleId, string senderId, bool enabled = true, string actions = "[]", string kind = "event_match")
+    {
+        var valueField = kind == "event_property_is" ? $"\"value\":\"{senderId}\"" : $"\"pattern\":\"{senderId}\"";
+        return $"{{\"rule_id\":\"{ruleId}\",\"default\":false,\"enabled\":{(enabled ? "true" : "false")},\"conditions\":[{{\"kind\":\"{kind}\",\"key\":\"sender\",{valueField}}}],\"actions\":{actions}}}";
+    }
+
+    private static string SenderRule(string userId, bool enabled = true, string actions = "[]")
+        => $"{{\"rule_id\":\"{userId}\",\"default\":false,\"enabled\":{(enabled ? "true" : "false")},\"actions\":{actions}}}";
+
     private static string RoomRule(string roomId, string actions)
         => $"{{\"rule_id\":\"{roomId}\",\"default\":false,\"enabled\":true,\"actions\":{actions}}}";
 
     private static string Underride(string ruleId, bool enabled, string actions)
         => $"{{\"rule_id\":\"{ruleId}\",\"default\":true,\"enabled\":{(enabled ? "true" : "false")},\"conditions\":[],\"actions\":{actions}}}";
 
-    private static string ServerDefaults(string overrides = "", string rooms = "", string underrides = "")
+    private static string ServerDefaults(string overrides = "", string rooms = "", string senders = "", string underrides = "")
     {
         var master = Override(".m.rule.master", false, "[]");
         var notices = Override(".m.rule.suppress_notices", true, "[]");
@@ -34,8 +43,10 @@ public class NotificationSettingsTests
             Underride(".m.rule.room_one_to_one", true, """["notify",{"set_tweak":"sound","value":"default"}]"""),
             Underride(".m.rule.message", true, """["notify"]"""));
         return $"{{\"override\":[{string.Join(",", new[] { master, notices, overrides }.Where(r => r.Length > 0))}]," +
-               $"\"room\":[{rooms}],\"underride\":[{(underrides.Length > 0 ? underrides : defaultUnderrides)}]}}";
+               $"\"room\":[{rooms}],\"sender\":[{senders}],\"underride\":[{(underrides.Length > 0 ? underrides : defaultUnderrides)}]}}";
     }
+
+    private static MatrixId User(string id) => UserId.TryParse(id, out var parsed) ? parsed! : throw new ArgumentException(id);
 
     [Test]
     public async Task WithoutPushRules_TheServerDefaultsApply()
@@ -214,6 +225,96 @@ public class NotificationSettingsTests
             (Rules + "override/.m.rule.suppress_notices/actions", """{"actions":[]}"""),
             (Rules + "override/.m.rule.suppress_notices/enabled", """{"enabled":true}"""),
         }, TUnit.Assertions.Enums.CollectionOrdering.Matching);
+    }
+
+    [Test]
+    public async Task MutedUsers_AreReadFromOverrideAndSenderRules_SkippingDisabledNotifyingAndScopedRules()
+    {
+        using var context = new MatrixTestContext();
+        var scopedRule = """{"rule_id":"custom","default":false,"enabled":true,"conditions":[{"kind":"event_match","key":"sender","pattern":"@scoped:example.org"},{"kind":"event_match","key":"room_id","pattern":"!room:example.org"}],"actions":[]}""";
+        await context.Process(Sync(ServerDefaults(
+            overrides: string.Join(",",
+                SenderOverride("@noisy:example.org", "@noisy:example.org"),
+                SenderOverride("other-app", "@exact:example.org", kind: "event_property_is"),
+                SenderOverride("@disabled:example.org", "@disabled:example.org", enabled: false),
+                SenderOverride("@loud:example.org", "@loud:example.org", actions: """["notify"]"""),
+                scopedRule),
+            senders: string.Join(",",
+                SenderRule("@sender-rule:example.org"),
+                SenderRule("@sender-loud:example.org", actions: """["notify"]""")))));
+
+        await Assert.That(context.Client.NotificationSettings.MutedUsers).IsEquivalentTo(
+            [User("@noisy:example.org"), User("@exact:example.org"), User("@sender-rule:example.org")]);
+    }
+
+    [Test]
+    public async Task MuteUser_WritesOverrideRule_DeletesOldSenderRule_AndReturnsOnceSynced()
+    {
+        using var context = new MatrixTestContext();
+        context.Send = (_, _) => Task.FromResult(MatrixTestContext.Json("{}"));
+        await context.Process(Sync(ServerDefaults(senders: SenderRule("@noisy:example.org"))));
+        var noisy = User("@noisy:example.org");
+
+        var muting = context.Client.NotificationSettings.MuteUserAsync(noisy);
+        await WaitUntil(() => context.Requests.Count == 2);
+        await Assert.That(muting.IsCompleted).IsFalse();
+        await context.Process(Sync(ServerDefaults(overrides: SenderOverride("@noisy:example.org", "@noisy:example.org"))));
+        await muting;
+
+        await Assert.That(context.Requests.Select(r => (r.Path, r.Body)).ToList()).IsEquivalentTo(new[]
+        {
+            (Rules + "override/%40noisy%3Aexample.org",
+                """{"conditions":[{"kind":"event_match","key":"sender","pattern":"@noisy:example.org"}],"actions":[]}"""),
+            (Rules + "sender/%40noisy%3Aexample.org", ""),
+        }, TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        await Assert.That(context.Client.NotificationSettings.MutedUsers).Contains(noisy);
+    }
+
+    [Test]
+    public async Task MuteUser_WhenAlreadyMutedByOverride_SendsNothing_AndCannotMuteSelf()
+    {
+        using var context = new MatrixTestContext();
+        await context.Process(Sync(ServerDefaults(overrides: SenderOverride("@noisy:example.org", "@noisy:example.org"))));
+
+        await context.Client.NotificationSettings.MuteUserAsync(User("@noisy:example.org"));
+
+        await Assert.That(context.Requests).IsEmpty();
+        await Assert.ThrowsAsync<ArgumentException>(() => context.Client.NotificationSettings.MuteUserAsync(User("@bot:example.org")));
+    }
+
+    [Test]
+    public async Task UnmuteUser_DeletesOverrideAndSenderRules_AndReturnsOnceSynced()
+    {
+        using var context = new MatrixTestContext();
+        context.Send = (_, _) => Task.FromResult(MatrixTestContext.Json("{}"));
+        await context.Process(Sync(ServerDefaults(
+            overrides: SenderOverride("@noisy:example.org", "@noisy:example.org"),
+            senders: SenderRule("@noisy:example.org"))));
+        var noisy = User("@noisy:example.org");
+
+        var unmuting = context.Client.NotificationSettings.UnmuteUserAsync(noisy);
+        await WaitUntil(() => context.Requests.Count == 2);
+        await Assert.That(unmuting.IsCompleted).IsFalse();
+        await context.Process(Sync(ServerDefaults()));
+        await unmuting;
+
+        await Assert.That(context.Requests.Select(r => (r.Path, r.Body)).ToList()).IsEquivalentTo(new[]
+        {
+            (Rules + "override/%40noisy%3Aexample.org", ""),
+            (Rules + "sender/%40noisy%3Aexample.org", ""),
+        }, TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        await Assert.That(context.Client.NotificationSettings.MutedUsers).IsEmpty();
+    }
+
+    [Test]
+    public async Task UnmuteUser_WhenNotMuted_SendsNothing()
+    {
+        using var context = new MatrixTestContext();
+        await context.Process(Sync(ServerDefaults()));
+
+        await context.Client.NotificationSettings.UnmuteUserAsync(User("@noisy:example.org"));
+
+        await Assert.That(context.Requests).IsEmpty();
     }
 
     private static async Task WaitUntil(Func<bool> condition)

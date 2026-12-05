@@ -102,11 +102,11 @@ internal sealed class ReadState
     public bool IsBefore(string eventId, string? other) => other != null && IndexOf(eventId) < IndexOf(other);
 
     /// <summary>Records a receipt the server accepted. Returns whether the room's unread state changed.</summary>
-    public bool MarkAsRead(string eventId)
+    public bool MarkAsRead(string eventId, bool isNewest = false)
     {
         var before = (NotificationCount, MentionCount, HasUnread);
         SetReceipt(eventId);
-        if (eventId == NewestFromOthers)
+        if (eventId == NewestFromOthers || (isNewest && NewestFromOthers == null))
         {
             NotificationCount = 0;
             MentionCount = 0;

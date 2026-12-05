@@ -117,6 +117,7 @@ internal class TestChatSession : IChatSession
     public virtual Task LeaveRoomAsync(string roomId, CancellationToken cancellationToken) => Task.CompletedTask;
     public virtual Task SetFavouriteAsync(string roomId, bool isFavourite, CancellationToken cancellationToken) => Task.CompletedTask;
     public virtual ChatNotificationSettings NotificationSettings { get; set; } = new(Enabled: true, BotMessagesNotify: false);
+    public virtual IReadOnlyList<ChatUser> MutedUsers => [];
     public virtual Task SetNotificationsEnabledAsync(bool enabled, CancellationToken cancellationToken)
     {
         NotificationSettings = NotificationSettings with { Enabled = enabled };
@@ -127,6 +128,8 @@ internal class TestChatSession : IChatSession
         NotificationSettings = NotificationSettings with { BotMessagesNotify = notify };
         return Task.CompletedTask;
     }
+    public virtual Task MuteUserAsync(string userId, CancellationToken cancellationToken) => Task.CompletedTask;
+    public virtual Task UnmuteUserAsync(string userId, CancellationToken cancellationToken) => Task.CompletedTask;
     public virtual Task SetNotificationModeAsync(string roomId, ChatNotificationMode mode, CancellationToken cancellationToken)
         => Task.CompletedTask;
     public virtual Task SetHistoryVisibilityAsync(string roomId, ChatHistoryVisibility visibility, CancellationToken cancellationToken)

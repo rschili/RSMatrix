@@ -93,6 +93,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             RoomListWidth = settings.RoomListWidth,
             RoomIdToOpenAtStart = settings.LastRoomId,
         };
+        Chat.ApplyMessageFilters(settings.Filters);
         Chat.Presence.Start(settings.Presence);
         _ = Chat.RunAsync();
     }
@@ -108,7 +109,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     {
         var settings = _localData.LoadSettings();
         Settings ??= new SettingsViewModel(settings.Appearance, settings.Presence.IdleMinutes, settings.PlaySound,
-            settings.OpenRoomsAtFirstUnread, Appearance.GetFontFamilies(), CloseSettings);
+            settings.OpenRoomsAtFirstUnread, Appearance.GetFontFamilies(), CloseSettings, settings.Filters);
     }
 
     private void OpenAbout() => About ??= new AboutViewModel(() => About = null);
@@ -123,6 +124,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
         settings.Presence = settings.Presence with { IdleMinutes = result.IdleMinutes };
         settings.PlaySound = result.PlaySound;
         settings.OpenRoomsAtFirstUnread = result.OpenRoomsAtFirstUnread;
+        if (result.Filters != null)
+            settings.Filters = result.Filters;
         _localData.SaveSettings(settings);
         Appearance.Apply(Application.Current!, result.Appearance);
         if (Chat != null)
@@ -130,6 +133,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
             Chat.Presence.IdleMinutes = result.IdleMinutes;
             Chat.PlaySound = result.PlaySound;
             Chat.OpenRoomsAtFirstUnread = result.OpenRoomsAtFirstUnread;
+            if (result.Filters != null)
+                Chat.ApplyMessageFilters(result.Filters);
         }
     }
 

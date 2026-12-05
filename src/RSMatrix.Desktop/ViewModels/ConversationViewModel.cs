@@ -528,7 +528,7 @@ public abstract partial class ConversationViewModel : ObservableObject
         var viewModel = CreateMessageViewModel(message);
         if (!Timeline.Append(viewModel))
             return false;
-        if (!IsAtNewest && !viewModel.IsOwn)
+        if (!IsAtNewest && !viewModel.IsOwn && !viewModel.IsHiddenCompletely)
             NewBelowCount++;
         OnMessageAdded(message);
         OnMessageShown(viewModel);
@@ -565,7 +565,7 @@ public abstract partial class ConversationViewModel : ObservableObject
     }
 
     internal MessageViewModel CreateMessageViewModel(ChatMessage message)
-        => new(message, Chat.CurrentUser.UserId, ToggleReactionAsync);
+        => new(message, Chat.CurrentUser.UserId, ToggleReactionAsync, Chat.MessageFilters);
 
     // The change shows up once the session echoes it back.
     private async Task ToggleReactionAsync(MessageViewModel message, string key)

@@ -40,6 +40,7 @@ public sealed class LocalData
         settings ??= new();
         settings.Appearance = settings.Appearance?.Normalized() ?? new();
         settings.Presence = settings.Presence?.Normalized() ?? new();
+        settings.Filters = settings.Filters?.Normalized() ?? new();
         if (settings.RoomListWidth is not (> 0 and < 10000))
             settings.RoomListWidth = null;
         return settings;
@@ -73,6 +74,8 @@ public sealed class AppSettings
     public AppearanceSettings Appearance { get; set; } = new();
 
     public PresenceSettings Presence { get; set; } = new();
+
+    public MessageFilterSettings Filters { get; set; } = new();
 
     /// <summary>Plays a sound for messages that notify.</summary>
     public bool PlaySound { get; set; } = true;

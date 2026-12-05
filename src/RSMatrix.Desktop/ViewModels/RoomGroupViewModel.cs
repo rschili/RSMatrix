@@ -38,9 +38,13 @@ public sealed partial class RoomGroupViewModel : ObservableObject
     [ObservableProperty]
     public partial string? AvatarUrl { get; private set; }
 
-    /// <summary>Whether a room or thread of the group has unread messages.</summary>
+    /// <summary>Whether an unmuted room or thread of the group has unread messages. Drives the unread dot.</summary>
     [ObservableProperty]
     public partial bool HasUnread { get; internal set; }
+
+    /// <summary>Whether any room or thread of the group has unread messages, including muted rooms.</summary>
+    [ObservableProperty]
+    public partial bool CanMarkAsRead { get; internal set; }
 
     public string EmptyText => Kind switch
     {

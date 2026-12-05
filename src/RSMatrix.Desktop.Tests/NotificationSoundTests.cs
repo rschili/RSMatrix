@@ -1,5 +1,6 @@
 using RSMatrix.Desktop.Chat;
 using RSMatrix.Desktop.Content;
+using RSMatrix.Desktop.Storage;
 using RSMatrix.Desktop.ViewModels;
 
 namespace RSMatrix.Desktop.Tests;
@@ -125,6 +126,48 @@ public class NotificationSoundTests
         await Assert.That(_sounds).IsEqualTo(0);
     }
 
+    [Test]
+    public async Task Muted_Users_Stay_Silent_In_Sound_And_Window_Title()
+    {
+        var session = new MutedUserSession([Alice]);
+        await using var chat = CreateChat(session);
+        chat.IsWindowActive = false;
+
+        Receive(chat, AliceChat, "$1", mentionsMe: true);
+        Receive(chat, Lounge with { NotificationMode = ChatNotificationMode.AllMessages }, "$2", mentionsMe: true);
+
+        await Assert.That(_sounds).IsEqualTo(0);
+        await Assert.That(chat.HasMessagesWhileAway).IsFalse();
+
+        session.Muted = [];
+        Receive(chat, AliceChat, "$3");
+        await Assert.That(_sounds).IsEqualTo(1);
+        await Assert.That(chat.HasMessagesWhileAway).IsTrue();
+    }
+
+    [Test]
+    public async Task Filtered_Messages_Stay_Silent_Unless_Filters_Are_Off()
+    {
+        await using var chat = CreateChat(new TestChatSession());
+        chat.IsWindowActive = false;
+        chat.ApplyMessageFilters(new MessageFilterSettings { Mode = MessageFilterMode.Collapse, Terms = ["🟩"] });
+
+        Receive(chat, AliceChat, "$1", body: "Wordle 🟩🟩🟩");
+        await Assert.That(_sounds).IsEqualTo(0);
+        await Assert.That(chat.HasMessagesWhileAway).IsFalse();
+
+        chat.ApplyMessageFilters(new MessageFilterSettings { Mode = MessageFilterMode.Off, Terms = ["🟩"] });
+        Receive(chat, AliceChat, "$2", body: "Wordle 🟩🟩🟩");
+        await Assert.That(_sounds).IsEqualTo(1);
+        await Assert.That(chat.HasMessagesWhileAway).IsTrue();
+    }
+
+    private sealed class MutedUserSession(List<ChatUser> muted) : TestChatSession
+    {
+        public List<ChatUser> Muted { get; set; } = muted;
+        public override IReadOnlyList<ChatUser> MutedUsers => Muted;
+    }
+
     private ChatViewModel CreateChat(TestChatSession session)
     {
         var chat = new ChatViewModel(session, _ => { }, getNow: () => _now, playNotificationSound: () => _sounds++);
@@ -137,10 +180,10 @@ public class NotificationSoundTests
 
     /// <summary>Each message comes a second after the previous one, so the limit of one sound a second stays out of the way.</summary>
     private void Receive(ChatViewModel chat, ChatRoomInfo room, string eventId, bool mentionsMe = false, string? threadRootId = null,
-        ChatMessageKind kind = ChatMessageKind.Text)
+        ChatMessageKind kind = ChatMessageKind.Text, string body = "hi")
     {
         _now += TimeSpan.FromSeconds(1);
-        chat.Apply(new MessageReceived(room, Message(room, eventId) with
+        chat.Apply(new MessageReceived(room, Message(room, eventId, body) with
         {
             MentionsCurrentUser = mentionsMe,
             ThreadRootId = threadRootId,
@@ -148,6 +191,6 @@ public class NotificationSoundTests
         }));
     }
 
-    private ChatMessage Message(ChatRoomInfo room, string eventId)
-        => new(room.RoomId, eventId, Alice, _now, ChatMessageKind.Text, "hi", PlainTextParser.Parse("hi"), IsEncrypted: false);
+    private ChatMessage Message(ChatRoomInfo room, string eventId, string body = "hi")
+        => new(room.RoomId, eventId, Alice, _now, ChatMessageKind.Text, body, PlainTextParser.Parse(body), IsEncrypted: false);
 }

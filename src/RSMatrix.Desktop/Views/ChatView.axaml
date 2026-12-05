@@ -31,6 +31,14 @@
         <ListBox.ItemTemplate>
           <DataTemplate DataType="vm:RoomGroupViewModel">
             <Panel Width="40" Height="40" Background="Transparent" ToolTip.Tip="{Binding Name}" ToolTip.Placement="Right">
+              <Panel.ContextMenu>
+                <ContextMenu>
+                  <MenuItem Header="Mark as read"
+                            Command="{Binding $parent[views:ChatView].((vm:ChatViewModel)DataContext).MarkGroupAsReadCommand}"
+                            CommandParameter="{Binding}"
+                            IsEnabled="{Binding CanMarkAsRead}" />
+                </ContextMenu>
+              </Panel.ContextMenu>
               <Border Classes="groupMarker" />
               <controls:AvatarView IsSquare="True" IsVisible="{Binding IsSpace}"
                                    DisplayName="{Binding Name}" ColorSeed="{Binding Id}" AvatarUrl="{Binding AvatarUrl}" />
@@ -143,6 +151,8 @@
                       controls:HoverCard.Content="{Binding}" controls:HoverCard.PlacementMode="RightEdgeAlignedTop" controls:HoverCard.OpensOnClick="False">
                   <Grid.ContextMenu>
                     <ContextMenu>
+                      <MenuItem Header="Mark as read" Command="{Binding MarkAsReadCommand}" IsVisible="{Binding CanMarkAsRead}" />
+                      <Separator IsVisible="{Binding CanMarkAsRead}" />
                       <MenuItem Header="Favourite" ToggleType="CheckBox" IsChecked="{Binding IsFavourite, Mode=OneWay}"
                                 Command="{Binding ToggleFavouriteCommand}" />
                       <MenuItem Header="Notifications">
@@ -585,6 +595,7 @@
                     <Border.ContextMenu>
                       <ContextMenu Opening="OnMemberMenuOpening">
                         <MenuItem Header="Direct message" Command="{Binding MessageCommand}" IsVisible="{Binding CanMessage}" />
+                        <MenuItem Header="{Binding MuteText}" Command="{Binding ToggleMuteCommand}" IsVisible="{Binding CanMute}" />
                         <MenuItem Header="{Binding IgnoreText}" Command="{Binding ToggleIgnoreCommand}" IsVisible="{Binding CanIgnore}" />
                         <MenuItem Header="{Binding KickText}" Command="{Binding AskToKickCommand}" IsVisible="{Binding CanKick}" />
                         <MenuItem Header="Ban…" Command="{Binding AskToBanCommand}" IsVisible="{Binding CanBan}" />
@@ -605,6 +616,7 @@
                         </Grid>
                         <TextBlock Classes="caption tertiary" Text="Invited" IsVisible="{Binding IsInvited}" />
                         <TextBlock Classes="caption tertiary" Text="Ignored" IsVisible="{Binding IsIgnored}" />
+                        <TextBlock Classes="caption tertiary" Text="Muted" IsVisible="{Binding ShowMutedBadge}" />
                         <TextBlock Classes="caption tertiary" Text="{Binding StatusMessage}" IsVisible="{Binding HasStatusMessage}"
                                    TextTrimming="CharacterEllipsis" />
                       </StackPanel>

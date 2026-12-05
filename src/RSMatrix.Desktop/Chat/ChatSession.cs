@@ -274,16 +274,25 @@ public interface IChatSession : IAsyncDisposable
     Task SetFavouriteAsync(string roomId, bool isFavourite, CancellationToken cancellationToken);
 
     /// <summary>
-    /// The notification settings of the account, shared with the user's other apps. Changes come as <see cref="RoomUpdated"/>
-    /// for every room, since they change rooms' default too.
+    /// The notification settings of the account, shared with the user's other apps. Changes come as
+    /// <see cref="NotificationSettingsChanged"/> and <see cref="RoomUpdated"/> for every room.
     /// </summary>
     ChatNotificationSettings NotificationSettings { get; }
+
+    /// <summary>Users whose messages stay visible without notifying, counting as unread or triggering mentions.</summary>
+    IReadOnlyList<ChatUser> MutedUsers { get; }
 
     /// <summary>Turns notifications on or off for the whole account, on all the user's apps and devices.</summary>
     Task SetNotificationsEnabledAsync(bool enabled, CancellationToken cancellationToken);
 
     /// <summary>Sets whether messages from bots notify like other messages, on all the user's apps and devices.</summary>
     Task SetBotMessagesNotifyAsync(bool notify, CancellationToken cancellationToken);
+
+    /// <summary>Stops messages from the user from notifying, counting as unread or triggering mentions on all devices.</summary>
+    Task MuteUserAsync(string userId, CancellationToken cancellationToken);
+
+    /// <summary>Lets messages from the user notify again.</summary>
+    Task UnmuteUserAsync(string userId, CancellationToken cancellationToken);
 
     /// <summary>Sets which messages of the room notify the user. The change comes as <see cref="RoomUpdated"/>.</summary>
     Task SetNotificationModeAsync(string roomId, ChatNotificationMode mode, CancellationToken cancellationToken);
@@ -387,7 +396,7 @@ public sealed record ChatServer(string Address, IReadOnlyList<string> SpecVersio
 /// <param name="Presence">Null while the server hasn't told.</param>
 /// <param name="CanKick">The current user may remove the member, or withdraw their invite.</param>
 public sealed record ChatMember(ChatUser User, bool IsInvited, ChatPresence? Presence = null, ChatRole Role = ChatRole.User,
-    bool IsIgnored = false, bool CanKick = false, bool CanBan = false);
+    bool IsIgnored = false, bool CanKick = false, bool CanBan = false, bool IsMuted = false);
 
 /// <param name="BannedBy">Null when the session doesn't know.</param>
 public sealed record ChatBan(ChatUser User, ChatUser? BannedBy, string? Reason, bool CanUnban);
@@ -644,6 +653,9 @@ public sealed record ConnectionChanged(ConnectionState State, string? Detail) : 
 
 /// <summary>The current user ignored someone or stopped ignoring them in another app. Loaded timelines need loading again.</summary>
 public sealed record IgnoredUsersChanged : ChatEvent;
+
+/// <summary>The account's notification settings or muted users changed, here or in another app.</summary>
+public sealed record NotificationSettingsChanged : ChatEvent;
 
 /// <summary>Another app changed whether room invites are blocked for the account.</summary>
 public sealed record InvitesBlockedChanged(bool Blocked) : ChatEvent;

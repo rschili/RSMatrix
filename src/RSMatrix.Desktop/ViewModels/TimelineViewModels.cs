@@ -4,6 +4,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using RSMatrix.Desktop.Chat;
 using RSMatrix.Desktop.Content;
+using RSMatrix.Desktop.Storage;
 
 namespace RSMatrix.Desktop.ViewModels;
 
@@ -38,18 +39,21 @@ public sealed partial class MessageViewModel : TimelineItemViewModel
     private readonly Func<MessageViewModel, string, Task>? _toggleReaction;
 
     /// <param name="toggleReaction">Adds or takes back the current user's reaction with the given key.</param>
-    public MessageViewModel(ChatMessage message, string currentUserId, Func<MessageViewModel, string, Task>? toggleReaction = null)
+    public MessageViewModel(ChatMessage message, string currentUserId, Func<MessageViewModel, string, Task>? toggleReaction = null,
+        MessageFilterSettings? filters = null)
     {
         _toggleReaction = toggleReaction;
         EventId = message.EventId;
         Sender = message.Sender;
         Timestamp = message.Timestamp;
+        IsOwn = message.Sender.UserId == currentUserId;
         ApplyContent(message);
+        if (filters != null)
+            ApplyFilter(filters);
         IsEncrypted = message.IsEncrypted;
         ThreadRootId = message.ThreadRootId;
         ReplyToEventId = message.ReplyToEventId;
         TransactionId = message.TransactionId;
-        IsOwn = message.Sender.UserId == currentUserId;
         SetReactions(message.Reactions ?? [], currentUserId);
     }
 
@@ -116,11 +120,57 @@ public sealed partial class MessageViewModel : TimelineItemViewModel
     public string FullTimeText => Timestamp.ToLocalTime().ToString("f", CultureInfo.CurrentCulture);
 
     public string PreviewText => IsDeleted ? DeletedText
+        : IsCollapsedByFilter || IsHiddenCompletely ? FilteredPreviewText
         : Kind == ChatMessageKind.Image ? "Image"
         : Kind == ChatMessageKind.Sticker ? (string.IsNullOrWhiteSpace(Body) ? "Sticker" : Body)
         : PlainTextParser.ToPreview(Body);
 
     private const string DeletedText = "Message deleted";
+    internal const string FilteredPreviewText = "Message hidden by filter";
+
+    /// <summary>True when a filter collapses this message behind a placeholder.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsCollapsedByFilter), nameof(IsRevealedByFilter), nameof(ShowContent), nameof(PreviewText))]
+    [NotifyCanExecuteChangedFor(nameof(ToggleReactionCommand))]
+    public partial bool IsFiltered { get; private set; }
+
+    /// <summary>True after the user clicked Show on a collapsed filtered message.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsCollapsedByFilter), nameof(IsRevealedByFilter), nameof(ShowContent), nameof(PreviewText))]
+    [NotifyCanExecuteChangedFor(nameof(ToggleReactionCommand))]
+    public partial bool IsRevealed { get; private set; }
+
+    /// <summary>True when a filter hides this message completely from the timeline.</summary>
+    public bool IsHiddenCompletely { get; private set; }
+
+    public bool IsCollapsedByFilter => IsFiltered && !IsRevealed;
+
+    public bool IsRevealedByFilter => IsFiltered && IsRevealed;
+
+    public bool ShowContent => !IsCollapsedByFilter;
+
+    [RelayCommand]
+    private void ToggleReveal()
+    {
+        if (IsFiltered)
+            IsRevealed = !IsRevealed;
+    }
+
+    /// <summary>Re-evaluates the message against the active filters. Returns true when its timeline visibility changed.</summary>
+    internal bool ApplyFilter(MessageFilterSettings filters)
+    {
+        var matched = !IsOwn && !IsDeleted && filters.Matches(Body);
+        var collapsed = matched && filters.Mode == MessageFilterMode.Collapse;
+        var hidden = matched && filters.Mode == MessageFilterMode.Hide;
+        var visibilityChanged = hidden != IsHiddenCompletely;
+        IsHiddenCompletely = hidden;
+        IsFiltered = collapsed;
+        if (!collapsed)
+            IsRevealed = false;
+        if (visibilityChanged)
+            OnPropertyChanged(nameof(PreviewText));
+        return visibilityChanged;
+    }
 
     /// <summary>First message of a run from the same sender. Only these show the sender's name and avatar.</summary>
     [ObservableProperty]
@@ -182,7 +232,7 @@ public sealed partial class MessageViewModel : TimelineItemViewModel
     private Task ToggleReactionAsync(string? key)
         => key == null || _toggleReaction == null ? Task.CompletedTask : _toggleReaction(this, key);
 
-    private bool CanToggleReaction() => _toggleReaction != null && IsSent && !IsDeleted;
+    private bool CanToggleReaction() => _toggleReaction != null && IsSent && !IsDeleted && !IsCollapsedByFilter;
 
     /// <summary>Shows the message's text after an edit or deletion.</summary>
     internal void ApplyContent(ChatMessage message)
@@ -364,23 +414,40 @@ public sealed class RoomMessages(string currentUserId)
 
     public MessageViewModel? Find(string eventId) => _messagesByEventId.GetValueOrDefault(eventId);
 
-    /// <summary>Shows an edit or deletion on the message and on replies to it.</summary>
-    public void ApplyUpdate(ChatMessage message)
+    /// <summary>Shows an edit or deletion on the message and on replies to it. Returns true if timeline visibility changed.</summary>
+    public bool ApplyUpdate(ChatMessage message, MessageFilterSettings? filters = null)
     {
         var updated = false;
+        var visibilityChanged = false;
         if (_messagesByEventId.TryGetValue(message.EventId, out var shown))
         {
             shown.ApplyContent(message);
+            if (filters != null && shown.ApplyFilter(filters))
+                visibilityChanged = true;
             updated = true;
         }
         if (_loadedTargetsByEventId.TryGetValue(message.EventId, out var loaded))
         {
             loaded.ApplyContent(message);
+            if (filters != null)
+                loaded.ApplyFilter(filters);
             updated = true;
         }
         if (!updated)
-            return;
+            return false;
         foreach (var reply in _messagesByEventId.Values.Where(m => m.ReplyToEventId == message.EventId))
+            reply.RefreshReplyPreview();
+        return visibilityChanged;
+    }
+
+    /// <summary>Updates filter state on reply targets loaded outside the timeline and refreshes replies pointing to them.</summary>
+    internal void ReapplyFiltersToLoadedTargets(MessageFilterSettings filters)
+    {
+        if (_loadedTargetsByEventId.Count == 0)
+            return;
+        foreach (var target in _loadedTargetsByEventId.Values)
+            target.ApplyFilter(filters);
+        foreach (var reply in _messagesByEventId.Values.Where(m => m.ReplyToEventId != null && _loadedTargetsByEventId.ContainsKey(m.ReplyToEventId)))
             reply.RefreshReplyPreview();
     }
 
@@ -498,12 +565,13 @@ public sealed class RoomMessages(string currentUserId)
 public sealed class RoomTimeline(RoomMessages messages, Func<DateOnly> getToday)
 {
     private static readonly TimeSpan GroupingWindow = TimeSpan.FromMinutes(5);
+    private readonly List<MessageViewModel> _allMessages = [];
 
     public RoomMessages Messages { get; } = messages;
 
     public ObservableCollection<TimelineItemViewModel> Items { get; } = [];
 
-    public int MessageCount { get; private set; }
+    public int MessageCount => _allMessages.Count;
 
     public MessageViewModel? LastMessage => Items.Count > 0 ? Items[^1] as MessageViewModel : null;
 
@@ -529,23 +597,31 @@ public sealed class RoomTimeline(RoomMessages messages, Func<DateOnly> getToday)
         if (!Register(message))
             return false;
 
-        var previous = FindMessage(Items.Count - 1, -1);
-        if (previous == null || previous.LocalDate != message.LocalDate)
-            Items.Add(new DaySeparatorViewModel(message.LocalDate, getToday()));
-        message.IsGroupStart = StartsGroup(previous, message);
-        Items.Add(message);
-        PlaceUnreadLine();
+        _allMessages.Add(message);
+        if (!message.IsHiddenCompletely)
+        {
+            var previous = FindMessage(Items.Count - 1, -1);
+            if (previous == null || previous.LocalDate != message.LocalDate)
+                Items.Add(new DaySeparatorViewModel(message.LocalDate, getToday()));
+            message.IsGroupStart = StartsGroup(previous, message);
+            Items.Add(message);
+            PlaceUnreadLine();
+        }
         return true;
     }
 
     /// <summary>Adds older messages, oldest first, above the existing ones. Returns how many were new.</summary>
     public int Prepend(IReadOnlyList<MessageViewModel> olderMessages)
     {
+        var registered = new List<MessageViewModel>();
         var prefix = new List<TimelineItemViewModel>();
         MessageViewModel? previous = null;
         foreach (var message in olderMessages)
         {
             if (!Register(message))
+                continue;
+            registered.Add(message);
+            if (message.IsHiddenCompletely)
                 continue;
             if (previous == null || previous.LocalDate != message.LocalDate)
                 prefix.Add(new DaySeparatorViewModel(message.LocalDate, getToday()));
@@ -553,27 +629,64 @@ public sealed class RoomTimeline(RoomMessages messages, Func<DateOnly> getToday)
             prefix.Add(message);
             previous = message;
         }
-        if (prefix.Count == 0)
+        if (registered.Count == 0)
             return 0;
 
-        // The existing first day separator is redundant when the older messages end on the same day.
-        if (Items.Count > 0 && Items[0] is DaySeparatorViewModel separator && separator.Date == previous!.LocalDate)
-            Items.RemoveAt(0);
-        if (FindMessage(0, 1) is { } firstExisting)
-            firstExisting.IsGroupStart = StartsGroup(previous, firstExisting);
+        _allMessages.InsertRange(0, registered);
+        if (prefix.Count > 0)
+        {
+            // The existing first day separator is redundant when the older messages end on the same day.
+            if (Items.Count > 0 && Items[0] is DaySeparatorViewModel separator && separator.Date == previous!.LocalDate)
+                Items.RemoveAt(0);
+            if (FindMessage(0, 1) is { } firstExisting)
+                firstExisting.IsGroupStart = StartsGroup(previous, firstExisting);
 
-        for (var i = 0; i < prefix.Count; i++)
-            Items.Insert(i, prefix[i]);
+            for (var i = 0; i < prefix.Count; i++)
+                Items.Insert(i, prefix[i]);
+            PlaceUnreadLine();
+        }
+        return registered.Count;
+    }
+
+    /// <summary>Re-evaluates every loaded message against updated filters, rebuilding visible items when needed.</summary>
+    public void ReapplyFilters(MessageFilterSettings filters)
+    {
+        var rebuild = false;
+        foreach (var message in _allMessages)
+        {
+            if (message.ApplyFilter(filters))
+                rebuild = true;
+        }
+        foreach (var message in _allMessages.Where(m => m.ReplyTo != null))
+            message.RefreshReplyPreview();
+        if (rebuild)
+            RebuildItems();
+    }
+
+    /// <summary>Rebuilds the visible items from the loaded messages, after an edit changed filter visibility.</summary>
+    public void RebuildItems()
+    {
+        Items.Clear();
+        MessageViewModel? previous = null;
+        foreach (var message in _allMessages)
+        {
+            if (message.IsHiddenCompletely)
+                continue;
+            if (previous == null || previous.LocalDate != message.LocalDate)
+                Items.Add(new DaySeparatorViewModel(message.LocalDate, getToday()));
+            message.IsGroupStart = StartsGroup(previous, message);
+            Items.Add(message);
+            previous = message;
+        }
         PlaceUnreadLine();
-        return prefix.Count(item => item is MessageViewModel);
     }
 
     /// <summary>Removes all messages except the ones not sent yet, which move to the end.</summary>
     public void Clear()
     {
-        var unsent = Items.OfType<MessageViewModel>().Where(m => !m.IsSent).ToList();
+        var unsent = _allMessages.Where(m => !m.IsSent).ToList();
+        _allMessages.Clear();
         Items.Clear();
-        MessageCount = 0;
         foreach (var message in unsent)
             Append(message);
     }
@@ -584,11 +697,11 @@ public sealed class RoomTimeline(RoomMessages messages, Func<DateOnly> getToday)
     /// </summary>
     public IReadOnlyList<MessageViewModel> RemoveAll()
     {
-        var messages = Items.OfType<MessageViewModel>().ToList();
+        var messages = _allMessages.ToList();
         foreach (var message in messages.Where(m => m.IsSent))
             Messages.Remove(message);
+        _allMessages.Clear();
         Items.Clear();
-        MessageCount = 0;
         return messages.Where(m => !m.IsSent).ToList();
     }
 
@@ -611,7 +724,7 @@ public sealed class RoomTimeline(RoomMessages messages, Func<DateOnly> getToday)
         }
         pending.EventId = eventId;
         // Set aside after jumping to a message far back: the server's copy shows once the timeline reaches it.
-        if (Items.Contains(pending))
+        if (_allMessages.Contains(pending))
             Messages.TryAdd(pending);
     }
 
@@ -621,17 +734,17 @@ public sealed class RoomTimeline(RoomMessages messages, Func<DateOnly> getToday)
         if (message.EventId.Length > 0 && !Messages.TryAdd(message))
             return false;
         Messages.ResolveReply(message);
-        MessageCount++;
         return true;
     }
 
     internal void Remove(MessageViewModel message)
     {
+        if (!_allMessages.Remove(message))
+            return;
         var index = Items.IndexOf(message);
         if (index < 0)
             return;
         Items.RemoveAt(index);
-        MessageCount--;
         // Drop a day separator that has no messages left below it.
         if (index > 0 && Items[index - 1] is DaySeparatorViewModel && (index == Items.Count || Items[index] is DaySeparatorViewModel))
             Items.RemoveAt(index - 1);

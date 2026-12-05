@@ -90,4 +90,34 @@ public class ModerationTests
         await bob.UnignoreUserAsync(alice.CurrentUser.UserId, server.CancellationToken);
         await Assert.That((await bobsRoom.GetMessagesAsync(10, cancellationToken: server.CancellationToken)).Select(m => m.Id)).Contains(hello);
     }
+
+    [Test]
+    public async Task MutedUser_TheirMessagesStillArrive_WithoutNotifications_AndAnotherLoginLearnsOfIt()
+    {
+        await using var server = new LocalHomeserver();
+        var aliceName = await server.RegisterUserAsync("alice");
+        var bobName = await server.RegisterUserAsync("bob");
+        var alice = await server.LoginClientAsync(aliceName);
+        var bob = await server.LoginClientAsync(bobName);
+        var bobsOtherLogin = await server.LoginClientAsync(bobName);
+        UserId.TryParse($"@{bobName}:localhost", out var bobId);
+
+        var room = await alice.CreateRoomAsync("Bot channel", invite: [bobId!], cancellationToken: server.CancellationToken);
+        await AcceptInviteAsync(bob, room.RoomId.Full, server.CancellationToken);
+        var bobsRoom = (await ReceiveUpdateAsync<RoomChanged>(bob, c => c.Room.RoomId.Equals(room.RoomId), server.CancellationToken)).Room;
+        await bobsRoom.SetNotificationModeAsync(RoomNotificationMode.AllMessages, server.CancellationToken);
+
+        await bob.NotificationSettings.MuteUserAsync(alice.CurrentUser.UserId, server.CancellationToken);
+        await ReceiveUpdateAsync<NotificationSettingsChanged>(bobsOtherLogin, _ => true, server.CancellationToken);
+        await Assert.That(bobsOtherLogin.NotificationSettings.MutedUsers).Contains(alice.CurrentUser.UserId);
+
+        var mutedMessage = await room.SendMessageAsync("Noisy bot message");
+        await ReceiveAsync(bob, mutedMessage, server.CancellationToken);
+        await Assert.That(bobsRoom.NotificationCount).IsEqualTo(0);
+
+        await bob.NotificationSettings.UnmuteUserAsync(alice.CurrentUser.UserId, server.CancellationToken);
+        var unmutedMessage = await room.SendMessageAsync("Normal message");
+        await ReceiveAsync(bob, unmutedMessage, server.CancellationToken);
+        await Assert.That(bobsRoom.NotificationCount).IsGreaterThan(0);
+    }
 }

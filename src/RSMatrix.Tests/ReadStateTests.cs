@@ -236,4 +236,30 @@ public class ReadStateTests
         await Assert.That(room.NotificationCount).IsEqualTo(1);
         await Assert.That(room.HasUnread).IsTrue();
     }
+
+    [Test]
+    public async Task MarkAsRead_WhenUnreadWithoutRecentSyncEvents_FetchesNewestFromOthersAndClearsCounts()
+    {
+        using var context = new MatrixTestContext();
+        // Resumed sync: server reports unread notifications, with no new timeline events in memory.
+        await context.Process(Sync([], unread: """{"notification_count":2,"highlight_count":1}"""));
+        context.Send = (request, _) =>
+        {
+            if (request.RequestUri!.AbsolutePath.EndsWith("/messages"))
+                return Task.FromResult(MatrixTestContext.Json($$"""{"start":"s","end":"e","chunk":[{{Text("$own", "reply", sender: "@bot:example.org")}},{{Text("$from-alice", "hello")}}]}"""));
+            return Task.FromResult(MatrixTestContext.Json("{}"));
+        };
+        context.ReadUpdates();
+        var room = context.Room();
+        await Assert.That(room.HasUnread).IsTrue();
+
+        await room.MarkAsReadAsync();
+
+        var marker = context.Requests.Single(r => r.Path.Contains("/read_markers"));
+        await Assert.That(marker.Body).IsEqualTo("""{"m.read":"$from-alice","m.fully_read":"$from-alice"}""");
+        await Assert.That(room.NotificationCount).IsEqualTo(0);
+        await Assert.That(room.MentionCount).IsEqualTo(0);
+        await Assert.That(room.HasUnread).IsFalse();
+        await Assert.That(RoomChanges(context).Single().Change).IsEqualTo(RoomChange.Unread);
+    }
 }

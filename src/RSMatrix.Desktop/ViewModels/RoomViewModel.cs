@@ -2,6 +2,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using RSMatrix.Desktop.Chat;
 using RSMatrix.Desktop.Content;
+using RSMatrix.Desktop.Storage;
 
 namespace RSMatrix.Desktop.ViewModels;
 
@@ -20,6 +21,7 @@ public sealed partial class RoomViewModel : ConversationViewModel
     private int _jumpRequest;
     private int _reloadCount;
     private string? _previewEventId;
+    private ChatMessage? _previewMessage;
     private ChatRoomInfo _info;
     private bool _isSeen;
     private MessageViewModel? _newestSeenWhileScrolledUp;
@@ -233,6 +235,20 @@ public sealed partial class RoomViewModel : ConversationViewModel
     [RelayCommand]
     private void OpenRoomSettings() => Chat.OpenRoomSettings(this);
 
+    public bool CanMarkAsRead => HasUnread || _threadsByRootId.Values.Any(thread => thread.HasUnread);
+
+    internal void RefreshCanMarkAsRead() => OnPropertyChanged(nameof(CanMarkAsRead));
+
+    internal void ClearThreadsUnread()
+    {
+        foreach (var thread in _threadsByRootId.Values)
+            thread.ClearUnread();
+        OnPropertyChanged(nameof(CanMarkAsRead));
+    }
+
+    [RelayCommand]
+    private Task MarkAsRead() => Chat.MarkRoomAsReadAsync(this);
+
     [RelayCommand]
     private Task ToggleFavourite() => Chat.SetFavouriteAsync(this, !IsFavourite);
 
@@ -407,6 +423,7 @@ public sealed partial class RoomViewModel : ConversationViewModel
         UnreadCount = _isSeen ? 0 : _info.NotificationCount;
         HasUnread = !_isSeen && (_info.HasUnread || _info.NotificationCount > 0);
         HasMention = !_isSeen && _info.MentionCount > 0;
+        OnPropertyChanged(nameof(CanMarkAsRead));
     }
 
     public ThreadViewModel GetOrCreateThread(string rootEventId)
@@ -425,16 +442,42 @@ public sealed partial class RoomViewModel : ConversationViewModel
     /// <summary>Shows an edit or deletion wherever the message appears.</summary>
     internal void ApplyMessageUpdate(ChatMessage message)
     {
-        Timeline.Messages.ApplyUpdate(message);
+        var visibilityChanged = Timeline.Messages.ApplyUpdate(message, Chat.MessageFilters);
+        if (visibilityChanged)
+        {
+            if (message.ThreadRootId is { } rootId && _threadsByRootId.TryGetValue(rootId, out var threadForReply))
+                threadForReply.Timeline.RebuildItems();
+            else
+                Timeline.RebuildItems();
+        }
         if (_threadsByRootId.TryGetValue(message.EventId, out var thread) && thread.Root is { } root)
         {
             // A thread root loaded on its own isn't in the room's messages.
             if (root != Timeline.Messages.Find(message.EventId))
+            {
                 root.ApplyContent(message);
+                root.ApplyFilter(Chat.MessageFilters);
+            }
             thread.RefreshTitle();
         }
         if (message.EventId == _previewEventId)
             SetPreview(message);
+    }
+
+    /// <summary>Re-evaluates loaded messages, threads and the room preview against updated message filters.</summary>
+    internal void ReapplyFilters(MessageFilterSettings filters)
+    {
+        Timeline.ReapplyFilters(filters);
+        Timeline.Messages.ReapplyFiltersToLoadedTargets(filters);
+        foreach (var thread in _threadsByRootId.Values)
+        {
+            thread.Timeline.ReapplyFilters(filters);
+            if (thread.Root is { } root && root != Timeline.Messages.Find(root.EventId))
+                root.ApplyFilter(filters);
+            thread.RefreshTitle();
+        }
+        if (_previewMessage != null)
+            SetPreview(_previewMessage);
     }
 
     private async Task LoadReplyTargetAsync(string eventId)
@@ -691,11 +734,24 @@ public sealed partial class RoomViewModel : ConversationViewModel
     private void SetPreview(ChatMessage message)
     {
         _previewEventId = message.EventId;
+        _previewMessage = message;
+        var isMine = message.Sender.UserId == Chat.CurrentUser.UserId;
+        if (!isMine && !message.IsDeleted && Chat.MessageFilters.Matches(message.Body))
+        {
+            if (Chat.MessageFilters.Mode == MessageFilterMode.Hide)
+            {
+                LastMessagePreview = "";
+                return;
+            }
+            LastMessagePreview = IsDirect
+                ? MessageViewModel.FilteredPreviewText
+                : $"{message.Sender.DisplayName}: {MessageViewModel.FilteredPreviewText}";
+            return;
+        }
         var preview = message.IsDeleted ? "Message deleted"
             : message.Kind == ChatMessageKind.Image ? "Image"
             : message.Kind == ChatMessageKind.Sticker ? (string.IsNullOrWhiteSpace(message.Body) ? "Sticker" : message.Body)
             : PlainTextParser.ToPreview(message.Body);
-        var isMine = message.Sender.UserId == Chat.CurrentUser.UserId;
         LastMessagePreview = IsDirect && !isMine ? preview : $"{(isMine ? "You" : message.Sender.DisplayName)}: {preview}";
     }
 

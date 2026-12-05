@@ -44,6 +44,12 @@ public sealed class NotificationSettings
     /// <summary>Whether messages from bots (notices) notify like other messages. Off by default.</summary>
     public bool BotMessagesNotify => _client.PushRules.BotMessagesNotify;
 
+    /// <summary>
+    /// Users whose messages stay visible without notifying, counting as unread or triggering mentions, on all devices.
+    /// Stored as override push rules on the sender.
+    /// </summary>
+    public IReadOnlySet<MatrixId> MutedUsers => _client.PushRules.MutedUserIds;
+
     /// <summary>Turns notifications for the account on or off. Returns once the sync has the change.</summary>
     public async Task SetEnabledAsync(bool enabled, CancellationToken cancellationToken = default)
     {
@@ -68,10 +74,48 @@ public sealed class NotificationSettings
             .ConfigureAwait(false);
         await _client.WaitForSyncAsync(() => BotMessagesNotify == notify, cancellationToken).ConfigureAwait(false);
     }
+
+    /// <summary>
+    /// Stops messages from <paramref name="userId"/> from notifying, counting as unread or triggering mentions on all
+    /// devices, while keeping their messages visible. Returns once the sync has the change.
+    /// </summary>
+    public async Task MuteUserAsync(MatrixId userId, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(userId);
+        if (_client.CurrentUser?.UserId.Equals(userId) == true)
+            throw new ArgumentException("Users can't mute themselves.", nameof(userId));
+        var oldRules = _client.PushRules.GetSenderMuteRules(userId.Full).ToList();
+        if (_client.PushRules.HasOverrideSenderMute(userId.Full) && oldRules.All(rule => rule == ("override", userId.Full)))
+            return;
+        var parameters = _client.HttpClientParameters;
+        var rule = new JsonObject
+        {
+            ["conditions"] = new JsonArray(new JsonObject { ["kind"] = "event_match", ["key"] = "sender", ["pattern"] = userId.Full }),
+            ["actions"] = new JsonArray(),
+        };
+        await MatrixHelper.PutPushRuleAsync(parameters, "override", userId.Full, rule, cancellationToken).ConfigureAwait(false);
+        foreach (var (kind, ruleId) in oldRules.Where(old => old != ("override", userId.Full)))
+            await MatrixHelper.DeletePushRuleAsync(parameters, kind, ruleId, cancellationToken).ConfigureAwait(false);
+        await _client.WaitForSyncAsync(() => _client.PushRules.HasOverrideSenderMute(userId.Full), cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Lets messages from <paramref name="userId"/> notify again. Returns once the sync has the change.</summary>
+    public async Task UnmuteUserAsync(MatrixId userId, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(userId);
+        var oldRules = _client.PushRules.GetSenderMuteRules(userId.Full).ToList();
+        if (oldRules.Count == 0)
+            return;
+        var parameters = _client.HttpClientParameters;
+        foreach (var (kind, ruleId) in oldRules)
+            await MatrixHelper.DeletePushRuleAsync(parameters, kind, ruleId, cancellationToken).ConfigureAwait(false);
+        await _client.WaitForSyncAsync(() => !MutedUsers.Contains(userId), cancellationToken).ConfigureAwait(false);
+    }
 }
 
 /// <param name="RoomIds">The patterns of the rule's event_match conditions on room_id.</param>
-internal sealed record PushRule(string Id, bool IsEnabled, bool Notifies, ImmutableArray<string> RoomIds);
+/// <param name="SenderId">The sender matched by a rule whose only condition is on sender, or null.</param>
+internal sealed record PushRule(string Id, bool IsEnabled, bool Notifies, ImmutableArray<string> RoomIds, string? SenderId = null);
 
 /// <summary>
 /// The user's push rules from the m.push_rules account data, as far as the notification settings need them. A rule the
@@ -84,9 +128,15 @@ internal sealed class PushRules
 
     private readonly ImmutableDictionary<string, ImmutableArray<PushRule>> _rulesByKind;
 
-    private PushRules(ImmutableDictionary<string, ImmutableArray<PushRule>> rulesByKind) => _rulesByKind = rulesByKind;
+    private PushRules(ImmutableDictionary<string, ImmutableArray<PushRule>> rulesByKind)
+    {
+        _rulesByKind = rulesByKind;
+        MutedUserIds = ReadMutedUsers();
+    }
 
     public static PushRules Empty { get; } = new(ImmutableDictionary<string, ImmutableArray<PushRule>>.Empty);
+
+    public ImmutableHashSet<MatrixId> MutedUserIds { get; }
 
     /// <summary>Reads the content of m.push_rules. Rules it can't read are skipped.</summary>
     public static PushRules Read(JsonElement? content)
@@ -111,10 +161,16 @@ internal sealed class PushRules
         var isEnabled = !rule.TryGetProperty("enabled", out var enabled) || enabled.ValueKind != JsonValueKind.False;
         var notifies = rule.TryGetProperty("actions", out var actions) && actions.ValueKind == JsonValueKind.Array &&
             actions.EnumerateArray().Any(action => action.ValueKind == JsonValueKind.String && action.GetString() == "notify");
-        ImmutableArray<string> roomIds = rule.TryGetProperty("conditions", out var conditions) && conditions.ValueKind == JsonValueKind.Array
-            ? [.. conditions.EnumerateArray().Where(IsRoomIdMatch).Select(condition => condition.GetProperty("pattern").GetString()!)]
-            : [];
-        return new PushRule(id.GetString()!, isEnabled, notifies, roomIds);
+        ImmutableArray<string> roomIds = [];
+        string? senderId = null;
+        if (rule.TryGetProperty("conditions", out var conditions) && conditions.ValueKind == JsonValueKind.Array)
+        {
+            var list = conditions.EnumerateArray().ToList();
+            roomIds = [.. list.Where(IsRoomIdMatch).Select(condition => condition.GetProperty("pattern").GetString()!)];
+            if (list.Count == 1)
+                senderId = ReadSenderCondition(list[0]);
+        }
+        return new PushRule(id.GetString()!, isEnabled, notifies, roomIds, senderId);
     }
 
     private static bool IsRoomIdMatch(JsonElement condition)
@@ -122,6 +178,50 @@ internal sealed class PushRules
            condition.TryGetProperty("kind", out var kind) && kind.ValueKind == JsonValueKind.String && kind.GetString() == "event_match" &&
            condition.TryGetProperty("key", out var key) && key.ValueKind == JsonValueKind.String && key.GetString() == "room_id" &&
            condition.TryGetProperty("pattern", out var pattern) && pattern.ValueKind == JsonValueKind.String;
+
+    private static string? ReadSenderCondition(JsonElement condition)
+    {
+        if (condition.ValueKind != JsonValueKind.Object ||
+            !condition.TryGetProperty("kind", out var kind) || kind.ValueKind != JsonValueKind.String ||
+            !condition.TryGetProperty("key", out var key) || key.ValueKind != JsonValueKind.String || key.GetString() != "sender")
+            return null;
+        return kind.GetString() switch
+        {
+            "event_match" when condition.TryGetProperty("pattern", out var pattern) && pattern.ValueKind == JsonValueKind.String
+                => pattern.GetString(),
+            "event_property_is" when condition.TryGetProperty("value", out var value) && value.ValueKind == JsonValueKind.String
+                => value.GetString(),
+            _ => null,
+        };
+    }
+
+    private ImmutableHashSet<MatrixId> ReadMutedUsers()
+    {
+        var ids = ImmutableHashSet.CreateBuilder<MatrixId>();
+        foreach (var rule in Rules("override"))
+        {
+            if (rule.IsEnabled && !rule.Notifies && rule.SenderId is { } sender && UserId.TryParse(sender, out var userId) && userId != null)
+                ids.Add(userId);
+        }
+        foreach (var rule in Rules("sender"))
+        {
+            if (rule.IsEnabled && !rule.Notifies && UserId.TryParse(rule.Id, out var userId) && userId != null)
+                ids.Add(userId);
+        }
+        return ids.ToImmutable();
+    }
+
+    public bool HasOverrideSenderMute(string userId)
+        => Rules("override").Any(rule => rule.IsEnabled && !rule.Notifies && rule.SenderId == userId);
+
+    /// <summary>The rules that mute a user: sender-only override rules and the sender rule.</summary>
+    public IEnumerable<(string Kind, string RuleId)> GetSenderMuteRules(string userId)
+    {
+        foreach (var rule in Rules("override").Where(rule => rule.Id == userId || (!rule.Notifies && rule.SenderId == userId)))
+            yield return ("override", rule.Id);
+        if (Find("sender", userId) is { Notifies: false })
+            yield return ("sender", userId);
+    }
 
     private ImmutableArray<PushRule> Rules(string kind) => _rulesByKind.GetValueOrDefault(kind, []);
 

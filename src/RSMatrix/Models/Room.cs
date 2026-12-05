@@ -1196,12 +1196,45 @@ public sealed class Room
     /// type, so the server's counts drop to zero. Call it when the user sees the newest message, for example for each
     /// new message while the room is open and the window has focus. Calls are combined while a request runs.
     /// </summary>
-    public Task MarkAsReadAsync(CancellationToken cancellationToken = default)
+    public async Task MarkAsReadAsync(CancellationToken cancellationToken = default)
     {
         string? target;
+        bool hasUnread;
         lock (TimelineLock)
+        {
             target = ReadState.NewestFromOthers;
-        return target == null ? Task.CompletedTask : SendReadMarkersAsync(target, cancellationToken);
+            hasUnread = ReadState.HasUnread;
+        }
+        if (target == null)
+        {
+            // After a resumed sync with no new timeline events, look up the newest event from someone else on the server.
+            if (!hasUnread)
+                return;
+            target = await FindNewestEventFromOthersAsync(cancellationToken).ConfigureAwait(false);
+            if (target == null)
+                return;
+        }
+        await SendReadMarkersAsync(target, isNewest: true, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<string?> FindNewestEventFromOthersAsync(CancellationToken cancellationToken)
+    {
+        var ownId = Client.CurrentUser.UserId.Full;
+        string? token = null;
+        for (var page = 0; page < 5; page++)
+        {
+            var response = await MatrixHelper.GetMessagesAsync(Client.HttpClientParameters, RoomId,
+                new MessagesParameters { Dir = "b", From = token, Limit = 20, Filter = HistoryFilter }, cancellationToken).ConfigureAwait(false);
+            foreach (var e in response.Chunk)
+            {
+                if (e != null && !string.IsNullOrEmpty(e.EventId) && e.Sender != ownId)
+                    return e.EventId;
+            }
+            if (response.End == null || response.End == token || response.Chunk.Count == 0)
+                return null;
+            token = response.End;
+        }
+        return null;
     }
 
     internal Task MarkAsReadUpToAsync(Message message, CancellationToken cancellationToken)
@@ -1210,10 +1243,10 @@ public sealed class Room
         // The spec says not to send read receipts for our own events, so ours point at the newest one before it.
         lock (TimelineLock)
             target = message.IsOwn ? ReadState.FromOthersUpTo(message.Id) : message.Id;
-        return target == null ? Task.CompletedTask : SendReadMarkersAsync(target, cancellationToken);
+        return target == null ? Task.CompletedTask : SendReadMarkersAsync(target, isNewest: false, cancellationToken);
     }
 
-    private async Task SendReadMarkersAsync(string eventId, CancellationToken cancellationToken)
+    private async Task SendReadMarkersAsync(string eventId, bool isNewest, CancellationToken cancellationToken)
     {
         lock (TimelineLock)
         {
@@ -1232,13 +1265,13 @@ public sealed class Room
                 target = _readMarkerTarget;
                 _readMarkerTarget = null;
                 // The request before this one may have moved the receipt past it.
-                if (target == null || target == ReadState.ReceiptEventId || ReadState.IsBefore(target, ReadState.ReceiptEventId))
+                if (target == null || (!ReadState.HasUnread && target == ReadState.ReceiptEventId) || ReadState.IsBefore(target, ReadState.ReceiptEventId))
                     return;
             }
             await MatrixHelper.PostReadMarkersAsync(Client.HttpClientParameters, RoomId, target, cancellationToken).ConfigureAwait(false);
             bool changed;
             lock (TimelineLock)
-                changed = ReadState.MarkAsRead(target);
+                changed = ReadState.MarkAsRead(target, isNewest);
             if (changed)
                 Client.ReportRoomChange(this, RoomChange.Unread);
         }

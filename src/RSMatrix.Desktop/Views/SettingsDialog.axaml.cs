@@ -28,4 +28,12 @@ public partial class SettingsDialog : UserControl
         settings.CancelCommand.Execute(null);
         e.Handled = true;
     }
+
+    private void OnFilterTermKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter || DataContext is not SettingsViewModel settings || !settings.AddFilterTermCommand.CanExecute(null))
+            return;
+        settings.AddFilterTermCommand.Execute(null);
+        e.Handled = true;
+    }
 }

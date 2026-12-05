@@ -24,6 +24,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Public room directory to browse and search rooms and spaces on your server or another one.
 - Knocking on rooms to ask to join, with pending requests in the room list.
 - Pinned messages and server notices support.
+- Desktop app: mute notifications from specific users ("Mute notifications" in the member list's right-click menu, managed under Account settings → Notifications). Their messages still appear in chat without sounds, unread counts or mentions — useful for bots that don't send notices. Stored on the server as push rules, so it applies across your devices.
+- `NotificationSettings.MutedUsers`, `MuteUserAsync` and `UnmuteUserAsync`: mute or unmute notifications from a user across the account via override push rules.
+- Desktop app: message filters (Filters page in App settings) to hide messages from others matching configured words, phrases or characters such as emoji. Can replace matching messages with a note and a Show link, hide them completely, or stay off while keeping the list.
+- Desktop app: "Mark as read" in the right-click menus of rooms and space bar groups.
 
 ## [2.1.0] - 2026-12-04
 

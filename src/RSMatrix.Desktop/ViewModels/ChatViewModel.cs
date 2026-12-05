@@ -212,18 +212,31 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     /// <summary>Opens rooms at the "New" line instead of the newest message, from the app settings.</summary>
     public bool OpenRoomsAtFirstUnread { get; set; }
 
+    /// <summary>Client-side message filters from the app settings.</summary>
+    public MessageFilterSettings MessageFilters { get; private set; } = new();
+
+    /// <summary>Applies updated message filters to every loaded room, thread and preview.</summary>
+    public void ApplyMessageFilters(MessageFilterSettings filters)
+    {
+        MessageFilters = filters.Normalized();
+        foreach (var room in Rooms)
+            room.ReapplyFilters(MessageFilters);
+    }
+
     /// <summary>
-    /// Whether a new message from someone else gets a sound. Like Element: the user's notification settings decide, the
-    /// same ones their other apps use, and nothing sounds for the room or thread the user is looking at.
+    /// Whether a new message from someone else alerts the user (sound and the "*" in the window title). Follows the
+    /// account's and room's notification settings, leaving out muted users and filtered messages.
     /// </summary>
-    internal bool ShouldPlaySound(RoomViewModel room, ChatMessage message)
+    internal bool ShouldAlert(RoomViewModel room, ChatMessage message)
     {
         var settings = _session.NotificationSettings;
-        if (!PlaySound || !settings.Enabled)
+        if (!settings.Enabled)
             return false;
-        if (IsWindowActive && IsShowing(room, message.ThreadRootId))
+        if (IsUserMuted(message.Sender.UserId))
             return false;
         if (message.Kind == ChatMessageKind.Notice && !settings.BotMessagesNotify)
+            return false;
+        if (!message.IsDeleted && MessageFilters.Matches(message.Body))
             return false;
         return room.NotificationMode switch
         {
@@ -234,6 +247,16 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             _ => message.MentionsCurrentUser || (room.IsDirect && room.DefaultNotificationMode == ChatNotificationMode.AllMessages),
         };
     }
+
+    /// <summary>
+    /// Whether a new message from someone else gets a sound. Like Element: the user's notification settings decide, the
+    /// same ones their other apps use, and nothing sounds for the room or thread the user is looking at.
+    /// </summary>
+    internal bool ShouldPlaySound(RoomViewModel room, ChatMessage message)
+        => PlaySound && !(IsWindowActive && IsShowing(room, message.ThreadRootId)) && ShouldAlert(room, message);
+
+    private bool IsUserMuted(string userId)
+        => _session.MutedUsers.Any(u => u.UserId == userId);
 
     private bool IsShowing(RoomViewModel room, string? threadRootId) => threadRootId == null
         ? SelectedConversation == room
@@ -297,6 +320,27 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         {
             // The next message or the next time the user looks at the room tries again; a banner each time would be noise.
         }
+    }
+
+    internal async Task MarkRoomAsReadAsync(RoomViewModel room)
+    {
+        room.ClearThreadsUnread();
+        await MarkAsReadAsync(room);
+        RefreshSidebar();
+    }
+
+    [RelayCommand]
+    private async Task MarkGroupAsReadAsync(RoomGroupViewModel? group)
+    {
+        if (group == null)
+            return;
+        var unreadRooms = RoomsOf(group).Where(room => room.CanMarkAsRead).ToList();
+        foreach (var room in unreadRooms)
+            room.ClearThreadsUnread();
+        RefreshSidebar();
+        foreach (var room in unreadRooms)
+            await MarkAsReadAsync(room);
+        RefreshSidebar();
     }
 
     internal async Task MarkAsReadUpToAsync(RoomViewModel room, string eventId)
@@ -630,8 +674,13 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         ], quote: invite.Topic);
         _inviteQuestions[invite.RoomId] = question;
         Ask(question);
-        if (_isInitialSyncDone && PlaySound && _session.NotificationSettings.Enabled)
-            PlayNotificationSound();
+        if (_isInitialSyncDone && _session.NotificationSettings.Enabled && !IsUserMuted(invite.From.UserId))
+        {
+            if (!IsWindowActive)
+                HasMessagesWhileAway = true;
+            if (PlaySound)
+                PlayNotificationSound();
+        }
     }
 
     /// <param name="accept">Null to answer later; the invite comes again in the next session.</param>
@@ -681,8 +730,13 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             ], quote: request.Reason);
         _joinRequestQuestions[key] = question;
         Ask(question);
-        if (_isInitialSyncDone && PlaySound && _session.NotificationSettings.Enabled)
-            PlayNotificationSound();
+        if (_isInitialSyncDone && _session.NotificationSettings.Enabled && !IsUserMuted(request.From.UserId))
+        {
+            if (!IsWindowActive)
+                HasMessagesWhileAway = true;
+            if (PlaySound)
+                PlayNotificationSound();
+        }
     }
 
     private async Task AnswerJoinRequestAsync(JoinRequestReceived request, bool? accept)
@@ -892,6 +946,29 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         {
             ReportIssue($"Inviting {userId.Trim()} failed: {ex.Message}", room);
         }
+    }
+
+    internal async Task SetMutedAsync(ChatUser user, bool mute)
+    {
+        try
+        {
+            if (mute)
+                await _session.MuteUserAsync(user.UserId, _lifetime.Token);
+            else
+                await _session.UnmuteUserAsync(user.UserId, _lifetime.Token);
+            OnNotificationSettingsChanged();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            ReportIssue(mute ? $"Muting {user.DisplayName} failed: {ex.Message}" : $"Unmuting {user.DisplayName} failed: {ex.Message}");
+        }
+    }
+
+    private void OnNotificationSettingsChanged()
+    {
+        if (IsMemberListOpen)
+            _ = LoadMembersAsync();
+        AccountSettings?.RefreshNotifications();
     }
 
     internal void AskToIgnore(ChatUser user)
@@ -1112,13 +1189,13 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
                 AskAboutDeviceVerification(requested.Request);
                 break;
             case RoomUpdated updated when _roomsById.TryGetValue(updated.Room.RoomId, out var room):
-                var (wasDirect, hadUnread, wasFavourite) = (room.IsDirect, room.HasUnread, room.IsFavourite);
+                var (wasDirect, hadUnread, wasFavourite, wasMuted) = (room.IsDirect, room.HasUnread, room.IsFavourite, room.IsMuted);
                 var memberCounts = (room.JoinedMemberCount, room.InvitedMemberCount);
                 var wasPinned = room.PinnedMessageIds;
                 var wasPinPermission = room.Permissions.PinMessages;
                 var wasServerNotice = room.IsServerNoticeRoom;
                 GetOrAddRoom(updated.Room);
-                if (room.IsDirect != wasDirect || room.HasUnread != hadUnread || room.IsFavourite != wasFavourite)
+                if (room.IsDirect != wasDirect || room.HasUnread != hadUnread || room.IsFavourite != wasFavourite || room.IsMuted != wasMuted)
                     RefreshSidebar();
                 if (room == _membersRoom && memberCounts != (room.JoinedMemberCount, room.InvitedMemberCount))
                     _ = LoadMembersAsync();
@@ -1135,6 +1212,9 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
                 break;
             case IgnoredUsersChanged:
                 OnIgnoredUsersChanged();
+                break;
+            case NotificationSettingsChanged:
+                OnNotificationSettingsChanged();
                 break;
             case InvitesBlockedChanged:
                 AccountSettings?.RefreshInvitesBlocked();
@@ -1322,8 +1402,14 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         if (RoomsOf(_roomsWithoutSpace).Any() || _knockedRooms.Count > 0)
             groups.Add(_roomsWithoutSpace);
         CollectionSync.Apply(RoomGroups, groups, pinned: SelectedRoomGroup);
+        foreach (var room in Rooms)
+            room.RefreshCanMarkAsRead();
         foreach (var group in groups)
-            group.HasUnread = RoomsOf(group).Any(room => room.HasUnread || room.ActiveThreads.Any(thread => thread.HasUnread));
+        {
+            var groupRooms = RoomsOf(group).ToList();
+            group.HasUnread = groupRooms.Any(room => !room.IsMuted && (room.HasUnread || room.ActiveThreads.Any(thread => thread.HasUnread)));
+            group.CanMarkAsRead = groupRooms.Any(room => room.CanMarkAsRead);
+        }
 
         var selectedRoom = SelectedConversation?.Room;
         if (SelectedRoomGroup is not { } selectedGroup || !groups.Contains(selectedGroup) ||
@@ -1627,7 +1713,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             MarkSelectedRoomAsReadIfSeen();
         if (_isInitialSyncDone && message.Sender.UserId != CurrentUser.UserId)
         {
-            if (!IsWindowActive)
+            if (!IsWindowActive && ShouldAlert(room, message))
                 HasMessagesWhileAway = true;
             if (ShouldPlaySound(room, message))
                 PlayNotificationSound();

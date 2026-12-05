@@ -317,6 +317,33 @@ public partial class TimelineView : UserControl
             TopLevel.GetTopLevel(this)?.RequestAnimationFrame(OnWheelFrame);
     }
 
+    private void OnToggleRevealClick(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { DataContext: MessageViewModel message })
+            return;
+        // Pin the clicked message on screen so layout or virtualization changes don't shift the view.
+        if (!_isAtBottom && Items.ContainerFromItem(message) is { } container &&
+            container.TranslatePoint(default, Scroller) is { } position)
+        {
+            _wheelTarget = null;
+            _anchor = (message, position.Y);
+            if (!_isRestorePending)
+            {
+                _isRestorePending = true;
+                Dispatcher.UIThread.Post(RestoreOrBringAnchorIntoView, DispatcherPriority.Loaded);
+            }
+        }
+        message.ToggleRevealCommand.Execute(null);
+    }
+
+    private void RestoreOrBringAnchorIntoView()
+    {
+        if (_anchor is { } anchor && Items.ContainerFromItem(anchor.Item) != null)
+            RestoreAnchorPosition();
+        else
+            BringAnchorIntoView();
+    }
+
     private void OnAddReactionClick(object? sender, RoutedEventArgs e)
     {
         if (sender is not Button { DataContext: MessageViewModel message } button)

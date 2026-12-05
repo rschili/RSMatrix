@@ -225,7 +225,8 @@ public sealed class MatrixChatSession : IChatSession
                     RoomRole.Admin => ChatRole.Admin,
                     RoomRole.Moderator => ChatRole.Moderator,
                     _ => ChatRole.User,
-                }, _client.IgnoredUsers.Contains(u.User.UserId), permissions.CanKick(u.User.UserId), permissions.CanBan(u.User.UserId)))
+                }, _client.IgnoredUsers.Contains(u.User.UserId), permissions.CanKick(u.User.UserId), permissions.CanBan(u.User.UserId),
+                _client.NotificationSettings.MutedUsers.Contains(u.User.UserId)))
             .ToList();
     }
 
@@ -248,7 +249,9 @@ public sealed class MatrixChatSession : IChatSession
         => GetRoom(roomId).UnbanAsync(ToUserId(userId), cancellationToken: cancellationToken);
 
     /// <summary>People the client knows show with their name; others with their ID.</summary>
-    public IReadOnlyList<ChatUser> IgnoredUsers => _client.IgnoredUsers
+    public IReadOnlyList<ChatUser> IgnoredUsers => ResolveUsers(_client.IgnoredUsers);
+
+    private IReadOnlyList<ChatUser> ResolveUsers(IEnumerable<MatrixId> userIds) => userIds
         .Select(id => _client.Rooms.Select(room => room.Users.GetValueOrDefault(id.Full)).OfType<RoomUser>().FirstOrDefault() is { } known
             ? new ChatUser(id.Full, known.User.DisplayName, known.User.AvatarUrl ?? known.AvatarUrl)
             : new ChatUser(id.Full, id.Full))
@@ -444,11 +447,19 @@ public sealed class MatrixChatSession : IChatSession
     public ChatNotificationSettings NotificationSettings
         => new(_client.NotificationSettings.Enabled, _client.NotificationSettings.BotMessagesNotify);
 
+    public IReadOnlyList<ChatUser> MutedUsers => ResolveUsers(_client.NotificationSettings.MutedUsers);
+
     public Task SetNotificationsEnabledAsync(bool enabled, CancellationToken cancellationToken)
         => _client.NotificationSettings.SetEnabledAsync(enabled, cancellationToken);
 
     public Task SetBotMessagesNotifyAsync(bool notify, CancellationToken cancellationToken)
         => _client.NotificationSettings.SetBotMessagesNotifyAsync(notify, cancellationToken);
+
+    public Task MuteUserAsync(string userId, CancellationToken cancellationToken)
+        => _client.NotificationSettings.MuteUserAsync(ToUserId(userId), cancellationToken);
+
+    public Task UnmuteUserAsync(string userId, CancellationToken cancellationToken)
+        => _client.NotificationSettings.UnmuteUserAsync(ToUserId(userId), cancellationToken);
 
     public Task SetNotificationModeAsync(string roomId, ChatNotificationMode mode, CancellationToken cancellationToken)
         => GetRoom(roomId).SetNotificationModeAsync(mode switch
@@ -721,7 +732,8 @@ public sealed class MatrixChatSession : IChatSession
                     case Models.KnockedRoomsChanged:
                         WriteKnockedRooms();
                         break;
-                    case NotificationSettingsChanged:
+                    case Models.NotificationSettingsChanged:
+                        _events.Writer.TryWrite(new Chat.NotificationSettingsChanged());
                         foreach (var room in _rooms.Values)
                             _events.Writer.TryWrite(new RoomUpdated(ToRoomInfo(room)));
                         break;

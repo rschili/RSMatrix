@@ -221,9 +221,10 @@ public class ReadStateTests
     }
 
     [Test]
-    public async Task The_Title_Marks_Messages_From_Others_While_The_Window_Was_In_The_Background()
+    public async Task The_Title_Marks_Alerting_Messages_While_The_Window_Was_In_The_Background()
     {
         await using var chat = CreateChat(new ReadStateSession());
+        chat.PlaySound = false;
         chat.Apply(new ConnectionChanged(ConnectionState.Online, null));
         chat.SelectedConversation = chat.Rooms.Single(r => r.RoomId == Lounge.RoomId);
 
@@ -232,11 +233,61 @@ public class ReadStateTests
         chat.Apply(new MessageReceived(Lounge, Message("$2", "mine") with { Sender = new ChatUser("@me:example.org", "Me") }));
         await Assert.That(chat.WindowTitle).IsEqualTo("Lounge");
 
-        chat.Apply(new MessageReceived(Builds, Message("$3", "elsewhere") with { RoomId = Builds.RoomId }));
+        // A default group room message without a mention stays quiet in the title bar too.
+        chat.Apply(new MessageReceived(Builds, Message("$3", "quiet") with { RoomId = Builds.RoomId }));
+        await Assert.That(chat.WindowTitle).IsEqualTo("Lounge");
+
+        // A room set to All messages (or a direct chat / mention) marks the title bar even when sound is off.
+        chat.Apply(new MessageReceived(Builds with { NotificationMode = ChatNotificationMode.AllMessages },
+            Message("$4", "elsewhere") with { RoomId = Builds.RoomId }));
         await Assert.That(chat.WindowTitle).IsEqualTo("* Lounge");
 
         chat.IsWindowActive = true;
         await Assert.That(chat.WindowTitle).IsEqualTo("Lounge");
+    }
+
+    [Test]
+    public async Task MarkAsRead_Menu_Clears_Rooms_Threads_And_Spaces_And_Muted_Rooms_Do_Not_Light_Up_Space_Dot()
+    {
+        var session = new ReadStateSession();
+        await using var chat = new ChatViewModel(session, _ => { }, getNow: () => Noon);
+        var dm = new ChatRoomInfo("!dm:example.org", "Alice", IsEncrypted: false, IsDirect: true, NotificationCount: 1, HasUnread: true);
+        var muted = new ChatRoomInfo("!muted:example.org", "Muted", IsEncrypted: false, IsDirect: false, HasUnread: true)
+        {
+            NotificationMode = ChatNotificationMode.Mute,
+        };
+        chat.Apply(new RoomJoined(Lounge, null));
+        chat.Apply(new RoomJoined(Builds with { NotificationCount = 1, HasUnread = true }, null));
+        chat.Apply(new RoomJoined(muted, null));
+        chat.Apply(new RoomJoined(dm, null));
+        chat.Apply(new ConnectionChanged(ConnectionState.Online, null));
+        chat.SelectedConversation = chat.Rooms.Single(r => r.RoomId == Lounge.RoomId);
+
+        var dmGroup = chat.RoomGroups.Single(g => g.IsDirectMessages);
+        var roomsGroup = chat.RoomGroups.Single(g => g.IsRoomsWithoutSpace);
+        var buildsRoom = chat.Rooms.Single(r => r.RoomId == Builds.RoomId);
+        var mutedRoom = chat.Rooms.Single(r => r.RoomId == muted.RoomId);
+
+        await Assert.That(dmGroup.HasUnread).IsTrue();
+        await Assert.That(dmGroup.CanMarkAsRead).IsTrue();
+        await Assert.That(roomsGroup.HasUnread).IsTrue();
+        await Assert.That(buildsRoom.CanMarkAsRead).IsTrue();
+        await Assert.That(mutedRoom.CanMarkAsRead).IsTrue();
+
+        // Marking Builds as read leaves only the muted room unread in Rooms -> dot goes away, CanMarkAsRead stays true.
+        chat.Apply(new MessageReceived(Builds, Message("$t1", "root") with { RoomId = Builds.RoomId }));
+        chat.Apply(new MessageReceived(Builds, Message("$t2", "reply") with { RoomId = Builds.RoomId, ThreadRootId = "$t1" }));
+        await buildsRoom.MarkAsReadCommand.ExecuteAsync(null);
+        await Assert.That(session.MarkedAsRead).Contains(Builds.RoomId);
+        await Assert.That(buildsRoom.ActiveThreads.Single().HasUnread).IsFalse();
+
+        chat.Apply(new RoomUpdated(Builds with { NotificationCount = 0, HasUnread = false }));
+        await Assert.That(roomsGroup.HasUnread).IsFalse();
+        await Assert.That(roomsGroup.CanMarkAsRead).IsTrue();
+
+        // Marking the Direct Messages space as read marks its unread DM room.
+        await chat.MarkGroupAsReadCommand.ExecuteAsync(dmGroup);
+        await Assert.That(session.MarkedAsRead).Contains(dm.RoomId);
     }
 
     private static async Task WaitForAsync(Func<bool> condition)

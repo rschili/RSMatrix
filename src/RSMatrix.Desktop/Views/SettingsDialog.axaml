@@ -39,6 +39,7 @@
             <ListBoxItem Content="Rooms" />
             <ListBoxItem Content="Presence" />
             <ListBoxItem Content="Notifications" />
+            <ListBoxItem Content="Filters" />
           </ListBox>
         </Border>
 
@@ -102,11 +103,7 @@
               <StackPanel Spacing="2">
                 <CheckBox IsChecked="{Binding ShowRoomIcons}" Content="Show room icons" />
                 <CheckBox IsChecked="{Binding ShowRoomPreviews}" Content="Show the latest message below room names" />
-              </StackPanel>
-              <StackPanel Spacing="6">
                 <CheckBox IsChecked="{Binding OpenRoomsAtFirstUnread}" Content="Open rooms at the first unread message" />
-                <TextBlock Classes="caption secondary" TextWrapping="Wrap" MaxWidth="460" HorizontalAlignment="Left"
-                           Text="Rooms open at the red New line instead of the newest message. With too many new messages, they open at the newest one." />
               </StackPanel>
             </StackPanel>
           </ScrollViewer>
@@ -123,8 +120,6 @@
                     </DataTemplate>
                   </ComboBox.ItemTemplate>
                 </ComboBox>
-                <TextBlock Classes="caption secondary" TextWrapping="Wrap" MaxWidth="460" HorizontalAlignment="Left"
-                           Text="Without mouse or keyboard input in the app for that long, others see you as away. You're back online with the next input. This only applies while your presence is set to Online." />
               </StackPanel>
             </StackPanel>
           </ScrollViewer>
@@ -132,10 +127,46 @@
           <ScrollViewer>
             <StackPanel Classes="settingsPage">
               <TextBlock Classes="title" Text="Notifications" />
+              <CheckBox IsChecked="{Binding PlaySound}" Content="Play a sound for new messages" />
+            </StackPanel>
+          </ScrollViewer>
+
+          <ScrollViewer>
+            <StackPanel Classes="settingsPage">
+              <TextBlock Classes="title" Text="Filters" />
+              <TextBlock Classes="secondary" TextWrapping="Wrap" MaxWidth="460" HorizontalAlignment="Left"
+                         Text="Hide messages from others that contain any of these words, phrases or characters (such as emoji)." />
               <StackPanel Spacing="6">
-                <CheckBox IsChecked="{Binding PlaySound}" Content="Play a sound for new messages" />
+                <TextBlock Text="When a message matches" />
+                <RadioButton GroupName="FilterMode" IsChecked="{Binding IsCollapseFilterMode}"
+                             Content="Show a placeholder" />
+                <RadioButton GroupName="FilterMode" IsChecked="{Binding IsHideFilterMode}"
+                             Content="Hide" />
+                <RadioButton GroupName="FilterMode" IsChecked="{Binding IsOffFilterMode}"
+                             Content="Off" />
+              </StackPanel>
+              <StackPanel Spacing="8" Margin="0,6,0,0">
+                <TextBlock Text="Filter list" />
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" MaxWidth="460" HorizontalAlignment="Left">
+                  <TextBox x:Name="NewFilterTermBox" Width="320" PlaceholderText="Word, phrase or character"
+                           Text="{Binding NewFilterTerm}" KeyDown="OnFilterTermKeyDown" />
+                  <Button Grid.Column="1" Content="Add" Command="{Binding AddFilterTermCommand}" />
+                </Grid>
                 <TextBlock Classes="caption secondary" TextWrapping="Wrap" MaxWidth="460" HorizontalAlignment="Left"
-                           Text="For direct messages, mentions and invites, and for every message in rooms set to All messages. Never for the room you're looking at. Which messages notify is set per room in its right-click menu, and for your account in Account settings." />
+                           IsVisible="{Binding HasNoFilterTerms}"
+                           Text="No filters yet. Add words, phrases or characters like emoji to hide matching messages." />
+                <ItemsControl ItemsSource="{Binding FilterTerms}" MaxWidth="460" HorizontalAlignment="Left">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="x:String">
+                      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" Margin="0,4">
+                        <TextBlock Text="{Binding}" VerticalAlignment="Center" TextWrapping="Wrap" />
+                        <Button Grid.Column="1" Content="Remove"
+                                Command="{Binding $parent[ItemsControl].((vm:SettingsViewModel)DataContext).RemoveFilterTermCommand}"
+                                CommandParameter="{Binding}" />
+                      </Grid>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
               </StackPanel>
             </StackPanel>
           </ScrollViewer>

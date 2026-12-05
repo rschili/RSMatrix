@@ -27,6 +27,21 @@
   </UserControl.DataTemplates>
 
   <UserControl.Resources>
+    <!-- The message text, or a note with a Show link when a filter hides it -->
+    <DataTemplate x:Key="MessageBody" x:DataType="vm:MessageViewModel">
+      <StackPanel Spacing="2">
+        <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding IsCollapsedByFilter}">
+          <TextBlock Classes="secondary" FontStyle="Italic" Text="This message was hidden by one of your filters." VerticalAlignment="Center" />
+          <Button Classes="link" Focusable="False" FontSize="{DynamicResource FontSizeCaption}" Content="Show" Click="OnToggleRevealClick" VerticalAlignment="Center" />
+        </StackPanel>
+        <StackPanel Spacing="2" IsVisible="{Binding ShowContent}">
+          <controls:MessageDocumentView Document="{Binding Content}" Classes.notice="{Binding IsNotice}" Classes.deleted="{Binding IsDeleted}" />
+          <Button Classes="link" Focusable="False" FontSize="{DynamicResource FontSizeCaption}" HorizontalAlignment="Left" Content="Hide"
+                  Click="OnToggleRevealClick" IsVisible="{Binding IsRevealedByFilter}" />
+        </StackPanel>
+      </StackPanel>
+    </DataTemplate>
+
     <!-- Below the text of a message: send status, reactions and the thread summary -->
     <DataTemplate x:Key="MessageFooter" x:DataType="vm:MessageViewModel">
       <StackPanel Spacing="2">
@@ -148,21 +163,21 @@
             <Run Text="{Binding ReplyToPreview}" />
           </TextBlock>
           <StackPanel Grid.Row="1" Grid.Column="2" Margin="11,2,0,2" Spacing="2">
-            <controls:MessageDocumentView Document="{Binding Content}" Classes.notice="{Binding IsNotice}" Classes.deleted="{Binding IsDeleted}" />
-            <ContentControl Content="{Binding}" ContentTemplate="{StaticResource MessageFooter}" />
+            <ContentControl Content="{Binding}" ContentTemplate="{StaticResource MessageBody}" />
+            <ContentControl Content="{Binding}" ContentTemplate="{StaticResource MessageFooter}" IsVisible="{Binding ShowContent}" />
           </StackPanel>
 
           <ContentControl Grid.Row="1" Grid.Column="3" Margin="8,0,0,2" VerticalAlignment="Bottom"
                           Content="{Binding}" ContentTemplate="{StaticResource MessageReaders}" />
           <ContentControl Grid.RowSpan="2" Grid.ColumnSpan="4" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-20,0,0"
-                          Content="{Binding}" ContentTemplate="{StaticResource MessageActions}" />
+                          Content="{Binding}" ContentTemplate="{StaticResource MessageActions}" IsVisible="{Binding ShowContent}" />
         </Grid>
       </Border>
     </DataTemplate>
   </UserControl.Resources>
 
   <Panel>
-    <ScrollViewer x:Name="Scroller" HorizontalScrollBarVisibility="Disabled">
+    <ScrollViewer x:Name="Scroller" HorizontalScrollBarVisibility="Disabled" BringIntoViewOnFocusChange="False">
       <StackPanel>
         <!-- The message that started the thread -->
         <Border Classes="threadRoot" IsVisible="{Binding IsThread}">
@@ -178,8 +193,15 @@
                   <TextBlock Classes="caption tertiary" VerticalAlignment="Bottom" Margin="0,0,0,1"
                              Text="{Binding TimeText}" ToolTip.Tip="{Binding FullTimeText}" />
                 </StackPanel>
-                <controls:MessageDocumentView Document="{Binding Content}" Classes.notice="{Binding IsNotice}" Classes.deleted="{Binding IsDeleted}" />
-                <ItemsControl Classes="reactions" ItemsSource="{Binding Reactions}" IsVisible="{Binding !!Reactions.Count}" />
+                <ContentControl Content="{Binding}" ContentTemplate="{StaticResource MessageBody}" />
+                <ItemsControl Classes="reactions" ItemsSource="{Binding Reactions}">
+                  <ItemsControl.IsVisible>
+                    <MultiBinding Converter="{x:Static BoolConverters.And}">
+                      <Binding Path="ShowContent" />
+                      <Binding Path="!!Reactions.Count" />
+                    </MultiBinding>
+                  </ItemsControl.IsVisible>
+                </ItemsControl>
               </StackPanel>
             </Grid>
             <TextBlock Classes="secondary" Text="The first message of this thread isn't loaded."
@@ -235,14 +257,14 @@
                       <TextBlock Classes="caption tertiary" VerticalAlignment="Bottom" Margin="0,0,0,1"
                                  Text="{Binding TimeText}" ToolTip.Tip="{Binding FullTimeText}" />
                     </StackPanel>
-                    <controls:MessageDocumentView Document="{Binding Content}" Classes.notice="{Binding IsNotice}" Classes.deleted="{Binding IsDeleted}" />
-                    <ContentControl Content="{Binding}" ContentTemplate="{StaticResource MessageFooter}" />
+                    <ContentControl Content="{Binding}" ContentTemplate="{StaticResource MessageBody}" />
+                    <ContentControl Content="{Binding}" ContentTemplate="{StaticResource MessageFooter}" IsVisible="{Binding ShowContent}" />
                   </StackPanel>
 
                   <ContentControl Grid.Row="1" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Bottom"
                                   Content="{Binding}" ContentTemplate="{StaticResource MessageReaders}" />
                   <ContentControl Grid.RowSpan="2" Grid.ColumnSpan="3" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-20,0,0"
-                                  Content="{Binding}" ContentTemplate="{StaticResource MessageActions}" />
+                                  Content="{Binding}" ContentTemplate="{StaticResource MessageActions}" IsVisible="{Binding ShowContent}" />
                 </Grid>
               </Border>
             </DataTemplate>

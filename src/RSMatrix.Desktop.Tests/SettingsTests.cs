@@ -47,7 +47,8 @@ public class SettingsTests
         await Assert.That(results.Count).IsEqualTo(2);
         await Assert.That(results[0]).IsNull();
         await Assert.That(results[1]).IsEqualTo(new SettingsDialogResult(
-            new AppearanceSettings { FontFamily = "Hack", ShowRoomPreviews = false, MessageLayout = MessageLayout.Classic }, 0, PlaySound: false, OpenRoomsAtFirstUnread: true));
+            new AppearanceSettings { FontFamily = "Hack", ShowRoomPreviews = false, MessageLayout = MessageLayout.Classic }, 0,
+            PlaySound: false, OpenRoomsAtFirstUnread: true, Filters: new MessageFilterSettings()));
         await Assert.That(settings.IsComfortableLayout).IsFalse();
     }
 
@@ -58,11 +59,12 @@ public class SettingsTests
         try
         {
             File.WriteAllText(Path.Combine(directory, "settings.json"),
-                """{ "Appearance": { "Theme": "Sepia", "MessageLayout": "Bubbles", "FontSize": 16 }, "Presence": { "Mode": "Busy", "IdleMinutes": 7 } }""");
+                """{ "Appearance": { "Theme": "Sepia", "MessageLayout": "Bubbles", "FontSize": 16 }, "Presence": { "Mode": "Busy", "IdleMinutes": 7 }, "Filters": { "Mode": "Destroy", "Terms": ["  Wordle ", "", "wordle", "🟩"] } }""");
             var settings = new LocalData(directory).LoadSettings();
 
             await Assert.That(settings.Appearance).IsEqualTo(new AppearanceSettings { FontSize = 16 });
             await Assert.That(settings.Presence).IsEqualTo(new PresenceSettings());
+            await Assert.That(settings.Filters).IsEqualTo(new MessageFilterSettings { Mode = MessageFilterMode.Collapse, Terms = ["Wordle", "🟩"] });
         }
         finally
         {
@@ -77,5 +79,31 @@ public class SettingsTests
 
         await Assert.That(settings.FontFamily).IsEqualTo("Gone");
         await Assert.That(settings.FontFamilies).Contains("Gone");
+    }
+
+    [Test]
+    public async Task Filter_Settings_Add_Deduplicate_Remove_And_Switch_Modes()
+    {
+        var results = new List<SettingsDialogResult?>();
+        var initial = new MessageFilterSettings { Mode = MessageFilterMode.Collapse, Terms = ["Wordle"] };
+        var settings = new SettingsViewModel(new AppearanceSettings(), 5, playSound: true, openRoomsAtFirstUnread: false, ["Inter"],
+            results.Add, initial);
+
+        await Assert.That(settings.IsCollapseFilterMode).IsTrue();
+        await Assert.That(settings.HasNoFilterTerms).IsFalse();
+
+        settings.NewFilterTerm = "  wordle ";
+        settings.AddFilterTermCommand.Execute(null);
+        await Assert.That(settings.FilterTerms).IsEquivalentTo(["Wordle"]);
+
+        settings.NewFilterTerm = " 🟩 ";
+        settings.AddFilterTermCommand.Execute(null);
+        await Assert.That(settings.FilterTerms).IsEquivalentTo(["Wordle", "🟩"]);
+
+        settings.RemoveFilterTermCommand.Execute("Wordle");
+        settings.IsOffFilterMode = true;
+        settings.SaveCommand.Execute(null);
+
+        await Assert.That(results.Single()!.Filters).IsEqualTo(new MessageFilterSettings { Mode = MessageFilterMode.Off, Terms = ["🟩"] });
     }
 }

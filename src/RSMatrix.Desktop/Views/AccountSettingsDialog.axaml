@@ -42,6 +42,14 @@
                            Text="Bots send their messages as notices. When off, they don't notify or count as unread." />
               </StackPanel>
               <TextBlock Classes="error" TextWrapping="Wrap" Text="{Binding NotificationsError}" IsVisible="{Binding NotificationsError, Converter={x:Static ObjectConverters.IsNotNull}}" />
+              <StackPanel Spacing="6" Margin="0,12,0,0">
+                <TextBlock Classes="caption secondary" Text="Muted users" />
+                <TextBlock Classes="caption secondary" TextWrapping="Wrap" MaxWidth="460" HorizontalAlignment="Left"
+                           Text="Messages from muted users still appear in chat, without sounds, unread counts or mentions." />
+                <TextBlock Classes="secondary" TextWrapping="Wrap" IsVisible="{Binding HasNoMutedUsers}"
+                           Text="No muted users." />
+                <ItemsControl ItemsSource="{Binding MutedUsers}" />
+              </StackPanel>
             </StackPanel>
           </ScrollViewer>
           <ScrollViewer>

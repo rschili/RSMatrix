@@ -264,7 +264,13 @@ public sealed partial class MemberViewModel(ChatMember member, Func<DateTimeOffs
 
     public bool IsIgnored => _member.IsIgnored;
 
+    public bool IsMuted => _member.IsMuted;
+
+    public bool ShowMutedBadge => IsMuted && !IsIgnored;
+
     public bool CanIgnore => chat != null && User.UserId != chat.CurrentUser.UserId;
+
+    public bool CanMute => CanIgnore;
 
     // In a direct chat, the other person's direct chat is the one already open.
     public bool CanMessage => CanIgnore && !IsIgnored && room is { IsDirect: false };
@@ -274,7 +280,9 @@ public sealed partial class MemberViewModel(ChatMember member, Func<DateTimeOffs
 
     public bool CanBan => _member.CanBan && room is { IsDirect: false };
 
-    public bool HasMenu => CanMessage || CanIgnore || CanKick || CanBan;
+    public bool HasMenu => CanMessage || CanMute || CanIgnore || CanKick || CanBan;
+
+    public string MuteText => IsMuted ? "Unmute notifications" : "Mute notifications";
 
     public string IgnoreText => IsIgnored ? "Stop ignoring" : "Ignore…";
 
@@ -290,6 +298,13 @@ public sealed partial class MemberViewModel(ChatMember member, Func<DateTimeOffs
 
     [RelayCommand]
     private Task Message() => CanMessage ? chat!.OpenDirectChatAsync(User.UserId) : Task.CompletedTask;
+
+    [RelayCommand]
+    private void ToggleMute()
+    {
+        if (chat != null && CanMute)
+            _ = chat.SetMutedAsync(User, !IsMuted);
+    }
 
     [RelayCommand]
     private void ToggleIgnore()
