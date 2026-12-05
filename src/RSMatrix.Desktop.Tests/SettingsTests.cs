@@ -33,7 +33,7 @@ public class SettingsTests
     public async Task Settings_Change_Only_On_Save()
     {
         var results = new List<SettingsDialogResult?>();
-        var settings = new SettingsViewModel(new AppearanceSettings(), 5, playSound: true, ["Inter", "Hack"], results.Add);
+        var settings = new SettingsViewModel(new AppearanceSettings(), 5, playSound: true, openRoomsAtFirstUnread: false, ["Inter", "Hack"], results.Add);
 
         settings.FontFamily = "Hack";
         settings.CancelCommand.Execute(null);
@@ -41,12 +41,13 @@ public class SettingsTests
         settings.IsClassicLayout = true;
         settings.IdleTime = settings.IdleTimes.Single(t => t.Label == "Never");
         settings.PlaySound = false;
+        settings.OpenRoomsAtFirstUnread = true;
         settings.SaveCommand.Execute(null);
 
         await Assert.That(results.Count).IsEqualTo(2);
         await Assert.That(results[0]).IsNull();
         await Assert.That(results[1]).IsEqualTo(new SettingsDialogResult(
-            new AppearanceSettings { FontFamily = "Hack", ShowRoomPreviews = false, MessageLayout = MessageLayout.Classic }, 0, PlaySound: false));
+            new AppearanceSettings { FontFamily = "Hack", ShowRoomPreviews = false, MessageLayout = MessageLayout.Classic }, 0, PlaySound: false, OpenRoomsAtFirstUnread: true));
         await Assert.That(settings.IsComfortableLayout).IsFalse();
     }
 
@@ -72,7 +73,7 @@ public class SettingsTests
     [Test]
     public async Task A_Saved_Font_That_Is_Missing_Stays_Selectable()
     {
-        var settings = new SettingsViewModel(new AppearanceSettings { FontFamily = "Gone" }, 5, playSound: true, ["Inter"], _ => { });
+        var settings = new SettingsViewModel(new AppearanceSettings { FontFamily = "Gone" }, 5, playSound: true, openRoomsAtFirstUnread: false, ["Inter"], _ => { });
 
         await Assert.That(settings.FontFamily).IsEqualTo("Gone");
         await Assert.That(settings.FontFamilies).Contains("Gone");

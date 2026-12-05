@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 - Desktop app: notification sounds, and notification settings per room ("Notifications" in the room's right-click menu) and for the account. They are stored on the server, so Element shows the same.
 - `MatrixClient.NotificationSettings`, `Room.NotificationMode` and `Room.SetNotificationModeAsync`: the user's notification settings, read from and written to their push rules.
+- Desktop app: rooms can open at the first unread message instead of the newest one ("Open rooms at the first unread message" in App settings).
 
 ## [2.1.0] - 2026-12-04
 

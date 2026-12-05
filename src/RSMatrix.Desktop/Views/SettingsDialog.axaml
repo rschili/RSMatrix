@@ -36,7 +36,7 @@
           <ListBox x:Name="Categories" Classes="sidebar" Margin="0,12" SelectedIndex="0">
             <ListBoxItem Content="Appearance" />
             <ListBoxItem Content="Text" />
-            <ListBoxItem Content="Room list" />
+            <ListBoxItem Content="Rooms" />
             <ListBoxItem Content="Presence" />
             <ListBoxItem Content="Notifications" />
           </ListBox>
@@ -98,10 +98,15 @@
 
           <ScrollViewer>
             <StackPanel Classes="settingsPage">
-              <TextBlock Classes="title" Text="Room list" />
+              <TextBlock Classes="title" Text="Rooms" />
               <StackPanel Spacing="2">
                 <CheckBox IsChecked="{Binding ShowRoomIcons}" Content="Show room icons" />
                 <CheckBox IsChecked="{Binding ShowRoomPreviews}" Content="Show the latest message below room names" />
+              </StackPanel>
+              <StackPanel Spacing="6">
+                <CheckBox IsChecked="{Binding OpenRoomsAtFirstUnread}" Content="Open rooms at the first unread message" />
+                <TextBlock Classes="caption secondary" TextWrapping="Wrap" MaxWidth="460" HorizontalAlignment="Left"
+                           Text="Rooms open at the red New line instead of the newest message. With too many new messages, they open at the newest one." />
               </StackPanel>
             </StackPanel>
           </ScrollViewer>

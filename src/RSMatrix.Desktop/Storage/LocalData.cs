@@ -77,6 +77,9 @@ public sealed class AppSettings
     /// <summary>Plays a sound for messages that notify.</summary>
     public bool PlaySound { get; set; } = true;
 
+    /// <summary>Opens rooms at the "New" line instead of the newest message, when it's close enough.</summary>
+    public bool OpenRoomsAtFirstUnread { get; set; }
+
     public bool IsMemberListOpen { get; set; }
 
     /// <summary>The room list's width the user picked by dragging its edge. Null uses the default.</summary>

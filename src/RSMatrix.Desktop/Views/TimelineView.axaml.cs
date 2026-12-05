@@ -18,7 +18,7 @@ namespace RSMatrix.Desktop.Views;
 /// <summary>
 /// Keeps the timeline at the newest message while the reader is there, keeps the visible messages in place
 /// when older ones are added above, and loads older messages when scrolling near the top. A conversation the reader
-/// left scrolled up opens at the same place again.
+/// left scrolled up opens at the same place again; one with <see cref="ConversationViewModel.OpenAt"/> opens there.
 /// </summary>
 public partial class TimelineView : UserControl
 {
@@ -27,6 +27,9 @@ public partial class TimelineView : UserControl
 
     private const double BottomTolerance = 40;
     private const double LoadOlderThreshold = 400;
+    // How far below the top a conversation opened at a message shows it, leaving room for the "New" line and some context.
+    private const double OpenAtViewportShare = 0.25;
+    private const double OpenAtMinTop = 80;
     // Avalonia's own distance per wheel notch.
     private const double WheelStep = 50;
     // How quickly a wheel scroll catches up with its target, in seconds.
@@ -81,6 +84,7 @@ public partial class TimelineView : UserControl
         if (_conversation != null)
         {
             _conversation.Timeline.Items.CollectionChanged -= OnItemsChanged;
+            _conversation.PropertyChanged -= OnConversationPropertyChanged;
             _leftPositions.Remove(_conversation);
             if (!_isAtBottom && _anchor is { } left)
                 _leftPositions.Add(_conversation, new ScrollPosition(left.Item, left.Top));
@@ -90,8 +94,10 @@ public partial class TimelineView : UserControl
         if (_conversation == null)
             return;
         _conversation.Timeline.Items.CollectionChanged += OnItemsChanged;
+        _conversation.PropertyChanged += OnConversationPropertyChanged;
         if (_leftPositions.TryGetValue(_conversation, out var position) && _conversation.Timeline.Items.Contains(position.Item))
         {
+            _conversation.OpenAt = null;
             _isAtBottom = false;
             _conversation.IsAtNewest = false;
             _anchor = (position.Item, position.Top);
@@ -102,10 +108,39 @@ public partial class TimelineView : UserControl
             }
             return;
         }
+        if (_conversation.OpenAt is { } openAt)
+        {
+            OpenAtMessage(openAt);
+            return;
+        }
         _isAtBottom = true;
         _conversation.IsAtNewest = true;
         _anchor = null;
         ScrollToEndAfterLayout();
+    }
+
+    // The conversation may find where to open only after the view shows it. Once the reader scrolled, it stays where they are.
+    private void OnConversationPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName != nameof(ConversationViewModel.OpenAt) || _conversation?.OpenAt is not { } openAt)
+            return;
+        if (_isAtBottom)
+            OpenAtMessage(openAt);
+        else
+            _conversation.OpenAt = null;
+    }
+
+    private void OpenAtMessage(MessageViewModel message)
+    {
+        _conversation!.OpenAt = null;
+        _wheelTarget = null;
+        _isAtBottom = false;
+        _conversation.IsAtNewest = false;
+        _anchor = (message, Math.Max(Scroller.Viewport.Height * OpenAtViewportShare, OpenAtMinTop));
+        if (_isRestorePending)
+            return;
+        _isRestorePending = true;
+        Dispatcher.UIThread.Post(BringAnchorIntoView, DispatcherPriority.Loaded);
     }
 
     private void OnItemsChanged(object? sender, NotifyCollectionChangedEventArgs e)
@@ -151,6 +186,12 @@ public partial class TimelineView : UserControl
             container.TranslatePoint(default, Scroller) is not { } position)
             return;
         Scroller.Offset = new Vector(Scroller.Offset.X, Math.Max(0, Scroller.Offset.Y + position.Y - anchor.Top));
+        // A message close to the end can't move up that far, which leaves the reader at the newest message.
+        if (Scroller.Offset.Y >= Scroller.Extent.Height - Scroller.Viewport.Height - BottomTolerance)
+        {
+            _isAtBottom = true;
+            _conversation?.IsAtNewest = true;
+        }
     }
 
     private void OnJumpToNewestClick(object? sender, RoutedEventArgs e)

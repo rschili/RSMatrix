@@ -11,11 +11,12 @@ public sealed partial class SettingsViewModel : ObservableObject
     private readonly Action<SettingsDialogResult?> _onClosed;
 
     /// <param name="onClosed">Called with the new settings after Save, or null after Cancel.</param>
-    public SettingsViewModel(AppearanceSettings appearance, int idleMinutes, bool playSound, IReadOnlyList<string> fontFamilies,
-        Action<SettingsDialogResult?> onClosed)
+    public SettingsViewModel(AppearanceSettings appearance, int idleMinutes, bool playSound, bool openRoomsAtFirstUnread,
+        IReadOnlyList<string> fontFamilies, Action<SettingsDialogResult?> onClosed)
     {
         _onClosed = onClosed;
         PlaySound = playSound;
+        OpenRoomsAtFirstUnread = openRoomsAtFirstUnread;
         IdleTime = IdleTimes.FirstOrDefault(t => t.Minutes == idleMinutes) ?? IdleTimes.First(t => t.Minutes == PresenceSettings.DefaultIdleMinutes);
         FontFamilies = fontFamilies.Contains(appearance.FontFamily) ? fontFamilies : [.. fontFamilies, appearance.FontFamily];
         Theme = Themes.FirstOrDefault(t => t.Value == appearance.Theme) ?? Themes[0];
@@ -80,6 +81,9 @@ public sealed partial class SettingsViewModel : ObservableObject
     [ObservableProperty]
     public partial bool ShowRoomPreviews { get; set; }
 
+    [ObservableProperty]
+    public partial bool OpenRoomsAtFirstUnread { get; set; }
+
     public IReadOnlyList<IdleTimeOption> IdleTimes { get; } = PresenceSettings.IdleMinuteChoices
         .Select(minutes => new IdleTimeOption(minutes, minutes switch
         {
@@ -105,7 +109,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         FontSize = FontSize,
         ShowRoomIcons = ShowRoomIcons,
         ShowRoomPreviews = ShowRoomPreviews,
-    }, IdleTime.Minutes, PlaySound));
+    }, IdleTime.Minutes, PlaySound, OpenRoomsAtFirstUnread));
 
     [RelayCommand]
     private void Cancel() => _onClosed(null);
@@ -117,4 +121,5 @@ public sealed record IdleTimeOption(int Minutes, string Label);
 
 /// <param name="IdleMinutes">See <see cref="PresenceSettings.IdleMinutes"/>.</param>
 /// <param name="PlaySound">See <see cref="AppSettings.PlaySound"/>.</param>
-public sealed record SettingsDialogResult(AppearanceSettings Appearance, int IdleMinutes, bool PlaySound);
+/// <param name="OpenRoomsAtFirstUnread">See <see cref="AppSettings.OpenRoomsAtFirstUnread"/>.</param>
+public sealed record SettingsDialogResult(AppearanceSettings Appearance, int IdleMinutes, bool PlaySound, bool OpenRoomsAtFirstUnread);

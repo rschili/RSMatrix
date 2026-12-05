@@ -8,6 +8,8 @@ namespace RSMatrix.Desktop.ViewModels;
 public sealed partial class RoomViewModel : ConversationViewModel
 {
     private const int HistoryPageSize = 30;
+    // Further back, the room opens at the newest message even with the setting to open at the first unread one.
+    private const int MaxMessagesToFirstUnread = 300;
     private readonly Dictionary<string, ThreadViewModel> _threadsByRootId = new(StringComparer.Ordinal);
     private string? _oldestLoadedEventId;
     private int _reloadCount;
@@ -223,6 +225,54 @@ public sealed partial class RoomViewModel : ConversationViewModel
         _newestSeenWhileScrolledUp = null;
         if (newest != null && !IsAtNewest)
             _ = Chat.MarkAsReadUpToAsync(this, newest.EventId);
+    }
+
+    private int _openRequest;
+
+    /// <summary>The room looks for its first unread message to open at. It isn't marked as read meanwhile.</summary>
+    internal bool IsOpening { get; private set; }
+
+    /// <summary>
+    /// The user opens the room: shows the "New" line and, with <paramref name="atFirstUnread"/>, loads history up to it
+    /// and opens there. When it's further back than <see cref="MaxMessagesToFirstUnread"/>, the room opens at the newest
+    /// message.
+    /// </summary>
+    internal async Task OpenAsync(bool atFirstUnread)
+    {
+        var request = ++_openRequest;
+        IsOpening = atFirstUnread;
+        try
+        {
+            await ShowUnreadLineAsync(keepLine: false);
+            if (!atFirstUnread || Timeline.FirstUnreadEventId is not { } eventId)
+                return;
+            while (request == _openRequest && Chat.SelectedConversation == this && !Timeline.Messages.Contains(eventId) &&
+                   HasMoreHistory && HistoryError == null && Timeline.MessageCount < MaxMessagesToFirstUnread)
+            {
+                // The view or the chat may have started loading already.
+                if (LoadOlderMessagesCommand.ExecutionTask is { IsCompleted: false } running)
+                    await running;
+                else
+                    await LoadOlderMessagesCommand.ExecuteAsync(null);
+            }
+            if (request == _openRequest && Chat.SelectedConversation == this && Timeline.Messages.Find(eventId) is { } message &&
+                Timeline.Items.Contains(message))
+            {
+                IsAtNewest = false;
+                OpenAt = message;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        finally
+        {
+            if (request == _openRequest && IsOpening)
+            {
+                IsOpening = false;
+                Chat.MarkSelectedRoomAsReadIfSeen();
+            }
+        }
     }
 
     private int _unreadLineRequest;

@@ -196,6 +196,9 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     /// <summary>Plays a sound for messages that notify, from the app settings.</summary>
     public bool PlaySound { get; set; } = true;
 
+    /// <summary>Opens rooms at the "New" line instead of the newest message, from the app settings.</summary>
+    public bool OpenRoomsAtFirstUnread { get; set; }
+
     /// <summary>
     /// Whether a new message from someone else gets a sound. Like Element: the user's notification settings decide, the
     /// same ones their other apps use, and nothing sounds for the room or thread the user is looking at.
@@ -267,7 +270,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     /// </summary>
     internal void MarkSelectedRoomAsReadIfSeen()
     {
-        if (SelectedConversation is RoomViewModel { IsAtNewest: true } room && IsWindowActive)
+        if (SelectedConversation is RoomViewModel { IsAtNewest: true, IsOpening: false } room && IsWindowActive)
             _ = MarkAsReadAsync(room);
     }
 
@@ -989,7 +992,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         if (value is ThreadViewModel thread)
             thread.ClearUnread();
         else if (value is RoomViewModel room && IsWindowActive)
-            _ = room.ShowUnreadLineAsync(keepLine: false);
+            _ = room.OpenAsync(atFirstUnread: OpenRoomsAtFirstUnread);
         UpdateSeenRoom();
         MarkSelectedRoomAsReadIfSeen();
         if (IsMemberListOpen && value?.Room != _membersRoom)

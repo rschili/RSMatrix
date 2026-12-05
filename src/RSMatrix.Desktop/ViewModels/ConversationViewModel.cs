@@ -63,6 +63,13 @@ public abstract partial class ConversationViewModel : ObservableObject
         Chat.MarkSelectedRoomAsReadIfSeen();
     }
 
+    /// <summary>
+    /// The view opens the conversation with this message near the top instead of at the newest message, unless the
+    /// reader scrolled meanwhile. The view clears it.
+    /// </summary>
+    [ObservableProperty]
+    public partial MessageViewModel? OpenAt { get; set; }
+
     /// <summary>Messages from others that arrived while the user was scrolled up.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasNewBelow))]

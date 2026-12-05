@@ -88,6 +88,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             playNotificationSound: NotificationSound.Play)
         {
             PlaySound = settings.PlaySound,
+            OpenRoomsAtFirstUnread = settings.OpenRoomsAtFirstUnread,
             IsMemberListOpen = settings.IsMemberListOpen,
             RoomListWidth = settings.RoomListWidth,
             RoomIdToOpenAtStart = settings.LastRoomId,
@@ -106,8 +107,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private void OpenSettings()
     {
         var settings = _localData.LoadSettings();
-        Settings ??= new SettingsViewModel(settings.Appearance, settings.Presence.IdleMinutes, settings.PlaySound, Appearance.GetFontFamilies(),
-            CloseSettings);
+        Settings ??= new SettingsViewModel(settings.Appearance, settings.Presence.IdleMinutes, settings.PlaySound,
+            settings.OpenRoomsAtFirstUnread, Appearance.GetFontFamilies(), CloseSettings);
     }
 
     private void OpenAbout() => About ??= new AboutViewModel(() => About = null);
@@ -121,12 +122,14 @@ public sealed partial class MainWindowViewModel : ObservableObject
         settings.Appearance = result.Appearance;
         settings.Presence = settings.Presence with { IdleMinutes = result.IdleMinutes };
         settings.PlaySound = result.PlaySound;
+        settings.OpenRoomsAtFirstUnread = result.OpenRoomsAtFirstUnread;
         _localData.SaveSettings(settings);
         Appearance.Apply(Application.Current!, result.Appearance);
         if (Chat != null)
         {
             Chat.Presence.IdleMinutes = result.IdleMinutes;
             Chat.PlaySound = result.PlaySound;
+            Chat.OpenRoomsAtFirstUnread = result.OpenRoomsAtFirstUnread;
         }
     }
 
