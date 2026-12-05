@@ -122,6 +122,14 @@ public sealed partial class RoomViewModel : ConversationViewModel
     [NotifyPropertyChangedFor(nameof(CanSendMessages), nameof(IsReadOnly))]
     public partial ChatRoomPermissions Permissions { get; private set; } = ChatRoomPermissions.All;
 
+    /// <summary>Which messages new members can read.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsWorldReadable))]
+    public partial ChatHistoryVisibility HistoryVisibility { get; private set; }
+
+    /// <summary>Anyone can read the room's messages without joining. The room card says so.</summary>
+    public bool IsWorldReadable => HistoryVisibility == ChatHistoryVisibility.WorldReadable;
+
     /// <summary>The room was upgraded; the conversation continues in a new room the user can join.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanSendMessages), nameof(IsReadOnly))]
@@ -196,6 +204,7 @@ public sealed partial class RoomViewModel : ConversationViewModel
         InvitedMemberCount = info.InvitedMemberCount;
         Permissions = info.Permissions;
         IsUpgraded = info.IsUpgraded;
+        HistoryVisibility = info.HistoryVisibility;
         OnPropertyChanged(nameof(ComposerPlaceholder));
     }
 

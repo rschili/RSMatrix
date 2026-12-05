@@ -6,6 +6,9 @@ public class MembershipTests
 {
     private static string JoinedSync(string roomId) => """{"next_batch":"next","rooms":{"join":{""" + $"\"{roomId}\"" + ":{}}}}";
 
+    private static string CreatedSync(string roomId, string name)
+        => """{"next_batch":"next","rooms":{"join":{""" + $"\"{roomId}\"" + """:{"state":{"events":[{"type":"m.room.name","state_key":"","sender":"@bot:example.org","event_id":"$name","origin_server_ts":1,"content":{"name":""" + $"\"{name}\"" + "}}]}}}}}";
+
     [Test]
     [Arguments("#rsmatrix:matrix.org", "#rsmatrix:matrix.org", "")]
     [Arguments("  !room:example.org ", "!room:example.org", "")]
@@ -92,12 +95,29 @@ public class MembershipTests
         await WaitUntil(() => context.Requests.Count == 1);
         await Assert.That(creating.IsCompleted).IsFalse();
         await context.Process(JoinedSync("!new:example.org"));
+        await Assert.That(creating.IsCompleted).IsFalse();
+        await context.Process(CreatedSync("!new:example.org", "RSMatrix"));
         var room = await creating;
 
         await Assert.That(context.Requests.Single().Path).IsEqualTo("/_matrix/client/v3/createRoom");
         await Assert.That(context.Requests.Single().Body).IsEqualTo(
             """{"preset":"public_chat","visibility":"private","name":"RSMatrix","topic":"The SDK","room_alias_name":"rsmatrix","invite":["@carol:example.org"]}""");
         await Assert.That(context.Client.Rooms).Contains(room);
+    }
+
+    [Test]
+    public async Task Create_PrivateRoom_ShowsMembersTheHistoryFromTheirInvite()
+    {
+        using var context = new MatrixTestContext();
+        context.Send = (_, _) => Task.FromResult(MatrixTestContext.Json("""{"room_id":"!new:example.org"}"""));
+
+        var creating = context.Client.CreateRoomAsync("Book club");
+        await WaitUntil(() => context.Requests.Count == 1);
+        await context.Process(CreatedSync("!new:example.org", "Book club"));
+        await creating;
+
+        await Assert.That(context.Requests.Single().Body).IsEqualTo(
+            """{"preset":"private_chat","visibility":"private","name":"Book club","initial_state":[{"type":"m.room.history_visibility","state_key":"","content":{"history_visibility":"invited"}}]}""");
     }
 
     [Test]

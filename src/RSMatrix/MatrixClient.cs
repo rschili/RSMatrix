@@ -863,7 +863,7 @@ public sealed class MatrixClient : IAsyncDisposable
                 Timeline = new(),
                 State = new()
                 {
-                    NotTypes = new() { "m.room.join_rules", "m.room.guest_access", "m.room.history_visibility", "im.vector.modular.widgets" },
+                    NotTypes = new() { "m.room.join_rules", "m.room.guest_access", "im.vector.modular.widgets" },
                     LazyLoadMembers = true
                 },
                 AccountData = new()
@@ -1087,7 +1087,7 @@ public sealed class MatrixClient : IAsyncDisposable
     /// Returns the direct chat with the user, or creates one and invites them. An existing chat is one m.direct lists for
     /// the user, that the current user is in and the other user didn't leave; with several, the one with the newest message.
     /// A new chat is unencrypted, recorded in m.direct, and returned once the sync joined it and marked it as direct, so it
-    /// is in <see cref="Rooms"/> by then.
+    /// is in <see cref="Rooms"/> by then. Its history is <see cref="HistoryVisibility.Invited"/>.
     /// </summary>
     public async Task<Room> GetOrCreateDirectRoomAsync(MatrixId userId, CancellationToken cancellationToken = default)
     {
@@ -1100,6 +1100,7 @@ public sealed class MatrixClient : IAsyncDisposable
             ["preset"] = "trusted_private_chat",
             ["is_direct"] = true,
             ["invite"] = new JsonArray(userId.Full),
+            ["initial_state"] = new JsonArray(InvitedHistoryState()),
         };
         var roomId = await PostCreateRoomAsync(content, cancellationToken).ConfigureAwait(false);
         Logger.LogInformation("Created direct chat {RoomId} with {UserId}.", roomId.Full, userId.Full);
@@ -1122,8 +1123,9 @@ public sealed class MatrixClient : IAsyncDisposable
 
     /// <summary>
     /// Creates a room and returns it once the sync has delivered it, so it is in <see cref="Rooms"/> by then. A private
-    /// room is invite only; anyone can join a public one through its address. Public rooms aren't listed in the server's
-    /// room directory.
+    /// room is invite only, and members read its messages from the time they were invited (<see cref="HistoryVisibility.Invited"/>).
+    /// Anyone can join a public one through its address and read all of its messages. Public rooms aren't listed in the
+    /// server's room directory.
     /// </summary>
     /// <param name="alias">
     /// The address without # and server, like "rsmatrix" for #rsmatrix:example.org. A taken address throws
@@ -1152,20 +1154,36 @@ public sealed class MatrixClient : IAsyncDisposable
             content["room_alias_name"] = alias;
         if (invite is { Count: > 0 })
             content["invite"] = new JsonArray([.. invite.Select(userId => (JsonNode)userId.Full)]);
+        var initialState = new JsonArray();
+        if (!isPublic)
+            initialState.Add(InvitedHistoryState());
         if (encrypted)
         {
-            content["initial_state"] = new JsonArray(new JsonObject
+            initialState.Add(new JsonObject
             {
                 ["type"] = "m.room.encryption",
                 ["state_key"] = "",
                 ["content"] = new JsonObject { ["algorithm"] = EncryptionEngine.MegolmAlgorithm },
             });
         }
+        if (initialState.Count > 0)
+            content["initial_state"] = initialState;
         var roomId = await PostCreateRoomAsync(content, cancellationToken).ConfigureAwait(false);
         Logger.LogInformation("Created room {RoomId}.", roomId.Full);
-        await WaitForSyncAsync(() => KnownRooms.TryGetValue(roomId.Full, out var room) && room.IsJoined, cancellationToken).ConfigureAwait(false);
+        // The server writes the room's first events one after another, and the sync may come in between. The name
+        // follows the initial state.
+        await WaitForSyncAsync(() => KnownRooms.TryGetValue(roomId.Full, out var room) && room.IsJoined && room.Name == name,
+            cancellationToken).ConfigureAwait(false);
         return KnownRooms[roomId.Full];
     }
+
+    // Element X creates private rooms and direct chats this way too.
+    private static JsonObject InvitedHistoryState() => new()
+    {
+        ["type"] = "m.room.history_visibility",
+        ["state_key"] = "",
+        ["content"] = new JsonObject { ["history_visibility"] = "invited" },
+    };
 
     private async Task<MatrixId> PostCreateRoomAsync(JsonObject content, CancellationToken cancellationToken)
     {

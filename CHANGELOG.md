@@ -11,6 +11,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Desktop app: search in the current room (Ctrl+F), with the matching words highlighted in the results. Clicking a result jumps to the message, even far back in the history.
 - `MatrixClient.SearchMessagesAsync` and `Room.SearchMessagesAsync`: message search on the server. Servers can't search encrypted rooms.
 - `Room.GetMessagesAroundAsync` and `Room.GetNewerMessagesAsync`: load the messages around a message and the messages after it, for jumping to a message far back.
+- Desktop app: room history visibility in Room settings ("History"): who can read the room's messages.
+- `Room.HistoryVisibility` and `Room.SetHistoryVisibilityAsync`: which messages new members can read.
 
 ## [2.1.0] - 2026-12-04
 

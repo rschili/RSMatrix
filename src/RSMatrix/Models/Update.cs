@@ -98,6 +98,8 @@ public enum RoomChange
     Priority,
     /// <summary><see cref="Room.PowerLevels"/> changed, and with them maybe <see cref="Room.Permissions"/> and the members' roles.</summary>
     PowerLevels,
+    /// <summary><see cref="Room.HistoryVisibility"/> changed.</summary>
+    HistoryVisibility,
     /// <summary>
     /// <see cref="Room.ReplacementRoomId"/> or <see cref="Room.IsReplaced"/> changed: the room was upgraded, or the user
     /// joined the room that replaces it, or left that again. With <see cref="Room.IsReplaced"/> the room left or rejoined

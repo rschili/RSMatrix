@@ -230,15 +230,17 @@ internal sealed class SyncResponseHandler(MatrixClient client)
             updates.Add(new RoomChanged(room, RoomChange.PowerLevels));
         if (after.Priority != before.Priority)
             updates.Add(new RoomChanged(room, RoomChange.Priority));
+        if (after.HistoryVisibility != before.HistoryVisibility)
+            updates.Add(new RoomChanged(room, RoomChange.HistoryVisibility));
     }
 
     private sealed record RoomSnapshot(string DisplayName, string? Topic, string? AvatarUrl, bool IsEncrypted,
         (int, int, bool) Unread, IReadOnlyList<RoomUser> TypingUsers, IReadOnlyList<ReadReceipt> ReadReceipts, string? SpaceOrder,
-        string? PowerLevelsEventId, RoomPriority Priority)
+        string? PowerLevelsEventId, RoomPriority Priority, HistoryVisibility HistoryVisibility)
     {
         public static RoomSnapshot Of(Room room) => new(room.DisplayName, room.Topic, room.AvatarUrl, room.IsEncrypted,
             (room.NotificationCount, room.MentionCount, room.HasUnread), room.TypingUsers, room.ReadReceipts, room.SpaceOrder,
-            room.StateEvents.GetValueOrDefault(("m.room.power_levels", ""))?.EventId, room.Priority);
+            room.StateEvents.GetValueOrDefault(("m.room.power_levels", ""))?.EventId, room.Priority, room.HistoryVisibility);
     }
 
     private void AddSpaceChanges(Space space, RoomSnapshot before, bool membersChanged, bool newlyJoined, List<Update> updates)
@@ -652,6 +654,9 @@ internal sealed class SyncResponseHandler(MatrixClient client)
                 break;
             case "m.room.tombstone":
                 // Read from Room.StateEvents after the sync, see UpdateReplacedRooms.
+                break;
+            case "m.room.history_visibility":
+                // Room.HistoryVisibility reads it from Room.StateEvents.
                 break;
             default:
                 // Room.StateEvents keeps the raw content of every state event.

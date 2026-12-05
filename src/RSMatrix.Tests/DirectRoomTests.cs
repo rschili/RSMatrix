@@ -88,7 +88,7 @@ public class DirectRoomTests
         var room = await creating;
 
         await Assert.That(context.Requests[0].Path).IsEqualTo("/_matrix/client/v3/createRoom");
-        await Assert.That(context.Requests[0].Body).IsEqualTo("""{"preset":"trusted_private_chat","is_direct":true,"invite":["@alice:example.org"]}""");
+        await Assert.That(context.Requests[0].Body).IsEqualTo("""{"preset":"trusted_private_chat","is_direct":true,"invite":["@alice:example.org"],"initial_state":[{"type":"m.room.history_visibility","state_key":"","content":{"history_visibility":"invited"}}]}""");
         await Assert.That(context.Requests[2].Body).IsEqualTo("""{"@alice:example.org":["!new:example.org"]}""");
         await Assert.That(room.IsDirect).IsTrue();
         await Assert.That(context.Client.Rooms).Contains(room);

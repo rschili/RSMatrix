@@ -52,9 +52,9 @@ internal sealed class MatrixDiagnostics
     {
         [(UnhandledKind.AccountData, "m.cross_signing.*")] = "The encryption engine reads these from the server when it needs them.",
         [(UnhandledKind.AccountData, "m.secret_storage.*")] = "The encryption engine reads these from the server when it needs them.",
-        [(UnhandledKind.SyncSection, "rooms.knock")] = "Knocking is not planned.",
+        [(UnhandledKind.SyncSection, "rooms.knock")] = "Knocking isn't supported yet.",
         [(UnhandledKind.StateEvent, "m.space.parent")] = "Rooms belong to a space through the space's own m.space.child events.",
-        [(UnhandledKind.StateEvent, "m.room.pinned_events")] = "Pinned messages are not planned.",
+        [(UnhandledKind.StateEvent, "m.room.pinned_events")] = "Pinned messages aren't supported yet.",
         [(UnhandledKind.StateEvent, "im.vector.modular.widgets")] = "Widgets are not planned.",
         [(UnhandledKind.StateEvent, "m.call.member")] = "Calls are not planned.",
         [(UnhandledKind.StateEvent, "org.matrix.msc3401.call.member")] = "Calls are not planned.",

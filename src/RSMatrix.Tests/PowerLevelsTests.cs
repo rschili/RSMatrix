@@ -103,7 +103,7 @@ public class PowerLevelsTests
         var permissions = context.Room().Permissions;
 
         await Assert.That((permissions.SendMessages, permissions.SendReactions, permissions.Invite, permissions.DeleteOthersMessages,
-            permissions.EnableEncryption, permissions.ChangePowerLevels)).IsEqualTo((false, true, true, true, false, false));
+            permissions.EnableEncryption, permissions.ChangePowerLevels, permissions.ChangeHistoryVisibility)).IsEqualTo((false, true, true, true, false, false, true));
     }
 
     [Test]

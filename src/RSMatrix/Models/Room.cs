@@ -205,6 +205,23 @@ public sealed class Room
     private PowerLevelsCache? _powerLevels;
     private sealed record PowerLevelsCache(RoomStateEvent? Source, RoomStateEvent? Create, RoomPowerLevels Value);
 
+    /// <summary>
+    /// Which messages new members can read. Rooms without a setting, or with one RSMatrix doesn't know, count as
+    /// <see cref="HistoryVisibility.Shared"/>, as the server treats them. Changes come as <see cref="RoomChange.HistoryVisibility"/>.
+    /// </summary>
+    public HistoryVisibility HistoryVisibility
+        => StateEvents.GetValueOrDefault(("m.room.history_visibility", "")) is { } e &&
+            e.Content.ValueKind == JsonValueKind.Object &&
+            e.Content.TryGetProperty("history_visibility", out var value) && value.ValueKind == JsonValueKind.String
+            ? value.GetString() switch
+            {
+                "invited" => HistoryVisibility.Invited,
+                "joined" => HistoryVisibility.Joined,
+                "world_readable" => HistoryVisibility.WorldReadable,
+                _ => HistoryVisibility.Shared,
+            }
+            : HistoryVisibility.Shared;
+
     /// <summary>What the current user may do in the room under its <see cref="PowerLevels"/>.</summary>
     public RoomPermissions Permissions => PowerLevels.GetPermissions(Client.CurrentUser.UserId.Full, IsEncrypted);
 
@@ -598,6 +615,27 @@ public sealed class Room
         return isWanted
             ? MatrixHelper.PutRoomTagAsync(Client.HttpClientParameters, userId, RoomId, tag, cancellationToken)
             : MatrixHelper.DeleteRoomTagAsync(Client.HttpClientParameters, userId, RoomId, tag, cancellationToken);
+    }
+
+    /// <summary>
+    /// Sets which messages new members can read; older messages keep the setting they were sent with. Needs
+    /// <see cref="RoomPermissions.ChangeHistoryVisibility"/>. Returns once the sync has the change.
+    /// </summary>
+    public async Task SetHistoryVisibilityAsync(HistoryVisibility visibility, CancellationToken cancellationToken = default)
+    {
+        var value = visibility switch
+        {
+            HistoryVisibility.Shared => "shared",
+            HistoryVisibility.Invited => "invited",
+            HistoryVisibility.Joined => "joined",
+            HistoryVisibility.WorldReadable => "world_readable",
+            _ => throw new ArgumentOutOfRangeException(nameof(visibility)),
+        };
+        if (HistoryVisibility == visibility)
+            return;
+        await MatrixHelper.PutStateEventAsync(Client.HttpClientParameters, RoomId, "m.room.history_visibility", "",
+            new JsonObject { ["history_visibility"] = value }, cancellationToken).ConfigureAwait(false);
+        await Client.WaitForSyncAsync(() => HistoryVisibility == visibility, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -1332,4 +1370,21 @@ public enum RoomPriority
     Normal,
     Favourite,
     Low,
+}
+
+/// <summary>Which messages of a room new members can read, from m.room.history_visibility.</summary>
+/// <remarks>
+/// The server applies the setting each message was sent with; changing it doesn't affect older messages. In encrypted
+/// rooms, reading also needs the message keys, which members get only from apps that share them.
+/// </remarks>
+public enum HistoryVisibility
+{
+    /// <summary>All members read all messages, also the ones from before they joined. The default when a room has no setting.</summary>
+    Shared,
+    /// <summary>Members read the messages from the time they were invited on.</summary>
+    Invited,
+    /// <summary>Members read the messages from the time they joined on.</summary>
+    Joined,
+    /// <summary>Anyone can read the messages, without joining.</summary>
+    WorldReadable,
 }

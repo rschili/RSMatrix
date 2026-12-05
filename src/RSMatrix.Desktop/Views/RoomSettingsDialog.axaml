@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:RSMatrix.Desktop.ViewModels"
+             xmlns:controls="using:RSMatrix.Desktop.Controls"
              x:Class="RSMatrix.Desktop.Views.RoomSettingsDialog"
              x:DataType="vm:RoomSettingsViewModel" Focusable="True">
   <Panel Classes="dialogBackdrop">
@@ -19,6 +20,7 @@
             <ListBox x:Name="Pages" Classes="sidebar" SelectedIndex="0">
               <ListBoxItem Content="Invited" />
               <ListBoxItem Content="Banned" />
+              <ListBoxItem Content="History" />
             </ListBox>
           </DockPanel>
         </Border>
@@ -41,6 +43,29 @@
               <ItemsControl ItemsSource="{Binding Banned}" />
               <TextBlock Text="{Binding ErrorText}" Foreground="{DynamicResource ErrorBrush}" TextWrapping="Wrap"
                          IsVisible="{Binding ErrorText, Converter={x:Static ObjectConverters.IsNotNull}}" />
+            </StackPanel>
+          </ScrollViewer>
+          <ScrollViewer>
+            <StackPanel Classes="settingsPage">
+              <TextBlock Classes="title" Text="History" />
+              <TextBlock Classes="secondary" TextWrapping="Wrap"
+                         Text="Who can read the room's messages. A change applies to new messages; older ones keep the setting they were sent with." />
+              <StackPanel Spacing="6" IsEnabled="{Binding CanChangeHistoryVisibility}">
+                <RadioButton GroupName="HistoryVisibility" IsChecked="{Binding IsSharedHistory}"
+                             Content="Members, including messages from before they joined" />
+                <RadioButton GroupName="HistoryVisibility" IsChecked="{Binding IsInvitedHistory}"
+                             Content="Members, from the time they were invited" />
+                <RadioButton GroupName="HistoryVisibility" IsChecked="{Binding IsJoinedHistory}"
+                             Content="Members, from the time they joined" />
+                <RadioButton GroupName="HistoryVisibility" IsChecked="{Binding IsWorldReadableHistory}"
+                             Content="Anyone, without joining" />
+              </StackPanel>
+              <TextBlock Classes="caption secondary" TextWrapping="Wrap" Text="Your role in this room doesn't allow changing this."
+                         IsVisible="{Binding !Room.Permissions.ChangeHistoryVisibility}" />
+              <controls:NoteView IsVisible="{Binding Room.IsEncrypted}"
+                                 Text="New members can only read older encrypted messages when they get the keys for them. Some apps, like Element, hand them over when inviting someone; RSMatrix doesn't yet." />
+              <TextBlock Classes="error" TextWrapping="Wrap" Text="{Binding HistoryVisibilityError}"
+                         IsVisible="{Binding HistoryVisibilityError, Converter={x:Static ObjectConverters.IsNotNull}}" />
             </StackPanel>
           </ScrollViewer>
         </Carousel>

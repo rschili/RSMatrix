@@ -415,6 +415,15 @@ public sealed class MatrixChatSession : IChatSession
             _ => RoomNotificationMode.Default,
         }, cancellationToken);
 
+    public Task SetHistoryVisibilityAsync(string roomId, ChatHistoryVisibility visibility, CancellationToken cancellationToken)
+        => GetRoom(roomId).SetHistoryVisibilityAsync(visibility switch
+        {
+            ChatHistoryVisibility.Invited => HistoryVisibility.Invited,
+            ChatHistoryVisibility.Joined => HistoryVisibility.Joined,
+            ChatHistoryVisibility.WorldReadable => HistoryVisibility.WorldReadable,
+            _ => HistoryVisibility.Shared,
+        }, cancellationToken);
+
     public Task InviteAsync(string roomId, string userId, CancellationToken cancellationToken)
         => GetRoom(roomId).InviteAsync(ToUserId(userId), cancellationToken: cancellationToken);
 
@@ -661,13 +670,20 @@ public sealed class MatrixChatSession : IChatSession
             room.NotificationCount, room.MentionCount, room.HasUnread, room.JoinedMemberCount, room.InvitedMemberCount)
         {
             Permissions = new ChatRoomPermissions(permissions.SendMessages, permissions.SendReactions, permissions.Invite,
-                permissions.DeleteOthersMessages),
+                permissions.DeleteOthersMessages, permissions.ChangeHistoryVisibility),
             IsFavourite = room.Priority == RoomPriority.Favourite,
             Topic = room.Topic,
             Alias = room.CanonicalAlias?.Full,
             IsUpgraded = room.ReplacementRoomId != null,
             NotificationMode = ToChatNotificationMode(room.NotificationMode),
             DefaultNotificationMode = ToChatNotificationMode(room.DefaultNotificationMode),
+            HistoryVisibility = room.HistoryVisibility switch
+            {
+                HistoryVisibility.Invited => ChatHistoryVisibility.Invited,
+                HistoryVisibility.Joined => ChatHistoryVisibility.Joined,
+                HistoryVisibility.WorldReadable => ChatHistoryVisibility.WorldReadable,
+                _ => ChatHistoryVisibility.Shared,
+            },
         };
     }
 

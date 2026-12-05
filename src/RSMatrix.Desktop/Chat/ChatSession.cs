@@ -243,6 +243,9 @@ public interface IChatSession : IAsyncDisposable
     /// <summary>Sets which messages of the room notify the user. The change comes as <see cref="RoomUpdated"/>.</summary>
     Task SetNotificationModeAsync(string roomId, ChatNotificationMode mode, CancellationToken cancellationToken);
 
+    /// <summary>Sets which messages new members of the room can read. The change comes as <see cref="RoomUpdated"/>.</summary>
+    Task SetHistoryVisibilityAsync(string roomId, ChatHistoryVisibility visibility, CancellationToken cancellationToken);
+
     /// <summary>Invites a user. Throws <see cref="ArgumentException"/> when the text isn't a user ID.</summary>
     Task InviteAsync(string roomId, string userId, CancellationToken cancellationToken);
 
@@ -351,9 +354,11 @@ public enum ChatRole
 }
 
 /// <summary>What the current user may do in a room.</summary>
-public sealed record ChatRoomPermissions(bool SendMessages, bool SendReactions, bool Invite, bool DeleteOthersMessages)
+public sealed record ChatRoomPermissions(bool SendMessages, bool SendReactions, bool Invite, bool DeleteOthersMessages,
+    bool ChangeHistoryVisibility)
 {
-    public static ChatRoomPermissions All { get; } = new(SendMessages: true, SendReactions: true, Invite: true, DeleteOthersMessages: true);
+    public static ChatRoomPermissions All { get; } = new(SendMessages: true, SendReactions: true, Invite: true, DeleteOthersMessages: true,
+        ChangeHistoryVisibility: true);
 }
 
 public enum PresenceState
@@ -392,6 +397,20 @@ public sealed record ChatRoomInfo(string RoomId, string Name, bool IsEncrypted, 
     public ChatNotificationMode NotificationMode { get; init; }
     /// <summary>What <see cref="ChatNotificationMode.Default"/> means here: all messages or mentions only.</summary>
     public ChatNotificationMode DefaultNotificationMode { get; init; } = ChatNotificationMode.AllMessages;
+    public ChatHistoryVisibility HistoryVisibility { get; init; }
+}
+
+/// <summary>Which messages of a room new members can read. Older messages keep the setting they were sent with.</summary>
+public enum ChatHistoryVisibility
+{
+    /// <summary>All messages, also the ones from before they joined.</summary>
+    Shared,
+    /// <summary>The messages from the time they were invited on.</summary>
+    Invited,
+    /// <summary>The messages from the time they joined on.</summary>
+    Joined,
+    /// <summary>Anyone can read the messages, without joining.</summary>
+    WorldReadable,
 }
 
 /// <param name="Enabled">False when the user turned off notifications for the account.</param>

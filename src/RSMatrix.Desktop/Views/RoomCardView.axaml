@@ -21,6 +21,8 @@
         <controls:CopyButton Grid.Column="1" Text="{Binding Address}" ToolTip.Tip="Copy address" />
       </Grid>
       <TextBlock Text="{Binding Topic}" TextWrapping="Wrap" MaxLines="8" TextTrimming="CharacterEllipsis" IsVisible="{Binding HasTopic}" />
+      <TextBlock Classes="caption secondary" Text="Anyone can read this room's messages without joining." TextWrapping="Wrap"
+                 IsVisible="{Binding IsWorldReadable}" />
     </StackPanel>
   </Border>
 </UserControl>

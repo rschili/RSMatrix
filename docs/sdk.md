@@ -86,7 +86,7 @@ if (page.HasMore)
 
 `client.SearchMessagesAsync` searches all rooms or a list of them. The server does the search, and it can't search encrypted rooms.
 
-`client.Spaces` lists the joined spaces with their rooms. `CreateRoomAsync`, `JoinRoomAsync` and `GetOrCreateDirectRoomAsync` on the client, and `InviteAsync`, `KickAsync`, `BanAsync` and `LeaveAsync` on a room cover room management. `room.Permissions` tells what the user may do in a room.
+`client.Spaces` lists the joined spaces with their rooms. `CreateRoomAsync`, `JoinRoomAsync` and `GetOrCreateDirectRoomAsync` on the client, and `InviteAsync`, `KickAsync`, `BanAsync` and `LeaveAsync` on a room cover room management. `room.Permissions` tells what the user may do in a room. `room.HistoryVisibility` says which messages new members can read, and `room.SetHistoryVisibilityAsync` changes it.
 
 ## Media
 

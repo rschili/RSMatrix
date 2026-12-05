@@ -4,7 +4,10 @@ using RSMatrix.Desktop.Chat;
 
 namespace RSMatrix.Desktop.ViewModels;
 
-/// <summary>Room settings: who is invited and who is banned. Actions apply right away after a confirmation.</summary>
+/// <summary>
+/// Room settings: who is invited and who is banned, and who can read the history. List actions apply right away after a
+/// confirmation, the history setting right away.
+/// </summary>
 public sealed partial class RoomSettingsViewModel : ObservableObject
 {
     private readonly ChatViewModel _chat;
@@ -15,9 +18,93 @@ public sealed partial class RoomSettingsViewModel : ObservableObject
         _chat = chat;
         Room = room;
         _close = close;
+        _historyVisibility = room.HistoryVisibility;
+        room.PropertyChanged += OnRoomChanged;
+    }
+
+    private void OnRoomChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(RoomViewModel.HistoryVisibility) && !IsSavingHistoryVisibility)
+            ShowHistoryVisibility(Room.HistoryVisibility);
+        else if (e.PropertyName == nameof(RoomViewModel.Permissions))
+            OnPropertyChanged(nameof(CanChangeHistoryVisibility));
     }
 
     public RoomViewModel Room { get; }
+
+    private ChatHistoryVisibility _historyVisibility;
+
+    // For radio buttons: checking one saves its setting, unchecking does nothing.
+    public bool IsSharedHistory
+    {
+        get => _historyVisibility == ChatHistoryVisibility.Shared;
+        set => SelectHistoryVisibility(value, ChatHistoryVisibility.Shared);
+    }
+
+    public bool IsInvitedHistory
+    {
+        get => _historyVisibility == ChatHistoryVisibility.Invited;
+        set => SelectHistoryVisibility(value, ChatHistoryVisibility.Invited);
+    }
+
+    public bool IsJoinedHistory
+    {
+        get => _historyVisibility == ChatHistoryVisibility.Joined;
+        set => SelectHistoryVisibility(value, ChatHistoryVisibility.Joined);
+    }
+
+    public bool IsWorldReadableHistory
+    {
+        get => _historyVisibility == ChatHistoryVisibility.WorldReadable;
+        set => SelectHistoryVisibility(value, ChatHistoryVisibility.WorldReadable);
+    }
+
+    public bool CanChangeHistoryVisibility => Room.Permissions.ChangeHistoryVisibility && !IsSavingHistoryVisibility;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanChangeHistoryVisibility))]
+    public partial bool IsSavingHistoryVisibility { get; private set; }
+
+    [ObservableProperty]
+    public partial string? HistoryVisibilityError { get; private set; }
+
+    private void SelectHistoryVisibility(bool isChecked, ChatHistoryVisibility visibility)
+    {
+        if (isChecked && visibility != _historyVisibility)
+            _ = SaveHistoryVisibilityAsync(visibility);
+    }
+
+    internal async Task SaveHistoryVisibilityAsync(ChatHistoryVisibility visibility)
+    {
+        ShowHistoryVisibility(visibility);
+        IsSavingHistoryVisibility = true;
+        HistoryVisibilityError = null;
+        try
+        {
+            await _chat.Session.SetHistoryVisibilityAsync(Room.RoomId, visibility, _chat.Lifetime);
+        }
+        catch (OperationCanceledException) when (_chat.Lifetime.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            HistoryVisibilityError = $"Saving failed: {ex.Message}";
+            ShowHistoryVisibility(Room.HistoryVisibility);
+        }
+        finally
+        {
+            IsSavingHistoryVisibility = false;
+        }
+    }
+
+    private void ShowHistoryVisibility(ChatHistoryVisibility visibility)
+    {
+        _historyVisibility = visibility;
+        OnPropertyChanged(nameof(IsSharedHistory));
+        OnPropertyChanged(nameof(IsInvitedHistory));
+        OnPropertyChanged(nameof(IsJoinedHistory));
+        OnPropertyChanged(nameof(IsWorldReadableHistory));
+    }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasNoInvited))]
@@ -103,7 +190,11 @@ public sealed partial class RoomSettingsViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private void Close() => _close();
+    private void Close()
+    {
+        Room.PropertyChanged -= OnRoomChanged;
+        _close();
+    }
 }
 
 /// <summary>A person in a settings list, with one action like Unban.</summary>
