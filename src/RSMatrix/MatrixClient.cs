@@ -64,6 +64,30 @@ public sealed class MatrixClient : IAsyncDisposable
     public EncryptionState EncryptionState => Encryption?.State ?? EncryptionState.NoStore;
 
     /// <summary>
+    /// Whether the account has a recovery key stored on the server (secret storage default key). False when encryption
+    /// has no store, is not set up, or another client created encryption keys without a recovery key.
+    /// </summary>
+    public bool HasRecoveryKey => Encryption?.HasRecoveryKey ?? false;
+
+    /// <summary>
+    /// Creates a new recovery key and stores the account's encryption keys and server key backup key under it, without
+    /// replacing the cross-signing identity or losing message history. Works only on an
+    /// <see cref="EncryptionState.Operational"/> device that holds the account's signing keys.
+    /// </summary>
+    /// <remarks>
+    /// Use this to finish an account created by another client without a recovery key, or to replace an existing
+    /// recovery key without resetting encryption. If the account has no server key backup yet, one is created.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">
+    /// The client has no store directory, this device isn't verified, or it doesn't hold the account's signing keys.
+    /// </exception>
+    public Task<string> CreateRecoveryKeyAsync(CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed != 0, this);
+        return RequireEncryption().CreateRecoveryKeyAsync(cancellationToken);
+    }
+
+    /// <summary>
     /// Creates the account's encryption keys, stores them on the server protected by a new recovery key, and verifies
     /// this device. Only for an account without keys (<see cref="EncryptionState.AccountNotSetUp"/>). Returns the recovery
     /// key: show it to the user. Other devices of the account can be verified with it, and it is the only way back to

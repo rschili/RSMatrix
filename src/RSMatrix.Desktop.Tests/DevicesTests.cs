@@ -92,6 +92,42 @@ public class DevicesTests
         await Assert.That(DeviceRowViewModel.DescribeAddress(address)).IsEqualTo(expected);
     }
 
+    [Test]
+    public async Task New_Recovery_Key_Asks_First_And_Shows_The_New_Key()
+    {
+        var session = new DevicesSession();
+        await using var chat = new ChatViewModel(session, _ => { });
+        var devices = await OpenDevicesAsync(chat);
+
+        devices.AskForNewRecoveryKeyCommand.Execute(null);
+        await Assert.That(chat.Question).IsNotNull();
+        await chat.AnswerCommand.ExecuteAsync(chat.Question!.Choices.Single(c => c.IsAccent));
+
+        await Assert.That(chat.RecoveryKey).IsNotNull();
+        await Assert.That(chat.RecoveryKey!.RecoveryKey).IsEqualTo("FRESH KEY");
+        chat.RecoveryKey.CloseCommand.Execute(null);
+        await Assert.That(chat.RecoveryKey).IsNull();
+    }
+
+    [Test]
+    public async Task Reset_Encryption_Asks_For_Password_Reloads_Devices_And_Shows_The_New_Key()
+    {
+        var session = new DevicesSession();
+        await using var chat = new ChatViewModel(session, _ => { });
+        var devices = await OpenDevicesAsync(chat);
+        await Assert.That(devices.OtherDevices[0].Details).Contains("Verified");
+
+        devices.AskToResetEncryptionCommand.Execute(null);
+        await Assert.That(chat.Question!.IsPassword).IsTrue();
+        await Assert.That(chat.Question.HasWarning).IsTrue();
+        chat.Question.InputText = DevicesSession.Password;
+        await chat.AnswerCommand.ExecuteAsync(chat.Question.Choices.Single(c => c.IsAccent));
+
+        await Assert.That(chat.RecoveryKey).IsNotNull();
+        await Assert.That(chat.RecoveryKey!.RecoveryKey).IsEqualTo("RESET KEY");
+        await Assert.That(devices.OtherDevices[0].Details).Contains("Not verified");
+    }
+
     private static async Task<DevicesViewModel> OpenDevicesAsync(ChatViewModel chat)
     {
         chat.OpenAccountSettingsCommand.Execute(null);
@@ -129,6 +165,19 @@ public class DevicesTests
                 throw new ArgumentException("The password is wrong.");
             _devices.RemoveAll(d => d.Id == deviceId);
             return Task.CompletedTask;
+        }
+
+        public override Task<string> CreateRecoveryKeyAsync(CancellationToken cancellationToken = default)
+            => Task.FromResult("FRESH KEY");
+
+        public override Task<string> ResetEncryptionAsync(string password, CancellationToken cancellationToken = default)
+        {
+            if (password != Password)
+                throw new ArgumentException("The password is wrong.");
+            for (var i = 0; i < _devices.Count; i++)
+                if (!_devices[i].IsCurrent)
+                    _devices[i] = _devices[i] with { IsVerified = false };
+            return Task.FromResult("RESET KEY");
         }
     }
 }

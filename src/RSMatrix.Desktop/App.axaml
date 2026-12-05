@@ -38,6 +38,9 @@
     <DataTemplate DataType="vm:DeviceVerificationRequestViewModel">
       <views:DeviceVerificationRequestDialog />
     </DataTemplate>
+    <DataTemplate DataType="vm:RecoveryKeyViewModel">
+      <views:RecoveryKeyDialog />
+    </DataTemplate>
     <!-- A person in a settings list, with one action -->
     <DataTemplate DataType="vm:PersonRowViewModel">
       <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12" Margin="0,6">

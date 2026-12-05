@@ -201,7 +201,7 @@ public class EncryptionEngineTests
         await fixture.Context.Process("""{"next_batch":"next","device_lists":{"changed":["@bot:example.org"]}}""");
         await Assert.That(fixture.Context.ReadUpdates()).IsEmpty();
         await Assert.That(fixture.Context.Client.EncryptionState).IsEqualTo(EncryptionState.Operational);
-        await Assert.That(fixture.Store.Data.Secrets.Count).IsEqualTo(3);
+        await Assert.That(fixture.Store.Data.Secrets.Count).IsEqualTo(4);
 
         fixture.OwnIdentity = new TestIdentity();
         await fixture.Context.Process("""{"next_batch":"next2","device_lists":{"changed":["@bot:example.org"]}}""");
@@ -515,6 +515,79 @@ public class EncryptionEngineTests
         await Assert.That(fixture.Context.Logs.Any(l => l.Message.Contains("invalid sender_device_keys"))).IsTrue();
     }
 
+    [Test]
+    public async Task PersistedDeviceTracking_UsesKeysChangesOnResume_AndRequeriesChangedUsers()
+    {
+        using var fixture = await EncryptedRoomFixture.StartAsync();
+        await fixture.Context.Room().SendMessageAsync("first");
+        await fixture.Context.Process("""{"next_batch":"s1"}""");
+
+        await Assert.That(fixture.Store.Data.TrackedUsers.ContainsKey("@alice:example.org")).IsTrue();
+        await Assert.That(fixture.Store.Data.TrackedUsers["@alice:example.org"].Outdated).IsFalse();
+        await Assert.That(fixture.Store.Data.LastSyncToken).IsEqualTo("s1");
+
+        // Reopen the store with no changes reported by /keys/changes: sending needs no /keys/query.
+        fixture.KeysChangesResponse = """{"changed":[],"left":[]}""";
+        using (var resumed = await fixture.ReopenAsync("s2"))
+        {
+            await Assert.That(resumed.Requests.Any(r => r.Path == "/_matrix/client/v3/keys/changes?from=s1&to=s2")).IsTrue();
+            var queriesBefore = resumed.Requests.Count(r => r.Path.EndsWith("/keys/query"));
+            await resumed.Room().SendMessageAsync("second");
+            await Assert.That(resumed.Requests.Count(r => r.Path.EndsWith("/keys/query"))).IsEqualTo(queriesBefore);
+        }
+
+        // Reopen again when /keys/changes reports Alice changed: she is re-queried before sending.
+        fixture.KeysChangesResponse = """{"changed":["@alice:example.org"],"left":[]}""";
+        using (var resumed2 = await fixture.ReopenAsync("s3"))
+        {
+            await Assert.That(resumed2.Requests.Any(r => r.Path == "/_matrix/client/v3/keys/changes?from=s2&to=s3")).IsTrue();
+            var queriesBefore = resumed2.Requests.Count(r => r.Path.EndsWith("/keys/query"));
+            await resumed2.Room().SendMessageAsync("third");
+            await Assert.That(resumed2.Requests.Count(r => r.Path.EndsWith("/keys/query"))).IsEqualTo(queriesBefore + 1);
+        }
+    }
+
+    [Test]
+    public async Task UndecryptableOlmMessage_SendsDummyToUnwedge_WithOneHourCooldown()
+    {
+        using var fixture = await EncryptedRoomFixture.StartAsync();
+        var alice = OlmAccount.Create();
+        alice.GenerateOneTimeKeys(5);
+        fixture.SetAliceAccount(alice);
+
+        var now = new DateTimeOffset(2026, 12, 5, 12, 0, 0, TimeSpan.Zero);
+        fixture.Context.Client.Encryption!.GetNow = () => now;
+
+        var undecryptable = $$"""
+            {"next_batch":"u1","to_device":{"events":[{"type":"m.room.encrypted","sender":"@alice:example.org",
+              "content":{"algorithm":"m.olm.v1.curve25519-aes-sha2","sender_key":"{{fixture.AliceIdentityKey}}",
+                "ciphertext":{"{{fixture.OwnDeviceKey("curve25519")}}":{"type":1,"body":"invalid-ciphertext"} } } } ] } }
+            """;
+
+        await fixture.Context.Process(undecryptable);
+
+        var dummyRequests = fixture.Context.Requests.Where(r => r.Path.Contains("/sendToDevice/m.room.encrypted/")).ToList();
+        await Assert.That(dummyRequests.Count).IsEqualTo(1);
+        var sentBody = JsonNode.Parse(dummyRequests[0].Body)!["messages"]!["@alice:example.org"]!["ALICE"]!;
+        var ciphertext = sentBody["ciphertext"]![fixture.AliceIdentityKey]!;
+        await Assert.That(ciphertext["type"]!.GetValue<int>()).IsEqualTo(0);
+        var (_, plaintext) = alice.CreateInboundSession(
+            CryptoPrimitives.FromBase64(fixture.OwnDeviceKey("curve25519")),
+            ciphertext["body"]!.GetValue<string>());
+        var decrypted = JsonSerializer.Deserialize<JsonElement>(plaintext);
+        await Assert.That(decrypted.GetProperty("type").GetString()).IsEqualTo("m.dummy");
+
+        // Another undecryptable message 10 minutes later is rate-limited.
+        now = now.AddMinutes(10);
+        await fixture.Context.Process(undecryptable.Replace("u1", "u2"));
+        await Assert.That(fixture.Context.Requests.Count(r => r.Path.Contains("/sendToDevice/m.room.encrypted/"))).IsEqualTo(1);
+
+        // After an hour, a fresh unwedge is allowed again.
+        now = now.AddHours(1);
+        await fixture.Context.Process(undecryptable.Replace("u1", "u3"));
+        await Assert.That(fixture.Context.Requests.Count(r => r.Path.Contains("/sendToDevice/m.room.encrypted/"))).IsEqualTo(2);
+    }
+
     private const string BotUser = "@bot:example.org";
 
     private static string SingleKey(JsonNode key) => key["keys"]!.AsObject().Single().Value!.GetValue<string>();
@@ -562,8 +635,30 @@ public class EncryptionEngineTests
         private readonly string _directory = Path.Combine(Path.GetTempPath(), $"rsmatrix-engine-{Guid.NewGuid():N}");
         public string StoreDirectory => _directory;
         private readonly Ed25519KeyPair _aliceSigningKey = Ed25519KeyPair.Generate();
-        public string AliceIdentityKey { get; } = CryptoPrimitives.ToBase64(Curve25519KeyPair.Generate().PublicKey);
+        private OlmAccount? _aliceAccount;
+        public string AliceIdentityKey { get; private set; } = CryptoPrimitives.ToBase64(Curve25519KeyPair.Generate().PublicKey);
+        public string? KeysChangesResponse { get; set; }
         private int _sentCount;
+
+        public void SetAliceAccount(OlmAccount account)
+        {
+            _aliceAccount = account;
+            AliceIdentityKey = CryptoPrimitives.ToBase64(account.IdentityKey);
+        }
+
+        public async Task<MatrixTestContext> ReopenAsync(string nextBatch)
+        {
+            var context = new MatrixTestContext();
+            context.Send = (request, _) => Task.FromResult(Respond(request, context.Requests[^1].Body));
+            var store = EncryptionStore.Open(_directory, BotUser, "BOT");
+            context.Client.Encryption = await EncryptionEngine.StartAsync(store, context.Client, GivenRecoveryKey);
+            await context.Process($$"""
+                {"next_batch":"{{nextBatch}}","rooms":{"join":{"!room:example.org":{"state":{"events":[
+                  {"type":"m.room.encryption","state_key":"","sender":"@alice:example.org","event_id":"$enc",
+                   "origin_server_ts":1700000000000,"content":{"algorithm":"m.megolm.v1.aes-sha2"} } ] } } } } }
+                """);
+            return context;
+        }
 
         public const string Password = "bot-password";
         /// <summary>The recovery key given when connecting.</summary>
@@ -658,10 +753,13 @@ public class EncryptionEngineTests
             }.ToJsonString();
         }
 
-        private HttpResponseMessage Respond(HttpRequestMessage request)
+        private HttpResponseMessage Respond(HttpRequestMessage request) => Respond(request, Context.Requests[^1].Body);
+
+        private HttpResponseMessage Respond(HttpRequestMessage request, string body)
         {
             var path = request.RequestUri!.AbsolutePath;
-            var body = Context.Requests[^1].Body;
+            if (path.EndsWith("/keys/changes"))
+                return MatrixTestContext.Json(KeysChangesResponse ?? """{"changed":[],"left":[]}""");
             if (path.EndsWith("/keys/query"))
                 return MatrixTestContext.Json(QueryKeys(body).ToJsonString());
             if (path.Contains("/account_data/"))
@@ -699,7 +797,28 @@ public class EncryptionEngineTests
                               {"type":"m.room.member","state_key":"@bot:example.org","content":{"membership":"join"}}]}
                     """);
             if (path.EndsWith("/keys/claim"))
+            {
+                if (_aliceAccount != null && body.Contains("@alice:example.org"))
+                {
+                    var otk = _aliceAccount.UnpublishedOneTimeKeys().FirstOrDefault();
+                    if (otk.Key != null)
+                    {
+                        var keyObj = new JsonObject { ["key"] = CryptoPrimitives.ToBase64(otk.Value) };
+                        CanonicalJson.Sign(keyObj, "@alice:example.org", "ed25519:ALICE", data => _aliceAccount.Sign(data));
+                        return MatrixTestContext.Json(new JsonObject
+                        {
+                            ["one_time_keys"] = new JsonObject
+                            {
+                                ["@alice:example.org"] = new JsonObject
+                                {
+                                    ["ALICE"] = new JsonObject { [$"signed_curve25519:{otk.Key}"] = keyObj }
+                                }
+                            }
+                        }.ToJsonString());
+                    }
+                }
                 return MatrixTestContext.Json("""{"one_time_keys":{}}""");
+            }
             if (path.Contains("/send/"))
                 return MatrixTestContext.Json($$"""{"event_id":"$sent{{++_sentCount}}"}""");
             return MatrixTestContext.Json("{}");
@@ -741,10 +860,10 @@ public class EncryptionEngineTests
                 {
                     ["curve25519:ALICE"] = AliceIdentityKey,
                     ["ed25519:ALICE"] = CryptoPrimitives.ToBase64(AliceSigningKeyOffCurve ? Enumerable.Repeat((byte)0xFF, 32).ToArray()
-                        : _aliceSigningKey.PublicKey)
+                        : _aliceAccount?.SigningKey ?? _aliceSigningKey.PublicKey)
                 }
             };
-            CanonicalJson.Sign(keys, userId, "ed25519:ALICE", data => _aliceSigningKey.Sign(data));
+            CanonicalJson.Sign(keys, userId, "ed25519:ALICE", data => _aliceAccount != null ? _aliceAccount.Sign(data) : _aliceSigningKey.Sign(data));
             if (AliceIdentity is { } identity)
                 CanonicalJson.Sign(keys, userId, $"ed25519:{CryptoPrimitives.ToBase64(identity.SelfSigning.PublicKey)}", data => identity.SelfSigning.Sign(data));
             return keys;

@@ -241,11 +241,33 @@ public class DeviceSecurityTests
         await Assert.That(chat.Question!.HasWarning).IsTrue();
     }
 
+    [Test]
+    public async Task Account_Without_Recovery_Key_Creates_One_After_Emoji_Verification()
+    {
+        var session = new SecuritySession(DeviceSecurity.NotVerified) { AccountHasRecoveryKey = false };
+        await using var chat = new ChatViewModel(session, _ => { });
+        var screen = chat.SecurityScreen!;
+        await Assert.That(screen.HasRecoveryKey).IsFalse();
+
+        session.Verification.Emojis.SetResult([new("🐶", "Dog")]);
+        await screen.VerifyFromOtherDeviceCommand.ExecuteAsync(null);
+        await screen.EmojisMatchCommand.ExecuteAsync(null);
+
+        await Assert.That(session.CreatedRecoveryKeyCount).IsEqualTo(1);
+        await Assert.That(screen.IsShowingRecoveryKey).IsTrue();
+        await Assert.That(screen.RecoveryKey).IsEqualTo("FRESH KEY");
+        screen.ContinueCommand.Execute(null);
+        await Assert.That(chat.SecurityScreen).IsNull();
+    }
+
     private sealed class SecuritySession(DeviceSecurity security) : TestChatSession
     {
         public override DeviceSecurity Security { get; } = security;
+        public bool AccountHasRecoveryKey { get; set; } = true;
+        public override bool HasRecoveryKey => AccountHasRecoveryKey;
         public IReadOnlyList<ChatDevice> Devices { get; set; } = [];
         public int SetUpCount { get; private set; }
+        public int CreatedRecoveryKeyCount { get; private set; }
         public Exception? SetUpFailure { get; set; }
         public string? VerifiedWith { get; private set; }
         public string? ResetWith { get; private set; }
@@ -256,13 +278,13 @@ public class DeviceSecurityTests
         public override Task<IReadOnlyList<ChatDevice>> GetDevicesAsync(CancellationToken cancellationToken)
             => Task.FromResult(Devices);
 
-        public override Task<string> SetUpEncryptionAsync()
+        public override Task<string> SetUpEncryptionAsync(CancellationToken cancellationToken = default)
         {
             SetUpCount++;
             return SetUpFailure != null ? Task.FromException<string>(SetUpFailure) : Task.FromResult("NEW KEY");
         }
 
-        public override Task VerifyWithRecoveryKeyAsync(string recoveryKey)
+        public override Task VerifyWithRecoveryKeyAsync(string recoveryKey, CancellationToken cancellationToken = default)
         {
             if (recoveryKey != "RIGHT KEY")
                 return Task.FromException(new ArgumentException("The recovery key does not belong to the account."));
@@ -270,10 +292,17 @@ public class DeviceSecurityTests
             return Task.CompletedTask;
         }
 
-        public override Task<string> ResetEncryptionAsync(string password)
+        public override Task<string> ResetEncryptionAsync(string password, CancellationToken cancellationToken = default)
         {
             ResetWith = password;
             return Task.FromResult("RESET KEY");
+        }
+
+        public override Task<string> CreateRecoveryKeyAsync(CancellationToken cancellationToken = default)
+        {
+            CreatedRecoveryKeyCount++;
+            AccountHasRecoveryKey = true;
+            return Task.FromResult("FRESH KEY");
         }
 
         public override Task<IEmojiVerification> VerifyFromOtherDeviceAsync(CancellationToken cancellationToken)

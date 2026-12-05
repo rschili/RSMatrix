@@ -495,6 +495,7 @@
     <ContentControl x:Name="ServerInfoHost" Grid.ColumnSpan="4" Content="{Binding ServerInfo}" />
     <ContentControl x:Name="MessageSourceHost" Grid.ColumnSpan="4" Content="{Binding MessageSource}" />
     <ContentControl x:Name="DeviceVerificationRequestHost" Grid.ColumnSpan="4" Content="{Binding DeviceVerificationRequest}" />
+    <ContentControl x:Name="RecoveryKeyHost" Grid.ColumnSpan="4" Content="{Binding RecoveryKey}" />
     <Panel Grid.ColumnSpan="4" IsVisible="{Binding Question, Converter={x:Static ObjectConverters.IsNotNull}}">
       <views:QuestionDialog />
     </Panel>

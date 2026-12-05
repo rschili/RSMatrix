@@ -73,6 +73,12 @@ public sealed partial class DeviceSecurityViewModel : ObservableObject
 
     public string? Notice { get; }
 
+    public bool HasRecoveryKey => _session.HasRecoveryKey;
+
+    public string VerifyDescription => HasRecoveryKey
+        ? "Your account uses encryption. Verify that this device is yours from another device where you're signed in, or with your recovery key."
+        : "Your account uses encryption. Verify that this device is yours from another device where you're signed in.";
+
     /// <summary>The new recovery key, while <see cref="Page"/> shows it.</summary>
     [ObservableProperty]
     public partial string? RecoveryKey { get; private set; }
@@ -179,6 +185,24 @@ public sealed partial class DeviceSecurityViewModel : ObservableObject
             IsBusy = false;
         }
         await StopEmojiVerificationAsync();
+        if (!_session.HasRecoveryKey)
+        {
+            IsBusy = true;
+            try
+            {
+                var recoveryKey = await _session.CreateRecoveryKeyAsync();
+                ShowRecoveryKey(recoveryKey);
+                return;
+            }
+            catch (Exception)
+            {
+                // This device is already verified; leave the screen even if finishing recovery setup failed.
+            }
+            finally
+            {
+                IsBusy = false;
+            }
+        }
         _close();
     }
 

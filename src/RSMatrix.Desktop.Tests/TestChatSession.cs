@@ -81,9 +81,11 @@ internal class TestChatSession : IChatSession
     public virtual Task SetAvatarAsync(EncodedImage picture, CancellationToken cancellationToken) => Task.CompletedTask;
     public virtual Task RemoveAvatarAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
-    public virtual Task<string> SetUpEncryptionAsync() => throw new NotSupportedException();
-    public virtual Task VerifyWithRecoveryKeyAsync(string recoveryKey) => throw new NotSupportedException();
-    public virtual Task<string> ResetEncryptionAsync(string password) => throw new NotSupportedException();
+    public virtual bool HasRecoveryKey => true;
+    public virtual Task<string> SetUpEncryptionAsync(CancellationToken cancellationToken = default) => throw new NotSupportedException();
+    public virtual Task VerifyWithRecoveryKeyAsync(string recoveryKey, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+    public virtual Task<string> ResetEncryptionAsync(string password, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+    public virtual Task<string> CreateRecoveryKeyAsync(CancellationToken cancellationToken = default) => throw new NotSupportedException();
     public virtual Task<IEmojiVerification> VerifyFromOtherDeviceAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
 
     public virtual ChatRoomLink? ReadRoomLink(string link) => null;

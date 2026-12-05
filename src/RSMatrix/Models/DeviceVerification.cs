@@ -411,7 +411,8 @@ public sealed class DeviceVerification : IAsyncDisposable
     {
         if (_identity.SelfSigningKey == null)
             return [];
-        var requests = CrossSigning.SecretNames.ToDictionary(_ => Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16)),
+        string[] secretNames = [.. CrossSigning.SecretNames, KeyBackup.SecretName];
+        var requests = secretNames.ToDictionary(_ => Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16)),
             name => (Name: name, Secret: new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously)));
         _secretRequests = requests;
         foreach (var (requestId, request) in requests)

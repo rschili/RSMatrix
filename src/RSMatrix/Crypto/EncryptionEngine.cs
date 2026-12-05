@@ -49,6 +49,7 @@ internal sealed partial class EncryptionEngine
     private const int ToDeviceBatchSize = 100;
     private const int MaxWithheldSessions = 1000;
     private const string UnverifiedCode = "m.unverified";
+    private static readonly TimeSpan UnwedgeCooldown = TimeSpan.FromHours(1);
 
     private readonly EncryptionStore _store;
     private readonly MatrixClient _client;
@@ -59,6 +60,7 @@ internal sealed partial class EncryptionEngine
     internal string UserId => _userId;
     internal string DeviceId => _deviceId;
     internal bool IsShuttingDown => _http.CancellationToken.IsCancellationRequested;
+    internal Func<DateTimeOffset> GetNow { get; set; } = () => DateTimeOffset.UtcNow;
 
     // Olm sessions, the account, device lists and outbound sessions change under this lock.
     // Decryption of room events only reads inbound sessions and does not need it.
@@ -66,9 +68,12 @@ internal sealed partial class EncryptionEngine
     private readonly Dictionary<string, Dictionary<string, DeviceKeys>> _devices = [];
     private readonly Dictionary<string, UserIdentity?> _identities = [];
     private readonly Dictionary<string, string> _pinnedSigningKeys = [];
+    private readonly Dictionary<(string Sender, string SenderKey), DateTimeOffset> _lastUnwedgedAt = [];
     private readonly ConcurrentDictionary<string, OutboundGroupSession> _outboundSessions = new();
     private readonly ConcurrentDictionary<string, List<string>> _roomMembers = new();
     private int _membershipVersion;
+    private int _deviceListVersion;
+    private bool _checkedOfflineDeviceChanges;
     private readonly ConcurrentDictionary<(string SessionId, uint Index), string> _decryptedEventIds = new();
     /// <summary>Session ID to the code another device gave for not sharing its key with us.</summary>
     private readonly ConcurrentDictionary<string, string> _withheldSessions = new();
@@ -83,6 +88,17 @@ internal sealed partial class EncryptionEngine
         _http = client.HttpClientParameters;
         _userId = store.Data.UserId;
         _deviceId = store.Data.DeviceId;
+        foreach (var (key, value) in store.Data.PinnedSigningKeys)
+            _pinnedSigningKeys[key] = value;
+        foreach (var (userId, tracked) in store.Data.TrackedUsers)
+        {
+            if (tracked.Outdated)
+                continue;
+            _identities[userId] = tracked.Identity;
+            _devices[userId] = tracked.Devices.ToDictionary(
+                d => d.DeviceId,
+                d => new DeviceKeys(userId, d.DeviceId, d.Curve25519, d.Ed25519, d.IsCrossSigned, d.DisplayName));
+        }
     }
 
     private OlmAccount Account => _store.Data.Account;
@@ -112,6 +128,8 @@ internal sealed partial class EncryptionEngine
                 engine.Logger.LogWarning("Device {DeviceId} stays unverified: {Reason}", engine._deviceId, ex.Message);
             }
         }
+        if (engine.State == EncryptionState.Operational)
+            await engine.TryRestoreBackupAsync().ConfigureAwait(false);
         return engine;
     }
 
@@ -148,14 +166,23 @@ internal sealed partial class EncryptionEngine
         await _lock.WaitAsync(_http.CancellationToken).ConfigureAwait(false);
         try
         {
+            var changed = false;
+            var ownKeysChanged = false;
+            if (!_checkedOfflineDeviceChanges)
+            {
+                _checkedOfflineDeviceChanges = true;
+                var (offlineChanged, offlineOwnChanged) = await CheckOfflineDeviceChangesAsync(response.NextBatch).ConfigureAwait(false);
+                changed |= offlineChanged;
+                ownKeysChanged |= offlineOwnChanged;
+            }
+
             foreach (var user in response.DeviceLists?.Changed ?? [])
-                ForgetDevices(user);
+                changed |= MarkUserOutdated(user);
             foreach (var user in response.DeviceLists?.Left ?? [])
-                ForgetDevices(user);
-            if (response.DeviceLists?.Changed?.Contains(_userId) == true)
+                changed |= UntrackUser(user);
+            if (ownKeysChanged || response.DeviceLists?.Changed?.Contains(_userId) == true)
                 await RecheckOwnKeysAsync().ConfigureAwait(false);
 
-            var changed = false;
             foreach (var ev in response.ToDevice?.Events ?? [])
             {
                 if (ev?.Content is not { ValueKind: JsonValueKind.Object } content)
@@ -183,8 +210,20 @@ internal sealed partial class EncryptionEngine
             if (response.DeviceLists?.Changed is { Count: > 0 } changedUsers)
                 changed |= await RecheckUntrustedSessionsAsync(changedUsers).ConfigureAwait(false);
             changed |= await ReplenishKeysAsync(response.DeviceOneTimeKeysCount, response.DeviceUnusedFallbackKeyTypes).ConfigureAwait(false);
+            if (!string.IsNullOrEmpty(response.NextBatch) && response.NextBatch != _store.Data.LastSyncToken)
+            {
+                _store.Data.LastSyncToken = response.NextBatch;
+                if (_store.Data.TrackedUsers.Count > 0)
+                    changed = true;
+            }
             if (changed)
                 _store.Save();
+            if (State == EncryptionState.Operational)
+            {
+                if (_store.Data.BackupRestoredVersion == null)
+                    await TryRestoreBackupAsync().ConfigureAwait(false);
+                await TryUploadPendingBackupKeysAsync().ConfigureAwait(false);
+            }
         }
         finally
         {
@@ -192,10 +231,81 @@ internal sealed partial class EncryptionEngine
         }
     }
 
+    /// <summary>
+    /// On the first sync of a resumed session, asks <c>/keys/changes</c> which tracked users updated or left while we
+    /// were offline. Falls back to marking all tracked users outdated if the query fails.
+    /// </summary>
+    private async Task<(bool StoreChanged, bool OwnKeysChanged)> CheckOfflineDeviceChangesAsync(string? toToken)
+    {
+        var fromToken = _store.Data.LastSyncToken;
+        if (string.IsNullOrEmpty(fromToken) || string.IsNullOrEmpty(toToken) || fromToken == toToken || _store.Data.TrackedUsers.Count == 0)
+            return (false, false);
+
+        try
+        {
+            var path = $"/_matrix/client/v3/keys/changes?from={Uri.EscapeDataString(fromToken)}&to={Uri.EscapeDataString(toToken)}";
+            var response = await RequestAsync("Checking offline device list changes", path, HttpMethod.Get, null, retry: false).ConfigureAwait(false);
+            var changed = false;
+            var ownChanged = false;
+            if (response.TryGetProperty("changed", out var changedUsers) && changedUsers.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var entry in changedUsers.EnumerateArray())
+                {
+                    if (entry.ValueKind != JsonValueKind.String || entry.GetString() is not { } userId)
+                        continue;
+                    if (userId == _userId)
+                        ownChanged = true;
+                    changed |= MarkUserOutdated(userId);
+                }
+            }
+            if (response.TryGetProperty("left", out var leftUsers) && leftUsers.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var entry in leftUsers.EnumerateArray())
+                {
+                    if (entry.ValueKind == JsonValueKind.String && entry.GetString() is { } userId)
+                        changed |= UntrackUser(userId);
+                }
+            }
+            return (changed, ownChanged);
+        }
+        catch (Exception ex) when (ex is MatrixResponseException or HttpRequestException)
+        {
+            Logger.LogWarning(ex, "Could not fetch offline device changes via /keys/changes; marking tracked users outdated.");
+            var any = false;
+            foreach (var userId in _store.Data.TrackedUsers.Keys.ToList())
+                any |= MarkUserOutdated(userId);
+            return (any, false);
+        }
+    }
+
     private void ForgetDevices(string userId)
     {
+        _deviceListVersion++;
         _devices.Remove(userId);
         _identities.Remove(userId);
+        if (_store.Data.TrackedUsers.TryGetValue(userId, out var tracked))
+            tracked.Outdated = true;
+    }
+
+    private bool MarkUserOutdated(string userId)
+    {
+        _deviceListVersion++;
+        _devices.Remove(userId);
+        _identities.Remove(userId);
+        if (_store.Data.TrackedUsers.TryGetValue(userId, out var tracked) && !tracked.Outdated)
+        {
+            tracked.Outdated = true;
+            return true;
+        }
+        return false;
+    }
+
+    private bool UntrackUser(string userId)
+    {
+        _deviceListVersion++;
+        _devices.Remove(userId);
+        _identities.Remove(userId);
+        return _store.Data.TrackedUsers.Remove(userId);
     }
 
     /// <summary>Remembers why a device didn't share a key with us, to explain the undecryptable messages.</summary>
@@ -214,14 +324,14 @@ internal sealed partial class EncryptionEngine
     {
         var users = changedUsers.ToHashSet(StringComparer.Ordinal);
         var sessions = _store.Data.InboundGroupSessions.Values
-            .Where(s => s.SenderCrossSigned != true && users.Contains(s.SenderUserId)).ToList();
+            .Where(s => s.SenderCrossSigned != true && s.SenderUserId != null && users.Contains(s.SenderUserId)).ToList();
         if (sessions.Count == 0)
             return false;
 
         List<DeviceKeys> devices;
         try
         {
-            devices = await GetDevicesAsync(sessions.Select(s => s.SenderUserId), retry: false).ConfigureAwait(false);
+            devices = await GetDevicesAsync(sessions.Select(s => s.SenderUserId!), retry: false).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is MatrixResponseException or HttpRequestException)
         {
@@ -334,7 +444,7 @@ internal sealed partial class EncryptionEngine
         if (plaintext == null)
         {
             Logger.LogWarning("Could not decrypt an Olm message from {Sender} ({SenderKey}).", sender, senderKey);
-            return false;
+            return await TryUnwedgeOlmSessionAsync(sender, senderKey).ConfigureAwait(false);
         }
 
         JsonElement payload;
@@ -353,7 +463,7 @@ internal sealed partial class EncryptionEngine
 
         var eventType = GetString(payload, "type");
         if (eventType == "m.room_key" && payload.TryGetProperty("content", out var roomKey))
-            HandleRoomKey(sender, senderKey, roomKey, device.IsCrossSigned);
+            HandleRoomKey(sender, senderKey, device.Ed25519, roomKey, device.IsCrossSigned);
         else if (eventType == "m.secret.send" && payload.TryGetProperty("content", out var secret))
             _verification?.ReceiveSecret(device, secret);
         else if (eventType?.StartsWith("m.key.verification.", StringComparison.Ordinal) == true &&
@@ -364,6 +474,56 @@ internal sealed partial class EncryptionEngine
         else if (eventType != "m.dummy")
             _http.Diagnostics.ReportUnhandled(Logger, UnhandledKind.EncryptedToDeviceEvent, eventType);
         return true;
+    }
+
+    /// <summary>
+    /// Creates a fresh Olm session and sends an <c>m.dummy</c> to-device message to recover a wedged Olm session.
+    /// Rate-limited to once per hour per sending device as recommended by the spec.
+    /// </summary>
+    private async Task<bool> TryUnwedgeOlmSessionAsync(string sender, string senderKey)
+    {
+        if (_crossSignedDeviceKeys == null)
+            return false;
+        var now = GetNow();
+        var key = (sender, senderKey);
+        if (_lastUnwedgedAt.TryGetValue(key, out var last) && now - last < UnwedgeCooldown)
+            return false;
+
+        try
+        {
+            var devices = await GetDevicesAsync([sender], retry: false).ConfigureAwait(false);
+            var device = devices.FirstOrDefault(d => d.Curve25519 == senderKey);
+            if (device == null)
+            {
+                ForgetDevices(sender);
+                devices = await GetDevicesAsync([sender], retry: false).ConfigureAwait(false);
+                device = devices.FirstOrDefault(d => d.Curve25519 == senderKey);
+            }
+            if (device == null)
+                return false;
+
+            _lastUnwedgedAt[key] = now;
+            var previousCount = _store.Data.OlmSessions.GetValueOrDefault(senderKey)?.Count ?? 0;
+            var previousLatest = _store.Data.OlmSessions.GetValueOrDefault(senderKey)?.MaxBy(s => s.LastUsedAt)?.SessionId;
+            await CreateOlmSessionsAsync([device]).ConfigureAwait(false);
+            var currentSessions = _store.Data.OlmSessions.GetValueOrDefault(senderKey);
+            var newLatest = currentSessions?.MaxBy(s => s.LastUsedAt)?.SessionId;
+            if (newLatest == null || (newLatest == previousLatest && currentSessions!.Count == previousCount))
+                return false;
+
+            if (EncryptToDevice(device, "m.dummy", new JsonObject(), _crossSignedDeviceKeys) is not { } encrypted)
+                return false;
+            await RequestAsync("Unwedging an Olm session",
+                $"/_matrix/client/v3/sendToDevice/m.room.encrypted/{_http.NextTransactionId()}",
+                HttpMethod.Put, CreateToDeviceBody([(device, encrypted)]), retry: false).ConfigureAwait(false);
+            Logger.LogInformation("Sent m.dummy to {Sender} ({DeviceId}) to recover a wedged Olm session.", sender, device.DeviceId);
+            return true;
+        }
+        catch (Exception ex) when (ex is MatrixResponseException or HttpRequestException)
+        {
+            Logger.LogWarning(ex, "Could not unwedge the Olm session with {Sender} ({SenderKey}).", sender, senderKey);
+            return false;
+        }
     }
 
     private byte[]? DecryptOlm(string senderKey, int type, string body)
@@ -456,7 +616,7 @@ internal sealed partial class EncryptionEngine
         return device;
     }
 
-    private void HandleRoomKey(string sender, string senderKey, JsonElement content, bool senderCrossSigned)
+    private void HandleRoomKey(string sender, string senderKey, string senderEd25519Key, JsonElement content, bool senderCrossSigned)
     {
         if (GetString(content, "algorithm") != MegolmAlgorithm || GetString(content, "room_id") is not { } roomId ||
             GetString(content, "session_id") is not { } sessionId || GetString(content, "session_key") is not { } sessionKey)
@@ -483,11 +643,13 @@ internal sealed partial class EncryptionEngine
 
         if (_store.Data.InboundGroupSessions.TryGetValue(sessionId, out var existing))
         {
-            if (existing.RoomId != roomId || existing.SenderUserId != sender || existing.SenderKey != senderKey)
+            if (existing.RoomId != roomId || (existing.SenderUserId != null && existing.SenderUserId != sender) || existing.SenderKey != senderKey)
             {
                 Logger.LogWarning("Ignoring a room key from {Sender} for a session that belongs to someone else.", sender);
                 return;
             }
+            existing.SenderUserId ??= sender;
+            existing.SenderEd25519Key ??= senderEd25519Key;
             if (senderCrossSigned && existing.SenderCrossSigned != true)
                 existing.SenderCrossSigned = true;
             if (session.FirstKnownIndex >= existing.Session.FirstKnownIndex)
@@ -499,6 +661,7 @@ internal sealed partial class EncryptionEngine
             RoomId = roomId,
             SenderUserId = sender,
             SenderKey = senderKey,
+            SenderEd25519Key = senderEd25519Key,
             Export = session.Export(),
             SenderCrossSigned = senderCrossSigned || existing?.SenderCrossSigned == true
         };
@@ -528,7 +691,7 @@ internal sealed partial class EncryptionEngine
             Logger.LogWarning("Cannot decrypt event {EventId} in {RoomId}: no key for session {SessionId}.", encrypted.EventId, roomId, sessionId);
             return null;
         }
-        if (record.RoomId != roomId || record.SenderUserId != encrypted.Sender)
+        if (record.RoomId != roomId || (record.SenderUserId != null && record.SenderUserId != encrypted.Sender))
         {
             failure = "its key belongs to another room or sender";
             Logger.LogWarning("Discarding event {EventId} in {RoomId}: the session belongs to another room or sender.", encrypted.EventId, roomId);
@@ -617,6 +780,7 @@ internal sealed partial class EncryptionEngine
                     RoomId = roomId,
                     SenderUserId = _userId,
                     SenderKey = IdentityKey,
+                    SenderEd25519Key = SigningKey,
                     Export = MegolmInboundSession.FromSessionKey(outbound.Session.ExportSessionKey()).Export(),
                     SenderCrossSigned = true
                 };
@@ -862,6 +1026,14 @@ internal sealed partial class EncryptionEngine
         var missing = userList.Where(u => !_devices.ContainsKey(u)).ToList();
         if (missing.Count > 0)
         {
+            foreach (var user in missing)
+            {
+                if (!_store.Data.TrackedUsers.TryGetValue(user, out var tracked))
+                    _store.Data.TrackedUsers[user] = new TrackedUserDevices { Outdated = true };
+                else
+                    tracked.Outdated = true;
+            }
+            var version = _deviceListVersion;
             var query = new JsonObject();
             foreach (var user in missing)
                 query[user] = new JsonArray();
@@ -869,6 +1041,7 @@ internal sealed partial class EncryptionEngine
                 new JsonObject { ["device_keys"] = query, ["timeout"] = 10000 }, retry, cancellationToken).ConfigureAwait(false);
             if (response.TryGetProperty("device_keys", out var deviceKeys) && deviceKeys.ValueKind == JsonValueKind.Object)
             {
+                var updatedAny = false;
                 foreach (var user in missing)
                 {
                     if (!deviceKeys.TryGetProperty(user, out var userDevices) || userDevices.ValueKind != JsonValueKind.Object)
@@ -876,7 +1049,6 @@ internal sealed partial class EncryptionEngine
                     var identity = CrossSigning.ReadIdentity(response, user);
                     if (identity != null)
                         PinMasterKey(user, identity.MasterKey);
-                    _identities[user] = identity;
                     var devices = new Dictionary<string, DeviceKeys>();
                     foreach (var property in userDevices.EnumerateObject())
                     {
@@ -892,13 +1064,28 @@ internal sealed partial class EncryptionEngine
                             continue;
                         }
                         _pinnedSigningKeys[device.Id] = device.Ed25519;
+                        _store.Data.PinnedSigningKeys[device.Id] = device.Ed25519;
                         devices[device.DeviceId] = device with
                         {
                             IsCrossSigned = CrossSigning.IsDeviceCrossSigned(property.Value, user, device.DeviceId, identity)
                         };
                     }
-                    _devices[user] = devices;
+                    // Guard against a concurrent invalidation while /keys/query was in flight.
+                    if (_deviceListVersion == version)
+                    {
+                        _identities[user] = identity;
+                        _devices[user] = devices;
+                        _store.Data.TrackedUsers[user] = new TrackedUserDevices
+                        {
+                            Outdated = false,
+                            Identity = identity,
+                            Devices = devices.Values.Select(d => new StoredDeviceKeys(d.DeviceId, d.Curve25519, d.Ed25519, d.IsCrossSigned, d.DisplayName)).ToList()
+                        };
+                        updatedAny = true;
+                    }
                 }
+                if (updatedAny)
+                    _store.Save();
             }
         }
 

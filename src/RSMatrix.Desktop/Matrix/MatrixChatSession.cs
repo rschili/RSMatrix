@@ -284,17 +284,22 @@ public sealed class MatrixChatSession : IChatSession
 
     public DeviceSecurity Security => ToDeviceSecurity(_client.EncryptionState);
 
-    public async Task<string> SetUpEncryptionAsync()
-        => await KeepRecoveryKeyAsync(await _client.SetUpEncryptionAsync().ConfigureAwait(false)).ConfigureAwait(false);
+    public bool HasRecoveryKey => _client.HasRecoveryKey;
 
-    public async Task VerifyWithRecoveryKeyAsync(string recoveryKey)
+    public async Task<string> SetUpEncryptionAsync(CancellationToken cancellationToken = default)
+        => await KeepRecoveryKeyAsync(await _client.SetUpEncryptionAsync(cancellationToken).ConfigureAwait(false)).ConfigureAwait(false);
+
+    public async Task VerifyWithRecoveryKeyAsync(string recoveryKey, CancellationToken cancellationToken = default)
     {
-        await _client.VerifyWithRecoveryKeyAsync(recoveryKey).ConfigureAwait(false);
+        await _client.VerifyWithRecoveryKeyAsync(recoveryKey, cancellationToken).ConfigureAwait(false);
         await KeepRecoveryKeyAsync(recoveryKey).ConfigureAwait(false);
     }
 
-    public async Task<string> ResetEncryptionAsync(string password)
-        => await KeepRecoveryKeyAsync(await _client.ResetEncryptionAsync(password).ConfigureAwait(false)).ConfigureAwait(false);
+    public async Task<string> ResetEncryptionAsync(string password, CancellationToken cancellationToken = default)
+        => await KeepRecoveryKeyAsync(await _client.ResetEncryptionAsync(password, cancellationToken).ConfigureAwait(false)).ConfigureAwait(false);
+
+    public async Task<string> CreateRecoveryKeyAsync(CancellationToken cancellationToken = default)
+        => await KeepRecoveryKeyAsync(await _client.CreateRecoveryKeyAsync(cancellationToken).ConfigureAwait(false)).ConfigureAwait(false);
 
     public async Task<IEmojiVerification> VerifyFromOtherDeviceAsync(CancellationToken cancellationToken)
     {

@@ -44,7 +44,7 @@ public partial class DeviceSecurityView : UserControl
     {
         var input = _viewModel?.Page switch
         {
-            DeviceSecurityPage.Verify => RecoveryKeyBox,
+            DeviceSecurityPage.Verify when _viewModel.HasRecoveryKey => RecoveryKeyBox,
             DeviceSecurityPage.Reset => PasswordBox,
             _ => null,
         };

@@ -183,14 +183,20 @@ public interface IChatSession : IAsyncDisposable
     /// <summary>Whether this device can take part in chats, or what the user has to do first. Changes come as <see cref="DeviceSecurityChanged"/>.</summary>
     DeviceSecurity Security { get; }
 
+    /// <summary>Whether the account has a recovery key stored on the server.</summary>
+    bool HasRecoveryKey { get; }
+
     /// <summary>Creates the account's encryption keys and verifies this device. Returns the recovery key.</summary>
-    Task<string> SetUpEncryptionAsync();
+    Task<string> SetUpEncryptionAsync(CancellationToken cancellationToken = default);
 
     /// <summary>Verifies this device with the account's recovery key. Throws <see cref="ArgumentException"/> when the key is wrong.</summary>
-    Task VerifyWithRecoveryKeyAsync(string recoveryKey);
+    Task VerifyWithRecoveryKeyAsync(string recoveryKey, CancellationToken cancellationToken = default);
 
     /// <summary>Replaces the account's encryption keys and verifies this device. Returns the new recovery key.</summary>
-    Task<string> ResetEncryptionAsync(string password);
+    Task<string> ResetEncryptionAsync(string password, CancellationToken cancellationToken = default);
+
+    /// <summary>Creates a new recovery key without replacing the encryption keys. Returns the new recovery key.</summary>
+    Task<string> CreateRecoveryKeyAsync(CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Asks the user's other verified devices to verify this one by comparing emojis. Returns once the request is out.

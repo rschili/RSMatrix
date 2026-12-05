@@ -52,6 +52,8 @@ internal sealed class MatrixDiagnostics
     {
         [(UnhandledKind.AccountData, "m.cross_signing.*")] = "The encryption engine reads these from the server when it needs them.",
         [(UnhandledKind.AccountData, "m.secret_storage.*")] = "The encryption engine reads these from the server when it needs them.",
+        [(UnhandledKind.AccountData, "m.megolm_backup.v1")] = "The encryption engine reads this from secret storage when it needs it.",
+        [(UnhandledKind.AccountData, "m.key_backup")] = "The encryption engine reads the key backup preference when it needs it.",
         [(UnhandledKind.SyncSection, "rooms.knock")] = "Knocking isn't supported yet.",
         [(UnhandledKind.StateEvent, "m.space.parent")] = "Rooms belong to a space through the space's own m.space.child events.",
         [(UnhandledKind.StateEvent, "m.room.pinned_events")] = "Pinned messages aren't supported yet.",

@@ -477,6 +477,23 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         DeviceVerificationRequest = dialog;
     }
 
+    /// <summary>The dialog showing a new recovery key created or reset from settings, if any.</summary>
+    [ObservableProperty]
+    public partial RecoveryKeyViewModel? RecoveryKey { get; private set; }
+
+    internal void ShowRecoveryKey(string recoveryKey)
+    {
+        RecoveryKeyViewModel? dialog = null;
+        dialog = new RecoveryKeyViewModel(recoveryKey, () =>
+        {
+            if (RecoveryKey != dialog)
+                return;
+            RecoveryKey = null;
+            RequestComposerFocus();
+        });
+        RecoveryKey = dialog;
+    }
+
     /// <summary>The question shown over the chat, if any. Further questions wait until it is answered.</summary>
     [ObservableProperty]
     public partial QuestionViewModel? Question { get; private set; }

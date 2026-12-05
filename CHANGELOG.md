@@ -16,6 +16,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Desktop app: stickers in rooms, with their description on hover.
 - `MessageKind.Sticker`: receive sticker events (`m.sticker`), including encrypted ones.
 - Desktop app: signing out warns when this is the last verified device.
+- Server-side key backup for encrypted rooms: new keys are uploaded to the server backup, older keys are restored automatically when a device is verified, and the backup key is shared during device verification.
+- `MatrixClient.HasRecoveryKey` and `MatrixClient.CreateRecoveryKeyAsync`: check whether the account has a recovery key and create a new one without resetting encryption.
+- Desktop app: "New recovery key…" and "Reset encryption…" on the Devices page in Account settings, and finishing accounts created without a recovery key after emoji verification.
+- Persisted device tracking across restarts (using `/keys/changes`) and automatic recovery from wedged Olm sessions (`m.dummy`).
 
 ## [2.1.0] - 2026-12-04
 

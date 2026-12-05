@@ -22,19 +22,43 @@ internal sealed class EncryptionStoreData
     public Dictionary<string, string> PinnedMasterKeys { get; init; } = [];
     /// <summary>
     /// The account's secrets this device holds, by secret name, as secret storage and secret sharing carry them: the
-    /// private cross-signing keys (<c>m.cross_signing.*</c>, unpadded base64 seeds). Only on a verified device, and
-    /// only those that match the account's published keys.
+    /// private cross-signing keys (<c>m.cross_signing.*</c>) and the key backup private key
+    /// (<c>m.megolm_backup.v1</c>), all unpadded base64. Only on a verified device.
     /// </summary>
     public Dictionary<string, string> Secrets { get; init; } = [];
+    /// <summary>The server-side key backup version this device last verified against its backup key.</summary>
+    public string? BackupVersion { get; set; }
+    /// <summary>The server-side key backup version whose keys this device has already restored.</summary>
+    public string? BackupRestoredVersion { get; set; }
+    /// <summary>The last sync <c>next_batch</c> token processed by encryption, used to query <c>/keys/changes</c> on resume.</summary>
+    public string? LastSyncToken { get; set; }
+    /// <summary>Tracked users' device lists and cross-signing identities, persisted across restarts.</summary>
+    public Dictionary<string, TrackedUserDevices> TrackedUsers { get; init; } = [];
+    /// <summary>Ed25519 signing keys pinned per device (<c>userId|deviceId</c>), persisted so a changed device key is rejected across restarts.</summary>
+    public Dictionary<string, string> PinnedSigningKeys { get; init; } = [];
 }
+
+/// <summary>Persisted device list and cross-signing identity for one tracked user.</summary>
+internal sealed class TrackedUserDevices
+{
+    /// <summary>True when the user's devices changed and must be queried again before use.</summary>
+    public bool Outdated { get; set; } = true;
+    public UserIdentity? Identity { get; set; }
+    public List<StoredDeviceKeys> Devices { get; set; } = [];
+}
+
+internal sealed record StoredDeviceKeys(string DeviceId, string Curve25519, string Ed25519, bool IsCrossSigned, string? DisplayName = null);
 
 /// <summary>A received Megolm session and who it came from.</summary>
 internal sealed class InboundGroupSession
 {
     public required string RoomId { get; init; }
-    public required string SenderUserId { get; init; }
+    /// <summary>Null for sessions restored from the server backup, which doesn't store the sender's user ID.</summary>
+    public string? SenderUserId { get; set; }
     /// <summary>Curve25519 key of the device that shared the session with us over Olm.</summary>
     public required string SenderKey { get; init; }
+    /// <summary>Ed25519 signing key of the sending device, included when backing up the session.</summary>
+    public string? SenderEd25519Key { get; set; }
     /// <summary>The unsigned Megolm export, starting at the earliest index we can decrypt.</summary>
     public required string Export { get; init; }
     /// <summary>
@@ -42,6 +66,8 @@ internal sealed class InboundGroupSession
     /// not decrypted until the sender's device is cross-signed.
     /// </summary>
     public bool? SenderCrossSigned { get; set; }
+    /// <summary>The server-side backup version this session has been uploaded to or restored from.</summary>
+    public string? BackedUpVersion { get; set; }
 
     [JsonIgnore]
     public MegolmInboundSession Session => _session ??= MegolmInboundSession.FromExport(Export);

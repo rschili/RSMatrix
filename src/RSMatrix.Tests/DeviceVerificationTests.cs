@@ -70,18 +70,20 @@ public class DeviceVerificationTests
         await server.DeliverAsync("m.key.verification.done", new JsonObject { ["transaction_id"] = transactionId });
 
         var secretRequests = new Dictionary<string, string>();
-        for (var i = 0; i < 3; i++)
+        for (var i = 0; i < 4; i++)
         {
             var secretRequest = (await server.NextAsync("m.secret.request")).Content;
             await Assert.That(secretRequest.GetProperty("action").GetString()).IsEqualTo("request");
             secretRequests[secretRequest.GetProperty("name").GetString()!] = secretRequest.GetProperty("request_id").GetString()!;
         }
-        await Assert.That(secretRequests.Keys).IsEquivalentTo(["m.cross_signing.master", "m.cross_signing.self_signing", "m.cross_signing.user_signing"]);
+        await Assert.That(secretRequests.Keys).IsEquivalentTo([
+            "m.cross_signing.master", "m.cross_signing.self_signing", "m.cross_signing.user_signing", "m.megolm_backup.v1"]);
         await server.DeliverSecretsAsync(secretRequests);
 
         await confirmed;
         await Assert.That(server.Client.EncryptionState).IsEqualTo(EncryptionState.Operational);
         await Assert.That(server.OwnDeviceIsCrossSigned).IsTrue();
+        await Assert.That(server.Store.Data.Secrets["m.megolm_backup.v1"]).IsEqualTo(server.Secrets["m.megolm_backup.v1"]);
         // Kept to verify new devices later.
         await Assert.That(server.Store.Data.Secrets).IsEquivalentTo(server.Secrets);
         // Our own call: no EncryptionChanged.
@@ -207,9 +209,12 @@ public class DeviceVerificationTests
         await server.DeliverAsync("m.key.verification.done", new JsonObject { ["transaction_id"] = "txn-approve" });
         await confirmed;
 
-        // Later requests are answered right away, for secrets this device holds.
-        await server.DeliverSecretRequestAsync("m.megolm_backup.v1", "request-backup");
+        // Later requests are answered right away, for secrets this device holds (including the backup key).
+        await server.DeliverSecretRequestAsync("org.example.unknown", "request-unknown");
         await Assert.That(server.NothingSent).IsTrue();
+        await server.DeliverSecretRequestAsync("m.megolm_backup.v1", "request-backup");
+        var backup = server.DecryptForPhone((await server.NextAsync("m.room.encrypted")).Content);
+        await Assert.That(backup.GetProperty("content").GetProperty("secret").GetString()).IsEqualTo(server.Secrets["m.megolm_backup.v1"]);
         await server.DeliverSecretRequestAsync("m.cross_signing.master", "request-master");
         var master = server.DecryptForPhone((await server.NextAsync("m.room.encrypted")).Content);
         await Assert.That(master.GetProperty("content").GetProperty("secret").GetString()).IsEqualTo(server.Secrets["m.cross_signing.master"]);
@@ -293,6 +298,7 @@ public class DeviceVerificationTests
         private readonly Ed25519KeyPair _master = Ed25519KeyPair.Generate();
         private readonly Ed25519KeyPair _selfSigning = Ed25519KeyPair.Generate();
         private readonly Ed25519KeyPair _userSigning = Ed25519KeyPair.Generate();
+        private readonly Curve25519KeyPair _backupKey = Curve25519KeyPair.Generate();
         private readonly OlmAccount _phone = OlmAccount.Create();
         private readonly string _phoneId;
         private readonly bool _phoneCrossSigned;
@@ -386,12 +392,13 @@ public class DeviceVerificationTests
         public MatrixClient Client => Context.Client;
         public EncryptionStore Store { get; private set; } = null!;
 
-        /// <summary>The account's private cross-signing keys by secret name.</summary>
+        /// <summary>The account's private cross-signing and backup keys by secret name.</summary>
         public Dictionary<string, string> Secrets => new()
         {
             ["m.cross_signing.master"] = CryptoPrimitives.ToBase64(_master.Seed),
             ["m.cross_signing.self_signing"] = CryptoPrimitives.ToBase64(_selfSigning.Seed),
-            ["m.cross_signing.user_signing"] = CryptoPrimitives.ToBase64(_userSigning.Seed)
+            ["m.cross_signing.user_signing"] = CryptoPrimitives.ToBase64(_userSigning.Seed),
+            ["m.megolm_backup.v1"] = CryptoPrimitives.ToBase64(_backupKey.PrivateKey)
         };
 
         public string OwnSigningKey

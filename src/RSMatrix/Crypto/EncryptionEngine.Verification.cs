@@ -90,7 +90,10 @@ internal sealed partial class EncryptionEngine
                     CrossSigning.MatchesIdentity(identity, selfSigningName, selfSigningKey))
                     await SignOwnDeviceAsync(new Ed25519KeyPair(CryptoPrimitives.FromBase64(selfSigningKey)), ownKeys.OwnDevice).ConfigureAwait(false);
                 if (_crossSignedDeviceKeys != null)
+                {
                     KeepSecrets(identity, secrets);
+                    await TryRestoreBackupAsync().ConfigureAwait(false);
+                }
             }
             if (State != EncryptionState.Operational)
                 throw new InvalidOperationException("The other device verified this one, but neither signed it nor sent the account's " +

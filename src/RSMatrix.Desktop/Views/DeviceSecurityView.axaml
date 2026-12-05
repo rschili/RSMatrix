@@ -60,10 +60,10 @@
 
       <StackPanel Spacing="14" IsVisible="{Binding IsVerifying}">
         <TextBlock Classes="title" Text="Verify this device" />
-        <TextBlock Classes="secondary" Text="Your account uses encryption. Verify that this device is yours from another device where you're signed in, or with your recovery key." />
+        <TextBlock Classes="secondary" Text="{Binding VerifyDescription}" />
         <Button Classes="accent" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
                 Content="Verify from another device" Command="{Binding VerifyFromOtherDeviceCommand}" />
-        <StackPanel Spacing="6">
+        <StackPanel Spacing="6" IsVisible="{Binding HasRecoveryKey}">
           <TextBlock Classes="caption secondary" Text="Or enter your recovery key" />
           <TextBox x:Name="RecoveryKeyBox" Text="{Binding EnteredRecoveryKey}" PlaceholderText="Recovery key"
                    FontFamily="{DynamicResource MonospaceFont}">
@@ -79,7 +79,7 @@
             <Button Classes="link" Content="Can't verify?" Command="{Binding ShowResetCommand}" />
             <Button Classes="link" Content="Sign out" Command="{Binding SignOutCommand}" />
           </StackPanel>
-          <Button Grid.Column="1" Classes="wide" Content="Verify" Command="{Binding VerifyCommand}" />
+          <Button Grid.Column="1" Classes="wide" Content="Verify" Command="{Binding VerifyCommand}" IsVisible="{Binding HasRecoveryKey}" />
         </Grid>
       </StackPanel>
 

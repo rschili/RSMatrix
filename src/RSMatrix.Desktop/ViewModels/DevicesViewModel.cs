@@ -88,6 +88,66 @@ public sealed partial class DevicesViewModel(ChatViewModel chat) : ObservableObj
         return RunAsync(() => chat.Session.SignOutDeviceAsync(row.Device.Id, password, chat.Lifetime), "Signing out");
     }
 
+    [RelayCommand]
+    private void AskForNewRecoveryKey()
+    {
+        chat.Ask(new QuestionViewModel("New recovery key?",
+            "Your previous recovery key will stop working. Your encrypted messages and other verified devices aren't affected.",
+            [QuestionChoice.Cancel(), new("Create key", CreateNewRecoveryKeyAsync, IsAccent: true)]));
+    }
+
+    private Task CreateNewRecoveryKeyAsync()
+        => RunAndShowRecoveryKeyAsync(() => chat.Session.CreateRecoveryKeyAsync(chat.Lifetime), "Creating a recovery key", reloadDevices: false);
+
+    [RelayCommand]
+    private void AskToResetEncryption()
+    {
+        QuestionViewModel? question = null;
+        question = new QuestionViewModel("Reset encryption?",
+            "Enter your password to replace your encryption keys.",
+            [QuestionChoice.Cancel(), new("Reset encryption", () => ResetEncryptionAsync(question!.InputText), IsAccent: true)],
+            inputPlaceholder: "Your account password", isPassword: true,
+            warning: "Only reset if you can't verify from another device and you've lost your recovery key. Your older encrypted messages will be lost, the people you chat with will see a notice that your encryption changed, and devices where you're still signed in need to be verified again.");
+        chat.Ask(question);
+    }
+
+    private Task ResetEncryptionAsync(string password)
+    {
+        if (password.Length == 0)
+        {
+            ErrorText = "Enter your password to reset encryption.";
+            return Task.CompletedTask;
+        }
+        return RunAndShowRecoveryKeyAsync(() => chat.Session.ResetEncryptionAsync(password, chat.Lifetime), "Resetting encryption", reloadDevices: true);
+    }
+
+    private async Task RunAndShowRecoveryKeyAsync(Func<Task<string>> action, string what, bool reloadDevices)
+    {
+        ErrorText = null;
+        IsLoading = true;
+        string recoveryKey;
+        try
+        {
+            recoveryKey = await action();
+        }
+        catch (OperationCanceledException) when (chat.Lifetime.IsCancellationRequested)
+        {
+            return;
+        }
+        catch (Exception ex)
+        {
+            ErrorText = $"{what} failed: {ex.Message}";
+            return;
+        }
+        finally
+        {
+            IsLoading = false;
+        }
+        if (reloadDevices)
+            await LoadAsync();
+        chat.ShowRecoveryKey(recoveryKey);
+    }
+
     private async Task RunAsync(Func<Task> action, string what)
     {
         ErrorText = null;
