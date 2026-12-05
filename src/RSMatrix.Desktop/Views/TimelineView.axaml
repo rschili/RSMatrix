@@ -116,7 +116,7 @@
 
     <!-- One line per message: time, name and text in columns -->
     <DataTemplate x:Key="ClassicMessageTemplate" x:DataType="vm:MessageViewModel">
-      <Border Classes="message classic" Classes.pending="{Binding IsPending}" Padding="24,0,18,0">
+      <Border Classes="message classic" Classes.pending="{Binding IsPending}" Classes.highlighted="{Binding IsHighlighted}" Padding="24,0,18,0">
         <Grid ColumnDefinitions="Auto,Auto,*,Auto" RowDefinitions="Auto,*">
           <!-- The invisible widest time gives every row the same column width. Tabular digits are all equally wide. -->
           <Panel Grid.Row="1" Margin="0,2,12,0">
@@ -202,7 +202,7 @@
 
             <!-- Avatar and name above the text, consecutive messages grouped -->
             <DataTemplate DataType="vm:MessageViewModel">
-              <Border Classes="message" Classes.groupStart="{Binding IsGroupStart}" Classes.pending="{Binding IsPending}" Padding="24,3,18,3">
+              <Border Classes="message" Classes.groupStart="{Binding IsGroupStart}" Classes.pending="{Binding IsPending}" Classes.highlighted="{Binding IsHighlighted}" Padding="24,3,18,3">
                 <Grid ColumnDefinitions="52,*,72" RowDefinitions="Auto,*">
                   <!-- The message this one replies to -->
                   <Path Classes="replyCurve" IsVisible="{Binding IsReply}" />
@@ -241,6 +241,8 @@
     </ScrollViewer>
     <ProgressBar VerticalAlignment="Top" IsIndeterminate="True" MinHeight="2" Height="2"
                  IsVisible="{Binding LoadOlderMessagesCommand.IsRunning}" />
+    <ProgressBar VerticalAlignment="Bottom" IsIndeterminate="True" MinHeight="2" Height="2"
+                 IsVisible="{Binding LoadNewerMessagesCommand.IsRunning}" />
     <Panel HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,28,10" IsVisible="{Binding !IsAtNewest}">
       <Button Classes="jumpToNewest" Click="OnJumpToNewestClick" ToolTip.Tip="Jump to newest">
         <Path Classes="icon" Data="{StaticResource JumpToNewestIcon}" />

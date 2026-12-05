@@ -38,6 +38,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         _getNow = getNow ?? (() => DateTimeOffset.Now);
         Media = new MediaLoader(session, avatarCache);
         Presence = new OwnPresenceViewModel(session, _getNow, message => ReportIssue(message), _lifetime.Token);
+        Search = new SearchViewModel(this);
         _security = session.Security;
         ShowSecurityScreen(null);
     }
@@ -96,6 +97,9 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     internal DateOnly GetToday() => DateOnly.FromDateTime(_getNow().LocalDateTime);
 
     public RecentReactions RecentReactions { get; } = new();
+
+    /// <summary>The search box above the selected room and its results.</summary>
+    public SearchViewModel Search { get; }
 
     /// <summary>Asks the view to put the keyboard focus into the composer.</summary>
     public event Action? ComposerFocusRequested;
@@ -995,6 +999,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             _ = room.OpenAsync(atFirstUnread: OpenRoomsAtFirstUnread);
         UpdateSeenRoom();
         MarkSelectedRoomAsReadIfSeen();
+        Search.OnRoomSelected(value?.Room);
         if (IsMemberListOpen && value?.Room != _membersRoom)
             _ = LoadMembersAsync();
         if (value == null)

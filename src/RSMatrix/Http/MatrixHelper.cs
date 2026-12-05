@@ -399,14 +399,30 @@ internal static class MatrixHelper
     }
 
     internal static async Task<EventContextResponse> GetEventContextAsync(HttpClientParameters httpClientParameters, MatrixId roomId, string eventId, int limit,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, string? filter = null)
     {
         ArgumentNullException.ThrowIfNull(httpClientParameters, nameof(httpClientParameters));
         ArgumentNullException.ThrowIfNull(roomId, nameof(roomId));
         ArgumentException.ThrowIfNullOrEmpty(eventId, nameof(eventId));
 
         var path = $"/_matrix/client/v3/rooms/{Uri.EscapeDataString(roomId.Full)}/context/{Uri.EscapeDataString(eventId)}?limit={limit}";
+        if (filter != null)
+            path += $"&filter={Uri.EscapeDataString(filter)}";
         return await HttpClientHelper.SendAsync<EventContextResponse>(httpClientParameters, path, cancellationToken: cancellationToken).ConfigureAwait(false);
+    }
+
+    internal static async Task<SearchResponse> SearchAsync(HttpClientParameters httpClientParameters, SearchRequest request, string? nextBatch,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(httpClientParameters, nameof(httpClientParameters));
+        ArgumentNullException.ThrowIfNull(request, nameof(request));
+
+        var path = "/_matrix/client/v3/search";
+        if (nextBatch != null)
+            path += $"?next_batch={Uri.EscapeDataString(nextBatch)}";
+        var content = JsonContent.Create(request, options: new JsonSerializerOptions { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull });
+        return await HttpClientHelper.SendAsync<SearchResponse>(httpClientParameters, path, HttpMethod.Post, content, cancellationToken)
+            .ConfigureAwait(false);
     }
 
     internal static Task<RoomEvent> GetRoomEventAsync(HttpClientParameters httpClientParameters, MatrixId roomId, string eventId,

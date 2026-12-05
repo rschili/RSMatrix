@@ -129,6 +129,10 @@ public sealed partial class MessageViewModel : TimelineItemViewModel
     [ObservableProperty]
     public partial bool IsPending { get; set; }
 
+    /// <summary>The message lights up for a moment after jumping to it.</summary>
+    [ObservableProperty]
+    public partial bool IsHighlighted { get; set; }
+
     /// <summary>Why the server didn't take a message of this client. It stays in the timeline as "Not sent".</summary>
     [ObservableProperty]
     public partial string? SendError { get; set; }
@@ -435,6 +439,13 @@ public sealed class RoomMessages(string currentUserId)
         }
         return true;
     }
+    /// <summary>Forgets one message, so it can be added again later.</summary>
+    internal void Remove(MessageViewModel message)
+    {
+        if (_messagesByEventId.GetValueOrDefault(message.EventId) == message)
+            _messagesByEventId.Remove(message.EventId);
+    }
+
     /// <summary>Forgets the messages of all timelines. Receipts stay and attach again when their message comes back.</summary>
     internal void Clear()
     {
@@ -531,6 +542,20 @@ public sealed class RoomTimeline(RoomMessages messages, Func<DateOnly> getToday)
     }
 
     /// <summary>
+    /// Removes all messages and forgets them in <see cref="Messages"/>, so they can be added again. Messages of other
+    /// timelines that share <see cref="Messages"/> stay. Returns the messages not sent yet.
+    /// </summary>
+    public IReadOnlyList<MessageViewModel> RemoveAll()
+    {
+        var messages = Items.OfType<MessageViewModel>().ToList();
+        foreach (var message in messages.Where(m => m.IsSent))
+            Messages.Remove(message);
+        Items.Clear();
+        MessageCount = 0;
+        return messages.Where(m => !m.IsSent).ToList();
+    }
+
+    /// <summary>
     /// Records the event ID of a sent message, from the send's answer or the sync's echo, whichever comes first. Drops
     /// it if the sync already delivered the echo as a message of its own.
     /// </summary>
@@ -547,7 +572,9 @@ public sealed class RoomTimeline(RoomMessages messages, Func<DateOnly> getToday)
             return;
         }
         pending.EventId = eventId;
-        Messages.TryAdd(pending);
+        // Set aside after jumping to a message far back: the server's copy shows once the timeline reaches it.
+        if (Items.Contains(pending))
+            Messages.TryAdd(pending);
     }
 
     private bool Register(MessageViewModel message)

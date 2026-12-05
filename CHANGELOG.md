@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Desktop app: notification sounds, and notification settings per room ("Notifications" in the room's right-click menu) and for the account. They are stored on the server, so Element shows the same.
 - `MatrixClient.NotificationSettings`, `Room.NotificationMode` and `Room.SetNotificationModeAsync`: the user's notification settings, read from and written to their push rules.
 - Desktop app: rooms can open at the first unread message instead of the newest one ("Open rooms at the first unread message" in App settings).
+- Desktop app: search in the current room (Ctrl+F), with the matching words highlighted in the results. Clicking a result jumps to the message, even far back in the history.
+- `MatrixClient.SearchMessagesAsync` and `Room.SearchMessagesAsync`: message search on the server. Servers can't search encrypted rooms.
+- `Room.GetMessagesAroundAsync` and `Room.GetNewerMessagesAsync`: load the messages around a message and the messages after it, for jumping to a message far back.
 
 ## [2.1.0] - 2026-12-04
 

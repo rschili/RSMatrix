@@ -59,6 +59,22 @@ public interface IChatSession : IAsyncDisposable
     /// <param name="beforeEventId">The oldest message loaded so far, or null to start at the newest message.</param>
     Task<HistoryPage> LoadHistoryAsync(string roomId, string? beforeEventId, int limit, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// The message with this ID and the messages around it, oldest first, to jump to a message far back. Messages there
+    /// may miss some reactions.
+    /// </summary>
+    Task<IReadOnlyList<ChatMessage>> LoadMessagesAroundAsync(string roomId, string eventId, int limit, CancellationToken cancellationToken);
+
+    /// <param name="afterEventId">The newest message loaded so far.</param>
+    /// <returns>A page whose <see cref="HistoryPage.HasMore"/> is false once it reached the newest message.</returns>
+    Task<HistoryPage> LoadNewerHistoryAsync(string roomId, string afterEventId, int limit, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Searches the room's messages on the server, newest first. Servers can't search encrypted rooms. Thread replies
+    /// come with <see cref="ChatMessage.ThreadRootId"/>.
+    /// </summary>
+    Task<ChatSearchPage> SearchMessagesAsync(string roomId, string searchTerm, CancellationToken cancellationToken);
+
     /// <summary>One message, for reply previews and thread roots outside the loaded history. Null when it can't be loaded.</summary>
     Task<ChatMessage?> GetMessageAsync(string roomId, string eventId, CancellationToken cancellationToken);
 
@@ -437,8 +453,16 @@ public sealed record ChatMessage(
     bool MentionsCurrentUser = false);
 
 /// <param name="Messages">Oldest first.</param>
-/// <param name="HasMore">False when the page reached the start of the room.</param>
+/// <param name="HasMore">False when the page reached the start of the room, or the newest message when loading newer ones.</param>
 public sealed record HistoryPage(IReadOnlyList<ChatMessage> Messages, bool HasMore);
+
+/// <summary>One page of search results.</summary>
+/// <param name="Messages">Newest first.</param>
+/// <param name="Highlights">Words to highlight in the results, including forms of the searched words the server matched.</param>
+/// <param name="TotalEstimate">About how many messages match, if the server says.</param>
+/// <param name="LoadMoreAsync">Loads the next page, or null when this is the last one.</param>
+public sealed record ChatSearchPage(IReadOnlyList<ChatMessage> Messages, IReadOnlyList<string> Highlights, int? TotalEstimate,
+    Func<CancellationToken, Task<ChatSearchPage>>? LoadMoreAsync);
 
 public enum ConnectionState
 {

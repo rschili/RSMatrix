@@ -11,6 +11,8 @@
       <SolidColorBrush x:Key="TextSecondaryBrush" Color="#5F6670" />
       <SolidColorBrush x:Key="TextTertiaryBrush" Color="#959BA4" />
       <SolidColorBrush x:Key="MessageHoverBrush" Color="#F7F8FA" />
+      <SolidColorBrush x:Key="MessageHighlightBrush" Color="#FFF6DB" />
+      <SolidColorBrush x:Key="SearchMatchBrush" Color="#FCE6A4" />
       <SolidColorBrush x:Key="CodeBackgroundBrush" Color="#F3F4F6" />
       <SolidColorBrush x:Key="CodeBorderBrush" Color="#E3E5E9" />
       <SolidColorBrush x:Key="QuoteBarBrush" Color="#D3D7DE" />
@@ -43,6 +45,8 @@
       <SolidColorBrush x:Key="TextSecondaryBrush" Color="#A1A7B0" />
       <SolidColorBrush x:Key="TextTertiaryBrush" Color="#6C727B" />
       <SolidColorBrush x:Key="MessageHoverBrush" Color="#1C1E22" />
+      <SolidColorBrush x:Key="MessageHighlightBrush" Color="#2E2A1C" />
+      <SolidColorBrush x:Key="SearchMatchBrush" Color="#5A4A1A" />
       <SolidColorBrush x:Key="CodeBackgroundBrush" Color="#22252A" />
       <SolidColorBrush x:Key="CodeBorderBrush" Color="#30343A" />
       <SolidColorBrush x:Key="QuoteBarBrush" Color="#3D424A" />

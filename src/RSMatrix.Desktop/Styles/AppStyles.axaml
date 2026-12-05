@@ -472,6 +472,9 @@
   <Style Selector="Border.message.pinned">
     <Setter Property="Background" Value="{DynamicResource MessageHoverBrush}" />
   </Style>
+  <Style Selector="Border.message.highlighted">
+    <Setter Property="Background" Value="{DynamicResource MessageHighlightBrush}" />
+  </Style>
 
   <!-- Reactions below a message -->
   <Style Selector="Button.reaction">
@@ -618,6 +621,22 @@
   </Style>
 
   <!-- A member in the member list; stays highlighted while its card is open -->
+  <!-- Search results in the panel on the right -->
+  <Style Selector="Button.searchResult">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="CornerRadius" Value="6" />
+    <Setter Property="Padding" Value="8,6" />
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
+    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+  </Style>
+  <Style Selector="Button.searchResult:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource SidebarItemHoverBrush}" />
+  </Style>
+  <Style Selector="Button.searchResult:pressed /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource SidebarItemSelectedBrush}" />
+  </Style>
+
   <Style Selector="Border.memberRow">
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="CornerRadius" Value="6" />

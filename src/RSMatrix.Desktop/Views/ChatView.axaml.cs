@@ -24,6 +24,8 @@ public partial class ChatView : UserControl
         // Tunnel, so Enter sends before the text box turns it into a line break.
         Composer.AddHandler(KeyDownEvent, OnComposerKeyDown, RoutingStrategies.Tunnel);
         StatusBox.KeyDown += OnStatusBoxKeyDown;
+        SearchBox.AddHandler(KeyDownEvent, OnSearchBoxKeyDown, RoutingStrategies.Tunnel);
+        AddHandler(KeyDownEvent, OnSearchKeyDown);
         // Any input in the app counts as activity for the presence, also when a control handled it.
         AddHandler(PointerMovedEvent, OnActivity, RoutingStrategies.Tunnel, handledEventsToo: true);
         AddHandler(PointerPressedEvent, OnActivity, RoutingStrategies.Tunnel, handledEventsToo: true);
@@ -231,6 +233,32 @@ public partial class ChatView : UserControl
         e.Handled = true;
         chat.Presence.SaveStatusCommand.Execute(null);
         PresenceButton.Flyout?.Hide();
+    }
+
+    private void OnSearchBoxKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter || _viewModel is not { } chat)
+            return;
+        e.Handled = true;
+        chat.Search.SearchCommand.Execute(null);
+    }
+
+    /// <summary>Ctrl+F goes to the search box. Esc closes the search, unless something on the way handled it already.</summary>
+    private void OnSearchKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (_viewModel is not { } chat || e.Handled)
+            return;
+        if (e.Key == Key.F && e.KeyModifiers == KeyModifiers.Control && SearchBox.IsEffectivelyVisible)
+        {
+            e.Handled = true;
+            SearchBox.Focus();
+            SearchBox.SelectAll();
+        }
+        else if (e.Key == Key.Escape && e.KeyModifiers == KeyModifiers.None && chat.Search.CanClose)
+        {
+            e.Handled = true;
+            chat.Search.CloseCommand.Execute(null);
+        }
     }
 
     protected override void OnDataContextChanged(EventArgs e)

@@ -118,3 +118,39 @@ internal class MessagesParameters
         if (!string.IsNullOrWhiteSpace(Filter)) yield return KeyValuePair.Create("filter", Filter);
     }
 }
+
+internal class SearchRequest
+{
+    [JsonPropertyName("search_categories")]
+    public required SearchCategories Categories { get; set; }
+}
+
+internal class SearchCategories
+{
+    [JsonPropertyName("room_events")]
+    public required RoomEventsCriteria RoomEvents { get; set; }
+}
+
+internal class RoomEventsCriteria
+{
+    [JsonPropertyName("search_term")]
+    public required string SearchTerm { get; set; }
+
+    [JsonPropertyName("keys")]
+    public List<string>? Keys { get; set; }
+
+    [JsonPropertyName("order_by")]
+    public string? OrderBy { get; set; }
+
+    [JsonPropertyName("filter")]
+    public SearchFilter? Filter { get; set; }
+}
+
+internal class SearchFilter
+{
+    [JsonPropertyName("limit")]
+    public int? Limit { get; set; }
+
+    [JsonPropertyName("rooms")]
+    public List<string>? Rooms { get; set; }
+}

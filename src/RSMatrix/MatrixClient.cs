@@ -1110,6 +1110,17 @@ public sealed class MatrixClient : IAsyncDisposable
     }
 
     /// <summary>
+    /// Searches messages on the server, in all rooms the user is in or only in <paramref name="rooms"/>. The server can't
+    /// search encrypted rooms and returns nothing from them. Some servers are slow at this, so search when the user asks,
+    /// not on every keystroke.
+    /// </summary>
+    /// <param name="searchTerm">Words to look for. How a word matches, as a whole or by its start, is up to the server.</param>
+    /// <param name="limit">How many results a page holds at most. Servers may return fewer.</param>
+    public Task<MessageSearchPage> SearchMessagesAsync(string searchTerm, IEnumerable<Room>? rooms = null, SearchOrder order = SearchOrder.Newest,
+        int limit = 20, CancellationToken cancellationToken = default)
+        => MessageSearchPage.SearchAsync(this, searchTerm, rooms, order, limit, cancellationToken);
+
+    /// <summary>
     /// Creates a room and returns it once the sync has delivered it, so it is in <see cref="Rooms"/> by then. A private
     /// room is invite only; anyone can join a public one through its address. Public rooms aren't listed in the server's
     /// room directory.

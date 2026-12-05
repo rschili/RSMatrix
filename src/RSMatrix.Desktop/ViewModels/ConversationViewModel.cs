@@ -75,6 +75,13 @@ public abstract partial class ConversationViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(HasNewBelow))]
     public partial int NewBelowCount { get; private set; }
 
+    /// <summary>
+    /// The view brings this message into view and the message lights up for a moment, also when the reader scrolled.
+    /// For jumping to a message. The view clears it.
+    /// </summary>
+    [ObservableProperty]
+    public partial MessageViewModel? ScrollTarget { get; set; }
+
     public bool HasNewBelow => NewBelowCount > 0;
 
     /// <summary>The lowest message the user sees while scrolled up. Set by the view.</summary>
@@ -251,6 +258,35 @@ public abstract partial class ConversationViewModel : ObservableObject
 
     protected virtual Task LoadOlderAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
+    /// <summary>
+    /// The loaded messages end before the newest one, after jumping to a message far back. Scrolling down loads newer
+    /// ones until they reach the newest; live messages wait until then.
+    /// </summary>
+    [ObservableProperty]
+    public partial bool HasNewerMessages { get; protected set; }
+
+    [RelayCommand(AllowConcurrentExecutions = false)]
+    private async Task LoadNewerMessagesAsync(CancellationToken cancellationToken)
+    {
+        if (!HasNewerMessages)
+            return;
+        try
+        {
+            await LoadNewerAsync(cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            HistoryError = ex.Message;
+        }
+    }
+
+    protected virtual Task LoadNewerAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    /// <summary>Goes back to the newest message, loading it again when the loaded messages end before it.</summary>
+    internal virtual void ShowNewest()
+    {
+    }
+
     [RelayCommand(CanExecute = nameof(CanSend))]
     private async Task SendAsync()
     {
@@ -264,6 +300,9 @@ public abstract partial class ConversationViewModel : ObservableObject
             return;
         }
         Draft = "";
+        // A sent message goes below the newest one, like in other chat apps.
+        if (HasNewerMessages)
+            ShowNewest();
         var replyTo = ReplyingTo?.EventId;
         ReplyingTo = null;
         var message = new ChatMessage(Room.RoomId, "", Chat.CurrentUser, DateTimeOffset.Now, ChatMessageKind.Text,
@@ -281,6 +320,8 @@ public abstract partial class ConversationViewModel : ObservableObject
     /// <summary>Sends a file or image. It shows in the timeline right away, from the local file.</summary>
     internal async Task SendFileAsync(OutgoingFile file)
     {
+        if (HasNewerMessages)
+            ShowNewest();
         var replyTo = ReplyingTo?.EventId;
         ReplyingTo = null;
         var localUri = Chat.Media.AddLocalFile(file.OpenContent);
@@ -441,6 +482,14 @@ public abstract partial class ConversationViewModel : ObservableObject
             Timeline.ConfirmSent(sent, message.EventId);
             UseServerMedia(sent, message);
             return false;
+        }
+        // Newer messages load as the reader scrolls down and bring this one along.
+        if (HasNewerMessages)
+        {
+            if (message.Sender.UserId != Chat.CurrentUser.UserId)
+                NewBelowCount++;
+            OnMessageAdded(message);
+            return true;
         }
         var viewModel = CreateMessageViewModel(message);
         if (!Timeline.Append(viewModel))

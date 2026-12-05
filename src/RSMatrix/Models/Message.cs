@@ -118,6 +118,9 @@ public sealed class Message
     /// <summary>A /messages token for the events before this message, if it is the oldest of a page outside the room's cache.</summary>
     internal string? HistoryToken { get; set; }
 
+    /// <summary>A /messages token for the events after this message, if it is the newest of a page outside the room's cache.</summary>
+    internal string? NewerToken { get; set; }
+
     /// <summary>A /relations token for the older replies of this message's thread, if a thread page told us one.</summary>
     internal string? ThreadHistoryToken { get; set; }
 

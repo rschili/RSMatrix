@@ -724,6 +724,132 @@ public sealed class Room
     }
 
     /// <summary>
+    /// Returns the message with this ID and the messages around it, about half before and half after, oldest first.
+    /// For jumping to a message far back, like a search result. Continue with <see cref="GetMessagesAsync(int, Message?, CancellationToken)"/>
+    /// before the first message and <see cref="GetNewerMessagesAsync(int, Message, CancellationToken)"/> after the last one.
+    /// Messages outside the room's recent history may miss reactions, see <see cref="Message.HasAllReactions"/>.
+    /// </summary>
+    public async Task<IReadOnlyList<Message>> GetMessagesAroundAsync(string eventId, int limit, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(eventId);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit);
+        var olderCount = (limit - 1) / 2;
+        lock (TimelineLock)
+        {
+            Cache.MarkRead();
+            if (Cache.FindMessage(eventId) != null)
+            {
+                var older = Chronological(Cache.TakeOlder(eventId, olderCount));
+                return [.. older, .. Cache.TakeNewer(eventId, limit - older.Count, inclusive: true)];
+            }
+        }
+
+        var context = await MatrixHelper.GetEventContextAsync(Client.HttpClientParameters, RoomId, eventId, limit, cancellationToken, HistoryFilter)
+            .ConfigureAwait(false);
+        Client.SyncHandler.AddLoadedMembers(this, context.State ?? [], isCurrentState: false);
+        // Newest first, like history pages: the events after come oldest first, the events before newest first.
+        List<RoomEvent> newestFirst = [.. Enumerable.Reverse(context.EventsAfter ?? [])];
+        if (context.Event != null)
+            newestFirst.Add(context.Event);
+        newestFirst.AddRange(context.EventsBefore ?? []);
+        lock (TimelineLock)
+        {
+            var cache = new TimelineCache(this, holdsNewest: false);
+            var entries = Client.EventReader.ReadHistoryEntries(this, newestFirst);
+            cache.Prepend(entries, context.Start, reachedStart: false);
+            var messages = Chronological(entries.OfType<MessageEntry>().Select(cache.Build).ToList());
+            if (messages.Count > 0)
+            {
+                messages[0].HistoryToken = context.Start;
+                messages[^1].NewerToken = context.End;
+            }
+            return messages;
+        }
+    }
+
+    /// <summary>
+    /// Returns messages after this one, oldest first. Fewer than <paramref name="limit"/> messages means the newest
+    /// message is among them; later ones come through <see cref="MatrixClient.Updates"/>. Thread replies are included, each
+    /// with <see cref="Message.ThreadRootId"/>. Once the messages reach the room's recent history, they come from memory.
+    /// </summary>
+    public Task<IReadOnlyList<Message>> GetNewerMessagesAsync(int limit, Message after, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(after);
+        if (!after.Room.RoomId.Equals(RoomId))
+            throw new ArgumentException("The message is from another room.", nameof(after));
+        return GetNewerMessagesCoreAsync(limit, after.Id, after.NewerToken, cancellationToken);
+    }
+
+    /// <summary>
+    /// Returns the messages after the message with this ID, oldest first. Works for any message of the room, also ones
+    /// the client hasn't loaded. See <see cref="GetNewerMessagesAsync(int, Message, CancellationToken)"/>.
+    /// </summary>
+    public Task<IReadOnlyList<Message>> GetNewerMessagesAsync(int limit, string afterId, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(afterId);
+        return GetNewerMessagesCoreAsync(limit, afterId, null, cancellationToken);
+    }
+
+    private async Task<IReadOnlyList<Message>> GetNewerMessagesCoreAsync(int limit, string afterId, string? token, CancellationToken cancellationToken)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit);
+        lock (TimelineLock)
+        {
+            Cache.MarkRead();
+            if (Cache.Contains(afterId))
+                return Cache.TakeNewer(afterId, limit);
+        }
+
+        if (token == null)
+        {
+            var context = await MatrixHelper.GetEventContextAsync(Client.HttpClientParameters, RoomId, afterId, limit: 0, cancellationToken).ConfigureAwait(false);
+            if (context.End is not { } end)
+                return [];
+            token = end;
+        }
+
+        List<Message> messages = [];
+        while (messages.Count < limit)
+        {
+            var response = await MatrixHelper.GetMessagesAsync(Client.HttpClientParameters, RoomId,
+                new MessagesParameters { Dir = "f", From = token, Limit = limit - messages.Count, Filter = HistoryFilter }, cancellationToken).ConfigureAwait(false);
+            Client.SyncHandler.AddLoadedMembers(this, response.State ?? [], isCurrentState: false);
+            var reachedNewest = response.Chunk.Count == 0 || response.End == null || response.End == token;
+            lock (TimelineLock)
+            {
+                // The room's cache holds everything from its oldest event on, so the rest comes from there.
+                var joinIndex = response.Chunk.FindIndex(e => Cache.Contains(e.EventId));
+                var events = joinIndex < 0 ? response.Chunk : response.Chunk.GetRange(0, joinIndex);
+                var cache = new TimelineCache(this, holdsNewest: false);
+                var entries = Client.EventReader.ReadHistoryEntries(this, events);
+                foreach (var entry in entries)
+                    cache.Append(entry);
+                var page = entries.OfType<MessageEntry>().Select(cache.Build).ToList();
+                messages.AddRange(page);
+                if (joinIndex >= 0)
+                {
+                    messages.AddRange(Cache.TakeNewer(response.Chunk[joinIndex].EventId, limit - messages.Count, inclusive: true));
+                    return messages;
+                }
+                if (page.Count > 0 && !reachedNewest)
+                    page[^1].NewerToken = response.End;
+            }
+            if (reachedNewest)
+                break;
+            token = response.End;
+        }
+        return messages;
+    }
+
+    /// <summary>
+    /// Searches the messages of this room on the server, newest first by default. The server can't search encrypted
+    /// rooms and returns nothing for them. See <see cref="MatrixClient.SearchMessagesAsync"/>.
+    /// </summary>
+    public Task<MessageSearchPage> SearchMessagesAsync(string searchTerm, SearchOrder order = SearchOrder.Newest, int limit = 20,
+        CancellationToken cancellationToken = default)
+        => Client.SearchMessagesAsync(searchTerm, [this], order, limit, cancellationToken);
+
+    /// <summary>
     /// Returns the message with this ID, from memory or from the server. A message from the server may miss
     /// reactions, see <see cref="Message.HasAllReactions"/>. Null if the server doesn't know the event,
     /// we may not see it, or it isn't a message.

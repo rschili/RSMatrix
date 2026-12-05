@@ -74,6 +74,18 @@ await room.MarkAsReadAsync();
 
 `room.GetMessagesAsync(limit, before)` returns older messages, oldest first. Matrix servers don't send reactions along with a message, so a message loaded on its own, like a reply target, may miss some. `message.HasAllReactions` indicates that state, `message.GetReactionsAsync()` fetches them from the server, which needs an extra request.
 
+To jump to a message far back, `room.GetMessagesAroundAsync(eventId, limit)` returns it with the messages around it. Continue with `GetMessagesAsync(limit, before: first)` and `GetNewerMessagesAsync(limit, after: last)`; fewer newer messages than asked for means the newest one is among them.
+
+```cs
+MessageSearchPage page = await room.SearchMessagesAsync("deploy script");
+foreach (Message match in page.Messages)   // newest first; page.Highlights holds the words to mark
+    Console.WriteLine($"{match.Sender.DisplayName}: {match.Body}");
+if (page.HasMore)
+    page = await page.GetNextAsync();
+```
+
+`client.SearchMessagesAsync` searches all rooms or a list of them. The server does the search, and it can't search encrypted rooms.
+
 `client.Spaces` lists the joined spaces with their rooms. `CreateRoomAsync`, `JoinRoomAsync` and `GetOrCreateDirectRoomAsync` on the client, and `InviteAsync`, `KickAsync`, `BanAsync` and `LeaveAsync` on a room cover room management. `room.Permissions` tells what the user may do in a room.
 
 ## Media

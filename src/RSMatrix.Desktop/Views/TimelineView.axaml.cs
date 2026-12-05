@@ -17,8 +17,9 @@ namespace RSMatrix.Desktop.Views;
 
 /// <summary>
 /// Keeps the timeline at the newest message while the reader is there, keeps the visible messages in place
-/// when older ones are added above, and loads older messages when scrolling near the top. A conversation the reader
-/// left scrolled up opens at the same place again; one with <see cref="ConversationViewModel.OpenAt"/> opens there.
+/// when older ones are added above, and loads older messages when scrolling near the top, newer ones near the bottom
+/// when the loaded ones end before the newest. A conversation the reader left scrolled up opens at the same place
+/// again; one with <see cref="ConversationViewModel.OpenAt"/> opens there.
 /// </summary>
 public partial class TimelineView : UserControl
 {
@@ -26,7 +27,7 @@ public partial class TimelineView : UserControl
         AvaloniaProperty.Register<TimelineView, MessageLayout>(nameof(MessageLayout));
 
     private const double BottomTolerance = 40;
-    private const double LoadOlderThreshold = 400;
+    private const double LoadMoreThreshold = 400;
     // How far below the top a conversation opened at a message shows it, leaving room for the "New" line and some context.
     private const double OpenAtViewportShare = 0.25;
     private const double OpenAtMinTop = 80;
@@ -108,9 +109,23 @@ public partial class TimelineView : UserControl
             }
             return;
         }
+        if (_conversation.ScrollTarget is { } target)
+        {
+            _conversation.ScrollTarget = null;
+            OpenAtMessage(target);
+            return;
+        }
         if (_conversation.OpenAt is { } openAt)
         {
             OpenAtMessage(openAt);
+            return;
+        }
+        if (_conversation.HasNewerMessages)
+        {
+            _isAtBottom = false;
+            _conversation.IsAtNewest = false;
+            _anchor = null;
+            ScrollToEndAfterLayout();
             return;
         }
         _isAtBottom = true;
@@ -122,6 +137,20 @@ public partial class TimelineView : UserControl
     // The conversation may find where to open only after the view shows it. Once the reader scrolled, it stays where they are.
     private void OnConversationPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
+        if (e.PropertyName == nameof(ConversationViewModel.ScrollTarget) && _conversation?.ScrollTarget is { } target)
+        {
+            _conversation.ScrollTarget = null;
+            OpenAtMessage(target);
+            return;
+        }
+        // The loaded messages reached the newest one while the reader is at the end.
+        if (e.PropertyName == nameof(ConversationViewModel.HasNewerMessages) && _conversation is { HasNewerMessages: false } && !_isRestorePending
+            && Scroller.Offset.Y >= Scroller.Extent.Height - Scroller.Viewport.Height - BottomTolerance)
+        {
+            _isAtBottom = true;
+            _conversation.IsAtNewest = true;
+            return;
+        }
         if (e.PropertyName != nameof(ConversationViewModel.OpenAt) || _conversation?.OpenAt is not { } openAt)
             return;
         if (_isAtBottom)
@@ -187,17 +216,19 @@ public partial class TimelineView : UserControl
             return;
         Scroller.Offset = new Vector(Scroller.Offset.X, Math.Max(0, Scroller.Offset.Y + position.Y - anchor.Top));
         // A message close to the end can't move up that far, which leaves the reader at the newest message.
-        if (Scroller.Offset.Y >= Scroller.Extent.Height - Scroller.Viewport.Height - BottomTolerance)
+        if (Scroller.Offset.Y >= Scroller.Extent.Height - Scroller.Viewport.Height - BottomTolerance && _conversation?.HasNewerMessages != true)
         {
             _isAtBottom = true;
             _conversation?.IsAtNewest = true;
         }
+        LoadMoreNearEdges();
     }
 
     private void OnJumpToNewestClick(object? sender, RoutedEventArgs e)
     {
         _wheelTarget = null;
         _isAtBottom = true;
+        _conversation?.ShowNewest();
         Scroller.ScrollToEnd();
     }
 
@@ -219,14 +250,28 @@ public partial class TimelineView : UserControl
             return;
         }
 
-        _isAtBottom = offset >= extent - viewport - BottomTolerance;
+        // Loaded messages that end before the newest one never hold the reader at the bottom.
+        var isAtEnd = offset >= extent - viewport - BottomTolerance;
+        _isAtBottom = isAtEnd && _conversation?.HasNewerMessages != true;
         _conversation?.IsAtNewest = _isAtBottom;
         _anchor = FindFirstVisibleMessage();
         if (!_isAtBottom && FindLastSeenMessage() is { } lastSeen)
             _conversation?.ReportSeen(lastSeen);
 
-        if (offset < LoadOlderThreshold && _conversation is { HasMoreHistory: true } conversation && conversation.LoadOlderMessagesCommand.CanExecute(null))
+        LoadMoreNearEdges();
+    }
+
+    // Also called after restoring a position, since a short timeline doesn't scroll at all.
+    private void LoadMoreNearEdges()
+    {
+        if (_conversation is not { } conversation)
+            return;
+        var offset = Scroller.Offset.Y;
+        if (offset < LoadMoreThreshold && conversation.HasMoreHistory && conversation.LoadOlderMessagesCommand.CanExecute(null))
             conversation.LoadOlderMessagesCommand.Execute(null);
+        if (offset > Scroller.Extent.Height - Scroller.Viewport.Height - LoadMoreThreshold && conversation.HasNewerMessages
+            && conversation.LoadNewerMessagesCommand.CanExecute(null))
+            conversation.LoadNewerMessagesCommand.Execute(null);
     }
 
     // Mouse wheels jump by a whole step, so we glide there instead. Touchpads send fractional steps, which are smooth already.

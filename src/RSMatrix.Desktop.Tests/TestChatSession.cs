@@ -33,6 +33,12 @@ internal class TestChatSession : IChatSession
 
     public virtual Task<HistoryPage> LoadHistoryAsync(string roomId, string? beforeEventId, int limit, CancellationToken cancellationToken)
         => Task.FromResult(new HistoryPage([], HasMore: false));
+    public virtual Task<IReadOnlyList<ChatMessage>> LoadMessagesAroundAsync(string roomId, string eventId, int limit, CancellationToken cancellationToken)
+        => Task.FromResult<IReadOnlyList<ChatMessage>>([]);
+    public virtual Task<HistoryPage> LoadNewerHistoryAsync(string roomId, string afterEventId, int limit, CancellationToken cancellationToken)
+        => Task.FromResult(new HistoryPage([], HasMore: false));
+    public virtual Task<ChatSearchPage> SearchMessagesAsync(string roomId, string searchTerm, CancellationToken cancellationToken)
+        => Task.FromResult(new ChatSearchPage([], [], 0, null));
     public virtual Task<ChatMessage?> GetMessageAsync(string roomId, string eventId, CancellationToken cancellationToken)
         => Task.FromResult<ChatMessage?>(null);
     public virtual Task<string> GetMessageSourceAsync(string roomId, string eventId, CancellationToken cancellationToken)

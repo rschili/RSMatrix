@@ -132,6 +132,22 @@ public sealed class MatrixChatSession : IChatSession
         return new HistoryPage(messages.Select(ToChatMessage).ToList(), messages.Count == limit);
     }
 
+    public async Task<IReadOnlyList<ChatMessage>> LoadMessagesAroundAsync(string roomId, string eventId, int limit, CancellationToken cancellationToken)
+        => (await GetRoom(roomId).GetMessagesAroundAsync(eventId, limit, cancellationToken).ConfigureAwait(false)).Select(ToChatMessage).ToList();
+
+    public async Task<HistoryPage> LoadNewerHistoryAsync(string roomId, string afterEventId, int limit, CancellationToken cancellationToken)
+    {
+        var messages = await GetRoom(roomId).GetNewerMessagesAsync(limit, afterEventId, cancellationToken).ConfigureAwait(false);
+        return new HistoryPage(messages.Select(ToChatMessage).ToList(), messages.Count == limit);
+    }
+
+    public async Task<ChatSearchPage> SearchMessagesAsync(string roomId, string searchTerm, CancellationToken cancellationToken)
+        => ToChatSearchPage(await GetRoom(roomId).SearchMessagesAsync(searchTerm, cancellationToken: cancellationToken).ConfigureAwait(false));
+
+    private ChatSearchPage ToChatSearchPage(MessageSearchPage page)
+        => new(page.Messages.Select(ToChatMessage).ToList(), page.Highlights, page.TotalEstimate,
+            page.HasMore ? async ct => ToChatSearchPage(await page.GetNextAsync(ct).ConfigureAwait(false)) : null);
+
     public Task EditMessageAsync(string roomId, string eventId, string text, IReadOnlyList<TextMention> mentions,
         CancellationToken cancellationToken)
         => GetRoom(roomId).EditMessageAsync(eventId, text, ToHtml(text, mentions), ToUserIds(mentions), cancellationToken);

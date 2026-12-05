@@ -418,3 +418,39 @@ internal class DeviceResponse
     [JsonPropertyName("last_seen_ts")]
     public long? LastSeenTs { get; set; }
 }
+
+internal class SearchResponse
+{
+    [JsonPropertyName("search_categories")]
+    public SearchResultCategories? Categories { get; set; }
+}
+
+internal class SearchResultCategories
+{
+    [JsonPropertyName("room_events")]
+    public RoomEventsSearchResults? RoomEvents { get; set; }
+}
+
+internal class RoomEventsSearchResults
+{
+    [JsonPropertyName("count")]
+    public int? Count { get; set; }
+
+    [JsonPropertyName("highlights")]
+    public List<string>? Highlights { get; set; }
+
+    [JsonPropertyName("results")]
+    public List<SearchResultItem>? Results { get; set; }
+
+    [JsonPropertyName("next_batch")]
+    public string? NextBatch { get; set; }
+}
+
+internal class SearchResultItem
+{
+    [JsonPropertyName("rank")]
+    public double? Rank { get; set; }
+
+    [JsonPropertyName("result")]
+    public RoomEvent? Result { get; set; }
+}

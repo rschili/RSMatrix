@@ -12,6 +12,12 @@ public sealed partial class RoomViewModel : ConversationViewModel
     private const int MaxMessagesToFirstUnread = 300;
     private readonly Dictionary<string, ThreadViewModel> _threadsByRootId = new(StringComparer.Ordinal);
     private string? _oldestLoadedEventId;
+    private string? _newestLoadedEventId;
+    // Thread replies loaded while the timeline ends before the newest message. They go to their threads once it reaches it.
+    private readonly List<ChatMessage> _threadRepliesWhileAway = [];
+    // Messages not sent yet, set aside while the timeline shows messages far back.
+    private readonly List<MessageViewModel> _unsentWhileAway = [];
+    private int _jumpRequest;
     private int _reloadCount;
     private string? _previewEventId;
     private ChatRoomInfo _info;
@@ -244,7 +250,8 @@ public sealed partial class RoomViewModel : ConversationViewModel
         try
         {
             await ShowUnreadLineAsync(keepLine: false);
-            if (!atFirstUnread || Timeline.FirstUnreadEventId is not { } eventId)
+            // After jumping to a message far back, the room opens where the reader left it.
+            if (!atFirstUnread || HasNewerMessages || Timeline.FirstUnreadEventId is not { } eventId)
                 return;
             while (request == _openRequest && Chat.SelectedConversation == this && !Timeline.Messages.Contains(eventId) &&
                    HasMoreHistory && HistoryError == null && Timeline.MessageCount < MaxMessagesToFirstUnread)
@@ -370,6 +377,76 @@ public sealed partial class RoomViewModel : ConversationViewModel
             thread.RefreshTimes();
     }
 
+    private static readonly TimeSpan HighlightDuration = TimeSpan.FromSeconds(2);
+
+    /// <summary>
+    /// Shows a message of the main timeline, like a search result: scrolls to it when it's loaded, otherwise replaces
+    /// the loaded messages with the ones around it. Newer messages then load as the reader scrolls down.
+    /// </summary>
+    internal async Task JumpToMessageAsync(string eventId)
+    {
+        var request = ++_jumpRequest;
+        if (Timeline.Messages.Find(eventId) is { } loaded && Timeline.Items.Contains(loaded))
+        {
+            ScrollTo(loaded);
+            return;
+        }
+        IReadOnlyList<ChatMessage> messages;
+        try
+        {
+            messages = await Chat.Session.LoadMessagesAroundAsync(RoomId, eventId, HistoryPageSize, Chat.Lifetime);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        catch (Exception ex)
+        {
+            Chat.ReportIssue($"The message could not be loaded: {ex.Message}", this);
+            return;
+        }
+        if (request != _jumpRequest)
+            return;
+
+        _reloadCount++;
+        _openRequest++;
+        _unsentWhileAway.AddRange(Timeline.RemoveAll());
+        _threadRepliesWhileAway.Clear();
+        _newestSeenWhileScrolledUp = null;
+        HistoryError = null;
+        HasMoreHistory = true;
+        HasNewerMessages = true;
+        _oldestLoadedEventId = messages.FirstOrDefault()?.EventId;
+        _newestLoadedEventId = messages.LastOrDefault()?.EventId;
+        var mainViewModels = messages.Where(m => m.ThreadRootId == null).Select(CreateMessageViewModel).ToList();
+        Timeline.Prepend(mainViewModels);
+        foreach (var message in mainViewModels)
+            OnMessageShown(message);
+        _threadRepliesWhileAway.AddRange(messages.Where(m => m.ThreadRootId != null));
+        if (Timeline.Messages.Find(eventId) is { } target)
+            ScrollTo(target);
+    }
+
+    private void ScrollTo(MessageViewModel message)
+    {
+        IsAtNewest = false;
+        ScrollTarget = message;
+        _ = HighlightAsync(message);
+    }
+
+    private static async Task HighlightAsync(MessageViewModel message)
+    {
+        message.IsHighlighted = true;
+        await Task.Delay(HighlightDuration);
+        message.IsHighlighted = false;
+    }
+
+    internal override void ShowNewest()
+    {
+        if (HasNewerMessages)
+            ReloadMessages();
+    }
+
     /// <summary>
     /// The session missed messages after the loaded ones. Drops what's loaded here and in the threads, and loads the
     /// newest messages again while the room is open.
@@ -382,7 +459,11 @@ public sealed partial class RoomViewModel : ConversationViewModel
         foreach (var thread in _threadsByRootId.Values)
             thread.ClearMessages();
         _oldestLoadedEventId = null;
+        _newestLoadedEventId = null;
         _newestSeenWhileScrolledUp = null;
+        _threadRepliesWhileAway.Clear();
+        AppendUnsentWhileAway();
+        HasNewerMessages = false;
         HasMoreHistory = true;
         HistoryError = null;
         if (Chat.SelectedConversation?.Room == this && LoadOlderMessagesCommand.CanExecute(null))
@@ -412,10 +493,81 @@ public sealed partial class RoomViewModel : ConversationViewModel
             if (mainMessages.Count > 0)
                 OnMessageAdded(mainMessages[^1]);
 
-            foreach (var threadMessages in page.Messages.Where(m => m.ThreadRootId != null).GroupBy(m => m.ThreadRootId!))
-                GetOrCreateThread(threadMessages.Key).AddOlderMessages(threadMessages.ToList());
+            var threadReplies = page.Messages.Where(m => m.ThreadRootId != null).ToList();
+            if (HasNewerMessages)
+                _threadRepliesWhileAway.InsertRange(0, threadReplies);
+            else
+                AddOlderThreadReplies(threadReplies);
         }
         Chat.RefreshSidebar();
+    }
+
+    // How often loading newer messages tries again to catch messages that arrived while it reached the newest one.
+    private const int MaxNewestChecks = 3;
+
+    protected override async Task LoadNewerAsync(CancellationToken cancellationToken)
+    {
+        var newestChecks = 0;
+        while (HasNewerMessages && _newestLoadedEventId is { } afterEventId)
+        {
+            var reloadCount = _reloadCount;
+            var page = await Chat.Session.LoadNewerHistoryAsync(RoomId, afterEventId, HistoryPageSize, cancellationToken);
+            if (reloadCount != _reloadCount)
+                return;
+            if (page.Messages.Count > 0)
+                _newestLoadedEventId = page.Messages[^1].EventId;
+
+            var added = 0;
+            var mainMessages = page.Messages.Where(m => m.ThreadRootId == null).ToList();
+            foreach (var message in mainMessages)
+            {
+                var viewModel = CreateMessageViewModel(message);
+                if (!Timeline.Append(viewModel))
+                    continue;
+                added++;
+                OnMessageShown(viewModel);
+            }
+            if (mainMessages.Count > 0)
+                OnMessageAdded(mainMessages[^1]);
+            _threadRepliesWhileAway.AddRange(page.Messages.Where(m => m.ThreadRootId != null));
+
+            // Live messages that came while the page loaded weren't added, so make sure the newest one is here.
+            if (!page.HasMore && (IsNewestLoaded() || ++newestChecks >= MaxNewestChecks))
+            {
+                ReachNewest();
+                break;
+            }
+            if (added > 0 && page.HasMore)
+                break;
+        }
+        Chat.RefreshSidebar();
+    }
+
+    private bool IsNewestLoaded()
+        => Chat.Session.GetLatestMessage(RoomId) is not { } latest || Timeline.Messages.Contains(latest.EventId)
+            || _threadRepliesWhileAway.Any(m => m.EventId == latest.EventId);
+
+    /// <summary>The loaded messages reach the newest one again; live messages show from now on.</summary>
+    private void ReachNewest()
+    {
+        HasNewerMessages = false;
+        AddOlderThreadReplies(_threadRepliesWhileAway);
+        _threadRepliesWhileAway.Clear();
+        AppendUnsentWhileAway();
+    }
+
+    private void AddOlderThreadReplies(IEnumerable<ChatMessage> replies)
+    {
+        foreach (var threadMessages in replies.GroupBy(m => m.ThreadRootId!))
+            GetOrCreateThread(threadMessages.Key).AddOlderMessages(threadMessages.ToList());
+    }
+
+    /// <summary>Messages that were sent meanwhile come with the loaded ones; the others go below them again.</summary>
+    private void AppendUnsentWhileAway()
+    {
+        foreach (var message in _unsentWhileAway.Where(m => !m.IsSent))
+            Timeline.Append(message);
+        _unsentWhileAway.Clear();
     }
 
     protected override void OnMessageAdded(ChatMessage message)

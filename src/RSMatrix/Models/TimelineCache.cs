@@ -172,6 +172,24 @@ internal sealed class TimelineCache(Room room, bool holdsNewest)
         return result;
     }
 
+    /// <summary>
+    /// Up to <paramref name="limit"/> messages newer than <paramref name="eventId"/>, oldest first. With
+    /// <paramref name="inclusive"/>, the event itself counts too if it is a message.
+    /// </summary>
+    public List<Message> TakeNewer(string eventId, int limit, bool inclusive = false)
+    {
+        var index = _entries.FindIndex(e => e.EventId == eventId);
+        List<Message> result = [];
+        if (index < 0)
+            return result;
+        for (var i = inclusive ? index : index + 1; i < _entries.Count && result.Count < limit; i++)
+        {
+            if (_entries[i] is MessageEntry message && !IsIgnored(message))
+                result.Add(Build(message));
+        }
+        return result;
+    }
+
     /// <summary>Up to <paramref name="limit"/> replies of a thread older than <paramref name="beforeId"/>, or the newest ones if it is null. Newest first.</summary>
     public List<Message> TakeOlderInThread(string threadRootId, string? beforeId, int limit)
     {

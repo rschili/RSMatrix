@@ -224,7 +224,7 @@
     <Grid x:Name="ConversationArea" Grid.Column="2" RowDefinitions="Auto,Auto,*,Auto" DragDrop.AllowDrop="True">
       <Border Height="56" Padding="24,0" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,0,1"
               IsVisible="{Binding SelectedConversation, Converter={x:Static ObjectConverters.IsNotNull}}">
-        <Grid ColumnDefinitions="Auto,Auto,Auto,*,Auto" VerticalAlignment="Center">
+        <Grid ColumnDefinitions="Auto,Auto,Auto,*,Auto,Auto" VerticalAlignment="Center">
           <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,0,8,0" IsVisible="{Binding SelectedConversation.IsThread}">
             <Button Classes="link headerRoom" Content="{Binding SelectedConversation.Room.Name}" controls:HoverCard.Content="{Binding SelectedConversation.Room}"
                     controls:HoverCard.OpensOnClick="False"
@@ -235,7 +235,22 @@
                      Background="Transparent" controls:HoverCard.Content="{Binding SelectedConversation}" />
           <Path Grid.Column="2" Classes="icon encrypted" Width="16" Height="16" Margin="8,0,0,0" Data="{StaticResource EncryptedIcon}"
                 IsVisible="{Binding SelectedConversation.Room.IsEncrypted}" ToolTip.Tip="End-to-end encrypted" VerticalAlignment="Center" />
-          <Button Grid.Column="4" Classes="icon memberListToggle" Classes.active="{Binding IsMemberListOpen}" Margin="0,0,-12,0"
+          <!-- At the right edge, so its close button sits at the top right. Servers can't search encrypted rooms. -->
+          <TextBox x:Name="SearchBox" Grid.Column="5" Width="220" Margin="20,0,-8,0" VerticalAlignment="Center"
+                   PlaceholderText="Search this room" Text="{Binding Search.Query}"
+                   IsVisible="{Binding !SelectedConversation.Room.IsEncrypted, FallbackValue=False}"
+                   ToolTip.Tip="Enter searches the messages of this room (Ctrl+F)">
+            <TextBox.InnerLeftContent>
+              <Path Classes="icon" Width="14" Height="14" Margin="8,0,0,0" Data="{StaticResource SearchIcon}" />
+            </TextBox.InnerLeftContent>
+            <TextBox.InnerRightContent>
+              <Button Classes="icon" Padding="4" Margin="0,0,4,0" Command="{Binding Search.CloseCommand}"
+                      IsVisible="{Binding Search.CanClose}" ToolTip.Tip="Close the search (Esc)">
+                <Path Classes="icon" Width="10" Height="10" Data="{StaticResource CloseIcon}" />
+              </Button>
+            </TextBox.InnerRightContent>
+          </TextBox>
+          <Button Grid.Column="4" Classes="icon memberListToggle" Classes.active="{Binding IsMemberListOpen}" Margin="12,0,-12,0"
                   Command="{Binding ToggleMemberListCommand}" ToolTip.Tip="{Binding SelectedConversation.Room.MemberCountToolTip}">
             <StackPanel Orientation="Horizontal" Spacing="5">
               <Path Classes="icon" Data="{StaticResource MembersIcon}" />
@@ -349,10 +364,73 @@
     <GridSplitter Grid.Column="2" HorizontalAlignment="Left" Width="6" Background="Transparent" ResizeDirection="Columns"
                   DragCompleted="OnRoomListResized" />
 
+    <!-- Search results, in place of the member list until the search is closed -->
+    <Border Grid.Column="3" Width="340" Background="{DynamicResource SidebarBackgroundBrush}"
+            BorderBrush="{DynamicResource DividerBrush}" BorderThickness="1,0,0,0" IsVisible="{Binding Search.IsOpen}">
+      <DockPanel>
+        <Border DockPanel.Dock="Top" Height="56" Padding="16,0,12,0" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,0,1">
+          <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
+            <TextBlock Classes="title" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                       Text="{Binding Search.SummaryText, FallbackValue=Search, TargetNullValue=Search}" />
+            <Button Grid.Column="1" Classes="icon" Padding="6" Command="{Binding Search.CloseCommand}" ToolTip.Tip="Close the search (Esc)">
+              <Path Classes="icon" Width="12" Height="12" Data="{StaticResource CloseIcon}" />
+            </Button>
+          </Grid>
+        </Border>
+        <ProgressBar DockPanel.Dock="Top" IsIndeterminate="True" MinHeight="2" Height="2" IsVisible="{Binding Search.IsSearching}" />
+        <ScrollViewer>
+          <StackPanel Margin="8" Spacing="2">
+            <TextBlock Classes="secondary" Margin="8,4" TextWrapping="Wrap" Text="Press Enter to search this room.">
+              <TextBlock.IsVisible>
+                <MultiBinding Converter="{x:Static BoolConverters.And}">
+                  <Binding Path="!Search.IsSearching" />
+                  <Binding Path="Search.SummaryText" Converter="{x:Static ObjectConverters.IsNull}" />
+                  <Binding Path="Search.Error" Converter="{x:Static ObjectConverters.IsNull}" />
+                </MultiBinding>
+              </TextBlock.IsVisible>
+            </TextBlock>
+            <ItemsControl ItemsSource="{Binding Search.Results}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:SearchResultViewModel">
+                  <Button Classes="searchResult" CommandParameter="{Binding}"
+                          Command="{Binding $parent[views:ChatView].((vm:ChatViewModel)DataContext).Search.OpenResultCommand}">
+                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                      <controls:AvatarView Width="28" Height="28" VerticalAlignment="Top" Margin="0,2,0,0"
+                                           DisplayName="{Binding Sender.DisplayName}" ColorSeed="{Binding Sender.UserId}" AvatarUrl="{Binding Sender.AvatarUrl}" />
+                      <StackPanel Grid.Column="1" Spacing="2">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                          <TextBlock FontWeight="SemiBold" Text="{Binding Sender.DisplayName}" TextTrimming="CharacterEllipsis" />
+                          <TextBlock Grid.Column="1" Classes="caption tertiary" VerticalAlignment="Center"
+                                     Text="{Binding TimeText}" ToolTip.Tip="{Binding FullTimeText}" />
+                        </Grid>
+                        <TextBlock Classes="caption tertiary" Text="In a thread" IsVisible="{Binding IsInThread}" />
+                        <controls:HighlightedTextBlock SourceText="{Binding Fragment}" Words="{Binding Highlights}"
+                                                       TextWrapping="Wrap" MaxLines="4" TextTrimming="CharacterEllipsis" />
+                      </StackPanel>
+                    </Grid>
+                  </Button>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            <TextBlock Margin="8,4" TextWrapping="Wrap" Foreground="{DynamicResource ErrorBrush}" Text="{Binding Search.Error}"
+                       IsVisible="{Binding Search.Error, Converter={x:Static ObjectConverters.IsNotNull}}" />
+            <Button Classes="link" Margin="8,6" HorizontalAlignment="Left" Content="Load more results"
+                    Command="{Binding Search.LoadMoreCommand}" IsEnabled="{Binding !Search.IsSearching}" IsVisible="{Binding Search.HasMore}" />
+          </StackPanel>
+        </ScrollViewer>
+      </DockPanel>
+    </Border>
+
     <!-- Members of the selected room -->
     <Panel Grid.Column="3" Classes="memberList">
       <Border Width="220" Background="{DynamicResource SidebarBackgroundBrush}"
-              BorderBrush="{DynamicResource DividerBrush}" BorderThickness="1,0,0,0" IsVisible="{Binding IsMemberListOpen}">
+              BorderBrush="{DynamicResource DividerBrush}" BorderThickness="1,0,0,0">
+        <Border.IsVisible>
+          <MultiBinding Converter="{x:Static BoolConverters.And}">
+            <Binding Path="IsMemberListOpen" />
+            <Binding Path="!Search.IsOpen" />
+          </MultiBinding>
+        </Border.IsVisible>
         <DockPanel>
           <Border DockPanel.Dock="Top" Height="56" Padding="16,0" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,0,1">
             <TextBlock Classes="title" Text="Members" VerticalAlignment="Center" />
