@@ -214,7 +214,7 @@ internal sealed partial class EncryptionEngine
     {
         var users = changedUsers.ToHashSet(StringComparer.Ordinal);
         var sessions = _store.Data.InboundGroupSessions.Values
-            .Where(s => s.SenderCrossSigned == false && users.Contains(s.SenderUserId)).ToList();
+            .Where(s => s.SenderCrossSigned != true && users.Contains(s.SenderUserId)).ToList();
         if (sessions.Count == 0)
             return false;
 
@@ -277,7 +277,7 @@ internal sealed partial class EncryptionEngine
     }
 
     /// <summary>Saves the private keys first, then uploads everything not yet published.</summary>
-    private async Task UploadKeysAsync(bool includeDeviceKeys)
+    private async Task UploadKeysAsync(bool includeDeviceKeys, CancellationToken cancellationToken = default)
     {
         _store.Save();
         var body = new JsonObject();
@@ -291,7 +291,7 @@ internal sealed partial class EncryptionEngine
         if (Account.UnpublishedFallbackKey() is { } fallback)
             body["fallback_keys"] = new JsonObject { [$"{SignedCurve25519}:{fallback.KeyId}"] = CreateSignedKey(fallback.PublicKey, fallback: true) };
 
-        await RequestAsync("Uploading encryption keys", "/_matrix/client/v3/keys/upload", HttpMethod.Post, body, retry: true).ConfigureAwait(false);
+        await RequestAsync("Uploading encryption keys", "/_matrix/client/v3/keys/upload", HttpMethod.Post, body, retry: true, cancellationToken).ConfigureAwait(false);
         Account.MarkKeysAsPublished();
         _store.Save();
     }
@@ -488,7 +488,7 @@ internal sealed partial class EncryptionEngine
                 Logger.LogWarning("Ignoring a room key from {Sender} for a session that belongs to someone else.", sender);
                 return;
             }
-            if (senderCrossSigned && existing.SenderCrossSigned == false)
+            if (senderCrossSigned && existing.SenderCrossSigned != true)
                 existing.SenderCrossSigned = true;
             if (session.FirstKnownIndex >= existing.Session.FirstKnownIndex)
                 return;
@@ -500,8 +500,7 @@ internal sealed partial class EncryptionEngine
             SenderUserId = sender,
             SenderKey = senderKey,
             Export = session.Export(),
-            // A better copy of a known session keeps the trust it had, also when it was stored before we checked.
-            SenderCrossSigned = senderCrossSigned ? true : existing != null ? existing.SenderCrossSigned : false
+            SenderCrossSigned = senderCrossSigned || existing?.SenderCrossSigned == true
         };
         Logger.LogDebug("Received room key {SessionId} for {RoomId} from {Sender}.", sessionId, roomId, sender);
     }
@@ -535,7 +534,7 @@ internal sealed partial class EncryptionEngine
             Logger.LogWarning("Discarding event {EventId} in {RoomId}: the session belongs to another room or sender.", encrypted.EventId, roomId);
             return null;
         }
-        if (record.SenderCrossSigned == false)
+        if (record.SenderCrossSigned != true)
         {
             failure = "it was sent from a device that its owner has not cross-signed";
             Logger.LogWarning("Not showing event {EventId} in {RoomId}: the sending device is not cross-signed.", encrypted.EventId, roomId);
@@ -857,7 +856,7 @@ internal sealed partial class EncryptionEngine
     }
 
     /// <summary>All devices of the given users with valid keys, except this device. Also loads the users' cross-signing keys.</summary>
-    private async Task<List<DeviceKeys>> GetDevicesAsync(IEnumerable<string> users, bool retry)
+    private async Task<List<DeviceKeys>> GetDevicesAsync(IEnumerable<string> users, bool retry, CancellationToken cancellationToken = default)
     {
         var userList = users.Distinct().ToList();
         var missing = userList.Where(u => !_devices.ContainsKey(u)).ToList();
@@ -867,7 +866,7 @@ internal sealed partial class EncryptionEngine
             foreach (var user in missing)
                 query[user] = new JsonArray();
             var response = await RequestAsync("Querying device keys", "/_matrix/client/v3/keys/query", HttpMethod.Post,
-                new JsonObject { ["device_keys"] = query, ["timeout"] = 10000 }, retry).ConfigureAwait(false);
+                new JsonObject { ["device_keys"] = query, ["timeout"] = 10000 }, retry, cancellationToken).ConfigureAwait(false);
             if (response.TryGetProperty("device_keys", out var deviceKeys) && deviceKeys.ValueKind == JsonValueKind.Object)
             {
                 foreach (var user in missing)
@@ -930,11 +929,12 @@ internal sealed partial class EncryptionEngine
         return new DeviceKeys(userId, actualDeviceId, curve25519, ed25519, DisplayName: displayName);
     }
 
-    private Task<JsonElement> RequestAsync(string operation, string path, HttpMethod method, JsonNode? body, bool retry)
+    private Task<JsonElement> RequestAsync(string operation, string path, HttpMethod method, JsonNode? body, bool retry,
+        CancellationToken cancellationToken = default)
     {
         Task<JsonElement> Send() => HttpClientHelper.SendAsync<JsonElement>(_http, path, method,
-            body == null ? null : JsonContent.Create(body));
-        return retry ? MatrixRetry.ExecuteAsync(_http, operation, Send) : Send();
+            body == null ? null : JsonContent.Create(body), cancellationToken);
+        return retry ? MatrixRetry.ExecuteAsync(_http, operation, Send, cancellationToken: cancellationToken) : Send();
     }
 
     private string DescribeUnverifiedState() => State switch

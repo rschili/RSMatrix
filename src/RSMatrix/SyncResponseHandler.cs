@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.Extensions.Logging;
 using RSMatrix.Models;
 
@@ -226,7 +227,7 @@ internal sealed class SyncResponseHandler(MatrixClient client)
             updates.Add(new RoomChanged(room, RoomChange.Typing));
         if (after.ReadReceipts != before.ReadReceipts)
             updates.Add(new RoomChanged(room, RoomChange.Receipts));
-        if (after.PowerLevelsEventId != before.PowerLevelsEventId)
+        if (after.PowerLevelsState != before.PowerLevelsState)
             updates.Add(new RoomChanged(room, RoomChange.PowerLevels));
         if (after.Priority != before.Priority)
             updates.Add(new RoomChanged(room, RoomChange.Priority));
@@ -236,11 +237,15 @@ internal sealed class SyncResponseHandler(MatrixClient client)
 
     private sealed record RoomSnapshot(string DisplayName, string? Topic, string? AvatarUrl, bool IsEncrypted,
         (int, int, bool) Unread, IReadOnlyList<RoomUser> TypingUsers, IReadOnlyList<ReadReceipt> ReadReceipts, string? SpaceOrder,
-        string? PowerLevelsEventId, RoomPriority Priority, HistoryVisibility HistoryVisibility)
+        (string EventId, string Content)? PowerLevelsState, RoomPriority Priority, HistoryVisibility HistoryVisibility)
     {
-        public static RoomSnapshot Of(Room room) => new(room.DisplayName, room.Topic, room.AvatarUrl, room.IsEncrypted,
-            (room.NotificationCount, room.MentionCount, room.HasUnread), room.TypingUsers, room.ReadReceipts, room.SpaceOrder,
-            room.StateEvents.GetValueOrDefault(("m.room.power_levels", ""))?.EventId, room.Priority, room.HistoryVisibility);
+        public static RoomSnapshot Of(Room room)
+        {
+            var powerLevels = room.StateEvents.GetValueOrDefault(("m.room.power_levels", ""));
+            return new(room.DisplayName, room.Topic, room.AvatarUrl, room.IsEncrypted,
+                (room.NotificationCount, room.MentionCount, room.HasUnread), room.TypingUsers, room.ReadReceipts, room.SpaceOrder,
+                powerLevels == null ? null : (powerLevels.EventId, powerLevels.Content.GetRawText()), room.Priority, room.HistoryVisibility);
+        }
     }
 
     private void AddSpaceChanges(Space space, RoomSnapshot before, bool membersChanged, bool newlyJoined, List<Update> updates)
@@ -630,8 +635,7 @@ internal sealed class SyncResponseHandler(MatrixClient client)
                 lock (room)
                 {
                     room.CanonicalAlias = alias;
-                    if (altAliases != null)
-                        room.AltAliases = room.AltAliases?.Union(altAliases).ToList() ?? altAliases;
+                    room.AltAliases = altAliases;
                 }
                 break;
             case "m.room.encryption":
@@ -664,6 +668,106 @@ internal sealed class SyncResponseHandler(MatrixClient client)
                 break;
         }
         return false;
+    }
+
+    private static readonly JsonElement EmptyJsonObject = JsonDocument.Parse("{}").RootElement.Clone();
+
+    private static readonly HashSet<string> PowerLevelKeptKeys =
+    [
+        "ban", "events", "events_default", "invite", "kick", "redact", "state_default", "users", "users_default"
+    ];
+
+    /// <summary>
+    /// Applies a redaction targeting a current state event of the room. Returns true if the target matched a stored
+    /// state event, even when redaction kept all of its keys.
+    /// </summary>
+    private bool RedactStateEvent(Room room, string targetEventId, out bool membersChanged)
+    {
+        membersChanged = false;
+        var stateEvent = room.StateEvents.Values.FirstOrDefault(ev => ev.EventId == targetEventId);
+        if (stateEvent == null)
+            return false;
+
+        if (RedactStateContent(stateEvent.Type, stateEvent.Content) is not { } redactedContent)
+            return true;
+
+        var redacted = new RoomStateEvent(stateEvent, redactedContent);
+        lock (room)
+        {
+            room.StateEvents = room.StateEvents.SetItem((stateEvent.Type, stateEvent.StateKey), redacted);
+        }
+
+        if (stateEvent.Type is not ("m.room.member" or "m.room.name" or "m.room.topic" or "m.room.avatar" or "m.room.canonical_alias"))
+            return true;
+
+        try
+        {
+            membersChanged = ApplyStateEvent(room, new RoomEvent
+            {
+                Type = stateEvent.Type,
+                StateKey = stateEvent.StateKey,
+                EventId = stateEvent.EventId,
+                Sender = stateEvent.Sender,
+                OriginServerTs = stateEvent.OriginServerTs,
+                Content = redactedContent
+            }, fromTimeline: false);
+        }
+        catch (Exception ex) when (MatrixClient.IsEventError(ex))
+        {
+            client.Logger.LogWarning(ex, "Could not apply redacted state event {Type} in room {RoomId}.", stateEvent.Type, room.RoomId.Full);
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// Strips a state event's content like the server does on redaction (room versions 11 and 12).
+    /// Returns null when nothing was stripped.
+    /// </summary>
+    private static JsonElement? RedactStateContent(string eventType, JsonElement content)
+    {
+        if (eventType == "m.room.create" || content.ValueKind != JsonValueKind.Object)
+            return null;
+
+        var hasAny = false;
+        var stripped = false;
+        JsonObject? kept = null;
+
+        foreach (var prop in content.EnumerateObject())
+        {
+            hasAny = true;
+            if (eventType == "m.room.member" && prop.Name == "third_party_invite")
+            {
+                if (prop.Value.ValueKind == JsonValueKind.Object && prop.Value.TryGetProperty("signed", out var signed))
+                {
+                    kept ??= [];
+                    kept["third_party_invite"] = new JsonObject { ["signed"] = JsonNode.Parse(signed.GetRawText()) };
+                    if (prop.Value.EnumerateObject().Count() > 1)
+                        stripped = true;
+                }
+                else
+                    stripped = true;
+                continue;
+            }
+            var keep = eventType switch
+            {
+                "m.room.member" => prop.Name is "membership" or "join_authorised_via_users_server",
+                "m.room.join_rules" => prop.Name is "join_rule" or "allow",
+                "m.room.power_levels" => PowerLevelKeptKeys.Contains(prop.Name),
+                "m.room.history_visibility" => prop.Name == "history_visibility",
+                _ => false
+            };
+            if (keep)
+            {
+                kept ??= [];
+                kept[prop.Name] = JsonNode.Parse(prop.Value.GetRawText());
+            }
+            else
+                stripped = true;
+        }
+
+        if (!hasAny || !stripped)
+            return null;
+        return kept == null ? EmptyJsonObject : JsonSerializer.SerializeToElement(kept);
     }
 
     /// <summary>Who removed the current user from a room they left, from their member event in the leave section. Null if they left by themselves.</summary>
@@ -912,9 +1016,14 @@ internal sealed class SyncResponseHandler(MatrixClient client)
                         membersChanged |= HandleStateReceived(roomId, [e], fromTimeline: true);
                     else if (!cache.Contains(e.EventId) && client.EventReader.ReadEntry(room, e, live: true) is { } entry)
                     {
-                        AddLiveEntry(room, entry, updates);
-                        isMessage = entry is MessageEntry { IsDeleted: false };
-                        isThreadReply = entry is MessageEntry { ThreadRootId: not null };
+                        if (entry is RedactionEntry redaction && RedactStateEvent(room, redaction.TargetId, out var stateMembersChanged))
+                            membersChanged |= stateMembersChanged;
+                        else
+                        {
+                            AddLiveEntry(room, entry, updates);
+                            isMessage = entry is MessageEntry { IsDeleted: false };
+                            isThreadReply = entry is MessageEntry { ThreadRootId: not null };
+                        }
                     }
                 }
                 catch (Exception ex) when (MatrixClient.IsEventError(ex))

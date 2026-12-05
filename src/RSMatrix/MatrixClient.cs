@@ -73,10 +73,10 @@ public sealed class MatrixClient : IAsyncDisposable
     /// The client has no store directory, the account already has keys (<see cref="ResetEncryptionAsync"/> replaces them),
     /// or the server refused the keys.
     /// </exception>
-    public Task<string> SetUpEncryptionAsync()
+    public Task<string> SetUpEncryptionAsync(CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(_disposed != 0, this);
-        return RequireEncryption().SetUpEncryptionAsync();
+        return RequireEncryption().SetUpEncryptionAsync(cancellationToken);
     }
 
     /// <summary>
@@ -91,11 +91,11 @@ public sealed class MatrixClient : IAsyncDisposable
     /// </remarks>
     /// <exception cref="ArgumentException">The server refused the password.</exception>
     /// <exception cref="InvalidOperationException">The client has no store directory, or the server refused the new keys.</exception>
-    public Task<string> ResetEncryptionAsync(string password)
+    public Task<string> ResetEncryptionAsync(string password, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrEmpty(password);
         ObjectDisposedException.ThrowIf(_disposed != 0, this);
-        return RequireEncryption().ResetEncryptionAsync(password);
+        return RequireEncryption().ResetEncryptionAsync(password, cancellationToken);
     }
 
     /// <summary>
@@ -107,11 +107,11 @@ public sealed class MatrixClient : IAsyncDisposable
     /// The client has no store directory, the account has no keys, its keys aren't stored under a recovery key (for
     /// example when another client created them without one), or the server refused the signature.
     /// </exception>
-    public Task VerifyWithRecoveryKeyAsync(string recoveryKey)
+    public Task VerifyWithRecoveryKeyAsync(string recoveryKey, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(recoveryKey);
         ObjectDisposedException.ThrowIf(_disposed != 0, this);
-        return RequireEncryption().VerifyWithRecoveryKeyAsync(recoveryKey);
+        return RequireEncryption().VerifyWithRecoveryKeyAsync(recoveryKey, cancellationToken);
     }
 
     /// <summary>
@@ -139,7 +139,7 @@ public sealed class MatrixClient : IAsyncDisposable
         ObjectDisposedException.ThrowIf(_disposed != 0, this);
         var response = await MatrixHelper.GetDevicesAsync(HttpClientParameters, cancellationToken).ConfigureAwait(false);
         var verified = Encryption != null
-            ? await Encryption.GetVerifiedOwnDeviceIdsAsync().WaitAsync(cancellationToken).ConfigureAwait(false)
+            ? await Encryption.GetVerifiedOwnDeviceIdsAsync(cancellationToken).ConfigureAwait(false)
             : new HashSet<string>();
         return response.Devices
             .Select(d => new Device(d.DeviceId, string.IsNullOrWhiteSpace(d.DisplayName) ? null : d.DisplayName,

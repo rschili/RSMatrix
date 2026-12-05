@@ -32,10 +32,12 @@ internal sealed partial class EncryptionEngine
     public async Task<DeviceVerification> RequestOwnDeviceVerificationAsync(CancellationToken cancellationToken)
     {
         DeviceVerification verification;
-        await _lock.WaitAsync(_http.CancellationToken).ConfigureAwait(false);
+        using var linked = HttpClientHelper.Link(_http, cancellationToken);
+        var token = linked?.Token ?? _http.CancellationToken;
+        await _lock.WaitAsync(token).ConfigureAwait(false);
         try
         {
-            var ownKeys = await ReadOwnKeysAsync().ConfigureAwait(false);
+            var ownKeys = await ReadOwnKeysAsync(token).ConfigureAwait(false);
             if (State == EncryptionState.Operational)
                 throw new InvalidOperationException("This device is verified already.");
             if (ownKeys.Identity == null)
@@ -45,9 +47,9 @@ internal sealed partial class EncryptionEngine
             if (_verification != null)
                 throw new InvalidOperationException("A verification of this device is running already.");
             // The other device checks our published keys.
-            await EnsureDeviceKeysPublishedAsync().ConfigureAwait(false);
+            await EnsureDeviceKeysPublishedAsync(token).ConfigureAwait(false);
             ForgetDevices(_userId);
-            var devices = (await GetDevicesAsync([_userId], retry: true).ConfigureAwait(false)).Where(d => d.IsCrossSigned).ToList();
+            var devices = (await GetDevicesAsync([_userId], retry: true, token).ConfigureAwait(false)).Where(d => d.IsCrossSigned).ToList();
             if (devices.Count == 0)
                 throw new InvalidOperationException("The account has no other verified device that could verify this one.");
             verification = new DeviceVerification(this, ownKeys.Identity, devices, _http.CancellationToken);

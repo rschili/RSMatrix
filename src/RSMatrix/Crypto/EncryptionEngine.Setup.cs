@@ -14,17 +14,17 @@ namespace RSMatrix.Crypto;
 /// </summary>
 internal sealed partial class EncryptionEngine
 {
-    private async Task EnsureDeviceKeysPublishedAsync()
+    private async Task EnsureDeviceKeysPublishedAsync(CancellationToken cancellationToken = default)
     {
         if (!DeviceKeysPublished)
-            await PublishDeviceKeysAsync().ConfigureAwait(false);
+            await PublishDeviceKeysAsync(cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Checks that the server's copy of our device keys matches the store, and uploads them if it has none.</summary>
-    private async Task PublishDeviceKeysAsync()
+    private async Task PublishDeviceKeysAsync(CancellationToken cancellationToken = default)
     {
         var query = new JsonObject { ["device_keys"] = new JsonObject { [_userId] = new JsonArray(_deviceId) } };
-        var response = await RequestAsync("Querying own device keys", "/_matrix/client/v3/keys/query", HttpMethod.Post, query, retry: true).ConfigureAwait(false);
+        var response = await RequestAsync("Querying own device keys", "/_matrix/client/v3/keys/query", HttpMethod.Post, query, retry: true, cancellationToken).ConfigureAwait(false);
         if (response.TryGetProperty("device_keys", out var users) && users.TryGetProperty(_userId, out var devices) &&
             devices.TryGetProperty(_deviceId, out var published))
         {
@@ -48,7 +48,7 @@ internal sealed partial class EncryptionEngine
 
         Account.GenerateOneTimeKeys(OneTimeKeyTarget);
         Account.GenerateFallbackKey();
-        await UploadKeysAsync(includeDeviceKeys: true).ConfigureAwait(false);
+        await UploadKeysAsync(includeDeviceKeys: true, cancellationToken).ConfigureAwait(false);
         _store.Data.DeviceKeysUploaded = true;
         _store.Save();
         Logger.LogInformation("Published encryption keys for device {DeviceId}.", _deviceId);
@@ -57,9 +57,9 @@ internal sealed partial class EncryptionEngine
     private sealed record OwnKeys(UserIdentity? Identity, JsonElement? OwnDevice);
 
     /// <summary>Reads the account's keys from the server and whether they verify this device, and updates <see cref="State"/>.</summary>
-    private async Task<OwnKeys> ReadOwnKeysAsync()
+    private async Task<OwnKeys> ReadOwnKeysAsync(CancellationToken cancellationToken = default)
     {
-        var (identity, ownDevice, hasInvalidIdentity) = await QueryOwnIdentityAsync().ConfigureAwait(false);
+        var (identity, ownDevice, hasInvalidIdentity) = await QueryOwnIdentityAsync(cancellationToken).ConfigureAwait(false);
         _accountHasIdentity = identity != null || hasInvalidIdentity;
         _crossSignedDeviceKeys = null;
         if (hasInvalidIdentity)
@@ -129,18 +129,20 @@ internal sealed partial class EncryptionEngine
         _client.ReportEncryptionChanged(State);
     }
 
-    public async Task VerifyWithRecoveryKeyAsync(string recoveryKey)
+    public async Task VerifyWithRecoveryKeyAsync(string recoveryKey, CancellationToken cancellationToken = default)
     {
-        await _lock.WaitAsync(_http.CancellationToken).ConfigureAwait(false);
+        using var linked = HttpClientHelper.Link(_http, cancellationToken);
+        var token = linked?.Token ?? _http.CancellationToken;
+        await _lock.WaitAsync(token).ConfigureAwait(false);
         try
         {
-            var ownKeys = await ReadOwnKeysAsync().ConfigureAwait(false);
+            var ownKeys = await ReadOwnKeysAsync(token).ConfigureAwait(false);
             if (ownKeys.Identity == null)
                 throw new InvalidOperationException(_accountHasIdentity
                     ? "The account's published encryption keys are invalid. MatrixClient.ResetEncryptionAsync replaces them."
                     : "The account has no encryption keys yet. MatrixClient.SetUpEncryptionAsync creates them.");
             if (_crossSignedDeviceKeys == null)
-                await VerifyWithRecoveryKeyAsync(recoveryKey, ownKeys.Identity, ownKeys.OwnDevice).ConfigureAwait(false);
+                await VerifyWithRecoveryKeyAsync(recoveryKey, ownKeys.Identity, ownKeys.OwnDevice, token).ConfigureAwait(false);
         }
         finally
         {
@@ -149,7 +151,8 @@ internal sealed partial class EncryptionEngine
     }
 
     /// <summary>Unlocks the self-signing key from secret storage with the recovery key and signs this device with it.</summary>
-    private async Task VerifyWithRecoveryKeyAsync(string encodedRecoveryKey, UserIdentity identity, JsonElement? ownDevice)
+    private async Task VerifyWithRecoveryKeyAsync(string encodedRecoveryKey, UserIdentity identity, JsonElement? ownDevice,
+        CancellationToken cancellationToken = default)
     {
         byte[] recoveryKey;
         try
@@ -161,7 +164,7 @@ internal sealed partial class EncryptionEngine
             throw new ArgumentException($"The recovery key is invalid: {ex.Message}", "recoveryKey", ex);
         }
         var selfSigningName = CrossSigning.SecretName(CrossSigning.SelfSigning);
-        var stored = await ReadStoredSecretsAsync().ConfigureAwait(false);
+        var stored = await ReadStoredSecretsAsync(cancellationToken).ConfigureAwait(false);
         if (stored == null || !stored.Secrets.ContainsKey(selfSigningName))
             throw new InvalidOperationException("The account's keys aren't stored under a recovery key, so a recovery key can't " +
                 "verify this device. Another client may have created them without one.");
@@ -185,24 +188,26 @@ internal sealed partial class EncryptionEngine
         if (!CrossSigning.MatchesIdentity(identity, selfSigningName, secrets[selfSigningName]))
             throw new InvalidOperationException("The signing keys stored under the recovery key don't match the account's published " +
                 "keys. MatrixClient.ResetEncryptionAsync replaces them.");
-        await EnsureDeviceKeysPublishedAsync().ConfigureAwait(false);
-        await SignOwnDeviceAsync(new Ed25519KeyPair(CryptoPrimitives.FromBase64(secrets[selfSigningName])), ownDevice).ConfigureAwait(false);
+        await EnsureDeviceKeysPublishedAsync(cancellationToken).ConfigureAwait(false);
+        await SignOwnDeviceAsync(new Ed25519KeyPair(CryptoPrimitives.FromBase64(secrets[selfSigningName])), ownDevice, cancellationToken).ConfigureAwait(false);
         KeepSecrets(identity, secrets);
     }
 
     /// <summary>Creates the account's first keys and a recovery key, and signs this device. Returns the recovery key.</summary>
-    public async Task<string> SetUpEncryptionAsync()
+    public async Task<string> SetUpEncryptionAsync(CancellationToken cancellationToken = default)
     {
-        await _lock.WaitAsync(_http.CancellationToken).ConfigureAwait(false);
+        using var linked = HttpClientHelper.Link(_http, cancellationToken);
+        var token = linked?.Token ?? _http.CancellationToken;
+        await _lock.WaitAsync(token).ConfigureAwait(false);
         try
         {
-            var (identity, ownDevice, hasInvalidIdentity) = await QueryOwnIdentityAsync().ConfigureAwait(false);
+            var (identity, ownDevice, hasInvalidIdentity) = await QueryOwnIdentityAsync(token).ConfigureAwait(false);
             if (identity != null || hasInvalidIdentity)
             {
                 _accountHasIdentity = true;
                 throw new InvalidOperationException("The account already has encryption keys. MatrixClient.ResetEncryptionAsync replaces them.");
             }
-            return await CreateIdentityAsync(ownDevice, password: null).ConfigureAwait(false);
+            return await CreateIdentityAsync(ownDevice, password: null, token).ConfigureAwait(false);
         }
         finally
         {
@@ -214,13 +219,15 @@ internal sealed partial class EncryptionEngine
     /// Creates new signing keys and a new recovery key, replacing existing ones, and signs this device.
     /// Other devices of the account lose their cross-signature. Returns the recovery key.
     /// </summary>
-    public async Task<string> ResetEncryptionAsync(string password)
+    public async Task<string> ResetEncryptionAsync(string password, CancellationToken cancellationToken = default)
     {
-        await _lock.WaitAsync(_http.CancellationToken).ConfigureAwait(false);
+        using var linked = HttpClientHelper.Link(_http, cancellationToken);
+        var token = linked?.Token ?? _http.CancellationToken;
+        await _lock.WaitAsync(token).ConfigureAwait(false);
         try
         {
-            var (_, ownDevice, _) = await QueryOwnIdentityAsync().ConfigureAwait(false);
-            var recoveryKey = await CreateIdentityAsync(ownDevice, password).ConfigureAwait(false);
+            var (_, ownDevice, _) = await QueryOwnIdentityAsync(token).ConfigureAwait(false);
+            var recoveryKey = await CreateIdentityAsync(ownDevice, password, token).ConfigureAwait(false);
             ForgetDevices(_userId);
             return recoveryKey;
         }
@@ -231,12 +238,14 @@ internal sealed partial class EncryptionEngine
     }
 
     /// <summary>The IDs of the account's devices that the self-signing key signed, this one included once verified.</summary>
-    public async Task<IReadOnlySet<string>> GetVerifiedOwnDeviceIdsAsync()
+    public async Task<IReadOnlySet<string>> GetVerifiedOwnDeviceIdsAsync(CancellationToken cancellationToken = default)
     {
-        await _lock.WaitAsync(_http.CancellationToken).ConfigureAwait(false);
+        using var linked = HttpClientHelper.Link(_http, cancellationToken);
+        var token = linked?.Token ?? _http.CancellationToken;
+        await _lock.WaitAsync(token).ConfigureAwait(false);
         try
         {
-            var verified = (await GetDevicesAsync([_userId], retry: true).ConfigureAwait(false))
+            var verified = (await GetDevicesAsync([_userId], retry: true, token).ConfigureAwait(false))
                 .Where(d => d.IsCrossSigned).Select(d => d.DeviceId).ToHashSet(StringComparer.Ordinal);
             if (State == EncryptionState.Operational)
                 verified.Add(_deviceId);
@@ -248,10 +257,11 @@ internal sealed partial class EncryptionEngine
         }
     }
 
-    private async Task<(UserIdentity? Identity, JsonElement? OwnDevice, bool HasInvalidIdentity)> QueryOwnIdentityAsync()
+    private async Task<(UserIdentity? Identity, JsonElement? OwnDevice, bool HasInvalidIdentity)> QueryOwnIdentityAsync(
+        CancellationToken cancellationToken = default)
     {
         var query = new JsonObject { ["device_keys"] = new JsonObject { [_userId] = new JsonArray(_deviceId) } };
-        var response = await RequestAsync("Querying own cross-signing keys", "/_matrix/client/v3/keys/query", HttpMethod.Post, query, retry: true).ConfigureAwait(false);
+        var response = await RequestAsync("Querying own cross-signing keys", "/_matrix/client/v3/keys/query", HttpMethod.Post, query, retry: true, cancellationToken).ConfigureAwait(false);
         JsonElement? ownDevice = response.TryGetProperty("device_keys", out var users) && users.TryGetProperty(_userId, out var devices) &&
             devices.TryGetProperty(_deviceId, out var device) ? device : null;
         var identity = CrossSigning.ReadIdentity(response, _userId);
@@ -265,10 +275,10 @@ internal sealed partial class EncryptionEngine
     /// under the recovery key and signs this device. Returns the encoded recovery key.
     /// Secret storage changes only after the server accepted the keys, so a refused password leaves the account as it was.
     /// </summary>
-    private async Task<string> CreateIdentityAsync(JsonElement? ownDevice, string? password)
+    private async Task<string> CreateIdentityAsync(JsonElement? ownDevice, string? password, CancellationToken cancellationToken = default)
     {
         // First, so a device whose keys the server refuses doesn't leave the account with keys nobody got the recovery key for.
-        await EnsureDeviceKeysPublishedAsync().ConfigureAwait(false);
+        await EnsureDeviceKeysPublishedAsync(cancellationToken).ConfigureAwait(false);
         var recoveryKey = RandomNumberGenerator.GetBytes(32);
 
         var master = Ed25519KeyPair.Generate();
@@ -280,7 +290,7 @@ internal sealed partial class EncryptionEngine
             ["self_signing_key"] = CrossSigning.CreateKey(_userId, CrossSigning.SelfSigning, selfSigning, master),
             ["user_signing_key"] = CrossSigning.CreateKey(_userId, CrossSigning.UserSigning, userSigning, master)
         };
-        await UploadCrossSigningKeysAsync(body, password).ConfigureAwait(false);
+        await UploadCrossSigningKeysAsync(body, password, cancellationToken).ConfigureAwait(false);
         _accountHasIdentity = true;
         _store.Data.Secrets.Clear();
         _store.Data.Secrets[CrossSigning.SecretName(CrossSigning.Master)] = CryptoPrimitives.ToBase64(master.Seed);
@@ -293,16 +303,16 @@ internal sealed partial class EncryptionEngine
 
         // Other secrets under an earlier default key, like a key backup from another client, stay readable only with the earlier key.
         var keyId = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
-        await PutAccountDataAsync(SecretStorage.KeyType(keyId), SecretStorage.CreateKeyDescription(recoveryKey)).ConfigureAwait(false);
-        await PutAccountDataAsync(SecretStorage.DefaultKeyType, new JsonObject { ["key"] = keyId }).ConfigureAwait(false);
+        await PutAccountDataAsync(SecretStorage.KeyType(keyId), SecretStorage.CreateKeyDescription(recoveryKey), cancellationToken).ConfigureAwait(false);
+        await PutAccountDataAsync(SecretStorage.DefaultKeyType, new JsonObject { ["key"] = keyId }, cancellationToken).ConfigureAwait(false);
         foreach (var (usage, key) in new[] { (CrossSigning.Master, master), (CrossSigning.SelfSigning, selfSigning), (CrossSigning.UserSigning, userSigning) })
         {
             var name = CrossSigning.SecretName(usage);
             var secret = SecretStorage.Encrypt(recoveryKey, name, CryptoPrimitives.ToBase64(key.Seed));
-            await PutAccountDataAsync(name, new JsonObject { ["encrypted"] = new JsonObject { [keyId] = secret } }).ConfigureAwait(false);
+            await PutAccountDataAsync(name, new JsonObject { ["encrypted"] = new JsonObject { [keyId] = secret } }, cancellationToken).ConfigureAwait(false);
         }
 
-        await SignOwnDeviceAsync(selfSigning, ownDevice).ConfigureAwait(false);
+        await SignOwnDeviceAsync(selfSigning, ownDevice, cancellationToken).ConfigureAwait(false);
         return SecretStorage.EncodeRecoveryKey(recoveryKey);
     }
 
@@ -310,7 +320,7 @@ internal sealed partial class EncryptionEngine
     /// Since v1.11 servers accept the first upload without authentication. Replacing existing keys needs the password,
     /// through user-interactive authentication.
     /// </summary>
-    private async Task UploadCrossSigningKeysAsync(JsonObject body, string? password)
+    private async Task UploadCrossSigningKeysAsync(JsonObject body, string? password, CancellationToken cancellationToken = default)
     {
         const string path = "/_matrix/client/v3/keys/device_signing/upload";
         if (password != null)
@@ -319,13 +329,13 @@ internal sealed partial class EncryptionEngine
             {
                 if (auth != null)
                     body["auth"] = auth;
-                return RequestAsync("Uploading cross-signing keys", path, HttpMethod.Post, body, retry: true);
+                return RequestAsync("Uploading cross-signing keys", path, HttpMethod.Post, body, retry: true, cancellationToken);
             }, _userId, password, "change the account's signing keys").ConfigureAwait(false);
             return;
         }
         try
         {
-            await RequestAsync("Uploading cross-signing keys", path, HttpMethod.Post, body, retry: true).ConfigureAwait(false);
+            await RequestAsync("Uploading cross-signing keys", path, HttpMethod.Post, body, retry: true, cancellationToken).ConfigureAwait(false);
         }
         catch (MatrixResponseException ex) when (ex.StatusCode == HttpStatusCode.Unauthorized)
         {
@@ -340,16 +350,16 @@ internal sealed partial class EncryptionEngine
     /// The private cross-signing keys stored under the default secret storage key, still encrypted, or null if there is
     /// no default key.
     /// </summary>
-    private async Task<StoredSecrets?> ReadStoredSecretsAsync()
+    private async Task<StoredSecrets?> ReadStoredSecretsAsync(CancellationToken cancellationToken = default)
     {
-        if (await GetAccountDataAsync(SecretStorage.DefaultKeyType).ConfigureAwait(false) is not { } defaultKey ||
+        if (await GetAccountDataAsync(SecretStorage.DefaultKeyType, cancellationToken).ConfigureAwait(false) is not { } defaultKey ||
             GetString(defaultKey, "key") is not { } keyId ||
-            await GetAccountDataAsync(SecretStorage.KeyType(keyId)).ConfigureAwait(false) is not { } description)
+            await GetAccountDataAsync(SecretStorage.KeyType(keyId), cancellationToken).ConfigureAwait(false) is not { } description)
             return null;
         var secrets = new Dictionary<string, JsonElement>();
         foreach (var name in CrossSigning.SecretNames)
         {
-            if (await GetAccountDataAsync(name).ConfigureAwait(false) is { } secret &&
+            if (await GetAccountDataAsync(name, cancellationToken).ConfigureAwait(false) is { } secret &&
                 secret.TryGetProperty("encrypted", out var encrypted) && encrypted.ValueKind == JsonValueKind.Object &&
                 encrypted.TryGetProperty(keyId, out var encryptedSecret))
                 secrets[name] = encryptedSecret;
@@ -357,21 +367,22 @@ internal sealed partial class EncryptionEngine
         return new StoredSecrets(description, secrets);
     }
 
-    private async Task SignOwnDeviceAsync(Ed25519KeyPair selfSigningKey, JsonElement? ownDevice)
+    private async Task SignOwnDeviceAsync(Ed25519KeyPair selfSigningKey, JsonElement? ownDevice, CancellationToken cancellationToken = default)
     {
         // The signed object must match the published device keys, so sign the server's copy.
         var deviceKeys = ownDevice is { } published ? JsonNode.Parse(published.GetRawText())!.AsObject() : CreateDeviceKeys();
-        _crossSignedDeviceKeys = await UploadDeviceSignatureAsync(selfSigningKey, _deviceId, deviceKeys).ConfigureAwait(false);
+        _crossSignedDeviceKeys = await UploadDeviceSignatureAsync(selfSigningKey, _deviceId, deviceKeys, cancellationToken).ConfigureAwait(false);
         Logger.LogInformation("Cross-signed device {DeviceId}.", _deviceId);
     }
 
     /// <summary>Signs one of the account's devices with the self-signing key. Returns the signed device keys.</summary>
-    private async Task<JsonObject> UploadDeviceSignatureAsync(Ed25519KeyPair selfSigningKey, string deviceId, JsonObject deviceKeys)
+    private async Task<JsonObject> UploadDeviceSignatureAsync(Ed25519KeyPair selfSigningKey, string deviceId, JsonObject deviceKeys,
+        CancellationToken cancellationToken = default)
     {
         deviceKeys.Remove("unsigned");
         CanonicalJson.Sign(deviceKeys, _userId, $"ed25519:{CryptoPrimitives.ToBase64(selfSigningKey.PublicKey)}", data => selfSigningKey.Sign(data));
         var response = await RequestAsync("Uploading a device's cross-signing signature", "/_matrix/client/v3/keys/signatures/upload",
-            HttpMethod.Post, new JsonObject { [_userId] = new JsonObject { [deviceId] = deviceKeys } }, retry: true).ConfigureAwait(false);
+            HttpMethod.Post, new JsonObject { [_userId] = new JsonObject { [deviceId] = deviceKeys } }, retry: true, cancellationToken).ConfigureAwait(false);
         if (response.TryGetProperty("failures", out var failures) && failures.ValueKind == JsonValueKind.Object && failures.EnumerateObject().Any())
             throw new InvalidOperationException($"The server rejected the signature for device {deviceId}: {failures.GetRawText()}");
         return deviceKeys;
@@ -383,11 +394,11 @@ internal sealed partial class EncryptionEngine
         _crossSignedDeviceKeys.Remove("unsigned");
     }
 
-    private async Task<JsonElement?> GetAccountDataAsync(string type)
+    private async Task<JsonElement?> GetAccountDataAsync(string type, CancellationToken cancellationToken = default)
     {
         try
         {
-            return await RequestAsync($"Reading account data {type}", AccountDataPath(type), HttpMethod.Get, null, retry: true).ConfigureAwait(false);
+            return await RequestAsync($"Reading account data {type}", AccountDataPath(type), HttpMethod.Get, null, retry: true, cancellationToken).ConfigureAwait(false);
         }
         catch (MatrixResponseException ex) when (ex.ErrorCode == "M_NOT_FOUND")
         {
@@ -395,8 +406,8 @@ internal sealed partial class EncryptionEngine
         }
     }
 
-    private Task PutAccountDataAsync(string type, JsonObject content)
-        => RequestAsync($"Writing account data {type}", AccountDataPath(type), HttpMethod.Put, content, retry: true);
+    private Task PutAccountDataAsync(string type, JsonObject content, CancellationToken cancellationToken = default)
+        => RequestAsync($"Writing account data {type}", AccountDataPath(type), HttpMethod.Put, content, retry: true, cancellationToken);
 
     private string AccountDataPath(string type)
         => $"/_matrix/client/v3/user/{Uri.EscapeDataString(_userId)}/account_data/{Uri.EscapeDataString(type)}";

@@ -117,11 +117,151 @@ public class StateEventTests
         await Assert.That(log.Levels.Contains(LogLevel.Error)).IsFalse();
     }
 
-    private static RoomEvent Event(string type, string? key, string content) => new()
+    [Test]
+    public async Task RedactedRoomMetadata_ClearsRoomPropertiesAndReportsChanges()
+    {
+        var (client, _) = CreateClient();
+        await client.HandleSyncResponseForTestingAsync(Sync([
+            Event("m.room.name", "", """{"name":"General"}""", "$name"),
+            Event("m.room.topic", "", """{"topic":"Daily chat"}""", "$topic"),
+            Event("m.room.avatar", "", """{"url":"mxc://example.org/pic"}""", "$avatar"),
+            Event("m.room.canonical_alias", "", """{"alias":"#general:example.org","alt_aliases":["#alt:example.org"]}""", "$alias")
+        ]));
+        var room = RoomFor(client);
+        await Assert.That(room.Name).IsEqualTo("General");
+        await Assert.That(room.Topic).IsEqualTo("Daily chat");
+        await Assert.That(room.AvatarUrl).IsEqualTo("mxc://example.org/pic");
+        await Assert.That(room.CanonicalAlias?.Full).IsEqualTo("#general:example.org");
+        await Assert.That(room.AltAliases?.Single().Full).IsEqualTo("#alt:example.org");
+
+        await client.HandleSyncResponseForTestingAsync(Sync(timeline: [
+            Redaction("$r1", "$name"),
+            Redaction("$r2", "$topic"),
+            Redaction("$r3", "$avatar"),
+            Redaction("$r4", "$alias")
+        ]));
+
+        await Assert.That(room.Name).IsNull();
+        await Assert.That(room.Topic).IsNull();
+        await Assert.That(room.AvatarUrl).IsNull();
+        await Assert.That(room.CanonicalAlias).IsNull();
+        await Assert.That(room.AltAliases).IsNull();
+        await Assert.That(room.StateEvents[("m.room.name", "")].Content.EnumerateObject().Count()).IsEqualTo(0);
+
+        var changes = ReadUpdates(client).OfType<RoomChanged>().Select(c => c.Change).ToList();
+        await Assert.That(changes).Contains(RoomChange.Name);
+        await Assert.That(changes).Contains(RoomChange.Topic);
+        await Assert.That(changes).Contains(RoomChange.Avatar);
+    }
+
+    [Test]
+    public async Task RedactedMemberEvent_StripsProfileButKeepsMembership()
+    {
+        var (client, _) = CreateClient();
+        await client.HandleSyncResponseForTestingAsync(Sync([
+            Event("m.room.member", "@alice:example.org",
+                """{"membership":"join","displayname":"Alice","avatar_url":"mxc://example.org/a","third_party_invite":{"display_name":"alice@example.org","signed":{"mxid":"@alice:example.org"}}}""",
+                "$member")
+        ]));
+        var room = RoomFor(client);
+        var alice = room.Users["@alice:example.org"];
+        await Assert.That(alice.RoomName).IsEqualTo("Alice");
+        await Assert.That(alice.AvatarUrl).IsEqualTo("mxc://example.org/a");
+        await Assert.That(alice.Membership).IsEqualTo(Membership.Join);
+
+        await client.HandleSyncResponseForTestingAsync(Sync(timeline: [Redaction("$r1", "$member")]));
+
+        await Assert.That(alice.RoomName).IsNull();
+        await Assert.That(alice.AvatarUrl).IsNull();
+        await Assert.That(alice.Membership).IsEqualTo(Membership.Join);
+        var stored = room.StateEvents[("m.room.member", "@alice:example.org")].Content;
+        await Assert.That(stored.GetProperty("membership").GetString()).IsEqualTo("join");
+        await Assert.That(stored.TryGetProperty("displayname", out _)).IsFalse();
+        await Assert.That(stored.GetProperty("third_party_invite").GetProperty("signed").GetProperty("mxid").GetString())
+            .IsEqualTo("@alice:example.org");
+        await Assert.That(stored.GetProperty("third_party_invite").TryGetProperty("display_name", out _)).IsFalse();
+        await Assert.That(ReadUpdates(client).OfType<RoomChanged>().Select(c => c.Change)).Contains(RoomChange.Members);
+    }
+
+    [Test]
+    public async Task RedactedEncryptionAndCreateState_PreserveProtectedState()
+    {
+        var (client, log) = CreateClient();
+        await client.HandleSyncResponseForTestingAsync(Sync([
+            Event("m.room.create", "", """{"type":"m.space","room_version":"11"}""", "$create"),
+            Event("m.room.encryption", "", """{"algorithm":"m.megolm.v1.aes-sha2"}""", "$enc")
+        ]));
+        var room = RoomFor(client);
+        await Assert.That(room.IsEncrypted).IsTrue();
+        await Assert.That(room.Space).IsNotNull();
+
+        await client.HandleSyncResponseForTestingAsync(Sync(timeline: [
+            Redaction("$r1", "$create"),
+            Redaction("$r2", "$enc")
+        ]));
+
+        await Assert.That(room.IsEncrypted).IsTrue();
+        await Assert.That(room.Space).IsNotNull();
+        await Assert.That(room.StateEvents[("m.room.create", "")].Content.GetProperty("type").GetString()).IsEqualTo("m.space");
+        await Assert.That(room.StateEvents[("m.room.encryption", "")].Content.EnumerateObject().Count()).IsEqualTo(0);
+        await Assert.That(log.Levels.Any(l => l >= LogLevel.Warning)).IsFalse();
+    }
+
+    [Test]
+    public async Task RedactedPowerLevels_StripsUnprotectedKeysAndReportsChange()
+    {
+        var (client, _) = CreateClient();
+        await client.HandleSyncResponseForTestingAsync(Sync([
+            Event("m.room.power_levels", "", """{"ban":70,"invite":10,"notifications":{"room":100},"custom":"x"}""", "$pl")
+        ]));
+        var room = RoomFor(client);
+        await Assert.That(room.PowerLevels.Ban).IsEqualTo(70);
+        await Assert.That(room.PowerLevels.Invite).IsEqualTo(10);
+        await Assert.That(room.PowerLevels.RoomNotification).IsEqualTo(100);
+
+        await client.HandleSyncResponseForTestingAsync(Sync(timeline: [Redaction("$r1", "$pl")]));
+
+        await Assert.That(room.PowerLevels.Ban).IsEqualTo(70);
+        await Assert.That(room.PowerLevels.Invite).IsEqualTo(10);
+        await Assert.That(room.PowerLevels.RoomNotification).IsEqualTo(50);
+        await Assert.That(room.StateEvents[("m.room.power_levels", "")].Content.TryGetProperty("custom", out _)).IsFalse();
+        await Assert.That(ReadUpdates(client).OfType<RoomChanged>().Select(c => c.Change)).Contains(RoomChange.PowerLevels);
+    }
+
+    [Test]
+    public async Task RedactionOfSupersededStateEvent_LeavesCurrentStateUntouched()
+    {
+        var (client, _) = CreateClient();
+        await client.HandleSyncResponseForTestingAsync(Sync([
+            Event("m.room.name", "", """{"name":"Old"}""", "$old")
+        ]));
+        await client.HandleSyncResponseForTestingAsync(Sync(timeline: [
+            Event("m.room.name", "", """{"name":"New"}""", "$new"),
+            Redaction("$r1", "$old")
+        ]));
+        await Assert.That(RoomFor(client).Name).IsEqualTo("New");
+    }
+
+    private static RoomEvent Event(string type, string? key, string content, string eventId = "$event") => new()
     {
         Type = type, StateKey = key, Content = JsonSerializer.Deserialize<JsonElement>(content),
-        Sender = "@sender:example.org", EventId = "$event", OriginServerTs = 1700000000000
+        Sender = "@sender:example.org", EventId = eventId, OriginServerTs = 1700000000000
     };
+
+    private static RoomEvent Redaction(string eventId, string targetId) => new()
+    {
+        Type = "m.room.redaction", StateKey = null, Redacts = targetId,
+        Content = JsonSerializer.Deserialize<JsonElement>($$"""{"redacts":"{{targetId}}"}"""),
+        Sender = "@mod:example.org", EventId = eventId, OriginServerTs = 1700000001000
+    };
+
+    private static List<object?> ReadUpdates(MatrixClient client)
+    {
+        List<object?> updates = [];
+        while (client.Updates.TryRead(out var update))
+            updates.Add(update.Value);
+        return updates;
+    }
 
     private static SyncResponse Sync(List<RoomEvent>? state = null, List<RoomEvent>? timeline = null) => new()
     {

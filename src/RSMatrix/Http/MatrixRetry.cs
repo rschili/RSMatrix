@@ -47,17 +47,19 @@ internal static class MatrixRetry
     }
 
     internal static async Task<T> ExecuteAsync<T>(HttpClientParameters parameters, string operation, Func<Task<T>> action,
-        Action<Exception>? onFirstTransientFailure = null)
+        Action<Exception>? onFirstTransientFailure = null, CancellationToken cancellationToken = default)
     {
+        using var linked = HttpClientHelper.Link(parameters, cancellationToken);
+        var token = linked?.Token ?? parameters.CancellationToken;
         var failureCount = 0;
         while (true)
         {
-            parameters.CancellationToken.ThrowIfCancellationRequested();
+            token.ThrowIfCancellationRequested();
             try
             {
                 return await action().ConfigureAwait(false);
             }
-            catch (Exception ex) when (IsTransient(ex, parameters.CancellationToken))
+            catch (Exception ex) when (IsTransient(ex, token))
             {
                 if (failureCount == 0)
                     onFirstTransientFailure?.Invoke(ex);
@@ -66,15 +68,16 @@ internal static class MatrixRetry
                 parameters.Logger.LogWarning(ex,
                     "{Operation} failed transiently. Retrying in {Delay}s with the existing Matrix session.",
                     operation, delay.TotalSeconds);
-                await DelayAsync(parameters, delay, parameters.CancellationToken).ConfigureAwait(false);
+                await DelayAsync(parameters, delay, token).ConfigureAwait(false);
             }
         }
     }
 
-    internal static Task ExecuteAsync(HttpClientParameters parameters, string operation, Func<Task> action)
+    internal static Task ExecuteAsync(HttpClientParameters parameters, string operation, Func<Task> action,
+        CancellationToken cancellationToken = default)
         => ExecuteAsync(parameters, operation, async () =>
         {
             await action().ConfigureAwait(false);
             return true;
-        });
+        }, cancellationToken: cancellationToken);
 }

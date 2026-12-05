@@ -25,4 +25,14 @@ public sealed class RoomStateEvent
         // Retain the content independently of the response's JSON document lifetime.
         Content = source.Content!.Value.Clone();
     }
+
+    internal RoomStateEvent(RoomStateEvent source, JsonElement redactedContent)
+    {
+        Type = source.Type;
+        StateKey = source.StateKey;
+        EventId = source.EventId;
+        Sender = source.Sender;
+        OriginServerTs = source.OriginServerTs;
+        Content = redactedContent;
+    }
 }

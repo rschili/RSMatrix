@@ -369,7 +369,7 @@ public class EncryptionEngineTests
     }
 
     [Test]
-    public async Task LegacySessionWithoutTrustInformation_IsStillDecrypted()
+    public async Task LegacySessionWithoutTrustInformation_IsNotDecrypted_UntilItsOwnerSignsIt()
     {
         using var fixture = await EncryptedRoomFixture.StartAsync(f => f.AliceIdentity = null);
         var session = new MegolmOutboundSession();
@@ -378,12 +378,44 @@ public class EncryptionEngineTests
             RoomId = "!room:example.org",
             SenderUserId = "@alice:example.org",
             SenderKey = fixture.AliceIdentityKey,
-            Export = MegolmInboundSession.FromSessionKey(session.ExportSessionKey()).Export()
+            Export = MegolmInboundSession.FromSessionKey(session.ExportSessionKey()).Export(),
+            SenderCrossSigned = null
         };
+        fixture.Store.Save();
+        // Verify an older store with explicit null still loads cleanly.
+        var reloaded = EncryptionStore.Open(fixture.StoreDirectory, "@bot:example.org", "BOT");
+        await Assert.That(reloaded.Data.InboundGroupSessions[session.SessionId].SenderCrossSigned).IsNull();
+
         await fixture.ProcessEncryptedEvent("$legacy", "@alice:example.org", fixture.EncryptFromAlice(session, "legacy"));
-        var updates = fixture.Context.ReadUpdates();
-        var message = updates.Select(update => update.Value).OfType<NewMessage>().Single().Message;
-        await Assert.That(message.Body).IsEqualTo("legacy");
+        var firstUpdates = fixture.Context.ReadUpdates();
+        await Assert.That(firstUpdates.Select(update => update.Value).OfType<NewMessage>()).IsEmpty();
+        var issue = firstUpdates.Select(update => update.Value).OfType<ClientIssue>().Single();
+        await Assert.That(issue.Kind).IsEqualTo(ClientIssueKind.DecryptionFailed);
+        await Assert.That(issue.Message.Contains("not cross-signed")).IsTrue();
+
+        fixture.AliceIdentity = new TestIdentity();
+        await fixture.Context.Process("""{"next_batch":"next","device_lists":{"changed":["@alice:example.org"]}}""");
+        await fixture.ProcessEncryptedEvent("$after", "@alice:example.org", fixture.EncryptFromAlice(session, "after"));
+        var secondUpdates = fixture.Context.ReadUpdates();
+        var message = secondUpdates.Select(update => update.Value).OfType<NewMessage>().Single().Message;
+        await Assert.That(message.Body).IsEqualTo("after");
+    }
+
+    [Test]
+    public async Task EncryptionSetupMethods_RespectCancellationToken()
+    {
+        using var fixture = await EncryptedRoomFixture.StartAsync(f => f.SetUpEncryption = false);
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        var requestsBefore = fixture.Context.Requests.Count;
+
+        await Assert.That(async () => await fixture.Context.Client.SetUpEncryptionAsync(cts.Token))
+            .Throws<OperationCanceledException>();
+        await Assert.That(async () => await fixture.Context.Client.ResetEncryptionAsync("secret", cts.Token))
+            .Throws<OperationCanceledException>();
+        await Assert.That(async () => await fixture.Context.Client.VerifyWithRecoveryKeyAsync("EsTc oGp8", cts.Token))
+            .Throws<OperationCanceledException>();
+        await Assert.That(fixture.Context.Requests.Count).IsEqualTo(requestsBefore);
     }
 
     [Test]
@@ -528,6 +560,7 @@ public class EncryptionEngineTests
         /// <summary>Alice's cross-signing keys. Her device is cross-signed while this is set.</summary>
         public TestIdentity? AliceIdentity { get; set; } = new();
         private readonly string _directory = Path.Combine(Path.GetTempPath(), $"rsmatrix-engine-{Guid.NewGuid():N}");
+        public string StoreDirectory => _directory;
         private readonly Ed25519KeyPair _aliceSigningKey = Ed25519KeyPair.Generate();
         public string AliceIdentityKey { get; } = CryptoPrimitives.ToBase64(Curve25519KeyPair.Generate().PublicKey);
         private int _sentCount;

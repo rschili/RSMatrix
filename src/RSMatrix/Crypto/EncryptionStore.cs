@@ -38,8 +38,8 @@ internal sealed class InboundGroupSession
     /// <summary>The unsigned Megolm export, starting at the earliest index we can decrypt.</summary>
     public required string Export { get; init; }
     /// <summary>
-    /// Whether the owner had cross-signed the device that shared the session. Null for sessions stored
-    /// before we checked; those are still accepted.
+    /// Whether the owner had cross-signed the device that shared the session. Sessions stored with null or false are
+    /// not decrypted until the sender's device is cross-signed.
     /// </summary>
     public bool? SenderCrossSigned { get; set; }
 
