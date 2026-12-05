@@ -449,6 +449,8 @@ public sealed class Room
     {
         ArgumentException.ThrowIfNullOrEmpty(originalEventId);
         ArgumentException.ThrowIfNullOrEmpty(newBody);
+        if (kind == MessageKind.Sticker)
+            throw new NotSupportedException("Stickers can't be edited.");
         if (kind is MessageKind.Image or MessageKind.File or MessageKind.Audio or MessageKind.Video)
             throw new NotSupportedException("Editing the caption of an attachment isn't supported yet.");
         var msgType = kind switch { MessageKind.Notice => "m.notice", MessageKind.Emote => "m.emote", _ => "m.text" };

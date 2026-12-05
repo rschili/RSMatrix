@@ -292,6 +292,21 @@ public class RoomTimelineTests
         await Assert.That(previews).IsEquivalentTo(["fixed", "Message deleted"]);
     }
 
+    [Test]
+    public async Task Sticker_Cannot_Be_Edited_And_Uses_Description_For_Preview()
+    {
+        var withText = new MessageViewModel(new ChatMessage("!room:example.org", "$s1", Me, Noon, ChatMessageKind.Sticker,
+            "Cat waving", new MessageDocument([new ImageBlock(new MediaReference("mxc://example.org/s1", "Cat waving"), IsSticker: true)]),
+            IsEncrypted: false), Me.UserId);
+        var withoutText = new MessageViewModel(new ChatMessage("!room:example.org", "$s2", Me, Noon, ChatMessageKind.Sticker,
+            "", new MessageDocument([new ImageBlock(new MediaReference("mxc://example.org/s2", ""), IsSticker: true)]),
+            IsEncrypted: false), Me.UserId);
+
+        await Assert.That(withText.CanEdit).IsFalse();
+        await Assert.That(withText.PreviewText).IsEqualTo("Cat waving");
+        await Assert.That(withoutText.PreviewText).IsEqualTo("Sticker");
+    }
+
     private static RoomTimeline CreateTimeline()
         => new(new RoomMessages(Me.UserId), () => DateOnly.FromDateTime(Noon.LocalDateTime));
 

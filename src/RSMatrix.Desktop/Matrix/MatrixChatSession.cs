@@ -713,6 +713,7 @@ public sealed class MatrixChatSession : IChatSession
         {
             MessageKind.Notice => ChatMessageKind.Notice,
             MessageKind.Emote => ChatMessageKind.Emote,
+            MessageKind.Sticker => ChatMessageKind.Sticker,
             _ => ChatMessageKind.Text,
         };
         var content = message.Html is { } html ? MatrixHtmlParser.Parse(html) : PlainTextParser.Parse(message.Body);
@@ -724,6 +725,11 @@ public sealed class MatrixChatSession : IChatSession
         if (message.Attachment is not { } attachment)
             return chatMessage;
         _attachmentsByUri[attachment.MxcUri] = attachment;
+        if (message.Kind == MessageKind.Sticker)
+        {
+            var sticker = new ImageBlock(new MediaReference(attachment.MxcUri, message.Body, attachment.Width, attachment.Height), IsSticker: true);
+            return chatMessage with { Kind = ChatMessageKind.Sticker, Content = new MessageDocument([sticker]) };
+        }
         var caption = chatMessage.Content.Blocks;
         if (message.Kind == MessageKind.Image)
         {

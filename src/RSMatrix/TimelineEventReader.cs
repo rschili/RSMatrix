@@ -43,7 +43,7 @@ internal sealed class TimelineEventReader(MatrixClient client)
         var isEncrypted = e.Type == "m.room.encrypted";
         if (e.Unsigned?.RedactedBecause != null)
         {
-            if (isEncrypted || e.Type == "m.room.message")
+            if (isEncrypted || e.Type is "m.room.message" or "m.sticker")
                 return CreateTombstone(room, e, isEncrypted);
             client.Logger.LogDebug("Skipping event {EventId} in room {RoomId}: it was deleted.", e.EventId, room.RoomId.Full);
             return null;
@@ -72,6 +72,9 @@ internal sealed class TimelineEventReader(MatrixClient client)
                 return messageContent.RelatesTo?.RelType == "m.replace"
                     ? ReadEdit(room, e, messageContent, isEncrypted)
                     : ReadMessage(room, e, messageContent, isEncrypted);
+            case "m.sticker":
+                var stickerContent = client.ParseContent<StickerContent>(content, withExamples: !isEncrypted);
+                return stickerContent == null ? null : ReadSticker(room, e, stickerContent, isEncrypted);
             case "m.reaction":
                 return ReadReaction(room, e, client.ParseContent<ReactionContent>(content, withExamples: !isEncrypted));
             case "m.room.redaction" when !isEncrypted:
@@ -112,6 +115,36 @@ internal sealed class TimelineEventReader(MatrixClient client)
         {
             message = message with { BundledEdit = edit.Edit };
         }
+        if (e.Unsigned?.Relations?.Thread is { } thread)
+        {
+            var latestReply = thread.LatestEvent is { } latest ? ReadEntry(room, latest, live: false) as MessageEntry : null;
+            message = message with { BundledThread = new BundledThreadSummary(thread.Count, latestReply, thread.CurrentUserParticipated) };
+        }
+        return message;
+    }
+
+    private MessageEntry? ReadSticker(Room room, RoomEvent e, StickerContent content, bool isEncrypted)
+    {
+        if (GetRoomUser(room, e.Sender) is not { } sender)
+            return null;
+        ReportUnhandledRelation(content.RelatesTo, isEncrypted ? null : e);
+
+        var relatesTo = content.RelatesTo;
+        var threadRootId = relatesTo?.RelType == "m.thread" ? relatesTo.EventId : null;
+        var replyToId = threadRootId != null && relatesTo!.IsFallingBack == true ? null : relatesTo?.InReplyTo?.EventId;
+
+        var attachment = Attachment.FromSticker(client, content);
+        if (attachment == null)
+            client.Logger.LogWarning("Sticker {EventId} in room {RoomId} has no usable image.", e.EventId, room.RoomId.Full);
+        var mentionedUsers = content.Mentions?.UserIds?
+            .Select(id => GetRoomUser(room, id))
+            .Where(user => user != null).Select(user => user!).Distinct().ToList() ?? [];
+
+        var message = new MessageEntry(e.EventId, sender, DateTimeOffset.FromUnixTimeMilliseconds(e.OriginServerTs),
+            sender.User.UserId.Equals(client.CurrentUser.UserId), isEncrypted, replyToId, threadRootId,
+            new MessageContent(MessageKind.Sticker, content.Body ?? "", null, mentionedUsers, attachment),
+            IsDeleted: false, BundledEdit: null, BundledThread: null, TransactionId: e.Unsigned?.TransactionId);
+
         if (e.Unsigned?.Relations?.Thread is { } thread)
         {
             var latestReply = thread.LatestEvent is { } latest ? ReadEntry(room, latest, live: false) as MessageEntry : null;

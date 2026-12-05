@@ -444,6 +444,7 @@ public enum ChatMessageKind
     Notice,
     Emote,
     Image,
+    Sticker,
 }
 
 /// <param name="Body">Plain text, used for previews and copying.</param>

@@ -838,9 +838,28 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
 
     [RelayCommand]
     private void AskToSignOut()
-        => Ask(new QuestionViewModel("Sign out?",
+    {
+        var question = new QuestionViewModel("Sign out?",
             "Signing out removes this device from your account. You'll need your password to sign in again.",
-            [QuestionChoice.Cancel(), new("Sign out", SignOutFromMenuAsync, IsAccent: true)]));
+            [QuestionChoice.Cancel(), new("Sign out", SignOutFromMenuAsync, IsAccent: true)]);
+        Ask(question);
+        _ = WarnIfLastVerifiedDeviceAsync(question);
+    }
+
+    private async Task WarnIfLastVerifiedDeviceAsync(QuestionViewModel question)
+    {
+        if (_security != DeviceSecurity.Verified)
+            return;
+        try
+        {
+            var devices = await _session.GetDevicesAsync(_lifetime.Token);
+            if (Question == question && devices.Any(d => d.IsCurrent && d.IsVerified) && !devices.Any(d => !d.IsCurrent && d.IsVerified))
+                question.Warning = "You'll need your recovery key to read encrypted chats after signing in again.";
+        }
+        catch (Exception)
+        {
+        }
+    }
 
     private async Task SignOutFromMenuAsync()
     {

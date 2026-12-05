@@ -16,6 +16,7 @@ public sealed class MessageDocumentView : StackPanel
     private const double BlockSpacing = 6;
     private const double MaxImageWidth = 400;
     private const double MaxImageHeight = 320;
+    private const double MaxStickerSize = 200;
 
     public MessageDocumentView()
     {
@@ -193,13 +194,19 @@ public sealed class MessageDocumentView : StackPanel
         return rule;
     }
 
-    private static MediaImageView CreateImage(ImageBlock image) => new()
+    private static MediaImageView CreateImage(ImageBlock image)
     {
-        Media = image.Image,
-        MaxImageWidth = MaxImageWidth,
-        MaxImageHeight = MaxImageHeight,
-        CornerRadius = new CornerRadius(8),
-        Margin = new Thickness(0, 2),
-        OpensViewer = true,
-    };
+        var view = new MediaImageView
+        {
+            Media = image.Image,
+            MaxImageWidth = image.IsSticker ? MaxStickerSize : MaxImageWidth,
+            MaxImageHeight = image.IsSticker ? MaxStickerSize : MaxImageHeight,
+            CornerRadius = image.IsSticker ? default : new CornerRadius(8),
+            Margin = new Thickness(0, 2),
+            OpensViewer = !image.IsSticker,
+        };
+        if (image.IsSticker && !string.IsNullOrWhiteSpace(image.Image.Description))
+            ToolTip.SetTip(view, image.Image.Description);
+        return view;
+    }
 }

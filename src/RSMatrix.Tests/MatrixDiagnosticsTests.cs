@@ -81,7 +81,7 @@ public class MatrixDiagnosticsTests
         await context.Process("""
         {"next_batch":"next","account_data":{"events":[{"type":"org.example.settings","content":{}}]},
          "rooms":{"join":{"!room:example.org":{"timeline":{"events":[
-          {"type":"m.sticker","sender":"@alice:example.org","event_id":"$s","origin_server_ts":1700000000000,"content":{"body":"cat"}},
+          {"type":"org.example.custom_event","sender":"@alice:example.org","event_id":"$s","origin_server_ts":1700000000000,"content":{"body":"cat"}},
           {"type":"m.room.message","sender":"@alice:example.org","event_id":"$i","origin_server_ts":1700000000000,
            "content":{"msgtype":"m.image","body":"cat.png","url":"mxc://example.org/cat"}},
           {"type":"m.room.message","sender":"@alice:example.org","event_id":"$c","origin_server_ts":1700000000000,
@@ -96,7 +96,7 @@ public class MatrixDiagnosticsTests
         var warnings = context.Logs.Where(l => l.Level == LogLevel.Warning).Select(l => l.Message).ToList();
         await Assert.That(warnings).IsEquivalentTo([
             "Unhandled AccountData: org.example.settings",
-            "Unhandled TimelineEvent: m.sticker",
+            "Unhandled TimelineEvent: org.example.custom_event",
             "Unhandled MsgType: org.example.custom",
             "Unhandled Relation: m.reference",
             "Unhandled StateEvent: m.room.server_acl",

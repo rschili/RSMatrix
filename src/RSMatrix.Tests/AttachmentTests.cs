@@ -335,4 +335,69 @@ public class AttachmentTests
         }
         await Assert.That(pieces).IsEquivalentTo(whole);
     }
+
+    [Test]
+    public async Task Sticker_IsDeliveredWithItsDescriptionAndAttachment_AndCanDownloadThumbnail()
+    {
+        using var context = new MatrixTestContext();
+        await context.Process("""
+            {"next_batch":"next","rooms":{"join":{"!room:example.org":{"timeline":{"events":[
+              {"type":"m.sticker","sender":"@alice:example.org","event_id":"$s1","origin_server_ts":1700000000000,
+               "content":{"body":"Cat waving","url":"mxc://example.org/sticker",
+                 "info":{"mimetype":"image/png","w":256,"h":256,"size":4096}}}
+            ]}}}}}
+            """);
+
+        var message = context.ReadUpdates().Select(u => u.Value).OfType<NewMessage>().Single().Message;
+        await Assert.That(message.Kind).IsEqualTo(MessageKind.Sticker);
+        await Assert.That(message.Body).IsEqualTo("Cat waving");
+        await Assert.That(message.Html).IsNull();
+        await Assert.That(message.Attachment).IsNotNull();
+        await Assert.That(message.Attachment!.MxcUri).IsEqualTo("mxc://example.org/sticker");
+        await Assert.That(message.Attachment.MimeType).IsEqualTo("image/png");
+        await Assert.That(message.Attachment.Width).IsEqualTo(256);
+        await Assert.That(message.Attachment.Height).IsEqualTo(256);
+
+        context.Send = (_, _) => Task.FromResult(Bytes([42]));
+        var thumbnail = await message.Attachment.DownloadThumbnailAsync(400, 400);
+        await Assert.That(thumbnail).IsEquivalentTo(new byte[] { 42 });
+        await Assert.That(context.Requests.Single().Path).IsEqualTo(Thumbnail + "example.org/sticker?width=400&height=400&method=scale");
+
+        await Assert.ThrowsAsync<NotSupportedException>(() => message.EditAsync("nope"));
+    }
+
+    [Test]
+    public async Task EncryptedSticker_DecryptsItsImage()
+    {
+        using var context = new MatrixTestContext();
+        var plaintext = RandomNumberGenerator.GetBytes(512);
+        var (ciphertext, file) = Encrypt(plaintext, "mxc://example.org/enc-sticker");
+        await context.Process($$"""
+            {"next_batch":"next","rooms":{"join":{"!room:example.org":{"timeline":{"events":[
+              {"type":"m.sticker","sender":"@alice:example.org","event_id":"$s2","origin_server_ts":1700000000000,
+               "content":{"body":"Secret cat","file":{{file}},"info":{"mimetype":"image/webp","w":200,"h":200} } }
+            ] } } } } }
+            """);
+
+        var message = context.ReadUpdates().Select(u => u.Value).OfType<NewMessage>().Single().Message;
+        await Assert.That(message.Kind).IsEqualTo(MessageKind.Sticker);
+        await Assert.That(message.Body).IsEqualTo("Secret cat");
+        context.Send = (_, _) => Task.FromResult(Bytes(ciphertext));
+        await Assert.That(await message.Attachment!.DownloadAsync()).IsEquivalentTo(plaintext);
+    }
+
+    [Test]
+    public async Task RedactedSticker_InHistory_AppearsAsDeleted()
+    {
+        using var context = new MatrixTestContext();
+        await context.Process("""{"next_batch":"init","rooms":{"join":{"!room:example.org":{}}}}""");
+        context.Send = (_, _) => Task.FromResult(MatrixTestContext.Json("""
+            {"start":"t1","chunk":[{"type":"m.sticker","sender":"@alice:example.org","event_id":"$s3","origin_server_ts":1700000000000,
+              "content":{},"unsigned":{"redacted_because":{"type":"m.room.redaction","event_id":"$r1"}}}]}
+            """));
+
+        var messages = await context.Room().GetMessagesAsync(10);
+        await Assert.That(messages.Single().Id).IsEqualTo("$s3");
+        await Assert.That(messages.Single().IsDeleted).IsTrue();
+    }
 }

@@ -93,8 +93,9 @@ public sealed partial class MessageViewModel : TimelineItemViewModel
 
     public bool IsSent => EventId.Length > 0;
 
-    /// <summary>The current user can change the text: an own text message, sent and not deleted. Captions of files can't be edited.</summary>
-    public bool CanEdit => IsOwn && IsSent && !IsDeleted && Kind != ChatMessageKind.Image && !Content.Blocks.Any(block => block is FileBlock);
+    /// <summary>The current user can change the text: an own text message, sent and not deleted. Captions of files and stickers can't be edited.</summary>
+    public bool CanEdit => IsOwn && IsSent && !IsDeleted && Kind is not (ChatMessageKind.Image or ChatMessageKind.Sticker)
+        && !Content.Blocks.Any(block => block is FileBlock);
 
     /// <summary>The message as last shown, to build an edited or deleted version from.</summary>
     internal ChatMessage Message { get; private set; } = null!;
@@ -114,7 +115,10 @@ public sealed partial class MessageViewModel : TimelineItemViewModel
 
     public string FullTimeText => Timestamp.ToLocalTime().ToString("f", CultureInfo.CurrentCulture);
 
-    public string PreviewText => IsDeleted ? DeletedText : Kind == ChatMessageKind.Image ? "Image" : PlainTextParser.ToPreview(Body);
+    public string PreviewText => IsDeleted ? DeletedText
+        : Kind == ChatMessageKind.Image ? "Image"
+        : Kind == ChatMessageKind.Sticker ? (string.IsNullOrWhiteSpace(Body) ? "Sticker" : Body)
+        : PlainTextParser.ToPreview(Body);
 
     private const string DeletedText = "Message deleted";
 

@@ -3,8 +3,8 @@ using RSMatrix.Http;
 namespace RSMatrix.Models;
 
 /// <summary>
-/// The file of an image, file, audio or video message. The sender states its name, type, size and dimensions; any of
-/// them can be missing or wrong.
+/// The file of an image, sticker, file, audio or video message. The sender states its name, type, size and dimensions;
+/// any of them can be missing or wrong.
 /// </summary>
 public sealed class Attachment
 {
@@ -52,21 +52,28 @@ public sealed class Attachment
 
     /// <summary>Null if the message has no file the client can use.</summary>
     internal static Attachment? FromContent(MatrixClient client, MessageKind kind, MessageBodyContent content)
+        => Create(client, kind, content.Url, content.File, content.Info,
+            string.IsNullOrEmpty(content.FileName) ? content.Body ?? "" : content.FileName);
+
+    /// <summary>Null if the sticker has no image the client can use.</summary>
+    internal static Attachment? FromSticker(MatrixClient client, StickerContent content)
+        => Create(client, MessageKind.Sticker, content.Url, content.File, content.Info, content.Body ?? "");
+
+    private static Attachment? Create(MatrixClient client, MessageKind kind, string? url, EncryptedFileContent? encryptedFile,
+        MediaInfoContent? info, string fileName)
     {
-        var file = content.File != null ? MediaSource.FromEncryptedFile(content.File) : MediaSource.FromUrl(content.Url);
+        var file = encryptedFile != null ? MediaSource.FromEncryptedFile(encryptedFile) : MediaSource.FromUrl(url);
         if (file == null)
             return null;
-        var info = content.Info;
         var thumbnail = info?.ThumbnailFile != null ? MediaSource.FromEncryptedFile(info.ThumbnailFile) : MediaSource.FromUrl(info?.ThumbnailUrl);
-        var fileName = string.IsNullOrEmpty(content.FileName) ? content.Body ?? "" : content.FileName;
         return new Attachment(client, kind, file, thumbnail, fileName, info);
     }
 
     /// <summary>
     /// A smaller version of an image or video for display, at least the given size unless the original is smaller.
-    /// Unencrypted images are scaled by the server. Other files only have a thumbnail when the sender attached one, and
-    /// the server can't scale encrypted ones, so the result can be smaller or larger than asked. Null if there is no
-    /// thumbnail; this never downloads the whole file, see <see cref="Size"/> to decide about that.
+    /// Unencrypted images and stickers are scaled by the server. Other files only have a thumbnail when the sender
+    /// attached one, and the server can't scale encrypted ones, so the result can be smaller or larger than asked. Null
+    /// if there is no thumbnail; this never downloads the whole file, see <see cref="Size"/> to decide about that.
     /// </summary>
     /// <param name="width">The width in pixels the thumbnail is shown at. Servers keep 320×240, 640×480 and 800×600 ready.</param>
     /// <param name="height">The height in pixels the thumbnail is shown at.</param>
@@ -76,7 +83,7 @@ public sealed class Attachment
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(width);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);
         var http = _client.HttpClientParameters;
-        if (_file.Encryption == null && _kind == MessageKind.Image &&
+        if (_file.Encryption == null && _kind is MessageKind.Image or MessageKind.Sticker &&
             await MediaHelper.TryDownloadThumbnailAsync(http, _file.Uri, width, height, crop: false, cancellationToken).ConfigureAwait(false) is { } scaled)
         {
             return scaled;

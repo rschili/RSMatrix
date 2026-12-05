@@ -7,6 +7,8 @@ public enum MessageKind
     Emote,
     /// <summary>An image, see <see cref="Message.Attachment"/>.</summary>
     Image,
+    /// <summary>A sticker image, see <see cref="Message.Attachment"/>. <see cref="Message.Body"/> holds its description.</summary>
+    Sticker,
     /// <summary>Any file, see <see cref="Message.Attachment"/>.</summary>
     File,
     /// <summary>An audio file, see <see cref="Message.Attachment"/>.</summary>

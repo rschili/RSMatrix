@@ -7,7 +7,7 @@ namespace RSMatrix.Desktop.ViewModels;
 /// <param name="inputPlaceholder">Shows a text field with this placeholder; the choices read <see cref="InputText"/>.</param>
 /// <param name="isPassword">Hides what the user types into the text field.</param>
 public sealed partial class QuestionViewModel(string title, string text, IReadOnlyList<QuestionChoice> choices, string? quote = null,
-    string? inputPlaceholder = null, bool isPassword = false) : ObservableObject
+    string? inputPlaceholder = null, bool isPassword = false, string? warning = null) : ObservableObject
 {
     public string Title { get; } = title;
 
@@ -18,6 +18,12 @@ public sealed partial class QuestionViewModel(string title, string text, IReadOn
     public string? Quote { get; } = quote;
 
     public bool HasQuote => Quote != null;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasWarning))]
+    public partial string? Warning { get; set; } = warning;
+
+    public bool HasWarning => Warning != null;
 
     public string? InputPlaceholder { get; } = inputPlaceholder;
 

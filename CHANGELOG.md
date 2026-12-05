@@ -13,6 +13,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `Room.GetMessagesAroundAsync` and `Room.GetNewerMessagesAsync`: load the messages around a message and the messages after it, for jumping to a message far back.
 - Desktop app: room history visibility in Room settings ("History"): who can read the room's messages.
 - `Room.HistoryVisibility` and `Room.SetHistoryVisibilityAsync`: which messages new members can read.
+- Desktop app: stickers in rooms, with their description on hover.
+- `MessageKind.Sticker`: receive sticker events (`m.sticker`), including encrypted ones.
+- Desktop app: signing out warns when this is the last verified device.
 
 ## [2.1.0] - 2026-12-04
 

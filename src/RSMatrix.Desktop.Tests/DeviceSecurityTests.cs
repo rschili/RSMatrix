@@ -207,9 +207,44 @@ public class DeviceSecurityTests
         await Assert.That(ended).IsTrue();
     }
 
+    [Test]
+    public async Task Sign_Out_Warns_Only_When_This_Is_The_Last_Verified_Device()
+    {
+        var session = new SecuritySession(DeviceSecurity.Verified)
+        {
+            Devices = [new("THIS", "Desktop", DateTimeOffset.UtcNow, null, IsCurrent: true, IsVerified: true)]
+        };
+        await using var chat = new ChatViewModel(session, _ => { });
+
+        chat.AskToSignOutCommand.Execute(null);
+        await Assert.That(chat.Question!.Warning)
+            .IsEqualTo("You'll need your recovery key to read encrypted chats after signing in again.");
+        await Assert.That(chat.Question.HasWarning).IsTrue();
+        await chat.AnswerCommand.ExecuteAsync(chat.Question.Choices[0]);
+
+        session.Devices =
+        [
+            new("THIS", "Desktop", DateTimeOffset.UtcNow, null, IsCurrent: true, IsVerified: true),
+            new("PHONE", "Element X", DateTimeOffset.UtcNow, null, IsCurrent: false, IsVerified: true),
+        ];
+        chat.AskToSignOutCommand.Execute(null);
+        await Assert.That(chat.Question!.Warning).IsNull();
+        await Assert.That(chat.Question.HasWarning).IsFalse();
+        await chat.AnswerCommand.ExecuteAsync(chat.Question.Choices[0]);
+
+        session.Devices =
+        [
+            new("THIS", "Desktop", DateTimeOffset.UtcNow, null, IsCurrent: true, IsVerified: true),
+            new("OLD", "Old laptop", DateTimeOffset.UtcNow, null, IsCurrent: false, IsVerified: false),
+        ];
+        chat.AskToSignOutCommand.Execute(null);
+        await Assert.That(chat.Question!.HasWarning).IsTrue();
+    }
+
     private sealed class SecuritySession(DeviceSecurity security) : TestChatSession
     {
         public override DeviceSecurity Security { get; } = security;
+        public IReadOnlyList<ChatDevice> Devices { get; set; } = [];
         public int SetUpCount { get; private set; }
         public Exception? SetUpFailure { get; set; }
         public string? VerifiedWith { get; private set; }
@@ -217,6 +252,9 @@ public class DeviceSecurityTests
         public bool SignedOut { get; private set; }
         public bool Disposed { get; private set; }
         public FakeEmojiVerification Verification { get; } = new();
+
+        public override Task<IReadOnlyList<ChatDevice>> GetDevicesAsync(CancellationToken cancellationToken)
+            => Task.FromResult(Devices);
 
         public override Task<string> SetUpEncryptionAsync()
         {

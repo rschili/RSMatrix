@@ -1,5 +1,6 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="using:RSMatrix.Desktop.Controls"
              xmlns:vm="using:RSMatrix.Desktop.ViewModels"
              x:Class="RSMatrix.Desktop.Views.QuestionDialog"
              x:DataType="vm:ChatViewModel" Focusable="True">
@@ -27,6 +28,7 @@
             <TextBlock Text="{Binding Quote}" TextWrapping="Wrap" MaxLines="3" TextTrimming="CharacterEllipsis" />
           </Border>
           <TextBlock Classes="secondary" TextWrapping="Wrap" Text="{Binding Text}" />
+          <controls:NoteView IsWarning="True" IsVisible="{Binding HasWarning}" Text="{Binding Warning}" />
           <TextBox x:Name="Input" IsVisible="{Binding HasInput}" Text="{Binding InputText}" PlaceholderText="{Binding InputPlaceholder}"
                    PasswordChar="•" RevealPassword="{Binding !IsPassword}" />
         </StackPanel>

@@ -29,7 +29,7 @@ public sealed record TableRow(bool IsHeader, IReadOnlyList<IReadOnlyList<Message
 
 public sealed record RuleBlock : MessageBlock;
 
-public sealed record ImageBlock(MediaReference Image) : MessageBlock;
+public sealed record ImageBlock(MediaReference Image, bool IsSticker = false) : MessageBlock;
 
 /// <summary>A file attached to a message, shown as a row to save it.</summary>
 /// <param name="FileName">The name the sender gave. Strip directories before using it as a path.</param>

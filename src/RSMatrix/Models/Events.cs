@@ -283,6 +283,29 @@ internal class RoomMessageContent : MessageBodyContent
 
 internal class NewMessageContent : MessageBodyContent;
 
+/// <summary>The content of an m.sticker event.</summary>
+internal class StickerContent
+{
+    [JsonPropertyName("body")]
+    public required string Body { get; set; }
+
+    [JsonPropertyName("url")]
+    public string? Url { get; set; }
+
+    /// <summary>Replaces <see cref="Url"/> for encrypted stickers.</summary>
+    [JsonPropertyName("file")]
+    public EncryptedFileContent? File { get; set; }
+
+    [JsonPropertyName("info")]
+    public MediaInfoContent? Info { get; set; }
+
+    [JsonPropertyName("m.relates_to")]
+    public RelatesTo? RelatesTo { get; set; }
+
+    [JsonPropertyName("m.mentions")]
+    public Mentions? Mentions { get; set; }
+}
+
 /// <summary>
 /// The info of m.image, m.file, m.audio and m.video. Numbers are read leniently: some clients send them as strings or
 /// with decimals, and a broken size shouldn't cost the whole message.
