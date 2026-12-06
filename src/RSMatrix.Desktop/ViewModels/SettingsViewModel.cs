@@ -28,9 +28,9 @@ public sealed partial class SettingsViewModel : ObservableObject
         ShowRoomPreviews = appearance.ShowRoomPreviews;
         var normalizedFilters = (filters ?? new()).Normalized();
         FilterMode = normalizedFilters.Mode;
-        foreach (var term in normalizedFilters.Terms)
-            FilterTerms.Add(term);
-        FilterTerms.CollectionChanged += (_, _) => OnPropertyChanged(nameof(HasNoFilterTerms));
+        foreach (var rule in normalizedFilters.Rules)
+            FilterRules.Add(rule);
+        FilterRules.CollectionChanged += (_, _) => OnPropertyChanged(nameof(HasNoFilterRules));
     }
 
     public IReadOnlyList<ThemeOption> Themes { get; } =
@@ -129,31 +129,50 @@ public sealed partial class SettingsViewModel : ObservableObject
     }
 
     [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(AddFilterTermCommand))]
+    [NotifyCanExecuteChangedFor(nameof(AddFilterRuleCommand))]
     public partial string NewFilterTerm { get; set; } = "";
 
-    public ObservableCollection<string> FilterTerms { get; } = [];
+    partial void OnNewFilterTermChanged(string value) => FilterError = null;
 
-    public bool HasNoFilterTerms => FilterTerms.Count == 0;
+    [ObservableProperty]
+    public partial string NewFilterUserId { get; set; } = "";
 
-    [RelayCommand(CanExecute = nameof(CanAddFilterTerm))]
-    private void AddFilterTerm()
+    partial void OnNewFilterUserIdChanged(string value) => FilterError = null;
+
+    [ObservableProperty]
+    public partial string? FilterError { get; private set; }
+
+    public ObservableCollection<MessageFilterRule> FilterRules { get; } = [];
+
+    public bool HasNoFilterRules => FilterRules.Count == 0;
+
+    [RelayCommand(CanExecute = nameof(CanAddFilterRule))]
+    private void AddFilterRule()
     {
         var term = NewFilterTerm.Trim();
         if (term.Length == 0)
             return;
-        if (!FilterTerms.Any(existing => string.Equals(existing, term, StringComparison.OrdinalIgnoreCase)))
-            FilterTerms.Add(term);
+        if (!MessageFilterSettings.TryNormalizeUserId(NewFilterUserId, out var userId))
+        {
+            FilterError = "Enter a full Matrix ID, like @alice:example.org.";
+            return;
+        }
+        FilterError = null;
+        if (!FilterRules.Any(existing =>
+                string.Equals(existing.Term, term, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(existing.UserId, userId, StringComparison.Ordinal)))
+            FilterRules.Add(new MessageFilterRule(term, userId));
         NewFilterTerm = "";
+        NewFilterUserId = "";
     }
 
-    private bool CanAddFilterTerm() => !string.IsNullOrWhiteSpace(NewFilterTerm);
+    private bool CanAddFilterRule() => !string.IsNullOrWhiteSpace(NewFilterTerm);
 
     [RelayCommand]
-    private void RemoveFilterTerm(string? term)
+    private void RemoveFilterRule(MessageFilterRule? rule)
     {
-        if (term != null)
-            FilterTerms.Remove(term);
+        if (rule != null)
+            FilterRules.Remove(rule);
     }
 
     [RelayCommand]
@@ -168,7 +187,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     }, IdleTime.Minutes, PlaySound, OpenRoomsAtFirstUnread, new MessageFilterSettings
     {
         Mode = FilterMode,
-        Terms = FilterTerms.ToList(),
+        Rules = FilterRules.ToList(),
     }.Normalized()));
 
     [RelayCommand]

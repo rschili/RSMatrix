@@ -52,10 +52,26 @@ public sealed class MatrixChatSession : IChatSession
         _logger = logger;
         _recoveryKeyFile = recoveryKeyFile;
         ServerName = client.CurrentUser.UserId.Domain.ToString();
+        // Drain updates already buffered by the initial or resumed sync before announcing Online, so offline messages
+        // arrive in chronological order and don't trigger live alerts.
+        List<Update> initialUpdates = [];
+        while (client.Updates.TryRead(out var update))
+            initialUpdates.Add(update);
+        var roomsWithInitialMessages = initialUpdates
+            .Select(u => u.Value)
+            .OfType<NewMessage>()
+            .Select(m => m.Message.Room.RoomId.Full)
+            .ToHashSet(StringComparer.Ordinal);
         foreach (var room in client.Rooms)
-            AddRoom(room);
+            AddRoom(room, includeLatestMessage: !roomsWithInitialMessages.Contains(room.RoomId.Full));
         WriteSpaces();
         WriteKnockedRooms();
+        foreach (var update in initialUpdates)
+        {
+            if (update.Value is Models.ConnectionChanged { IsOnline: true })
+                continue;
+            ForwardUpdate(update);
+        }
         _events.Writer.TryWrite(new ConnectionChanged(ConnectionState.Online, null));
         _pumps = ForwardUpdatesAsync();
     }
@@ -195,7 +211,21 @@ public sealed class MatrixChatSession : IChatSession
             : throw new InvalidOperationException("The server doesn't have this message anymore.");
 
     public async Task<string?> GetFirstUnreadEventIdAsync(string roomId, CancellationToken cancellationToken)
-        => (await GetRoom(roomId).GetFirstUnreadMessageAsync(cancellationToken).ConfigureAwait(false))?.Id;
+    {
+        try
+        {
+            return (await GetRoom(roomId).GetFirstUnreadMessageAsync(cancellationToken).ConfigureAwait(false))?.Id;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Could not find the first unread message in {RoomId}.", roomId);
+            throw;
+        }
+    }
 
     public Task MarkAsReadAsync(string roomId, CancellationToken cancellationToken)
         => GetRoom(roomId).MarkAsReadAsync(cancellationToken);
@@ -700,92 +730,7 @@ public sealed class MatrixChatSession : IChatSession
         try
         {
             await foreach (var update in _client.Updates.ReadAllAsync(_lifetime.Token).ConfigureAwait(false))
-            {
-                switch (update.Value)
-                {
-                    case NewMessage { Message: var message } when !message.Room.IsReplaced:
-                        _events.Writer.TryWrite(new MessageReceived(ToRoomInfo(message.Room), ToChatMessage(message)));
-                        break;
-                    case Request request:
-                        _events.Writer.TryWrite(ToChatEvent(request));
-                        break;
-                    case ClientIssue { Kind: ClientIssueKind.IdentityChanged, UserId: { } changedUserId } issue:
-                        _logger.LogWarning("{Issue}", issue);
-                        _events.Writer.TryWrite(ToIdentityChanged(changedUserId));
-                        break;
-                    case ClientIssue issue:
-                        _logger.LogWarning("{Issue}", issue);
-                        var issueText = issue.Kind == ClientIssueKind.DecryptionFailed
-                            ? "Some messages couldn't be decrypted, so they aren't shown."
-                            : issue.Message;
-                        _events.Writer.TryWrite(new IssueReported(issueText, issue.Room?.RoomId.Full));
-                        break;
-                    case EncryptionChanged changed:
-                        _events.Writer.TryWrite(new DeviceSecurityChanged(ToDeviceSecurity(changed.State)));
-                        break;
-                    case Models.IgnoredUsersChanged:
-                        _events.Writer.TryWrite(new Chat.IgnoredUsersChanged());
-                        break;
-                    case Models.InvitesBlockedChanged:
-                        _events.Writer.TryWrite(new Chat.InvitesBlockedChanged(_client.InvitesBlocked));
-                        break;
-                    case Models.KnockedRoomsChanged:
-                        WriteKnockedRooms();
-                        break;
-                    case Models.NotificationSettingsChanged:
-                        _events.Writer.TryWrite(new Chat.NotificationSettingsChanged());
-                        foreach (var room in _rooms.Values)
-                            _events.Writer.TryWrite(new RoomUpdated(ToRoomInfo(room)));
-                        break;
-                    case Models.ProfileChanged:
-                        _events.Writer.TryWrite(new ProfileChanged(CurrentUser));
-                        break;
-                    case Models.ConnectionChanged changed:
-                        _events.Writer.TryWrite(new ConnectionChanged(
-                            changed.IsOnline ? ConnectionState.Online : ConnectionState.Reconnecting, changed.Error?.Message));
-                        break;
-                    case MessageChanged { Change: MessageChange.Reactions } changed:
-                        _events.Writer.TryWrite(new ReactionsChanged(changed.Reference.Room.RoomId.Full, changed.Reference.Id,
-                            changed.Message is { } current ? ToChatReactions(current.Reactions) : null));
-                        break;
-                    case MessageChanged { Change: MessageChange.Edited or MessageChange.Deleted } changed:
-                        _events.Writer.TryWrite(new MessageUpdated(changed.Reference.Room.RoomId.Full, changed.Reference.Id,
-                            changed.Message is { } edited ? ToChatMessage(edited) : null));
-                        break;
-                    case MessageChanged:
-                        // Thread summaries come from the thread replies themselves.
-                        break;
-                    case Models.PresenceChanged { User: var user } when ToChatPresence(user) is { } presence:
-                        _events.Writer.TryWrite(new PresenceChanged(user.UserId.Full, presence));
-                        break;
-                    case RoomChanged { Room: var room } when !room.IsJoined || room.IsReplaced:
-                        _forwardedReceipts.Remove(room.RoomId.Full);
-                        if (_rooms.TryRemove(room.RoomId.Full, out _))
-                        {
-                            _events.Writer.TryWrite(new RoomLeft(room.RoomId.Full, room.Removal is { } removal
-                                ? new ChatRemoval(ToChatUser(removal.RemovedBy), removal.Reason, removal.IsBanned) : null));
-                        }
-                        break;
-                    case RoomChanged { Room: var room } when !_rooms.ContainsKey(room.RoomId.Full):
-                        AddRoom(room);
-                        break;
-                    case RoomChanged { Room: var room, Change: RoomChange.MessagesSkipped }:
-                        _events.Writer.TryWrite(new MessagesSkipped(room.RoomId.Full));
-                        break;
-                    case RoomChanged { Room: var room, Change: RoomChange.Receipts }:
-                        ForwardReceipts(room);
-                        break;
-                    case RoomChanged { Room: var room, Change: RoomChange.Typing }:
-                        _events.Writer.TryWrite(new TypingChanged(room.RoomId.Full, room.TypingUsers.Select(ToChatUser).ToList()));
-                        break;
-                    case SpaceChanged or RoomChanged { Change: RoomChange.Spaces }:
-                        WriteSpaces();
-                        break;
-                    case RoomChanged { Room: var room }:
-                        _events.Writer.TryWrite(new RoomUpdated(ToRoomInfo(room)));
-                        break;
-                }
-            }
+                ForwardUpdate(update);
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
         {
@@ -804,6 +749,94 @@ public sealed class MatrixChatSession : IChatSession
         }
         _events.Writer.TryWrite(new ConnectionChanged(isLocked ? ConnectionState.Locked : ConnectionState.Stopped, failure));
         _events.Writer.TryComplete();
+    }
+
+    private void ForwardUpdate(Update update)
+    {
+        switch (update.Value)
+        {
+            case NewMessage { Message: var message } when !message.Room.IsReplaced:
+                _events.Writer.TryWrite(new MessageReceived(ToRoomInfo(message.Room), ToChatMessage(message)));
+                break;
+            case Request request:
+                _events.Writer.TryWrite(ToChatEvent(request));
+                break;
+            case ClientIssue { Kind: ClientIssueKind.IdentityChanged, UserId: { } changedUserId } issue:
+                _logger.LogWarning("{Issue}", issue);
+                _events.Writer.TryWrite(ToIdentityChanged(changedUserId));
+                break;
+            case ClientIssue issue:
+                _logger.LogWarning("{Issue}", issue);
+                var issueText = issue.Kind == ClientIssueKind.DecryptionFailed
+                    ? "Some messages couldn't be decrypted, so they aren't shown."
+                    : issue.Message;
+                _events.Writer.TryWrite(new IssueReported(issueText, issue.Room?.RoomId.Full));
+                break;
+            case EncryptionChanged changed:
+                _events.Writer.TryWrite(new DeviceSecurityChanged(ToDeviceSecurity(changed.State)));
+                break;
+            case Models.IgnoredUsersChanged:
+                _events.Writer.TryWrite(new Chat.IgnoredUsersChanged());
+                break;
+            case Models.InvitesBlockedChanged:
+                _events.Writer.TryWrite(new Chat.InvitesBlockedChanged(_client.InvitesBlocked));
+                break;
+            case Models.KnockedRoomsChanged:
+                WriteKnockedRooms();
+                break;
+            case Models.NotificationSettingsChanged:
+                _events.Writer.TryWrite(new Chat.NotificationSettingsChanged());
+                foreach (var room in _rooms.Values)
+                    _events.Writer.TryWrite(new RoomUpdated(ToRoomInfo(room)));
+                break;
+            case Models.ProfileChanged:
+                _events.Writer.TryWrite(new ProfileChanged(CurrentUser));
+                break;
+            case Models.ConnectionChanged changed:
+                _events.Writer.TryWrite(new ConnectionChanged(
+                    changed.IsOnline ? ConnectionState.Online : ConnectionState.Reconnecting, changed.Error?.Message));
+                break;
+            case MessageChanged { Change: MessageChange.Reactions } changed:
+                _events.Writer.TryWrite(new ReactionsChanged(changed.Reference.Room.RoomId.Full, changed.Reference.Id,
+                    changed.Message is { } current ? ToChatReactions(current.Reactions) : null));
+                break;
+            case MessageChanged { Change: MessageChange.Edited or MessageChange.Deleted } changed:
+                _events.Writer.TryWrite(new MessageUpdated(changed.Reference.Room.RoomId.Full, changed.Reference.Id,
+                    changed.Message is { } edited ? ToChatMessage(edited) : null));
+                break;
+            case MessageChanged:
+                // Thread summaries come from the thread replies themselves.
+                break;
+            case Models.PresenceChanged { User: var user } when ToChatPresence(user) is { } presence:
+                _events.Writer.TryWrite(new PresenceChanged(user.UserId.Full, presence));
+                break;
+            case RoomChanged { Room: var room } when !room.IsJoined || room.IsReplaced:
+                _forwardedReceipts.Remove(room.RoomId.Full);
+                if (_rooms.TryRemove(room.RoomId.Full, out _))
+                {
+                    _events.Writer.TryWrite(new RoomLeft(room.RoomId.Full, room.Removal is { } removal
+                        ? new ChatRemoval(ToChatUser(removal.RemovedBy), removal.Reason, removal.IsBanned) : null));
+                }
+                break;
+            case RoomChanged { Room: var room } when !_rooms.ContainsKey(room.RoomId.Full):
+                AddRoom(room);
+                break;
+            case RoomChanged { Room: var room, Change: RoomChange.MessagesSkipped }:
+                _events.Writer.TryWrite(new MessagesSkipped(room.RoomId.Full));
+                break;
+            case RoomChanged { Room: var room, Change: RoomChange.Receipts }:
+                ForwardReceipts(room);
+                break;
+            case RoomChanged { Room: var room, Change: RoomChange.Typing }:
+                _events.Writer.TryWrite(new TypingChanged(room.RoomId.Full, room.TypingUsers.Select(ToChatUser).ToList()));
+                break;
+            case SpaceChanged or RoomChanged { Change: RoomChange.Spaces }:
+                WriteSpaces();
+                break;
+            case RoomChanged { Room: var room }:
+                _events.Writer.TryWrite(new RoomUpdated(ToRoomInfo(room)));
+                break;
+        }
     }
 
     public ChatMessage? GetLatestMessage(string roomId)
@@ -828,10 +861,10 @@ public sealed class MatrixChatSession : IChatSession
         return new IdentityChanged(user ?? new ChatUser(id, id), roomIds);
     }
 
-    private void AddRoom(Room room)
+    private void AddRoom(Room room, bool includeLatestMessage = true)
     {
         _rooms[room.RoomId.Full] = room;
-        _events.Writer.TryWrite(new RoomJoined(ToRoomInfo(room), GetLatestMessage(room)));
+        _events.Writer.TryWrite(new RoomJoined(ToRoomInfo(room), includeLatestMessage ? GetLatestMessage(room) : null));
         ForwardReceipts(room);
     }
 

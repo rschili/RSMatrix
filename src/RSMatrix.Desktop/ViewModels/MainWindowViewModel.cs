@@ -22,6 +22,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
         _loggerFactory = loggerFactory;
     }
 
+    /// <summary>Whether the main window currently has focus. Tracked from startup so a resumed session doesn't mark rooms read in the background.</summary>
+    public bool IsWindowActive { get; set; } = true;
+
     /// <summary>The connected session, or null while signed out.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(WindowTitle))]
@@ -87,6 +90,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         Chat = new ChatViewModel(session, OnSessionEnded, OpenSettings, OpenAbout, avatarCache: new AvatarCache(_localData.AvatarCacheDirectory),
             playNotificationSound: NotificationSound.Play)
         {
+            IsWindowActive = IsWindowActive,
             PlaySound = settings.PlaySound,
             OpenRoomsAtFirstUnread = settings.OpenRoomsAtFirstUnread,
             IsMemberListOpen = settings.IsMemberListOpen,

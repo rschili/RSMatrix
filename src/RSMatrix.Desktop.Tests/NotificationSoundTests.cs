@@ -150,15 +150,23 @@ public class NotificationSoundTests
     {
         await using var chat = CreateChat(new TestChatSession());
         chat.IsWindowActive = false;
-        chat.ApplyMessageFilters(new MessageFilterSettings { Mode = MessageFilterMode.Collapse, Terms = ["🟩"] });
+        chat.ApplyMessageFilters(new MessageFilterSettings { Mode = MessageFilterMode.Collapse, Rules = [new("🟩")] });
 
         Receive(chat, AliceChat, "$1", body: "Wordle 🟩🟩🟩");
         await Assert.That(_sounds).IsEqualTo(0);
         await Assert.That(chat.HasMessagesWhileAway).IsFalse();
 
-        chat.ApplyMessageFilters(new MessageFilterSettings { Mode = MessageFilterMode.Off, Terms = ["🟩"] });
+        // A filter scoped to a different user doesn't silence Alice.
+        chat.ApplyMessageFilters(new MessageFilterSettings { Mode = MessageFilterMode.Collapse, Rules = [new("🟩", "@bob:example.org")] });
         Receive(chat, AliceChat, "$2", body: "Wordle 🟩🟩🟩");
         await Assert.That(_sounds).IsEqualTo(1);
+        await Assert.That(chat.HasMessagesWhileAway).IsTrue();
+
+        chat.IsWindowActive = true;
+        chat.IsWindowActive = false;
+        chat.ApplyMessageFilters(new MessageFilterSettings { Mode = MessageFilterMode.Off, Rules = [new("🟩")] });
+        Receive(chat, AliceChat, "$3", body: "Wordle 🟩🟩🟩");
+        await Assert.That(_sounds).IsEqualTo(2);
         await Assert.That(chat.HasMessagesWhileAway).IsTrue();
     }
 

@@ -159,7 +159,7 @@ public sealed partial class MessageViewModel : TimelineItemViewModel
     /// <summary>Re-evaluates the message against the active filters. Returns true when its timeline visibility changed.</summary>
     internal bool ApplyFilter(MessageFilterSettings filters)
     {
-        var matched = !IsOwn && !IsDeleted && filters.Matches(Body);
+        var matched = !IsOwn && !IsDeleted && filters.Matches(Body, Sender.UserId);
         var collapsed = matched && filters.Mode == MessageFilterMode.Collapse;
         var hidden = matched && filters.Mode == MessageFilterMode.Hide;
         var visibilityChanged = hidden != IsHiddenCompletely;

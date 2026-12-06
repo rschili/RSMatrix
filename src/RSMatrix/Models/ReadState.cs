@@ -14,6 +14,9 @@ internal sealed class ReadState
     /// <summary>The event the user's newest read receipt points at, from any of their devices.</summary>
     public string? ReceiptEventId { get; private set; }
 
+    // Timestamp of ReceiptEventId when it arrived from a receipt event; orders receipts when neither is in _events.
+    private DateTimeOffset _receiptTimestamp;
+
     public int NotificationCount { get; set; }
 
     public int MentionCount { get; set; }
@@ -32,10 +35,15 @@ internal sealed class ReadState
     public void Clear() => _events.Clear();
 
     /// <summary>Takes a receipt of the user, unless it points before the one they have.</summary>
-    public void SetReceipt(string eventId)
+    public void SetReceipt(string eventId, DateTimeOffset? timestamp = null)
     {
-        if (!IsBefore(eventId, ReceiptEventId))
-            ReceiptEventId = eventId;
+        if (IsBefore(eventId, ReceiptEventId))
+            return;
+        if (timestamp is { } ts && ReceiptEventId != null && IndexOf(eventId) < 0 && IndexOf(ReceiptEventId) < 0 && ts < _receiptTimestamp)
+            return;
+        ReceiptEventId = eventId;
+        if (timestamp is { } accepted && accepted > _receiptTimestamp)
+            _receiptTimestamp = accepted;
     }
 
     /// <summary>

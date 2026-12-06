@@ -11,6 +11,15 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        Opened += (_, _) => UpdateWindowActive(IsActive);
+        Activated += (_, _) => UpdateWindowActive(true);
+        Deactivated += (_, _) => UpdateWindowActive(false);
+    }
+
+    private void UpdateWindowActive(bool isActive)
+    {
+        if (DataContext is MainWindowViewModel viewModel)
+            viewModel.IsWindowActive = isActive;
     }
 
     protected override async void OnClosing(WindowClosingEventArgs e)

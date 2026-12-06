@@ -64,7 +64,57 @@ public class SettingsTests
 
             await Assert.That(settings.Appearance).IsEqualTo(new AppearanceSettings { FontSize = 16 });
             await Assert.That(settings.Presence).IsEqualTo(new PresenceSettings());
-            await Assert.That(settings.Filters).IsEqualTo(new MessageFilterSettings { Mode = MessageFilterMode.Collapse, Terms = ["Wordle", "🟩"] });
+            await Assert.That(settings.Filters).IsEqualTo(new MessageFilterSettings
+            {
+                Mode = MessageFilterMode.Collapse,
+                Rules = [new("Wordle"), new("🟩")],
+            });
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Test]
+    public async Task Filter_Rules_With_Users_Survive_Save_And_Drop_Invalid_User_Ids()
+    {
+        var directory = Directory.CreateTempSubdirectory("rsmatrix-settings-tests").FullName;
+        try
+        {
+            var localData = new LocalData(directory);
+            File.WriteAllText(Path.Combine(directory, "settings.json"),
+                """
+                {
+                  "Filters": {
+                    "Mode": "Hide",
+                    "Rules": [
+                      { "Term": "  Wordle ", "UserId": "alice:example.org" },
+                      { "Term": "wordle", "UserId": "@alice:example.org" },
+                      { "Term": "Wordle", "UserId": "@bob:example.org" },
+                      { "Term": "bad", "UserId": "not-a-matrix-id" },
+                      { "Term": "🟩" }
+                    ]
+                  }
+                }
+                """);
+            var settings = localData.LoadSettings();
+
+            await Assert.That(settings.Filters).IsEqualTo(new MessageFilterSettings
+            {
+                Mode = MessageFilterMode.Hide,
+                Rules =
+                [
+                    new("Wordle", "@alice:example.org"),
+                    new("Wordle", "@bob:example.org"),
+                    new("🟩"),
+                ],
+            });
+
+            localData.SaveSettings(settings);
+            var savedJson = File.ReadAllText(Path.Combine(directory, "settings.json"));
+            await Assert.That(savedJson).DoesNotContain("\"Terms\"");
+            await Assert.That(localData.LoadSettings().Filters).IsEqualTo(settings.Filters);
         }
         finally
         {
@@ -85,25 +135,60 @@ public class SettingsTests
     public async Task Filter_Settings_Add_Deduplicate_Remove_And_Switch_Modes()
     {
         var results = new List<SettingsDialogResult?>();
-        var initial = new MessageFilterSettings { Mode = MessageFilterMode.Collapse, Terms = ["Wordle"] };
+        var initial = new MessageFilterSettings { Mode = MessageFilterMode.Collapse, Rules = [new("Wordle")] };
         var settings = new SettingsViewModel(new AppearanceSettings(), 5, playSound: true, openRoomsAtFirstUnread: false, ["Inter"],
             results.Add, initial);
 
         await Assert.That(settings.IsCollapseFilterMode).IsTrue();
-        await Assert.That(settings.HasNoFilterTerms).IsFalse();
+        await Assert.That(settings.HasNoFilterRules).IsFalse();
 
         settings.NewFilterTerm = "  wordle ";
-        settings.AddFilterTermCommand.Execute(null);
-        await Assert.That(settings.FilterTerms).IsEquivalentTo(["Wordle"]);
+        settings.AddFilterRuleCommand.Execute(null);
+        await Assert.That(settings.FilterRules).IsEquivalentTo([new MessageFilterRule("Wordle")]);
 
-        settings.NewFilterTerm = " 🟩 ";
-        settings.AddFilterTermCommand.Execute(null);
-        await Assert.That(settings.FilterTerms).IsEquivalentTo(["Wordle", "🟩"]);
+        // Invalid user ID shows an error and keeps the inputs.
+        settings.NewFilterTerm = "🟩";
+        settings.NewFilterUserId = "alice";
+        settings.AddFilterRuleCommand.Execute(null);
+        await Assert.That(settings.FilterError).IsNotNull();
+        await Assert.That(settings.FilterRules).IsEquivalentTo([new MessageFilterRule("Wordle")]);
 
-        settings.RemoveFilterTermCommand.Execute("Wordle");
+        // Valid user ID without leading "@" normalizes and clears the error.
+        settings.NewFilterUserId = "alice:example.org";
+        await Assert.That(settings.FilterError).IsNull();
+        settings.AddFilterRuleCommand.Execute(null);
+        await Assert.That(settings.FilterRules).IsEquivalentTo([
+            new MessageFilterRule("Wordle"),
+            new MessageFilterRule("🟩", "@alice:example.org"),
+        ]);
+        await Assert.That(settings.NewFilterTerm).IsEqualTo("");
+        await Assert.That(settings.NewFilterUserId).IsEqualTo("");
+
+        // Same term for a different user stays distinct; duplicate term+user deduplicates.
+        settings.NewFilterTerm = "🟩";
+        settings.NewFilterUserId = "@alice:example.org";
+        settings.AddFilterRuleCommand.Execute(null);
+        settings.NewFilterTerm = "🟩";
+        settings.NewFilterUserId = "@bob:example.org";
+        settings.AddFilterRuleCommand.Execute(null);
+        await Assert.That(settings.FilterRules).IsEquivalentTo([
+            new MessageFilterRule("Wordle"),
+            new MessageFilterRule("🟩", "@alice:example.org"),
+            new MessageFilterRule("🟩", "@bob:example.org"),
+        ]);
+
+        settings.RemoveFilterRuleCommand.Execute(new MessageFilterRule("Wordle"));
         settings.IsOffFilterMode = true;
         settings.SaveCommand.Execute(null);
 
-        await Assert.That(results.Single()!.Filters).IsEqualTo(new MessageFilterSettings { Mode = MessageFilterMode.Off, Terms = ["🟩"] });
+        await Assert.That(results.Single()!.Filters).IsEqualTo(new MessageFilterSettings
+        {
+            Mode = MessageFilterMode.Off,
+            Rules =
+            [
+                new("🟩", "@alice:example.org"),
+                new("🟩", "@bob:example.org"),
+            ],
+        });
     }
 }

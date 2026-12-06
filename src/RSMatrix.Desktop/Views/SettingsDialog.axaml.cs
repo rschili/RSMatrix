@@ -29,11 +29,11 @@ public partial class SettingsDialog : UserControl
         e.Handled = true;
     }
 
-    private void OnFilterTermKeyDown(object? sender, KeyEventArgs e)
+    private void OnFilterInputKeyDown(object? sender, KeyEventArgs e)
     {
-        if (e.Key != Key.Enter || DataContext is not SettingsViewModel settings || !settings.AddFilterTermCommand.CanExecute(null))
+        if (e.Key != Key.Enter || DataContext is not SettingsViewModel settings || !settings.AddFilterRuleCommand.CanExecute(null))
             return;
-        settings.AddFilterTermCommand.Execute(null);
+        settings.AddFilterRuleCommand.Execute(null);
         e.Handled = true;
     }
 }

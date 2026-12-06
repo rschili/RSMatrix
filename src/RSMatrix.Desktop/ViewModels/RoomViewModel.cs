@@ -352,17 +352,16 @@ public sealed partial class RoomViewModel : ConversationViewModel
     internal bool IsOpening { get; private set; }
 
     /// <summary>
-    /// The user opens the room: shows the "New" line and, with <paramref name="atFirstUnread"/>, loads history up to it
-    /// and opens there. When it's further back than <see cref="MaxMessagesToFirstUnread"/>, the room opens at the newest
-    /// message.
+    /// The user opens the room or returns to it: shows the "New" line and, with <paramref name="atFirstUnread"/>, loads
+    /// history up to it and opens there. Holds marking the room as read until the unread lookup finishes.
     /// </summary>
-    internal async Task OpenAsync(bool atFirstUnread)
+    internal async Task OpenAsync(bool atFirstUnread, bool keepLine = false)
     {
         var request = ++_openRequest;
-        IsOpening = atFirstUnread;
+        IsOpening = true;
         try
         {
-            await ShowUnreadLineAsync(keepLine: false);
+            await ShowUnreadLineAsync(keepLine);
             // After jumping to a message far back, the room opens where the reader left it.
             if (!atFirstUnread || HasNewerMessages || Timeline.FirstUnreadEventId is not { } eventId)
                 return;
@@ -736,7 +735,7 @@ public sealed partial class RoomViewModel : ConversationViewModel
         _previewEventId = message.EventId;
         _previewMessage = message;
         var isMine = message.Sender.UserId == Chat.CurrentUser.UserId;
-        if (!isMine && !message.IsDeleted && Chat.MessageFilters.Matches(message.Body))
+        if (!isMine && !message.IsDeleted && Chat.MessageFilters.Matches(message.Body, message.Sender.UserId))
         {
             if (Chat.MessageFilters.Mode == MessageFilterMode.Hide)
             {

@@ -290,6 +290,65 @@ public class ReadStateTests
         await Assert.That(session.MarkedAsRead).Contains(dm.RoomId);
     }
 
+    [Test]
+    public async Task Opening_Startup_Room_Holds_MarkAsRead_Until_Async_Unread_Lookup_Places_New_Line()
+    {
+        var session = new ReadStateSession();
+        var lookupGate = new TaskCompletionSource<string?>();
+        session.PendingFirstUnread[Lounge.RoomId] = lookupGate.Task;
+        await using var chat = new ChatViewModel(session, _ => { }, getNow: () => Noon) { RoomIdToOpenAtStart = Lounge.RoomId };
+        chat.Apply(new RoomJoined(Lounge with { HasUnread = true, NotificationCount = 1 }, null));
+        foreach (var id in new[] { "$1", "$2", "$3" })
+            chat.Apply(new MessageReceived(Lounge, Message(id, id)));
+        chat.Apply(new ConnectionChanged(ConnectionState.Online, null));
+
+        var lounge = chat.Rooms.Single();
+        await Assert.That(chat.SelectedConversation).IsEqualTo(lounge);
+        // Must not mark read while the async unread lookup is still running.
+        await Assert.That(session.MarkedAsRead).IsEmpty();
+
+        // Even if the window deactivates and activates while the lookup is in flight, the room still isn't marked read early.
+        chat.IsWindowActive = false;
+        chat.IsWindowActive = true;
+        await Assert.That(session.MarkedAsRead).IsEmpty();
+
+        lookupGate.SetResult("$2");
+        await WaitForAsync(() => !lounge.IsOpening);
+
+        var lineIndex = lounge.Timeline.Items.IndexOf(lounge.Timeline.Items.OfType<UnreadLineViewModel>().SingleOrDefault()!);
+        await Assert.That(lineIndex).IsGreaterThanOrEqualTo(0);
+        await Assert.That(((MessageViewModel)lounge.Timeline.Items[lineIndex + 1]).EventId).IsEqualTo("$2");
+        await Assert.That(session.MarkedAsRead).IsEquivalentTo([Lounge.RoomId]);
+    }
+
+    [Test]
+    public async Task Starting_In_Background_Waits_For_Activation_Before_Opening_And_Marking_Read()
+    {
+        var session = new ReadStateSession();
+        session.History.AddRange(Enumerable.Range(1, 50).Select(i => Message($"${i}", $"message {i}")));
+        session.FirstUnread[Lounge.RoomId] = "$20";
+        await using var chat = new ChatViewModel(session, _ => { }, getNow: () => Noon)
+        {
+            IsWindowActive = false,
+            OpenRoomsAtFirstUnread = true,
+            RoomIdToOpenAtStart = Lounge.RoomId,
+        };
+        chat.Apply(new RoomJoined(Lounge with { HasUnread = true, NotificationCount = 2 }, null));
+        chat.Apply(new ConnectionChanged(ConnectionState.Online, null));
+
+        var lounge = chat.Rooms.Single();
+        await Assert.That(chat.SelectedConversation).IsEqualTo(lounge);
+        await Assert.That(session.MarkedAsRead).IsEmpty();
+        await Assert.That(lounge.HasUnread).IsTrue();
+
+        chat.IsWindowActive = true;
+        await WaitForAsync(() => !lounge.IsOpening);
+
+        await Assert.That(lounge.OpenAt?.EventId).IsEqualTo("$20");
+        await Assert.That(lounge.Timeline.FirstUnreadEventId).IsEqualTo("$20");
+        await Assert.That(session.MarkedAsRead).IsEmpty();
+    }
+
     private static async Task WaitForAsync(Func<bool> condition)
     {
         for (var i = 0; i < 200 && !condition(); i++)
@@ -312,6 +371,7 @@ public class ReadStateTests
     {
         public List<string> MarkedAsRead { get; } = [];
         public Dictionary<string, string> FirstUnread { get; } = [];
+        public Dictionary<string, Task<string?>> PendingFirstUnread { get; } = [];
 
         /// <summary>The history of every room, oldest first.</summary>
         public List<ChatMessage> History { get; } = [];
@@ -325,7 +385,9 @@ public class ReadStateTests
         }
 
         public override Task<string?> GetFirstUnreadEventIdAsync(string roomId, CancellationToken cancellationToken)
-            => Task.FromResult(FirstUnread.GetValueOrDefault(roomId));
+            => PendingFirstUnread.TryGetValue(roomId, out var pending)
+                ? pending
+                : Task.FromResult(FirstUnread.GetValueOrDefault(roomId));
 
         public override Task MarkAsReadAsync(string roomId, CancellationToken cancellationToken)
         {

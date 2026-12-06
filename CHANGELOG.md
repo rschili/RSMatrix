@@ -2,6 +2,14 @@
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
+## [Unreleased]
+
+### Added
+- Desktop app: message filters can be limited to a specific Matrix user ID.
+
+### Fixed
+- Desktop app: the red "New" marker works correctly at startup.
+
 ## [2.2.0] - 2026-12-06
 
 ### Added

@@ -262,4 +262,30 @@ public class ReadStateTests
         await Assert.That(room.HasUnread).IsFalse();
         await Assert.That(RoomChanges(context).Single().Change).IsEqualTo(RoomChange.Unread);
     }
+
+    [Test]
+    public async Task OwnReceipts_WithoutTimelineEvents_KeepTheNewerTimestamp()
+    {
+        using var context = new MatrixTestContext();
+        // Resumed initial sync (timeline limit 0) carrying both a newer main-thread receipt (Element X)
+        // and an older unthreaded receipt (RSMatrix) in either order.
+        var receipts = $$$$"""
+            {
+              "$newer":{"m.read":{"{{{{Own}}}}":{"ts":1700000002000,"thread_id":"main"}}},
+              "$older":{"m.read":{"{{{{Own}}}}":{"ts":1700000001000}}}
+            }
+            """;
+        await context.Process(Sync([], receipts: receipts));
+        await context.Process(Sync([Text("$after", "new message")]));
+        context.Send = (request, _) => Task.FromResult(MatrixTestContext.Json(request.RequestUri!.PathAndQuery switch
+        {
+            var path when path.Contains("/context/%24newer") => """{"start":"s0","end":"e0"}""",
+            var path when path.Contains("from=e0") => $$"""{"start":"e0","end":"e1","chunk":[{{Text("$after", "new message")}}]}""",
+            var path => throw new InvalidOperationException($"Unexpected request {path}"),
+        }));
+
+        var firstUnread = await context.Room().GetFirstUnreadMessageAsync();
+
+        await Assert.That(firstUnread?.Id).IsEqualTo("$after");
+    }
 }

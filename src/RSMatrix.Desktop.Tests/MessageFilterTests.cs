@@ -15,7 +15,7 @@ public class MessageFilterTests
     [Test]
     public async Task Collapse_Mode_Hides_Matching_Messages_Behind_Show_And_Hide_Toggle()
     {
-        await using var chat = CreateChat(new MessageFilterSettings { Mode = MessageFilterMode.Collapse, Terms = ["Wordle", "🟩"] });
+        await using var chat = CreateChat(new MessageFilterSettings { Mode = MessageFilterMode.Collapse, Rules = [new("Wordle"), new("🟩")] });
         var room = chat.Rooms.Single();
 
         chat.Apply(new MessageReceived(Games, Message("$1", "Morning!", Alice)));
@@ -44,7 +44,7 @@ public class MessageFilterTests
     [Test]
     public async Task Hide_Mode_Omits_Messages_And_Keeps_Day_Separators_And_Grouping_Clean()
     {
-        await using var chat = CreateChat(new MessageFilterSettings { Mode = MessageFilterMode.Hide, Terms = ["🟩"] });
+        await using var chat = CreateChat(new MessageFilterSettings { Mode = MessageFilterMode.Hide, Rules = [new("🟩")] });
         var room = chat.Rooms.Single();
 
         // Day 1 has only a filtered message: no day separator should appear for it.
@@ -62,7 +62,7 @@ public class MessageFilterTests
         await Assert.That(visible[1].IsGroupStart).IsFalse();
 
         // Switching to Off brings all messages and the earlier day separator back without reloading.
-        chat.ApplyMessageFilters(new MessageFilterSettings { Mode = MessageFilterMode.Off, Terms = ["🟩"] });
+        chat.ApplyMessageFilters(new MessageFilterSettings { Mode = MessageFilterMode.Off, Rules = [new("🟩")] });
         await Assert.That(room.Timeline.Items.OfType<DaySeparatorViewModel>().Count()).IsEqualTo(2);
         await Assert.That(room.Timeline.Items.OfType<MessageViewModel>().Select(m => m.EventId)).IsEquivalentTo(["$1", "$2", "$3", "$4"]);
         await Assert.That(room.Timeline.Items.OfType<MessageViewModel>().Single(m => m.EventId == "$4").IsGroupStart).IsTrue();
@@ -71,7 +71,7 @@ public class MessageFilterTests
     [Test]
     public async Task Room_Preview_And_Reply_Preview_Respect_Filter_Mode()
     {
-        await using var chat = CreateChat(new MessageFilterSettings { Mode = MessageFilterMode.Collapse, Terms = ["🟩"] });
+        await using var chat = CreateChat(new MessageFilterSettings { Mode = MessageFilterMode.Collapse, Rules = [new("🟩")] });
         var room = chat.Rooms.Single();
 
         chat.Apply(new MessageReceived(Games, Message("$1", "🟩🟩🟩", Alice)));
@@ -83,11 +83,11 @@ public class MessageFilterTests
 
         // Switching to Hide clears the room preview when the latest message is filtered.
         chat.Apply(new MessageReceived(Games, Message("$3", "Another 🟩", Alice, minutes: 2)));
-        chat.ApplyMessageFilters(new MessageFilterSettings { Mode = MessageFilterMode.Hide, Terms = ["🟩"] });
+        chat.ApplyMessageFilters(new MessageFilterSettings { Mode = MessageFilterMode.Hide, Rules = [new("🟩")] });
         await Assert.That(room.LastMessagePreview).IsEqualTo("");
 
         // Turning filters Off restores both previews.
-        chat.ApplyMessageFilters(new MessageFilterSettings { Mode = MessageFilterMode.Off, Terms = ["🟩"] });
+        chat.ApplyMessageFilters(new MessageFilterSettings { Mode = MessageFilterMode.Off, Rules = [new("🟩")] });
         await Assert.That(room.LastMessagePreview).IsEqualTo("Alice: Another 🟩");
         await Assert.That(reply.ReplyToPreview).IsEqualTo("🟩🟩🟩");
     }
@@ -95,7 +95,7 @@ public class MessageFilterTests
     [Test]
     public async Task Edits_Reevaluate_Filter_State_And_Visibility()
     {
-        await using var chat = CreateChat(new MessageFilterSettings { Mode = MessageFilterMode.Hide, Terms = ["Wordle"] });
+        await using var chat = CreateChat(new MessageFilterSettings { Mode = MessageFilterMode.Hide, Rules = [new("Wordle")] });
         var room = chat.Rooms.Single();
 
         chat.Apply(new MessageReceived(Games, Message("$1", "Hello", Alice)));
@@ -106,6 +106,35 @@ public class MessageFilterTests
 
         chat.Apply(new MessageUpdated(Games.RoomId, "$1", Message("$1", "Never mind", Alice) with { IsEdited = true }));
         await Assert.That(room.Timeline.Items.OfType<MessageViewModel>().Select(m => m.EventId)).IsEquivalentTo(["$1"]);
+    }
+
+    [Test]
+    public async Task User_Scoped_Filter_Applies_Only_To_That_User()
+    {
+        await using var chat = CreateChat(new MessageFilterSettings
+        {
+            Mode = MessageFilterMode.Collapse,
+            Rules = [new("🟩", Alice.UserId)],
+        });
+        var room = chat.Rooms.Single();
+
+        chat.Apply(new MessageReceived(Games, Message("$1", "🟩🟩🟩", Alice)));
+        chat.Apply(new MessageReceived(Games, Message("$2", "🟩🟩🟩", Bob, minutes: 1)));
+
+        var messages = room.Timeline.Items.OfType<MessageViewModel>().ToList();
+        await Assert.That(messages[0].IsCollapsedByFilter).IsTrue();
+        await Assert.That(messages[1].IsCollapsedByFilter).IsFalse();
+        await Assert.That(room.LastMessagePreview).IsEqualTo("Bob: 🟩🟩🟩");
+
+        // Changing the filter to hide Bob's messages instead flips visibility immediately.
+        chat.ApplyMessageFilters(new MessageFilterSettings
+        {
+            Mode = MessageFilterMode.Hide,
+            Rules = [new("🟩", Bob.UserId)],
+        });
+        await Assert.That(room.Timeline.Items.OfType<MessageViewModel>().Select(m => m.EventId)).IsEquivalentTo(["$1"]);
+        await Assert.That(room.Timeline.Items.OfType<MessageViewModel>().Single().IsCollapsedByFilter).IsFalse();
+        await Assert.That(room.LastMessagePreview).IsEqualTo("");
     }
 
     private static ChatViewModel CreateChat(MessageFilterSettings filters)

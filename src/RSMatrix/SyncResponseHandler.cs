@@ -541,17 +541,17 @@ internal sealed class SyncResponseHandler(MatrixClient client)
                     if (receipt.ValueKind == JsonValueKind.Object && receipt.TryGetProperty("thread_id", out var thread)
                         && thread.ValueKind == JsonValueKind.String && thread.GetString() != "main")
                         continue;
+                    var timestamp = receipt.ValueKind == JsonValueKind.Object && receipt.TryGetProperty("ts", out var ts)
+                        && ts.ValueKind == JsonValueKind.Number && ts.TryGetInt64(out var milliseconds)
+                        && milliseconds is >= 0 and <= MaxUnixTimeMs ? DateTimeOffset.FromUnixTimeMilliseconds(milliseconds) : default;
                     if (userIdText == client.CurrentUser.UserId.Full)
                     {
                         lock (room.TimelineLock)
-                            room.ReadState.SetReceipt(target.Name);
+                            room.ReadState.SetReceipt(target.Name, timestamp);
                         continue;
                     }
                     if (type.Name != "m.read" || !UserId.TryParse(userIdText, out var userId) || userId == null)
                         continue;
-                    var timestamp = receipt.ValueKind == JsonValueKind.Object && receipt.TryGetProperty("ts", out var ts)
-                        && ts.ValueKind == JsonValueKind.Number && ts.TryGetInt64(out var milliseconds)
-                        && milliseconds is >= 0 and <= MaxUnixTimeMs ? DateTimeOffset.FromUnixTimeMilliseconds(milliseconds) : default;
                     othersByUserId ??= room.ReadReceipts.ToDictionary(r => r.User.User.UserId.Full, StringComparer.Ordinal);
                     // A user can have an unthreaded and a main timeline receipt; the newer one counts.
                     if (othersByUserId.TryGetValue(userIdText, out var existing) && existing.Timestamp > timestamp)
