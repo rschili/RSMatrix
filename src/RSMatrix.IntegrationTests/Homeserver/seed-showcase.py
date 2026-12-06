@@ -169,6 +169,7 @@ def main():
                                   "3. Release 0.4 on Friday",
                          "<p>Notes from yesterday's call:</p><ol><li>Humidity drifts <b>above 80%</b></li>"
                          "<li>Display needs a <i>night mode</i></li><li>Release 0.4 on Friday</li></ol>")
+        sam.call("PUT", sam.room_path(general, "state/m.room.pinned_events"), {"pinned": [notes]})
         for user in (maya, jonas, sam):
             user.react(general, notes, "👍")
         lena.react(general, notes, "🎉")

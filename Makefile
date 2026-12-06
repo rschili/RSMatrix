@@ -1,4 +1,4 @@
-.PHONY: default build test ide clean-release publish matrix-up matrix-down matrix-logs matrix-status matrix-seed test-integration rust-peer desktop desktop-bob desktop-real test-desktop appimage windows-zip mac-zip release-notes nuget-key-check nuget-push
+.PHONY: default build test ide clean-release publish matrix-up matrix-down matrix-logs matrix-status matrix-seed screenshots test-integration rust-peer desktop desktop-bob desktop-real test-desktop appimage windows-zip mac-zip release-notes nuget-key-check nuget-push
 
 MATRIX_PORT ?= 8008
 export MATRIX_PORT
@@ -58,6 +58,10 @@ matrix-status:
 matrix-seed:
 	python3 $(HOMESERVER_DIR)/seed-rooms.py
 	python3 $(HOMESERVER_DIR)/seed-showcase.py
+
+# Interactive capture of the docs/images screenshots on KDE Wayland via Spectacle.
+screenshots:
+	bash $(HOMESERVER_DIR)/take-screenshots.sh
 
 # Signs in to the local server as DESKTOP_USER (make desktop DESKTOP_USER=bob).
 # Local data starts fresh, because a recreated server no longer knows the old device.
