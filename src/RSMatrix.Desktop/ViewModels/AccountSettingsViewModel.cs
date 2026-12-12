@@ -143,11 +143,16 @@ public sealed partial class AccountSettingsViewModel : ObservableObject
     [ObservableProperty]
     public partial ProfileViewModel Profile { get; private set; }
 
-    private ProfileViewModel CreateProfile() => new(_chat.Session, _chat.Lifetime, () =>
+    private ProfileViewModel CreateProfile()
     {
-        _chat.OnProfileSaved();
-        Profile = CreateProfile();
-    }, _chat.OpenChangePassword);
+        var profile = new ProfileViewModel(_chat.Session, _chat.Lifetime, () =>
+        {
+            _chat.OnProfileSaved();
+            Profile = CreateProfile();
+        }, _chat.OpenChangePassword, _chat.OpenAddEmail, _chat.OpenDeactivateAccount, _chat.Ask);
+        _ = profile.LoadContactAddressesAsync();
+        return profile;
+    }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasNoIgnoredUsers))]

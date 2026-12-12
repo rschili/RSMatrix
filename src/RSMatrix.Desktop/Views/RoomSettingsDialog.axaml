@@ -18,34 +18,70 @@
             <TextBlock DockPanel.Dock="Top" Classes="caption secondary" Margin="20,4,16,8" Text="{Binding Room.Name}"
                        TextTrimming="CharacterEllipsis" />
             <ListBox x:Name="Pages" Classes="sidebar" SelectedIndex="0">
+              <ListBoxItem Content="General" />
+              <ListBoxItem Content="Access" />
+              <ListBoxItem Content="Addresses" />
+              <ListBoxItem Content="History" />
               <ListBoxItem Content="Invited" />
               <ListBoxItem Content="Banned" />
-              <ListBoxItem Content="Access" />
-              <ListBoxItem Content="History" />
             </ListBox>
           </DockPanel>
         </Border>
 
         <!-- One page per entry, in the same order -->
         <Carousel SelectedIndex="{Binding #Pages.SelectedIndex}">
+          <!-- General -->
           <ScrollViewer>
             <StackPanel Classes="settingsPage">
-              <TextBlock Classes="title" Text="Invited" />
-              <TextBlock Classes="secondary" Text="Nobody is invited." IsVisible="{Binding HasNoInvited}" />
-              <ItemsControl ItemsSource="{Binding Invited}" />
-              <TextBlock Text="{Binding ErrorText}" Foreground="{DynamicResource ErrorBrush}" TextWrapping="Wrap"
-                         IsVisible="{Binding ErrorText, Converter={x:Static ObjectConverters.IsNotNull}}" />
+              <TextBlock Classes="title" Text="General" />
+              <StackPanel Orientation="Horizontal" Spacing="16">
+                <Button Classes="avatar" Click="OnChoosePictureClick" IsEnabled="{Binding CanChangeAvatar}"
+                        ToolTip.Tip="Choose a picture">
+                  <controls:AvatarView x:Name="RoomAvatar" Width="80" Height="80" DisplayName="{Binding Room.Name}"
+                                       ColorSeed="{Binding Room.RoomId}" AvatarUrl="{Binding RoomAvatarUrl}" />
+                </Button>
+                <StackPanel VerticalAlignment="Center" Spacing="6" IsVisible="{Binding CanChangeAvatar}">
+                  <Button Classes="link" Content="Choose picture…" Click="OnChoosePictureClick" />
+                  <Button Classes="link" Content="Remove picture" Command="{Binding RemovePictureCommand}"
+                          IsVisible="{Binding HasRoomPicture}" />
+                </StackPanel>
+              </StackPanel>
+
+              <StackPanel Spacing="6" Width="360" HorizontalAlignment="Left">
+                <TextBlock Text="Name" />
+                <TextBox Text="{Binding RoomName}" IsEnabled="{Binding CanChangeName}" PlaceholderText="Unnamed room" />
+              </StackPanel>
+              <StackPanel Spacing="6" Width="360" HorizontalAlignment="Left">
+                <TextBlock Text="Topic" />
+                <TextBox Text="{Binding RoomTopic}" IsEnabled="{Binding CanChangeTopic}" AcceptsReturn="True"
+                         TextWrapping="Wrap" MinHeight="64" MaxHeight="120" PlaceholderText="Optional" />
+              </StackPanel>
+
+              <Button MinWidth="88" HorizontalAlignment="Left" HorizontalContentAlignment="Center" Classes="accent"
+                      Content="Save" Command="{Binding SaveGeneralCommand}" />
+
+              <TextBlock Classes="error" TextWrapping="Wrap" Text="{Binding GeneralError}"
+                         IsVisible="{Binding GeneralError, Converter={x:Static ObjectConverters.IsNotNull}}" />
+
+              <StackPanel Spacing="6" Margin="0,8,0,0">
+                <TextBlock Text="Room ID" />
+                <StackPanel Orientation="Horizontal" Spacing="2">
+                  <SelectableTextBlock Classes="secondary" Text="{Binding Room.RoomId}" VerticalAlignment="Center" />
+                  <controls:CopyButton Text="{Binding Room.RoomId}" ToolTip.Tip="Copy room ID" />
+                </StackPanel>
+                <TextBlock Classes="caption secondary"
+                           Text="{Binding Room.RoomVersion, StringFormat='Room version {0}'}" />
+              </StackPanel>
+
+              <StackPanel Spacing="8" Margin="0,8,0,0" IsVisible="{Binding CanUpgradeRoom}">
+                <TextBlock Text="Upgrade room" FontWeight="SemiBold" />
+                <TextBlock Classes="secondary" TextWrapping="Wrap" Text="{Binding UpgradeNote}" />
+                <Button HorizontalAlignment="Left" Content="Upgrade room…" Command="{Binding AskToUpgradeRoomCommand}" />
+              </StackPanel>
             </StackPanel>
           </ScrollViewer>
-          <ScrollViewer>
-            <StackPanel Classes="settingsPage">
-              <TextBlock Classes="title" Text="Banned" />
-              <TextBlock Classes="secondary" Text="Nobody is banned." IsVisible="{Binding HasNoBanned}" />
-              <ItemsControl ItemsSource="{Binding Banned}" />
-              <TextBlock Text="{Binding ErrorText}" Foreground="{DynamicResource ErrorBrush}" TextWrapping="Wrap"
-                         IsVisible="{Binding ErrorText, Converter={x:Static ObjectConverters.IsNotNull}}" />
-            </StackPanel>
-          </ScrollViewer>
+
+          <!-- Access -->
           <ScrollViewer>
             <StackPanel Classes="settingsPage">
               <TextBlock Classes="title" Text="Access" />
@@ -64,8 +100,77 @@
                          IsVisible="{Binding !Room.Permissions.ChangeJoinRules}" />
               <TextBlock Classes="error" TextWrapping="Wrap" Text="{Binding JoinRuleError}"
                          IsVisible="{Binding JoinRuleError, Converter={x:Static ObjectConverters.IsNotNull}}" />
+
+              <StackPanel Spacing="6" Margin="0,12,0,0">
+                <TextBlock Text="Public room directory" FontWeight="SemiBold" />
+                <CheckBox IsChecked="{Binding IsListedInDirectory}" IsEnabled="{Binding CanChangeDirectoryListing}"
+                          Content="List this room in the server's public room directory" />
+                <TextBlock Classes="error" TextWrapping="Wrap" Text="{Binding DirectoryListingError}"
+                           IsVisible="{Binding DirectoryListingError, Converter={x:Static ObjectConverters.IsNotNull}}" />
+              </StackPanel>
             </StackPanel>
           </ScrollViewer>
+
+          <!-- Addresses -->
+          <ScrollViewer>
+            <StackPanel Classes="settingsPage">
+              <TextBlock Classes="title" Text="Addresses" />
+              <TextBlock Classes="secondary" TextWrapping="Wrap"
+                         Text="Addresses let people find and join this room without its internal ID." />
+
+              <StackPanel Spacing="6">
+                <TextBlock Text="Main address" FontWeight="SemiBold" />
+                <TextBlock Classes="secondary" Text="None" IsVisible="{Binding !HasCanonicalAlias}" />
+                <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding HasCanonicalAlias}">
+                  <SelectableTextBlock Text="{Binding CanonicalAlias}" VerticalAlignment="Center" />
+                  <controls:CopyButton Text="{Binding CanonicalAlias}" ToolTip.Tip="Copy address" />
+                  <Button Classes="link" Content="Unset" Command="{Binding UnsetMainAliasCommand}"
+                          IsVisible="{Binding CanUnsetMainAlias}" Margin="6,0,0,0" />
+                </StackPanel>
+              </StackPanel>
+
+              <StackPanel Spacing="6" Margin="0,8,0,0">
+                <TextBlock Text="Local addresses" FontWeight="SemiBold" />
+                <TextBlock Classes="secondary" Text="No local addresses." IsVisible="{Binding HasNoLocalAliases}" />
+                <ItemsControl ItemsSource="{Binding LocalAliases}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate DataType="vm:RoomAliasRowViewModel">
+                      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" Margin="0,4">
+                        <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                          <SelectableTextBlock Text="{Binding Address}" VerticalAlignment="Center" />
+                          <controls:CopyButton Text="{Binding Address}" ToolTip.Tip="Copy address" />
+                          <TextBlock Classes="caption secondary" Text="Main" VerticalAlignment="Center"
+                                     IsVisible="{Binding IsMain}" Margin="4,0,0,0" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                          <Button Classes="link" Content="Make main" Command="{Binding MakeMainCommand}"
+                                  IsVisible="{Binding CanMakeMain}" />
+                          <Button Content="Remove…" Command="{Binding RemoveCommand}" />
+                        </StackPanel>
+                      </Grid>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </StackPanel>
+
+              <StackPanel Spacing="6" Margin="0,8,0,0" Width="400" HorizontalAlignment="Left">
+                <TextBlock Text="Add local address" FontWeight="SemiBold" />
+                <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="6">
+                  <TextBlock Grid.Column="0" Text="#" Classes="secondary" VerticalAlignment="Center" />
+                  <TextBox Grid.Column="1" Text="{Binding NewAliasLocalpart}" IsEnabled="{Binding !IsSavingAlias}"
+                           PlaceholderText="room-name" />
+                  <TextBlock Grid.Column="2" Classes="secondary" VerticalAlignment="Center"
+                             Text="{Binding ServerDomain, StringFormat=':{0}'}" />
+                  <Button Grid.Column="3" Content="Add" Command="{Binding AddAliasCommand}" />
+                </Grid>
+              </StackPanel>
+
+              <TextBlock Classes="error" TextWrapping="Wrap" Text="{Binding AddressError}"
+                         IsVisible="{Binding AddressError, Converter={x:Static ObjectConverters.IsNotNull}}" />
+            </StackPanel>
+          </ScrollViewer>
+
+          <!-- History -->
           <ScrollViewer>
             <StackPanel Classes="settingsPage">
               <TextBlock Classes="title" Text="History" />
@@ -87,6 +192,28 @@
                                  Text="New members can only read older encrypted messages when they get the keys for them. Some apps, like Element, hand them over when inviting someone; RSMatrix doesn't yet." />
               <TextBlock Classes="error" TextWrapping="Wrap" Text="{Binding HistoryVisibilityError}"
                          IsVisible="{Binding HistoryVisibilityError, Converter={x:Static ObjectConverters.IsNotNull}}" />
+            </StackPanel>
+          </ScrollViewer>
+
+          <!-- Invited -->
+          <ScrollViewer>
+            <StackPanel Classes="settingsPage">
+              <TextBlock Classes="title" Text="Invited" />
+              <TextBlock Classes="secondary" Text="Nobody is invited." IsVisible="{Binding HasNoInvited}" />
+              <ItemsControl ItemsSource="{Binding Invited}" />
+              <TextBlock Text="{Binding ErrorText}" Foreground="{DynamicResource ErrorBrush}" TextWrapping="Wrap"
+                         IsVisible="{Binding ErrorText, Converter={x:Static ObjectConverters.IsNotNull}}" />
+            </StackPanel>
+          </ScrollViewer>
+
+          <!-- Banned -->
+          <ScrollViewer>
+            <StackPanel Classes="settingsPage">
+              <TextBlock Classes="title" Text="Banned" />
+              <TextBlock Classes="secondary" Text="Nobody is banned." IsVisible="{Binding HasNoBanned}" />
+              <ItemsControl ItemsSource="{Binding Banned}" />
+              <TextBlock Text="{Binding ErrorText}" Foreground="{DynamicResource ErrorBrush}" TextWrapping="Wrap"
+                         IsVisible="{Binding ErrorText, Converter={x:Static ObjectConverters.IsNotNull}}" />
             </StackPanel>
           </ScrollViewer>
         </Carousel>

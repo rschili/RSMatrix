@@ -237,6 +237,164 @@ public sealed class MatrixClient : IAsyncDisposable
         Logger.LogInformation("Changed the account password (sign out other devices: {SignOutOtherDevices}).", signOutOtherDevices);
     }
 
+    /// <summary>
+    /// Lists the contact addresses (email addresses and phone numbers) attached to the current user's account on the homeserver.
+    /// </summary>
+    public async Task<IReadOnlyList<ContactAddress>> GetContactAddressesAsync(CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed != 0, this);
+        var response = await MatrixHelper.GetThreePidsAsync(HttpClientParameters, cancellationToken).ConfigureAwait(false);
+        return response.ThreePids?.Select(ContactAddress.FromResponse).ToList() ?? [];
+    }
+
+    /// <summary>
+    /// Begins adding an email address to the current user's account on the homeserver by asking the server to send a
+    /// verification email. Call <see cref="EmailVerification.CompleteAsync"/> on the returned handle once the user has
+    /// confirmed ownership. See <see cref="Capabilities"/> (<see cref="ServerCapabilities.ChangeContactAddresses"/>).
+    /// </summary>
+    public async Task<EmailVerification> StartAddEmailAsync(string email, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(email);
+        ObjectDisposedException.ThrowIf(_disposed != 0, this);
+        var trimmed = email.Trim();
+        var clientSecret = EmailVerificationHelper.GenerateClientSecret();
+        var response = await MatrixHelper.RequestAddEmailTokenAsync(HttpClientParameters, trimmed, clientSecret, sendAttempt: 1, cancellationToken)
+            .ConfigureAwait(false);
+        return new EmailVerification(HttpClientParameters, CurrentUser.UserId.Full, trimmed, clientSecret, response.Sid,
+            EmailVerificationHelper.ParseSubmitUrl(response.SubmitUrl), sendAttempt: 1);
+    }
+
+    /// <summary>
+    /// Removes a contact address from the current user's account on the homeserver.
+    /// See <see cref="Capabilities"/> (<see cref="ServerCapabilities.ChangeContactAddresses"/>).
+    /// </summary>
+    public Task RemoveContactAddressAsync(ContactAddress contact, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(contact);
+        ArgumentException.ThrowIfNullOrWhiteSpace(contact.Address);
+        ObjectDisposedException.ThrowIf(_disposed != 0, this);
+        return MatrixHelper.DeleteThreePidAsync(HttpClientParameters, contact.Medium, contact.Address, cancellationToken);
+    }
+
+    /// <summary>
+    /// Permanently deactivates the current user's account on the homeserver, deletes the stored session and encryption
+    /// keys, and disposes the client. <see cref="Updates"/> completes without an error. Servers ask for the current
+    /// password; servers that want a confirmation in the browser instead are not supported.
+    /// </summary>
+    /// <param name="currentPassword">The current account password.</param>
+    /// <param name="erase">
+    /// Asks the server to erase non-event account data and serve redacted copies of this user's messages to future joiners.
+    /// </param>
+    /// <exception cref="ArgumentException">The server refused the current password.</exception>
+    /// <exception cref="InvalidOperationException">The server wants a confirmation other than the password.</exception>
+    public async Task DeactivateAccountAsync(string currentPassword, bool erase = false, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(currentPassword);
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        var logout = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _logout = logout;
+        try
+        {
+            await UserInteractiveAuth.SendWithPasswordAsync(
+                auth => MatrixHelper.DeactivateAccountAsync(HttpClientParameters, erase, auth, cancellationToken),
+                CurrentUser.UserId.Full, currentPassword, "deactivate the account").ConfigureAwait(false);
+        }
+        catch
+        {
+            _logout = null;
+            logout.SetResult(false);
+            throw;
+        }
+        logout.SetResult(true);
+        Logger.LogInformation("Deactivated account {UserId} (erase: {Erase}).", CurrentUser.UserId.Full, erase);
+        await DisposeAsync().ConfigureAwait(false);
+        _sessionStore?.Delete();
+    }
+
+    /// <summary>
+    /// Fetches server administrator contacts and support page from <c>/.well-known/matrix/support</c> on this account's
+    /// server domain. Returns null when the domain publishes no support information (404 or empty).
+    /// </summary>
+    public async Task<ServerSupport?> GetServerSupportAsync(CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed != 0, this);
+        var hostUri = SessionLogin.TryGetWellKnownHostUri(CurrentUser.UserId.Domain.ToString());
+        if (hostUri == null)
+            return null;
+        var parameters = HttpClientParameters with { BaseUri = hostUri, BearerToken = null };
+        WellKnownSupportResponse response;
+        try
+        {
+            response = await MatrixHelper.FetchWellKnownSupportAsync(parameters, cancellationToken).ConfigureAwait(false);
+        }
+        catch (MatrixResponseException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
+        {
+            return null;
+        }
+
+        Uri? supportPage = Uri.TryCreate(response.SupportPage?.Trim(), UriKind.Absolute, out var page) && page.Scheme is "http" or "https"
+            ? page
+            : null;
+        var contacts = new List<ServerContact>();
+        if (response.Contacts != null)
+        {
+            foreach (var item in response.Contacts)
+            {
+                if (string.IsNullOrWhiteSpace(item.Role))
+                    continue;
+                MatrixId? matrixId = !string.IsNullOrWhiteSpace(item.MatrixId) && UserId.TryParse(item.MatrixId.Trim(), out var parsed)
+                    ? parsed
+                    : null;
+                var email = string.IsNullOrWhiteSpace(item.EmailAddress) ? null : item.EmailAddress.Trim();
+                if (matrixId == null && email == null)
+                    continue;
+                contacts.Add(new ServerContact(item.Role.Trim(), matrixId, email));
+            }
+        }
+        return supportPage == null && contacts.Count == 0 ? null : new ServerSupport(supportPage, contacts);
+    }
+
+    /// <summary>
+    /// Begins an unauthenticated password reset by email on a password-based homeserver. Call
+    /// <see cref="PasswordReset.CompleteAsync"/> on the returned handle once the user has confirmed the email, and
+    /// dispose the handle when done.
+    /// </summary>
+    /// <param name="server">
+    /// Either a server domain (like "example.org", resolved through <c>/.well-known/matrix/client</c>) or an explicit
+    /// http/https homeserver URL (like "https://matrix.example.org").
+    /// </param>
+    /// <param name="email">The email address attached to the account on that homeserver.</param>
+    public static Task<PasswordReset> StartPasswordResetAsync(string server, string email, ILogger? logger = null,
+        CancellationToken cancellationToken = default)
+        => StartPasswordResetWithHttpClientAsync(server, email, CreateHttpClient(), logger, cancellationToken);
+
+    /// <summary>Takes ownership of <paramref name="httpClient"/>, disposing it on failure or when the returned handle is disposed.</summary>
+    internal static async Task<PasswordReset> StartPasswordResetWithHttpClientAsync(string server, string email,
+        HttpClient httpClient, ILogger? logger = null, CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(server);
+            ArgumentException.ThrowIfNullOrWhiteSpace(email);
+            var trimmedEmail = email.Trim();
+            var parameters = new HttpClientParameters(httpClient, "", null, logger ?? NullLogger<MatrixClient>.Instance, CancellationToken.None)
+            {
+                Diagnostics = MatrixDiagnostics.FromEnvironment,
+            };
+            parameters.BaseUri = await SessionLogin.ResolveHomeserverAsync(parameters, server, cancellationToken).ConfigureAwait(false);
+            var clientSecret = EmailVerificationHelper.GenerateClientSecret();
+            var response = await MatrixHelper.RequestPasswordResetEmailTokenAsync(parameters, trimmedEmail, clientSecret, sendAttempt: 1, cancellationToken)
+                .ConfigureAwait(false);
+            return new PasswordReset(parameters, trimmedEmail, clientSecret, response.Sid,
+                EmailVerificationHelper.ParseSubmitUrl(response.SubmitUrl), sendAttempt: 1);
+        }
+        catch
+        {
+            httpClient.Dispose();
+            throw;
+        }
+    }
+
     private EncryptionEngine RequireEncryption()
         => Encryption ?? throw new InvalidOperationException("Encryption needs a store directory; log in with one.");
 
@@ -569,7 +727,9 @@ public sealed class MatrixClient : IAsyncDisposable
         Capabilities = new ServerCapabilities(
             ChangePassword: ServerCapabilities.ChangePassword?.Enabled ?? true,
             SetDisplayName: ServerCapabilities.SetDisplayName?.Enabled ?? true,
-            BlockInvites: blockInvites);
+            BlockInvites: blockInvites,
+            DefaultRoomVersion: ServerCapabilities.RoomVersions?.Default,
+            ChangeContactAddresses: ServerCapabilities.ThreePidChanges?.Enabled ?? true);
         EventReader = new TimelineEventReader(this);
         SyncHandler = new SyncResponseHandler(this);
     }
@@ -580,11 +740,11 @@ public sealed class MatrixClient : IAsyncDisposable
     /// <summary>
     /// Creates a MatrixClient for testing purposes without connecting to a server.
     /// </summary>
-    internal static MatrixClient CreateForTesting(HttpClientParameters parameters, MatrixId userId, string? deviceId = null)
+    internal static MatrixClient CreateForTesting(HttpClientParameters parameters, MatrixId userId, string? deviceId = null,
+        Capabilities? capabilities = null)
     {
         var versions = new List<SpecVersion> { CurrentSpecVersion };
-        var capabilities = new Capabilities();
-        return new MatrixClient(parameters, userId, versions, capabilities) { _deviceId = deviceId };
+        return new MatrixClient(parameters, userId, versions, capabilities ?? new Capabilities()) { _deviceId = deviceId };
     }
 
     /// <summary>
@@ -1225,19 +1385,21 @@ public sealed class MatrixClient : IAsyncDisposable
         => MessageSearchPage.SearchAsync(this, searchTerm, rooms, order, limit, cancellationToken);
 
     /// <summary>
-    /// Creates a room and returns it once the sync has delivered it, so it is in <see cref="Rooms"/> by then. A private
-    /// room is invite only, and members read its messages from the time they were invited (<see cref="HistoryVisibility.Invited"/>).
-    /// Anyone can join a public one through its address and read all of its messages. Public rooms aren't listed in the
-    /// server's room directory.
+    /// Creates a room and returns it once the sync has delivered it, so it is in <see cref="Rooms"/> by then. Private
+    /// rooms start invite-only with history visibility set to <see cref="HistoryVisibility.Invited"/>; public rooms let
+    /// anyone join through their address and read all messages. Pass <paramref name="listInDirectory"/> to also publish
+    /// the room in the server's public directory.
     /// </summary>
     /// <param name="alias">
     /// The address without # and server, like "rsmatrix" for #rsmatrix:example.org. A taken address throws
     /// <see cref="MatrixResponseException"/> with M_ROOM_IN_USE, and no room is created.
     /// </param>
     /// <param name="encrypted">Encrypts the room from the start. Encryption can't be turned off later.</param>
+    /// <param name="listInDirectory">Whether to publish the room in the server's public room directory.</param>
     /// <exception cref="NotSupportedException"><paramref name="encrypted"/> is set and this client has encryption off.</exception>
     public async Task<Room> CreateRoomAsync(string name, string? topic = null, IReadOnlyList<MatrixId>? invite = null,
-        string? alias = null, bool isPublic = false, bool encrypted = false, CancellationToken cancellationToken = default)
+        string? alias = null, bool isPublic = false, bool encrypted = false, bool listInDirectory = false,
+        CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         if (alias != null && (alias.Length == 0 || alias.IndexOfAny(['#', ':']) >= 0))
@@ -1248,7 +1410,7 @@ public sealed class MatrixClient : IAsyncDisposable
         var content = new JsonObject
         {
             ["preset"] = isPublic ? "public_chat" : "private_chat",
-            ["visibility"] = "private",
+            ["visibility"] = listInDirectory ? "public" : "private",
             ["name"] = name,
         };
         if (!string.IsNullOrWhiteSpace(topic))

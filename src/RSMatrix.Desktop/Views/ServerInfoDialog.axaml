@@ -36,6 +36,7 @@
                   Command="{Binding CloseCommand}" ToolTip.Tip="Esc" />
         </Border>
 
+        <ScrollViewer MaxHeight="620">
         <StackPanel Margin="24,22,24,24" Spacing="22">
           <!-- Header: the server and the connection -->
           <Grid ColumnDefinitions="Auto,*">
@@ -84,8 +85,40 @@
                        Text="The server lists no version RSMatrix knows." />
           </StackPanel>
 
+          <!-- Server support contacts (/.well-known/matrix/support) -->
+          <StackPanel Spacing="8" IsVisible="{Binding HasSupport}">
+            <TextBlock Text="Support" FontWeight="SemiBold" />
+            <StackPanel Orientation="Horizontal" Spacing="4" IsVisible="{Binding HasSupportPage}">
+              <Button Classes="link" Content="{Binding SupportPageText}" Click="OnSupportPageClick" />
+              <controls:CopyButton Text="{Binding SupportPageText}" ToolTip.Tip="Copy support page address" />
+            </StackPanel>
+            <ItemsControl ItemsSource="{Binding SupportContacts}" IsVisible="{Binding HasSupportContacts}">
+              <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                  <StackPanel Spacing="8" />
+                </ItemsPanelTemplate>
+              </ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:ServerSupportContactViewModel">
+                  <StackPanel Spacing="2">
+                    <TextBlock Classes="caption secondary" Text="{Binding RoleLabel}" />
+                    <StackPanel Orientation="Horizontal" Spacing="2" IsVisible="{Binding HasUserId}">
+                      <SelectableTextBlock Text="{Binding UserId}" VerticalAlignment="Center" />
+                      <controls:CopyButton Text="{Binding UserId}" ToolTip.Tip="Copy Matrix ID" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Spacing="2" IsVisible="{Binding HasEmailAddress}">
+                      <SelectableTextBlock Text="{Binding EmailAddress}" VerticalAlignment="Center" />
+                      <controls:CopyButton Text="{Binding EmailAddress}" ToolTip.Tip="Copy email address" />
+                    </StackPanel>
+                  </StackPanel>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </StackPanel>
+
           <controls:NoteView Text="{Binding TargetSpecVersionText}" />
         </StackPanel>
+        </ScrollViewer>
       </DockPanel>
     </Border>
   </Panel>

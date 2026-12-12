@@ -653,6 +653,9 @@
     <ContentControl x:Name="DeviceVerificationRequestHost" Grid.ColumnSpan="4" Content="{Binding DeviceVerificationRequest}" />
     <ContentControl x:Name="RecoveryKeyHost" Grid.ColumnSpan="4" Content="{Binding RecoveryKey}" />
     <ContentControl x:Name="ChangePasswordHost" Grid.ColumnSpan="4" Content="{Binding ChangePassword}" />
+    <ContentControl x:Name="AddEmailHost" Grid.ColumnSpan="4" Content="{Binding AddEmail}" />
+    <ContentControl x:Name="DeactivateAccountHost" Grid.ColumnSpan="4" Content="{Binding DeactivateAccount}" />
+    <ContentControl x:Name="CreateRoomHost" Grid.ColumnSpan="4" Content="{Binding CreateRoom}" />
     <Panel Grid.ColumnSpan="4" IsVisible="{Binding Question, Converter={x:Static ObjectConverters.IsNotNull}}">
       <views:QuestionDialog />
     </Panel>

@@ -96,6 +96,9 @@ internal class Capabilities
     [JsonPropertyName("m.set_displayname")]
     public BooleanCapability? SetDisplayName { get; set; }
 
+    [JsonPropertyName("m.3pid_changes")]
+    public BooleanCapability? ThreePidChanges { get; set; }
+
     [JsonPropertyName("m.room_versions")]
     public RoomVersionsCapability? RoomVersions { get; set; }
 
@@ -522,4 +525,79 @@ internal class RoomSummaryResponse : PublicRoomsChunk
 
     [JsonPropertyName("room_version")]
     public string? RoomVersion { get; set; }
+}
+
+internal class RoomAliasesResponse
+{
+    [JsonPropertyName("aliases")]
+    public List<string>? Aliases { get; set; }
+}
+
+internal class DirectoryVisibilityResponse
+{
+    [JsonPropertyName("visibility")]
+    public string? Visibility { get; set; }
+}
+
+internal class UpgradeRoomResponse
+{
+    [JsonPropertyName("replacement_room")]
+    public required string ReplacementRoom { get; set; }
+}
+
+internal class ThreePidsResponse
+{
+    [JsonPropertyName("threepids")]
+    public List<ThreePidEntry>? ThreePids { get; set; }
+}
+
+internal class ThreePidEntry
+{
+    [JsonPropertyName("medium")]
+    public required string Medium { get; set; }
+
+    [JsonPropertyName("address")]
+    public required string Address { get; set; }
+
+    [JsonPropertyName("validated_at")]
+    public long ValidatedAt { get; set; }
+
+    [JsonPropertyName("added_at")]
+    public long AddedAt { get; set; }
+}
+
+internal class RequestTokenResponse
+{
+    [JsonPropertyName("sid")]
+    public required string Sid { get; set; }
+
+    [JsonPropertyName("submit_url")]
+    public string? SubmitUrl { get; set; }
+}
+
+internal class SubmitTokenResponse
+{
+    [JsonPropertyName("success")]
+    public bool Success { get; set; }
+}
+
+internal class WellKnownSupportResponse
+{
+    [JsonPropertyName("contacts")]
+    public List<WellKnownSupportContact>? Contacts { get; set; }
+
+    [JsonPropertyName("support_page")]
+    public string? SupportPage { get; set; }
+}
+
+internal class WellKnownSupportContact
+{
+    [JsonPropertyName("role")]
+    public string? Role { get; set; }
+
+    [JsonPropertyName("matrix_id")]
+    public string? MatrixId { get; set; }
+
+    [JsonPropertyName("email_address")]
+    public string? EmailAddress { get; set; }
 }

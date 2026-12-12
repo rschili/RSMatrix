@@ -87,8 +87,10 @@ public class MembershipTests
         await using var chat = new ChatViewModel(session, _ => { });
 
         chat.AskToCreateRoomCommand.Execute(null);
-        chat.Question!.InputText = " Lounge ";
-        await chat.AnswerCommand.ExecuteAsync(Choice(chat, "Create"));
+        var dialog = chat.CreateRoom!;
+        dialog.Name = " Lounge ";
+        await dialog.CreateCommand.ExecuteAsync(null);
+        await Assert.That(chat.CreateRoom).IsNull();
         await Assert.That(session.Answers).IsEquivalentTo(["create Lounge"]);
 
         chat.Apply(new RoomJoined(Lounge, null));
@@ -270,9 +272,9 @@ public class MembershipTests
             return Design.RoomId;
         }
 
-        public override async Task<string> CreateRoomAsync(string name, CancellationToken cancellationToken)
+        public override async Task<string> CreateRoomAsync(CreateRoomRequest request, CancellationToken cancellationToken)
         {
-            await Answer($"create {name}");
+            await Answer($"create {request.Name}");
             return Lounge.RoomId;
         }
 

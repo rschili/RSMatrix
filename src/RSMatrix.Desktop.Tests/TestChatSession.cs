@@ -92,6 +92,17 @@ internal class TestChatSession : IChatSession
     public virtual bool CanChangePassword => true;
     public virtual Task ChangePasswordAsync(string currentPassword, string newPassword, bool signOutOtherDevices, CancellationToken cancellationToken)
         => Task.CompletedTask;
+    public virtual bool CanChangeContactAddresses => true;
+    public virtual Task<IReadOnlyList<ChatContactAddress>> GetContactAddressesAsync(CancellationToken cancellationToken)
+        => Task.FromResult<IReadOnlyList<ChatContactAddress>>([]);
+    public virtual Task<IEmailVerification> StartAddEmailAsync(string email, CancellationToken cancellationToken)
+        => throw new NotSupportedException();
+    public virtual Task RemoveContactAddressAsync(ChatContactAddress contact, CancellationToken cancellationToken)
+        => Task.CompletedTask;
+    public virtual Task DeactivateAccountAsync(string currentPassword, bool erase, CancellationToken cancellationToken)
+        => Task.CompletedTask;
+    public virtual Task<ChatServerSupport?> GetServerSupportAsync(CancellationToken cancellationToken)
+        => Task.FromResult<ChatServerSupport?>(null);
 
     public virtual bool HasRecoveryKey => true;
     public virtual Task<string> SetUpEncryptionAsync(CancellationToken cancellationToken = default) => throw new NotSupportedException();
@@ -112,7 +123,24 @@ internal class TestChatSession : IChatSession
         => Task.FromResult(new ChatPublicRoomsPage([], TotalEstimate: 0, HasMore: false, NextPage: null));
     public virtual Task<string> JoinRoomAsync(string roomIdAliasOrLink, CancellationToken cancellationToken) => throw new NotSupportedException();
     public virtual Task<string> JoinReplacementRoomAsync(string roomId, CancellationToken cancellationToken) => throw new NotSupportedException();
-    public virtual Task<string> CreateRoomAsync(string name, CancellationToken cancellationToken) => throw new NotSupportedException();
+    public virtual string? DefaultRoomVersion => null;
+    public virtual string ServerDomain => "example.org";
+    public virtual Task<string> CreateRoomAsync(CreateRoomRequest request, CancellationToken cancellationToken) => throw new NotSupportedException();
+    public virtual Task SetRoomNameAsync(string roomId, string? name, CancellationToken cancellationToken) => Task.CompletedTask;
+    public virtual Task SetRoomTopicAsync(string roomId, string? topic, CancellationToken cancellationToken) => Task.CompletedTask;
+    public virtual Task SetRoomAvatarAsync(string roomId, EncodedImage picture, CancellationToken cancellationToken) => Task.CompletedTask;
+    public virtual Task RemoveRoomAvatarAsync(string roomId, CancellationToken cancellationToken) => Task.CompletedTask;
+    public virtual Task<IReadOnlyList<string>> GetRoomLocalAliasesAsync(string roomId, CancellationToken cancellationToken)
+        => Task.FromResult<IReadOnlyList<string>>([]);
+    public virtual Task<string> AddRoomAliasAsync(string roomId, string localpart, CancellationToken cancellationToken)
+        => Task.FromResult($"#{localpart}:{ServerDomain}");
+    public virtual Task RemoveRoomAliasAsync(string roomId, string alias, CancellationToken cancellationToken) => Task.CompletedTask;
+    public virtual Task SetRoomCanonicalAliasAsync(string roomId, string? alias, IReadOnlyList<string> altAliases, CancellationToken cancellationToken)
+        => Task.CompletedTask;
+    public virtual Task<bool> IsRoomListedInDirectoryAsync(string roomId, CancellationToken cancellationToken) => Task.FromResult(false);
+    public virtual Task SetRoomListedInDirectoryAsync(string roomId, bool listed, CancellationToken cancellationToken) => Task.CompletedTask;
+    public virtual Task<string> UpgradeRoomAsync(string roomId, string newVersion, CancellationToken cancellationToken)
+        => throw new NotSupportedException();
     public virtual Task<string> OpenDirectChatAsync(string userId, CancellationToken cancellationToken) => throw new NotSupportedException();
     public virtual Task LeaveRoomAsync(string roomId, CancellationToken cancellationToken) => Task.CompletedTask;
     public virtual Task SetFavouriteAsync(string roomId, bool isFavourite, CancellationToken cancellationToken) => Task.CompletedTask;

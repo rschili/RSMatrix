@@ -50,6 +50,18 @@
     <DataTemplate DataType="vm:ChangePasswordViewModel">
       <views:ChangePasswordDialog />
     </DataTemplate>
+    <DataTemplate DataType="vm:AddEmailViewModel">
+      <views:AddEmailDialog />
+    </DataTemplate>
+    <DataTemplate DataType="vm:DeactivateAccountViewModel">
+      <views:DeactivateAccountDialog />
+    </DataTemplate>
+    <DataTemplate DataType="vm:ForgotPasswordViewModel">
+      <views:ForgotPasswordDialog />
+    </DataTemplate>
+    <DataTemplate DataType="vm:CreateRoomViewModel">
+      <views:CreateRoomDialog />
+    </DataTemplate>
     <!-- A person in a settings list, with one action -->
     <DataTemplate DataType="vm:PersonRowViewModel">
       <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12" Margin="0,6">

@@ -15,15 +15,17 @@ public sealed partial class LoginViewModel : ObservableObject
     private readonly Action<IChatSession> _onConnected;
     private readonly Action _onSettingsRequested;
     private readonly Action _onAboutRequested;
+    private readonly Action<string?>? _onForgotPasswordRequested;
 
     public LoginViewModel(LocalData localData, ILoggerFactory loggerFactory, Action<IChatSession> onConnected, Action onSettingsRequested,
-        Action onAboutRequested)
+        Action onAboutRequested, Action<string?>? onForgotPasswordRequested = null)
     {
         _localData = localData;
         _loggerFactory = loggerFactory;
         _onConnected = onConnected;
         _onSettingsRequested = onSettingsRequested;
         _onAboutRequested = onAboutRequested;
+        _onForgotPasswordRequested = onForgotPasswordRequested;
         var settings = localData.LoadSettings();
         UserId = settings.LastUserId ?? "";
         Homeserver = settings.LastHomeserver ?? "";
@@ -54,6 +56,11 @@ public sealed partial class LoginViewModel : ObservableObject
     [ObservableProperty]
     public partial string? ErrorMessage { get; set; }
 
+    [ObservableProperty]
+    public partial string? NoticeMessage { get; set; }
+
+    public bool CanForgotPassword => _onForgotPasswordRequested != null;
+
     /// <summary>True while signing in or resuming the stored session.</summary>
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(SignInCommand))]
@@ -65,6 +72,7 @@ public sealed partial class LoginViewModel : ObservableObject
     private async Task SignInAsync(CancellationToken cancellationToken)
     {
         ErrorMessage = null;
+        NoticeMessage = null;
         var userId = NormalizeUserId(UserId);
         if (!userId.StartsWith('@') || !userId.Contains(':'))
         {
@@ -153,6 +161,27 @@ public sealed partial class LoginViewModel : ObservableObject
 
     [RelayCommand]
     private void OpenAbout() => _onAboutRequested();
+
+    [RelayCommand]
+    private void OpenForgotPassword()
+    {
+        string? server = Homeserver.Trim() is { Length: > 0 } hs ? hs : null;
+        if (server == null)
+        {
+            var user = NormalizeUserId(UserId);
+            var colon = user.IndexOf(':');
+            if (colon >= 0 && colon + 1 < user.Length)
+                server = user[(colon + 1)..];
+        }
+        _onForgotPasswordRequested?.Invoke(server);
+    }
+
+    public void OnPasswordReset()
+    {
+        Password = "";
+        ErrorMessage = null;
+        NoticeMessage = "Your password was reset. Sign in with your new password.";
+    }
 
     /// <summary>Stops a running sign-in or resume.</summary>
     [RelayCommand]

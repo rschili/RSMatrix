@@ -48,7 +48,7 @@ public sealed class Room
     /// <summary>The room's avatar as an mxc:// URI.</summary>
     public string? AvatarUrl { get; internal set; }
     public MatrixId? CanonicalAlias { get; internal set; }
-    public List<MatrixId>? AltAliases { get; internal set; }
+    public IReadOnlyList<MatrixId> AltAliases { get; internal set; } = [];
 
     public int JoinedMemberCount { get; internal set; }
     public int InvitedMemberCount { get; internal set; }
@@ -224,6 +224,15 @@ public sealed class Room
                 _ => HistoryVisibility.Shared,
             }
             : HistoryVisibility.Shared;
+
+    /// <summary>The room's version from <c>m.room.create</c>, defaulting to <c>"1"</c> when omitted.</summary>
+    public string RoomVersion
+        => StateEvents.GetValueOrDefault(("m.room.create", "")) is { } e &&
+            e.Content.ValueKind == JsonValueKind.Object &&
+            e.Content.TryGetProperty("room_version", out var value) && value.ValueKind == JsonValueKind.String &&
+            !string.IsNullOrEmpty(value.GetString())
+            ? value.GetString()!
+            : "1";
 
     /// <summary>Who can join the room, from m.room.join_rules. Changes come as <see cref="RoomChange.JoinRule"/>.</summary>
     public JoinRule JoinRule
@@ -663,6 +672,161 @@ public sealed class Room
         return isWanted
             ? MatrixHelper.PutRoomTagAsync(Client.HttpClientParameters, userId, RoomId, tag, cancellationToken)
             : MatrixHelper.DeleteRoomTagAsync(Client.HttpClientParameters, userId, RoomId, tag, cancellationToken);
+    }
+
+    /// <summary>
+    /// Sets the room's name (<c>m.room.name</c>), or clears it when <paramref name="name"/> is null or blank.
+    /// Needs <see cref="RoomPermissions.ChangeName"/>. Returns once the sync has the change.
+    /// </summary>
+    public async Task SetNameAsync(string? name, CancellationToken cancellationToken = default)
+    {
+        var expected = string.IsNullOrWhiteSpace(name) ? null : name;
+        if (Name == expected)
+            return;
+        await MatrixHelper.PutStateEventAsync(Client.HttpClientParameters, RoomId, "m.room.name", "",
+            new JsonObject { ["name"] = expected ?? "" }, cancellationToken).ConfigureAwait(false);
+        await Client.WaitForSyncAsync(() => Name == expected, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Sets the room's topic (<c>m.room.topic</c>), or clears it when <paramref name="topic"/> is null or blank.
+    /// Needs <see cref="RoomPermissions.ChangeTopic"/>. Returns once the sync has the change.
+    /// </summary>
+    public async Task SetTopicAsync(string? topic, CancellationToken cancellationToken = default)
+    {
+        var expected = string.IsNullOrWhiteSpace(topic) ? null : topic;
+        if (Topic == expected)
+            return;
+        await MatrixHelper.PutStateEventAsync(Client.HttpClientParameters, RoomId, "m.room.topic", "",
+            new JsonObject { ["topic"] = expected ?? "" }, cancellationToken).ConfigureAwait(false);
+        await Client.WaitForSyncAsync(() => Topic == expected, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Uploads a picture and sets it as the room's avatar (<c>m.room.avatar</c>). The SDK doesn't resize images.
+    /// Needs <see cref="RoomPermissions.ChangeAvatar"/>. Returns once the sync has the change.
+    /// </summary>
+    /// <exception cref="MatrixResponseException">M_TOO_LARGE: the picture is over <see cref="MatrixClient.MaxUploadSize"/>.</exception>
+    public async Task SetAvatarAsync(Stream content, string mimeType, string? fileName = null, CancellationToken cancellationToken = default)
+    {
+        var (file, _) = await MediaHelper.UploadAsync(Client.HttpClientParameters, content, mimeType, fileName, encrypt: false,
+            Client.MaxUploadSize, cancellationToken).ConfigureAwait(false);
+        var url = file.Uri.ToString();
+        await MatrixHelper.PutStateEventAsync(Client.HttpClientParameters, RoomId, "m.room.avatar", "",
+            new JsonObject { ["url"] = url }, cancellationToken).ConfigureAwait(false);
+        await Client.WaitForSyncAsync(() => AvatarUrl == url, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Removes the room's avatar (<c>m.room.avatar</c>). Needs <see cref="RoomPermissions.ChangeAvatar"/>.
+    /// Returns once the sync has the change.
+    /// </summary>
+    public async Task RemoveAvatarAsync(CancellationToken cancellationToken = default)
+    {
+        if (AvatarUrl == null)
+            return;
+        await MatrixHelper.PutStateEventAsync(Client.HttpClientParameters, RoomId, "m.room.avatar", "",
+            new JsonObject(), cancellationToken).ConfigureAwait(false);
+        await Client.WaitForSyncAsync(() => AvatarUrl == null, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Lists the room addresses maintained by the current user's homeserver for this room.</summary>
+    public async Task<IReadOnlyList<MatrixId>> GetLocalAliasesAsync(CancellationToken cancellationToken = default)
+    {
+        var response = await MatrixHelper.GetLocalAliasesAsync(Client.HttpClientParameters, RoomId, cancellationToken).ConfigureAwait(false);
+        return response.Aliases?
+            .Select(a => RoomAlias.TryParse(a, out var id) ? id : null)
+            .Where(id => id != null)
+            .Select(id => id!)
+            .ToList() ?? [];
+    }
+
+    /// <summary>
+    /// Creates a new local room address on the current user's homeserver pointing at this room, and returns it.
+    /// </summary>
+    /// <param name="localpart">The address without # and server, like "design" for #design:example.org.</param>
+    public async Task<MatrixId> AddAliasAsync(string localpart, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrEmpty(localpart) || localpart.IndexOfAny(['#', ':']) >= 0)
+            throw new ArgumentException("Pass the address without # and server, like \"design\".", nameof(localpart));
+        if (!RoomAlias.TryParse($"#{localpart}:{Client.CurrentUser.UserId.Domain}", out var alias) || alias == null)
+            throw new ArgumentException("The address isn't a valid Matrix room alias.", nameof(localpart));
+        await MatrixHelper.PutRoomAliasAsync(Client.HttpClientParameters, alias, RoomId, cancellationToken).ConfigureAwait(false);
+        return alias;
+    }
+
+    /// <summary>Removes a room address from the directory on the current user's homeserver.</summary>
+    public Task RemoveAliasAsync(MatrixId alias, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(alias);
+        if (alias.Kind != IdKind.RoomAlias)
+            throw new ArgumentException("Expected a room alias starting with #.", nameof(alias));
+        return MatrixHelper.DeleteRoomAliasAsync(Client.HttpClientParameters, alias, cancellationToken);
+    }
+
+    /// <summary>
+    /// Sets the room's canonical address and optional alternative addresses (<c>m.room.canonical_alias</c>).
+    /// Pass null for <paramref name="alias"/> to clear the canonical address; omitted or empty <paramref name="altAliases"/>
+    /// clears alternative addresses. Needs <see cref="RoomPermissions.ChangeCanonicalAlias"/>. Returns once the sync has the change.
+    /// </summary>
+    public async Task SetCanonicalAliasAsync(MatrixId? alias, IReadOnlyList<MatrixId>? altAliases = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (alias != null && alias.Kind != IdKind.RoomAlias)
+            throw new ArgumentException("Expected a room alias starting with #.", nameof(alias));
+        List<MatrixId> expectedAlt = [];
+        if (altAliases != null)
+        {
+            foreach (var alt in altAliases)
+            {
+                ArgumentNullException.ThrowIfNull(alt, nameof(altAliases));
+                if (alt.Kind != IdKind.RoomAlias)
+                    throw new ArgumentException("Expected room aliases starting with #.", nameof(altAliases));
+                if (!expectedAlt.Contains(alt))
+                    expectedAlt.Add(alt);
+            }
+        }
+        if (Equals(CanonicalAlias, alias) && AltAliases.SequenceEqual(expectedAlt))
+            return;
+
+        JsonObject content = [];
+        if (alias != null)
+            content["alias"] = alias.Full;
+        if (expectedAlt.Count > 0)
+            content["alt_aliases"] = new JsonArray([.. expectedAlt.Select(a => (JsonNode)a.Full)]);
+        await MatrixHelper.PutStateEventAsync(Client.HttpClientParameters, RoomId, "m.room.canonical_alias", "", content, cancellationToken)
+            .ConfigureAwait(false);
+        await Client.WaitForSyncAsync(() => Equals(CanonicalAlias, alias) && AltAliases.SequenceEqual(expectedAlt), cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>Returns whether this room is listed in the current user's homeserver's public room directory.</summary>
+    public async Task<bool> IsListedInDirectoryAsync(CancellationToken cancellationToken = default)
+    {
+        var response = await MatrixHelper.GetDirectoryVisibilityAsync(Client.HttpClientParameters, RoomId, cancellationToken)
+            .ConfigureAwait(false);
+        return string.Equals(response.Visibility, "public", StringComparison.Ordinal);
+    }
+
+    /// <summary>Publishes or removes this room from the current user's homeserver's public room directory.</summary>
+    public Task SetListedInDirectoryAsync(bool listed, CancellationToken cancellationToken = default)
+        => MatrixHelper.PutDirectoryVisibilityAsync(Client.HttpClientParameters, RoomId, listed, cancellationToken);
+
+    /// <summary>
+    /// Upgrades the room to a new room version and returns the replacement room once the sync has delivered it and
+    /// marked this room as <see cref="IsReplaced"/>. Needs <see cref="RoomPermissions.Upgrade"/>.
+    /// </summary>
+    public async Task<Room> UpgradeAsync(string newVersion, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(newVersion);
+        var response = await MatrixHelper.PostUpgradeRoomAsync(Client.HttpClientParameters, RoomId, newVersion, cancellationToken)
+            .ConfigureAwait(false);
+        if (!Models.RoomId.TryParse(response.ReplacementRoom, out var replacementId) || replacementId == null)
+            throw new InvalidOperationException($"The server upgraded the room to an invalid room ID: {response.ReplacementRoom}");
+        await Client.WaitForSyncAsync(
+            () => Client.KnownRooms.TryGetValue(replacementId.Full, out var replacement) && replacement.IsJoined && IsReplaced,
+            cancellationToken).ConfigureAwait(false);
+        return Client.KnownRooms[replacementId.Full];
     }
 
     /// <summary>

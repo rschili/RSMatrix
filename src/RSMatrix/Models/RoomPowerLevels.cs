@@ -78,7 +78,12 @@ public sealed record RoomPowerLevels
             ChangePowerLevels: May("m.room.power_levels", isState: true),
             ChangeHistoryVisibility: May("m.room.history_visibility", isState: true),
             ChangeJoinRules: May("m.room.join_rules", isState: true),
-            PinMessages: May("m.room.pinned_events", isState: true))
+            PinMessages: May("m.room.pinned_events", isState: true),
+            ChangeName: May("m.room.name", isState: true),
+            ChangeTopic: May("m.room.topic", isState: true),
+            ChangeAvatar: May("m.room.avatar", isState: true),
+            ChangeCanonicalAlias: May("m.room.canonical_alias", isState: true),
+            Upgrade: May("m.room.tombstone", isState: true))
         {
             PowerLevels = this,
             OwnLevel = level,
@@ -217,7 +222,12 @@ public sealed record RoomPermissions(
     bool ChangePowerLevels,
     bool ChangeHistoryVisibility,
     bool ChangeJoinRules,
-    bool PinMessages)
+    bool PinMessages,
+    bool ChangeName = false,
+    bool ChangeTopic = false,
+    bool ChangeAvatar = false,
+    bool ChangeCanonicalAlias = false,
+    bool Upgrade = false)
 {
     internal RoomPowerLevels PowerLevels { get; init; } = new();
     internal long OwnLevel { get; init; }

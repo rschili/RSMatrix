@@ -22,6 +22,7 @@
       <Button Classes="link" HorizontalAlignment="Center" Content="Cancel" Command="{Binding ResumingLogin.CancelCommand, FallbackValue={x:Null}}" />
     </StackPanel>
     <ContentControl Content="{Binding Login}" />
+    <ContentControl Content="{Binding ForgotPassword}" />
     <ContentControl Content="{Binding Settings}" />
     <ContentControl Content="{Binding About}" />
   </Panel>

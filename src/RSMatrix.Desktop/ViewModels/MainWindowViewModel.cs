@@ -46,6 +46,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [ObservableProperty]
     public partial AboutViewModel? About { get; private set; }
 
+    [ObservableProperty]
+    public partial ForgotPasswordViewModel? ForgotPassword { get; private set; }
+
     /// <summary>
     /// Applies command line options: a prefilled login that signs in right away. Otherwise resumes the
     /// stored session of the last user, and asks to sign in when there is none.
@@ -117,6 +120,23 @@ public sealed partial class MainWindowViewModel : ObservableObject
     }
 
     private void OpenAbout() => About ??= new AboutViewModel(() => About = null);
+
+    private void OpenForgotPassword(string? initialServer)
+    {
+        if (ForgotPassword != null)
+            return;
+        ForgotPasswordViewModel? dialog = null;
+        dialog = new ForgotPasswordViewModel(
+            initialServer,
+            (server, email, ct) => Matrix.MatrixChatSession.StartPasswordResetAsync(server, email, _loggerFactory.CreateLogger<MatrixClient>(), ct),
+            () => Login?.OnPasswordReset(),
+            () =>
+            {
+                if (ForgotPassword == dialog)
+                    ForgotPassword = null;
+            });
+        ForgotPassword = dialog;
+    }
 
     private void CloseSettings(SettingsDialogResult? result)
     {
@@ -211,5 +231,5 @@ public sealed partial class MainWindowViewModel : ObservableObject
             Login.ShowError(error);
     }
 
-    private LoginViewModel CreateLogin() => new(_localData, _loggerFactory, OpenSession, OpenSettings, OpenAbout);
+    private LoginViewModel CreateLogin() => new(_localData, _loggerFactory, OpenSession, OpenSettings, OpenAbout, OpenForgotPassword);
 }

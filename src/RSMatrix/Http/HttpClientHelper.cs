@@ -45,12 +45,13 @@ internal record HttpClientParameters
 internal static class HttpClientHelper
 {
     /// <param name="cancellationToken">Cancels this request in addition to the client's own token.</param>
+    /// <param name="isExpectedError">Errors the caller handles itself, logged as information instead of as errors.</param>
     public static async Task<TResponse> SendAsync<TResponse>(HttpClientParameters parameters, string path, HttpMethod? method = null, HttpContent? content = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, Func<MatrixResponseException, bool>? isExpectedError = null)
     {
         using var linked = Link(parameters, cancellationToken);
         cancellationToken = linked?.Token ?? parameters.CancellationToken;
-        using var response = await SendRequestAsync(parameters, path, method, content, cancellationToken).ConfigureAwait(false);
+        using var response = await SendRequestAsync(parameters, path, method, content, cancellationToken, isExpectedError: isExpectedError).ConfigureAwait(false);
         return await ReadJsonAsync<TResponse>(parameters, path, response, cancellationToken).ConfigureAwait(false);
     }
 

@@ -185,6 +185,24 @@ public interface IChatSession : IAsyncDisposable
     /// </summary>
     Task ChangePasswordAsync(string currentPassword, string newPassword, bool signOutOtherDevices, CancellationToken cancellationToken);
 
+    /// <summary>Whether the server lets the user add or remove contact addresses (emails).</summary>
+    bool CanChangeContactAddresses { get; }
+
+    /// <summary>Contact addresses (emails, phone numbers) attached to this account on the homeserver.</summary>
+    Task<IReadOnlyList<ChatContactAddress>> GetContactAddressesAsync(CancellationToken cancellationToken);
+
+    /// <summary>Starts verifying an email address to attach to the account.</summary>
+    Task<IEmailVerification> StartAddEmailAsync(string email, CancellationToken cancellationToken);
+
+    /// <summary>Removes an attached contact address from the account.</summary>
+    Task RemoveContactAddressAsync(ChatContactAddress contact, CancellationToken cancellationToken);
+
+    /// <summary>Permanently deactivates the account and clears local session data.</summary>
+    Task DeactivateAccountAsync(string currentPassword, bool erase, CancellationToken cancellationToken);
+
+    /// <summary>Fetches server administrator contacts and support page, or null when not published.</summary>
+    Task<ChatServerSupport?> GetServerSupportAsync(CancellationToken cancellationToken);
+
     /// <summary>The user's devices, this one first, then by last activity.</summary>
     Task<IReadOnlyList<ChatDevice>> GetDevicesAsync(CancellationToken cancellationToken);
 
@@ -258,8 +276,26 @@ public interface IChatSession : IAsyncDisposable
     /// </summary>
     Task<string> JoinReplacementRoomAsync(string roomId, CancellationToken cancellationToken);
 
-    /// <summary>Creates a private room and returns its ID. The room comes as <see cref="RoomJoined"/>.</summary>
-    Task<string> CreateRoomAsync(string name, CancellationToken cancellationToken);
+    /// <summary>Creates a room and returns its ID. The room comes as <see cref="RoomJoined"/>.</summary>
+    Task<string> CreateRoomAsync(CreateRoomRequest request, CancellationToken cancellationToken);
+
+    /// <summary>The server's default version for new rooms, or null when the server didn't report one.</summary>
+    string? DefaultRoomVersion { get; }
+
+    /// <summary>The current user's homeserver domain, like "example.org", used to display local room addresses.</summary>
+    string ServerDomain { get; }
+
+    Task SetRoomNameAsync(string roomId, string? name, CancellationToken cancellationToken);
+    Task SetRoomTopicAsync(string roomId, string? topic, CancellationToken cancellationToken);
+    Task SetRoomAvatarAsync(string roomId, EncodedImage picture, CancellationToken cancellationToken);
+    Task RemoveRoomAvatarAsync(string roomId, CancellationToken cancellationToken);
+    Task<IReadOnlyList<string>> GetRoomLocalAliasesAsync(string roomId, CancellationToken cancellationToken);
+    Task<string> AddRoomAliasAsync(string roomId, string localpart, CancellationToken cancellationToken);
+    Task RemoveRoomAliasAsync(string roomId, string alias, CancellationToken cancellationToken);
+    Task SetRoomCanonicalAliasAsync(string roomId, string? alias, IReadOnlyList<string> altAliases, CancellationToken cancellationToken);
+    Task<bool> IsRoomListedInDirectoryAsync(string roomId, CancellationToken cancellationToken);
+    Task SetRoomListedInDirectoryAsync(string roomId, bool listed, CancellationToken cancellationToken);
+    Task<string> UpgradeRoomAsync(string roomId, string newVersion, CancellationToken cancellationToken);
 
     /// <summary>
     /// Returns the ID of the direct chat with the user, or creates one, invites them and returns its ID. A new chat is
@@ -416,12 +452,17 @@ public enum ChatRole
     Creator,
 }
 
+public sealed record CreateRoomRequest(string Name, string? Topic = null, bool IsPublic = false,
+    string? AliasLocalpart = null, bool ListInDirectory = false, IReadOnlyList<string>? InviteUserIds = null);
+
 /// <summary>What the current user may do in a room.</summary>
 public sealed record ChatRoomPermissions(bool SendMessages, bool SendReactions, bool Invite, bool DeleteOthersMessages,
-    bool ChangeHistoryVisibility, bool ChangeJoinRules = true, bool PinMessages = true)
+    bool ChangeHistoryVisibility, bool ChangeJoinRules = true, bool PinMessages = true,
+    bool ChangeName = true, bool ChangeTopic = true, bool ChangeAvatar = true, bool ChangeCanonicalAlias = true, bool Upgrade = true)
 {
     public static ChatRoomPermissions All { get; } = new(SendMessages: true, SendReactions: true, Invite: true, DeleteOthersMessages: true,
-        ChangeHistoryVisibility: true, ChangeJoinRules: true, PinMessages: true);
+        ChangeHistoryVisibility: true, ChangeJoinRules: true, PinMessages: true,
+        ChangeName: true, ChangeTopic: true, ChangeAvatar: true, ChangeCanonicalAlias: true, Upgrade: true);
 }
 
 public enum PresenceState
@@ -455,6 +496,14 @@ public sealed record ChatRoomInfo(string RoomId, string Name, bool IsEncrypted, 
     public string? Topic { get; init; }
     /// <summary>The room's main address, like #rsmatrix:example.org, or null when it has none.</summary>
     public string? Alias { get; init; }
+    /// <summary>Alternative room addresses from <c>m.room.canonical_alias</c>.</summary>
+    public IReadOnlyList<string> AltAliases { get; init; } = [];
+    /// <summary>The room's explicit name from <c>m.room.name</c> (empty string when unset on the server; null in test fixtures falls back to <see cref="Name"/>).</summary>
+    public string? ExplicitName { get; init; }
+    /// <summary>The room's own picture from <c>m.room.avatar</c>, distinct from a DM peer's avatar.</summary>
+    public string? RoomAvatarUrl { get; init; }
+    /// <summary>The room version from <c>m.room.create</c>, defaulting to "1".</summary>
+    public string RoomVersion { get; init; } = "1";
     /// <summary>The room was upgraded and continues in a new room, which the user hasn't joined yet.</summary>
     public bool IsUpgraded { get; init; }
     public ChatNotificationMode NotificationMode { get; init; }
@@ -593,6 +642,40 @@ public enum ConnectionState
     /// <summary>The server's administrator locked the account. The detail says why; the stored session stays.</summary>
     Locked,
 }
+
+public enum ChatContactKind
+{
+    Email,
+    Phone,
+    Other,
+}
+
+public sealed record ChatContactAddress(ChatContactKind Kind, string Address)
+{
+    internal object? Native { get; init; }
+}
+
+public interface IEmailVerification
+{
+    string Email { get; }
+    bool RequiresCode { get; }
+    Task ResendAsync(CancellationToken cancellationToken);
+    Task SubmitCodeAsync(string code, CancellationToken cancellationToken);
+    Task CompleteAsync(string currentPassword, CancellationToken cancellationToken);
+}
+
+public interface IPasswordReset : IDisposable
+{
+    string Email { get; }
+    bool RequiresCode { get; }
+    Task ResendAsync(CancellationToken cancellationToken);
+    Task SubmitCodeAsync(string code, CancellationToken cancellationToken);
+    Task CompleteAsync(string newPassword, bool signOutOtherDevices, CancellationToken cancellationToken);
+}
+
+public sealed record ChatServerSupport(Uri? SupportPage, IReadOnlyList<ChatServerContact> Contacts);
+
+public sealed record ChatServerContact(string Role, string? UserId, string? EmailAddress);
 
 public abstract record ChatEvent;
 

@@ -16,16 +16,23 @@ public sealed partial class ProfileViewModel : ObservableObject
     private readonly CancellationToken _cancellationToken;
     private readonly Action _onSaved;
     private readonly Action? _openChangePassword;
+    private readonly Action? _openAddEmail;
+    private readonly Action? _openDeactivateAccount;
+    private readonly Action<QuestionViewModel>? _ask;
     private bool _removePicture;
 
     public ProfileViewModel(IChatSession session, CancellationToken cancellationToken, Action onSaved,
-        Action? openChangePassword = null)
+        Action? openChangePassword = null, Action? openAddEmail = null, Action? openDeactivateAccount = null,
+        Action<QuestionViewModel>? ask = null)
     {
         _session = session;
         _saved = session.CurrentUser;
         _cancellationToken = cancellationToken;
         _onSaved = onSaved;
         _openChangePassword = openChangePassword;
+        _openAddEmail = openAddEmail;
+        _openDeactivateAccount = openDeactivateAccount;
+        _ask = ask;
         DisplayName = _saved.DisplayName;
     }
 
@@ -35,6 +42,86 @@ public sealed partial class ProfileViewModel : ObservableObject
 
     [RelayCommand]
     private void ChangePassword() => _openChangePassword?.Invoke();
+
+    public bool CanChangeContactAddresses => _session.CanChangeContactAddresses;
+
+    public bool CanAddEmail => CanChangeContactAddresses && _openAddEmail != null;
+
+    [RelayCommand]
+    private void AddEmail() => _openAddEmail?.Invoke();
+
+    public bool CanDeactivateAccount => _openDeactivateAccount != null;
+
+    [RelayCommand]
+    private void DeactivateAccount() => _openDeactivateAccount?.Invoke();
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasNoContactAddresses))]
+    public partial IReadOnlyList<ContactAddressRowViewModel> ContactAddresses { get; private set; } = [];
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasNoContactAddresses))]
+    public partial bool IsLoadingContacts { get; private set; }
+
+    [ObservableProperty]
+    public partial string? ContactsErrorText { get; private set; }
+
+    public bool HasNoContactAddresses => !IsLoadingContacts && ContactAddresses.Count == 0 && ContactsErrorText == null;
+
+    internal async Task LoadContactAddressesAsync()
+    {
+        if (!CanChangeContactAddresses)
+            return;
+        IsLoadingContacts = true;
+        ContactsErrorText = null;
+        try
+        {
+            var addresses = await _session.GetContactAddressesAsync(_cancellationToken);
+            ContactAddresses = addresses.Select(a => new ContactAddressRowViewModel(a, AskToRemoveContact)).ToList();
+        }
+        catch (OperationCanceledException) when (_cancellationToken.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            ContactsErrorText = $"Couldn't load contact addresses: {ex.Message}";
+        }
+        finally
+        {
+            IsLoadingContacts = false;
+        }
+    }
+
+    private void AskToRemoveContact(ContactAddressRowViewModel row)
+    {
+        if (_ask == null)
+        {
+            _ = RemoveContactAsync(row.Contact);
+            return;
+        }
+        _ask(new QuestionViewModel($"Remove {row.Contact.Address}?",
+            "This contact address will no longer be associated with your account on this server.",
+            [QuestionChoice.Cancel(), new("Remove", () => RemoveContactAsync(row.Contact), IsAccent: true)]));
+    }
+
+    private async Task RemoveContactAsync(ChatContactAddress contact)
+    {
+        ContactsErrorText = null;
+        try
+        {
+            await _session.RemoveContactAddressAsync(contact, _cancellationToken);
+        }
+        catch (OperationCanceledException) when (_cancellationToken.IsCancellationRequested)
+        {
+            return;
+        }
+        catch (Exception ex)
+        {
+            ContactsErrorText = $"Couldn't remove {contact.Address}: {ex.Message}";
+            return;
+        }
+        await LoadContactAddressesAsync();
+    }
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(SaveCommand))]
@@ -115,4 +202,24 @@ public sealed partial class ProfileViewModel : ObservableObject
             IsSaving = false;
         }
     }
+}
+
+/// <summary>One attached email address or phone number on the Profile page.</summary>
+public sealed partial class ContactAddressRowViewModel(ChatContactAddress contact, Action<ContactAddressRowViewModel> remove)
+{
+    public ChatContactAddress Contact => contact;
+
+    public string Address => contact.Address;
+
+    public string? KindLabel => contact.Kind switch
+    {
+        ChatContactKind.Phone => "Phone",
+        ChatContactKind.Other => "Other",
+        _ => null,
+    };
+
+    public bool HasKindLabel => KindLabel != null;
+
+    [RelayCommand]
+    private void Remove() => remove(this);
 }

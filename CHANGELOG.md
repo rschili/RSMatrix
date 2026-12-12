@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 - Desktop app: message filters can be limited to a specific Matrix user ID.
+- Room creation and room management: create private or public rooms, edit room name, topic and picture, manage room addresses, publish or remove rooms from the server's public directory, and upgrade rooms to newer room versions.
+- Contact email addresses on the homeserver
+- Password reset by email on password servers ("Forgot password…" on the sign-in screen and `MatrixClient.StartPasswordResetAsync`).
+- Account deactivation
+- Server support information (`/.well-known/matrix/support`)
 
 ### Fixed
 - Desktop app: the red "New" marker works correctly at startup.

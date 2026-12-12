@@ -1,23 +1,34 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using RSMatrix.Desktop.Chat;
+using RSMatrix.Desktop.Content;
 
 namespace RSMatrix.Desktop.ViewModels;
 
 /// <summary>
-/// Room settings: who is invited and who is banned, and who can read the history. List actions apply right away after a
-/// confirmation, the history setting right away.
+/// Room settings: general details and upgrade, access and public directory listing, room addresses, history visibility,
+/// invited users and bans.
 /// </summary>
 public sealed partial class RoomSettingsViewModel : ObservableObject
 {
+    internal const int PictureSize = 512;
+
     private readonly ChatViewModel _chat;
     private readonly Action _close;
+    private string _savedName;
+    private string _savedTopic;
+    private bool _removePicture;
+    private IReadOnlyList<string> _localAliasNames = [];
 
     public RoomSettingsViewModel(ChatViewModel chat, RoomViewModel room, Action close)
     {
         _chat = chat;
         Room = room;
         _close = close;
+        _savedName = room.ExplicitName;
+        _savedTopic = room.Topic ?? "";
+        RoomName = _savedName;
+        RoomTopic = _savedTopic;
         _historyVisibility = room.HistoryVisibility;
         _joinRule = room.JoinRule;
         room.PropertyChanged += OnRoomChanged;
@@ -25,18 +36,225 @@ public sealed partial class RoomSettingsViewModel : ObservableObject
 
     private void OnRoomChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(RoomViewModel.HistoryVisibility) && !IsSavingHistoryVisibility)
-            ShowHistoryVisibility(Room.HistoryVisibility);
-        else if (e.PropertyName == nameof(RoomViewModel.JoinRule) && !IsSavingJoinRule)
-            ShowJoinRule(Room.JoinRule);
-        else if (e.PropertyName == nameof(RoomViewModel.Permissions))
+        switch (e.PropertyName)
         {
-            OnPropertyChanged(nameof(CanChangeHistoryVisibility));
-            OnPropertyChanged(nameof(CanChangeJoinRule));
+            case nameof(RoomViewModel.HistoryVisibility) when !IsSavingHistoryVisibility:
+                ShowHistoryVisibility(Room.HistoryVisibility);
+                break;
+            case nameof(RoomViewModel.JoinRule) when !IsSavingJoinRule:
+                ShowJoinRule(Room.JoinRule);
+                break;
+            case nameof(RoomViewModel.ExplicitName) when !IsSavingGeneral:
+                var wasNameUnedited = RoomName == _savedName;
+                _savedName = Room.ExplicitName;
+                if (wasNameUnedited)
+                    RoomName = _savedName;
+                SaveGeneralCommand.NotifyCanExecuteChanged();
+                break;
+            case nameof(RoomViewModel.Topic) when !IsSavingGeneral:
+                var wasTopicUnedited = RoomTopic == _savedTopic;
+                _savedTopic = Room.Topic ?? "";
+                if (wasTopicUnedited)
+                    RoomTopic = _savedTopic;
+                SaveGeneralCommand.NotifyCanExecuteChanged();
+                break;
+            case nameof(RoomViewModel.RoomAvatarUrl) when !IsSavingGeneral:
+                OnPropertyChanged(nameof(RoomAvatarUrl));
+                OnPropertyChanged(nameof(HasRoomPicture));
+                SaveGeneralCommand.NotifyCanExecuteChanged();
+                break;
+            case nameof(RoomViewModel.CanonicalAlias) or nameof(RoomViewModel.AltAliases):
+                OnPropertyChanged(nameof(CanonicalAlias));
+                OnPropertyChanged(nameof(HasCanonicalAlias));
+                OnPropertyChanged(nameof(CanUnsetMainAlias));
+                RebuildLocalAliasRows();
+                break;
+            case nameof(RoomViewModel.RoomVersion) or nameof(RoomViewModel.IsUpgraded):
+                OnPropertyChanged(nameof(CanUpgradeRoom));
+                OnPropertyChanged(nameof(UpgradeNote));
+                break;
+            case nameof(RoomViewModel.Permissions):
+                OnPropertyChanged(nameof(CanChangeName));
+                OnPropertyChanged(nameof(CanChangeTopic));
+                OnPropertyChanged(nameof(CanChangeAvatar));
+                OnPropertyChanged(nameof(CanChangeHistoryVisibility));
+                OnPropertyChanged(nameof(CanChangeJoinRule));
+                OnPropertyChanged(nameof(CanChangeCanonicalAlias));
+                OnPropertyChanged(nameof(CanUnsetMainAlias));
+                OnPropertyChanged(nameof(CanUpgradeRoom));
+                SaveGeneralCommand.NotifyCanExecuteChanged();
+                RebuildLocalAliasRows();
+                break;
         }
     }
 
     public RoomViewModel Room { get; }
+
+    public string ServerDomain => _chat.Session.ServerDomain;
+
+    // --- General page ---
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(SaveGeneralCommand))]
+    public partial string RoomName { get; set; } = "";
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(SaveGeneralCommand))]
+    public partial string RoomTopic { get; set; } = "";
+
+    /// <summary>The room's picture now, or null while a new one is staged or after Remove.</summary>
+    public string? RoomAvatarUrl => _removePicture || NewPicture != null ? null : Room.RoomAvatarUrl;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(RoomAvatarUrl), nameof(HasRoomPicture))]
+    [NotifyCanExecuteChangedFor(nameof(SaveGeneralCommand))]
+    public partial EncodedImage? NewPicture { get; private set; }
+
+    public bool HasRoomPicture => NewPicture != null || RoomAvatarUrl != null;
+
+    public bool CanChangeName => Room.Permissions.ChangeName && !IsSavingGeneral;
+    public bool CanChangeTopic => Room.Permissions.ChangeTopic && !IsSavingGeneral;
+    public bool CanChangeAvatar => Room.Permissions.ChangeAvatar && !IsSavingGeneral;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanChangeName), nameof(CanChangeTopic), nameof(CanChangeAvatar))]
+    [NotifyCanExecuteChangedFor(nameof(SaveGeneralCommand))]
+    public partial bool IsSavingGeneral { get; private set; }
+
+    [ObservableProperty]
+    public partial string? GeneralError { get; private set; }
+
+    internal async Task ChoosePictureAsync(byte[] content)
+    {
+        GeneralError = null;
+        try
+        {
+            NewPicture = await Task.Run(() => ImageShrinker.Shrink(content, PictureSize, PictureSize));
+            _removePicture = false;
+        }
+        catch (InvalidDataException)
+        {
+            GeneralError = "That file isn't a picture.";
+        }
+    }
+
+    internal void ReportGeneralError(string message) => GeneralError = message;
+
+    [RelayCommand]
+    private void RemovePicture()
+    {
+        _removePicture = true;
+        NewPicture = null;
+        OnPropertyChanged(nameof(RoomAvatarUrl));
+        OnPropertyChanged(nameof(HasRoomPicture));
+        SaveGeneralCommand.NotifyCanExecuteChanged();
+    }
+
+    private bool HasNameChange => Room.Permissions.ChangeName && Normalize(RoomName) != Normalize(_savedName);
+    private bool HasTopicChange => Room.Permissions.ChangeTopic && Normalize(RoomTopic) != Normalize(_savedTopic);
+    private bool HasPictureRemoved => Room.Permissions.ChangeAvatar && _removePicture && Room.RoomAvatarUrl != null;
+    private bool HasPictureChange => Room.Permissions.ChangeAvatar && (NewPicture != null || HasPictureRemoved);
+
+    private static string? Normalize(string? text) => string.IsNullOrWhiteSpace(text) ? null : text.Trim();
+
+    private bool CanSaveGeneral() => !IsSavingGeneral && (HasNameChange || HasTopicChange || HasPictureChange);
+
+    [RelayCommand(CanExecute = nameof(CanSaveGeneral))]
+    private async Task SaveGeneralAsync()
+    {
+        IsSavingGeneral = true;
+        GeneralError = null;
+        try
+        {
+            if (HasNameChange)
+            {
+                var name = Normalize(RoomName);
+                await _chat.Session.SetRoomNameAsync(Room.RoomId, name, _chat.Lifetime);
+                _savedName = name ?? "";
+                RoomName = _savedName;
+            }
+            if (HasTopicChange)
+            {
+                var topic = Normalize(RoomTopic);
+                await _chat.Session.SetRoomTopicAsync(Room.RoomId, topic, _chat.Lifetime);
+                _savedTopic = topic ?? "";
+                RoomTopic = _savedTopic;
+            }
+            if (Room.Permissions.ChangeAvatar && NewPicture is { } picture)
+            {
+                await _chat.Session.SetRoomAvatarAsync(Room.RoomId, picture, _chat.Lifetime);
+                NewPicture = null;
+                _removePicture = false;
+            }
+            else if (HasPictureRemoved)
+            {
+                await _chat.Session.RemoveRoomAvatarAsync(Room.RoomId, _chat.Lifetime);
+                _removePicture = false;
+            }
+            OnPropertyChanged(nameof(RoomAvatarUrl));
+            OnPropertyChanged(nameof(HasRoomPicture));
+        }
+        catch (OperationCanceledException) when (_chat.Lifetime.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            GeneralError = $"Couldn't save: {ex.Message}";
+        }
+        finally
+        {
+            IsSavingGeneral = false;
+        }
+    }
+
+    // --- Room upgrade ---
+
+    public string? DefaultRoomVersion => _chat.Session.DefaultRoomVersion;
+
+    public bool CanUpgradeRoom => Room.Permissions.Upgrade && !Room.IsUpgraded && !IsUpgrading
+        && DefaultRoomVersion != null && Room.RoomVersion != DefaultRoomVersion;
+
+    public string UpgradeNote => $"This room uses version {Room.RoomVersion}. Your server's default is version {DefaultRoomVersion}.";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanUpgradeRoom))]
+    public partial bool IsUpgrading { get; private set; }
+
+    [RelayCommand]
+    private void AskToUpgradeRoom()
+    {
+        if (!CanUpgradeRoom || DefaultRoomVersion is not { } targetVersion)
+            return;
+        _chat.Ask(new QuestionViewModel(
+            $"Upgrade {Room.Name} to version {targetVersion}?",
+            "This creates a new room and marks the current room as read-only. In invite-only rooms, members need to be invited to the new room.",
+            [QuestionChoice.Cancel(), new("Upgrade room", () => UpgradeRoomAsync(targetVersion), IsAccent: true)]));
+    }
+
+    internal async Task UpgradeRoomAsync(string targetVersion)
+    {
+        IsUpgrading = true;
+        GeneralError = null;
+        try
+        {
+            var replacementRoomId = await _chat.Session.UpgradeRoomAsync(Room.RoomId, targetVersion, _chat.Lifetime);
+            Close();
+            _chat.OpenWhenJoined(replacementRoomId);
+        }
+        catch (OperationCanceledException) when (_chat.Lifetime.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            GeneralError = $"Upgrading failed: {ex.Message}";
+        }
+        finally
+        {
+            IsUpgrading = false;
+        }
+    }
+
+    // --- History visibility ---
 
     private ChatHistoryVisibility _historyVisibility;
 
@@ -112,6 +330,8 @@ public sealed partial class RoomSettingsViewModel : ObservableObject
         OnPropertyChanged(nameof(IsWorldReadableHistory));
     }
 
+    // --- Access & public room directory ---
+
     private ChatJoinRule _joinRule;
 
     public bool IsInviteJoinRule
@@ -181,6 +401,196 @@ public sealed partial class RoomSettingsViewModel : ObservableObject
         OnPropertyChanged(nameof(IsRestrictedJoinRule));
     }
 
+    private bool _isListedInDirectory;
+    private bool _savedListedInDirectory;
+
+    public bool IsListedInDirectory
+    {
+        get => _isListedInDirectory;
+        set
+        {
+            if (value == _isListedInDirectory)
+                return;
+            _ = SaveDirectoryListingAsync(value);
+        }
+    }
+
+    public bool CanChangeDirectoryListing => !IsLoading && !IsSavingDirectoryListing;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanChangeDirectoryListing))]
+    public partial bool IsSavingDirectoryListing { get; private set; }
+
+    [ObservableProperty]
+    public partial string? DirectoryListingError { get; private set; }
+
+    internal async Task SaveDirectoryListingAsync(bool listed)
+    {
+        ShowDirectoryListing(listed);
+        IsSavingDirectoryListing = true;
+        DirectoryListingError = null;
+        try
+        {
+            await _chat.Session.SetRoomListedInDirectoryAsync(Room.RoomId, listed, _chat.Lifetime);
+            _savedListedInDirectory = listed;
+        }
+        catch (OperationCanceledException) when (_chat.Lifetime.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            DirectoryListingError = $"Saving failed: {ex.Message}";
+            ShowDirectoryListing(_savedListedInDirectory);
+        }
+        finally
+        {
+            IsSavingDirectoryListing = false;
+        }
+    }
+
+    private void ShowDirectoryListing(bool listed)
+    {
+        _isListedInDirectory = listed;
+        OnPropertyChanged(nameof(IsListedInDirectory));
+    }
+
+    // --- Addresses ---
+
+    public string? CanonicalAlias => Room.CanonicalAlias;
+    public bool HasCanonicalAlias => CanonicalAlias != null;
+    public bool CanChangeCanonicalAlias => Room.Permissions.ChangeCanonicalAlias && !IsSavingAlias;
+    public bool CanUnsetMainAlias => CanChangeCanonicalAlias && HasCanonicalAlias;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasNoLocalAliases))]
+    public partial IReadOnlyList<RoomAliasRowViewModel> LocalAliases { get; private set; } = [];
+
+    public bool HasNoLocalAliases => !IsLoading && LocalAliases.Count == 0;
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(AddAliasCommand))]
+    public partial string NewAliasLocalpart { get; set; } = "";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanChangeCanonicalAlias), nameof(CanUnsetMainAlias))]
+    [NotifyCanExecuteChangedFor(nameof(AddAliasCommand))]
+    public partial bool IsSavingAlias { get; private set; }
+
+    [ObservableProperty]
+    public partial string? AddressError { get; private set; }
+
+    private void RebuildLocalAliasRows()
+    {
+        var main = Room.CanonicalAlias;
+        var canChangeMain = CanChangeCanonicalAlias;
+        LocalAliases = _localAliasNames
+            .OrderByDescending(a => a == main)
+            .ThenBy(a => a, StringComparer.OrdinalIgnoreCase)
+            .Select(address => new RoomAliasRowViewModel(
+                address,
+                isMain: address == main,
+                canMakeMain: canChangeMain && address != main,
+                makeMain: () => _ = SetMainAliasAsync(address),
+                remove: () => AskToRemoveAlias(address)))
+            .ToList();
+    }
+
+    private bool CanAddAlias() => !IsSavingAlias && !string.IsNullOrWhiteSpace(NewAliasLocalpart);
+
+    [RelayCommand(CanExecute = nameof(CanAddAlias))]
+    private async Task AddAliasAsync()
+    {
+        AddressError = null;
+        var localpart = NewAliasLocalpart.Trim();
+        if (localpart.IndexOfAny(['#', ':']) >= 0)
+        {
+            AddressError = "Enter only the address name, without # or server.";
+            return;
+        }
+        IsSavingAlias = true;
+        try
+        {
+            var added = await _chat.Session.AddRoomAliasAsync(Room.RoomId, localpart, _chat.Lifetime);
+            if (!_localAliasNames.Contains(added, StringComparer.Ordinal))
+                _localAliasNames = [.. _localAliasNames, added];
+            NewAliasLocalpart = "";
+            RebuildLocalAliasRows();
+        }
+        catch (OperationCanceledException) when (_chat.Lifetime.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            AddressError = $"Adding the address failed: {ex.Message}";
+        }
+        finally
+        {
+            IsSavingAlias = false;
+        }
+    }
+
+    [RelayCommand]
+    private Task UnsetMainAliasAsync() => SetMainAliasAsync(null);
+
+    internal async Task SetMainAliasAsync(string? alias)
+    {
+        AddressError = null;
+        IsSavingAlias = true;
+        try
+        {
+            var alt = Room.AltAliases.Where(a => a != alias).ToList();
+            await _chat.Session.SetRoomCanonicalAliasAsync(Room.RoomId, alias, alt, _chat.Lifetime);
+        }
+        catch (OperationCanceledException) when (_chat.Lifetime.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            AddressError = $"Updating the main address failed: {ex.Message}";
+        }
+        finally
+        {
+            IsSavingAlias = false;
+            RebuildLocalAliasRows();
+        }
+    }
+
+    private void AskToRemoveAlias(string alias)
+        => _chat.Ask(new QuestionViewModel(
+            $"Remove {alias}?",
+            "People won't be able to find or join the room through this address anymore.",
+            [QuestionChoice.Cancel(), new("Remove", () => RemoveAliasAsync(alias), IsAccent: true)]));
+
+    internal async Task RemoveAliasAsync(string alias)
+    {
+        AddressError = null;
+        IsSavingAlias = true;
+        try
+        {
+            await _chat.Session.RemoveRoomAliasAsync(Room.RoomId, alias, _chat.Lifetime);
+            _localAliasNames = _localAliasNames.Where(a => a != alias).ToList();
+            if (Room.CanonicalAlias == alias && Room.Permissions.ChangeCanonicalAlias)
+            {
+                var remainingAlt = Room.AltAliases.Where(a => a != alias).ToList();
+                await _chat.Session.SetRoomCanonicalAliasAsync(Room.RoomId, null, remainingAlt, _chat.Lifetime);
+            }
+            RebuildLocalAliasRows();
+        }
+        catch (OperationCanceledException) when (_chat.Lifetime.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            AddressError = $"Removing the address failed: {ex.Message}";
+        }
+        finally
+        {
+            IsSavingAlias = false;
+        }
+    }
+
+    // --- Invited & Banned ---
+
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasNoInvited))]
     public partial IReadOnlyList<PersonRowViewModel> Invited { get; private set; } = [];
@@ -194,7 +604,7 @@ public sealed partial class RoomSettingsViewModel : ObservableObject
     public bool HasNoBanned => !IsLoading && Banned.Count == 0;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasNoInvited), nameof(HasNoBanned))]
+    [NotifyPropertyChangedFor(nameof(HasNoInvited), nameof(HasNoBanned), nameof(HasNoLocalAliases), nameof(CanChangeDirectoryListing))]
     public partial bool IsLoading { get; private set; }
 
     [ObservableProperty]
@@ -205,8 +615,18 @@ public sealed partial class RoomSettingsViewModel : ObservableObject
         IsLoading = true;
         try
         {
-            var members = await _chat.Session.GetMembersAsync(Room.RoomId, _chat.Lifetime);
-            var bans = await _chat.Session.GetBannedUsersAsync(Room.RoomId, _chat.Lifetime);
+            var membersTask = _chat.Session.GetMembersAsync(Room.RoomId, _chat.Lifetime);
+            var bansTask = _chat.Session.GetBannedUsersAsync(Room.RoomId, _chat.Lifetime);
+            var aliasesTask = LoadAliasesSafeAsync();
+            var directoryTask = LoadDirectoryVisibilitySafeAsync();
+
+            var members = await membersTask;
+            var bans = await bansTask;
+            _localAliasNames = await aliasesTask;
+            _savedListedInDirectory = await directoryTask;
+            ShowDirectoryListing(_savedListedInDirectory);
+            RebuildLocalAliasRows();
+
             Invited = members.Where(m => m.IsInvited)
                 .OrderBy(m => m.User.DisplayName, StringComparer.CurrentCultureIgnoreCase)
                 .Select(m => new PersonRowViewModel(m.User, null, "Cancel invite…", m.CanKick ? row => AskToCancelInvite(row) : null))
@@ -226,6 +646,40 @@ public sealed partial class RoomSettingsViewModel : ObservableObject
         finally
         {
             IsLoading = false;
+        }
+    }
+
+    private async Task<IReadOnlyList<string>> LoadAliasesSafeAsync()
+    {
+        try
+        {
+            return await _chat.Session.GetRoomLocalAliasesAsync(Room.RoomId, _chat.Lifetime);
+        }
+        catch (OperationCanceledException) when (_chat.Lifetime.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            AddressError = $"Couldn't load local addresses: {ex.Message}";
+            return [];
+        }
+    }
+
+    private async Task<bool> LoadDirectoryVisibilitySafeAsync()
+    {
+        try
+        {
+            return await _chat.Session.IsRoomListedInDirectoryAsync(Room.RoomId, _chat.Lifetime);
+        }
+        catch (OperationCanceledException) when (_chat.Lifetime.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            DirectoryListingError = $"Couldn't check directory visibility: {ex.Message}";
+            return false;
         }
     }
 
@@ -270,6 +724,21 @@ public sealed partial class RoomSettingsViewModel : ObservableObject
         Room.PropertyChanged -= OnRoomChanged;
         _close();
     }
+}
+
+/// <summary>A local room address row in Room settings → Addresses.</summary>
+public sealed partial class RoomAliasRowViewModel(string address, bool isMain, bool canMakeMain, Action makeMain, Action remove)
+    : ObservableObject
+{
+    public string Address => address;
+    public bool IsMain => isMain;
+    public bool CanMakeMain => canMakeMain;
+
+    [RelayCommand]
+    private void MakeMain() => makeMain();
+
+    [RelayCommand]
+    private void Remove() => remove();
 }
 
 /// <summary>A person in a settings list, with one action like Unban.</summary>

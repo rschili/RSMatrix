@@ -146,23 +146,51 @@ internal static class SessionLogin
     private static string ToBaseUri(Uri homeserver) => homeserver.AbsoluteUri.TrimEnd('/');
 
     /// <summary>
+    /// Accepts either an explicit http/https homeserver URL or a server domain (like "example.org"), which is resolved
+    /// through <c>/.well-known/matrix/client</c>.
+    /// </summary>
+    internal static Task<string> ResolveHomeserverAsync(HttpClientParameters http, string server,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(server);
+        var trimmed = server.Trim();
+        if (trimmed.Contains("://", StringComparison.Ordinal))
+        {
+            if (!Uri.TryCreate(trimmed, UriKind.Absolute, out var explicitUri) ||
+                (explicitUri.Scheme != Uri.UriSchemeHttps && explicitUri.Scheme != Uri.UriSchemeHttp))
+                throw new ArgumentException("The homeserver must be an absolute http or https URL, like https://matrix.example.org.", nameof(server));
+            return Task.FromResult(ToBaseUri(explicitUri));
+        }
+        return DiscoverHomeserverAsync(http, trimmed, nameof(server), cancellationToken);
+    }
+
+    internal static string? TryGetWellKnownHostUri(string domain)
+    {
+        if (!Uri.TryCreate($"https://{domain}", UriKind.Absolute, out var serverName))
+            return null;
+        return new UriBuilder(Uri.UriSchemeHttps, serverName.Host).Uri.AbsoluteUri.TrimEnd('/');
+    }
+
+    /// <summary>
     /// Finds the homeserver through the .well-known file on the user ID's host. Without that file, the host itself is
     /// tried. Either way, the address must answer /versions like a homeserver.
     /// </summary>
-    private static async Task<string> DiscoverHomeserverAsync(HttpClientParameters http, MatrixId userId)
+    private static Task<string> DiscoverHomeserverAsync(HttpClientParameters http, MatrixId userId)
+        => DiscoverHomeserverAsync(http, userId.Domain.ToString(), nameof(userId), CancellationToken.None);
+
+    private static async Task<string> DiscoverHomeserverAsync(HttpClientParameters http, string domain, string paramName,
+        CancellationToken cancellationToken)
     {
         var logger = http.Logger;
-        if (!Uri.TryCreate($"https://{userId.Domain}", UriKind.Absolute, out var serverName))
-            throw new ArgumentException($"The user ID's server '{userId.Domain}' isn't a valid host name.", nameof(userId));
-        // The .well-known file lives on the host without the server name's port.
-        var hostUri = new UriBuilder(Uri.UriSchemeHttps, serverName.Host).Uri.AbsoluteUri.TrimEnd('/');
+        var hostUri = TryGetWellKnownHostUri(domain)
+            ?? throw new ArgumentException($"The server '{domain}' isn't a valid host name.", paramName);
         logger.LogInformation("Looking up the homeserver of {Host}", hostUri);
         http.BaseUri = hostUri;
 
         string baseUri;
         try
         {
-            var wellKnown = await MatrixHelper.FetchWellKnownUriAsync(http).ConfigureAwait(false);
+            var wellKnown = await MatrixHelper.FetchWellKnownUriAsync(http, cancellationToken).ConfigureAwait(false);
             baseUri = wellKnown.HomeServer?.BaseUrl?.TrimEnd('/') ?? "";
         }
         catch (MatrixResponseException ex) when (ex.StatusCode == System.Net.HttpStatusCode.NotFound)
@@ -185,7 +213,7 @@ internal static class SessionLogin
         http.BaseUri = baseUri;
         try
         {
-            var versions = await MatrixHelper.FetchSupportedSpecVersionsAsync(http).ConfigureAwait(false);
+            var versions = await MatrixHelper.FetchSupportedSpecVersionsAsync(http, cancellationToken).ConfigureAwait(false);
             if (versions.Versions is not { Count: > 0 })
                 throw new InvalidOperationException($"{baseUri} lists no Matrix versions.");
         }

@@ -85,10 +85,12 @@ public sealed record KnockedRoomsChanged;
 
 public enum RoomChange
 {
-    /// <summary>The result of <see cref="Room.DisplayName"/> changed.</summary>
+    /// <summary><see cref="Room.Name"/> or <see cref="Room.DisplayName"/> changed.</summary>
     Name,
     Topic,
     Avatar,
+    /// <summary><see cref="Room.CanonicalAlias"/> or <see cref="Room.AltAliases"/> changed.</summary>
+    CanonicalAlias,
     /// <summary>
     /// Someone joined, left, was invited or changed their name or avatar in the room. Also comes when the current
     /// user joined or left the room, see <see cref="Room.IsJoined"/>.

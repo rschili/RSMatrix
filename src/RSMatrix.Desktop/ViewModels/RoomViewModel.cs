@@ -65,6 +65,25 @@ public sealed partial class RoomViewModel : ConversationViewModel
     [ObservableProperty]
     public partial string Address { get; private set; } = "";
 
+    /// <summary>The room's canonical address (#room:server), or null when none is set.</summary>
+    [ObservableProperty]
+    public partial string? CanonicalAlias { get; private set; }
+
+    /// <summary>Alternative addresses from <c>m.room.canonical_alias</c>.</summary>
+    [ObservableProperty]
+    public partial IReadOnlyList<string> AltAliases { get; private set; } = [];
+
+    /// <summary>The room's explicit name from <c>m.room.name</c>, or empty when unnamed.</summary>
+    [ObservableProperty]
+    public partial string ExplicitName { get; private set; } = "";
+
+    /// <summary>The room's own picture from <c>m.room.avatar</c>, distinct from a DM peer's avatar.</summary>
+    [ObservableProperty]
+    public partial string? RoomAvatarUrl { get; private set; }
+
+    [ObservableProperty]
+    public partial string RoomVersion { get; private set; } = "1";
+
     /// <summary>The line below the name in the room card, like "Encrypted · 3 members".</summary>
     public string? CardDetailText
     {
@@ -293,9 +312,14 @@ public sealed partial class RoomViewModel : ConversationViewModel
         _info = info;
         ApplyReadState();
         Name = info.Name;
+        ExplicitName = info.ExplicitName ?? info.Name;
         IsEncrypted = info.IsEncrypted;
         Topic = info.Topic;
+        CanonicalAlias = info.Alias;
+        AltAliases = info.AltAliases;
         Address = info.Alias ?? info.RoomId;
+        RoomAvatarUrl = info.RoomAvatarUrl;
+        RoomVersion = info.RoomVersion;
         IsDirect = info.IsDirect;
         IsFavourite = info.IsFavourite;
         NotificationMode = info.NotificationMode;

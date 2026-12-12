@@ -145,7 +145,7 @@ public class StateEventTests
         await Assert.That(room.Topic).IsNull();
         await Assert.That(room.AvatarUrl).IsNull();
         await Assert.That(room.CanonicalAlias).IsNull();
-        await Assert.That(room.AltAliases).IsNull();
+        await Assert.That(room.AltAliases).IsEmpty();
         await Assert.That(room.StateEvents[("m.room.name", "")].Content.EnumerateObject().Count()).IsEqualTo(0);
 
         var changes = ReadUpdates(client).OfType<RoomChanged>().Select(c => c.Change).ToList();

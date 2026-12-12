@@ -36,5 +36,39 @@
       <TextBlock Classes="caption secondary" Text="Password" />
       <Button HorizontalAlignment="Left" Content="Change password…" Command="{Binding ChangePasswordCommand}" />
     </StackPanel>
+
+    <StackPanel Spacing="8" Margin="0,8,0,0" IsVisible="{Binding CanChangeContactAddresses}">
+      <TextBlock Classes="caption secondary" Text="Email addresses" />
+      <ProgressBar IsIndeterminate="True" MinHeight="3" Height="3" IsVisible="{Binding IsLoadingContacts}" />
+      <TextBlock Classes="secondary" Text="No email address attached." IsVisible="{Binding HasNoContactAddresses}" />
+      <ItemsControl ItemsSource="{Binding ContactAddresses}">
+        <ItemsControl.ItemsPanel>
+          <ItemsPanelTemplate>
+            <StackPanel Spacing="8" />
+          </ItemsPanelTemplate>
+        </ItemsControl.ItemsPanel>
+        <ItemsControl.ItemTemplate>
+          <DataTemplate x:DataType="vm:ContactAddressRowViewModel">
+            <Border BorderBrush="{DynamicResource DividerBrush}" BorderThickness="1" CornerRadius="8" Padding="14,10">
+              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                <StackPanel VerticalAlignment="Center" Spacing="1">
+                  <TextBlock Text="{Binding Address}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Address}" />
+                  <TextBlock Classes="caption secondary" Text="{Binding KindLabel}" IsVisible="{Binding HasKindLabel}" />
+                </StackPanel>
+                <Button Grid.Column="1" VerticalAlignment="Center" Content="Remove…" Command="{Binding RemoveCommand}" />
+              </Grid>
+            </Border>
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+      <TextBlock Text="{Binding ContactsErrorText}" Foreground="{DynamicResource ErrorBrush}" TextWrapping="Wrap"
+                 IsVisible="{Binding ContactsErrorText, Converter={x:Static ObjectConverters.IsNotNull}}" />
+      <Button HorizontalAlignment="Left" Content="Add email…" Command="{Binding AddEmailCommand}" IsVisible="{Binding CanAddEmail}" />
+    </StackPanel>
+
+    <StackPanel Spacing="8" Margin="0,8,0,0" IsVisible="{Binding CanDeactivateAccount}">
+      <TextBlock Classes="caption secondary" Text="Account" />
+      <Button HorizontalAlignment="Left" Content="Deactivate account…" Command="{Binding DeactivateAccountCommand}" />
+    </StackPanel>
   </StackPanel>
 </UserControl>

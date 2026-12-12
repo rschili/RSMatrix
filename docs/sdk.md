@@ -143,7 +143,7 @@ if (client.Capabilities.BlockInvites)
     await client.SetInvitesBlockedAsync(true, cancellationToken);
 ```
 
-`GetDevicesAsync` lists this device first, then the others by last activity. `DeleteDeviceAsync` signs out another device and `ChangePasswordAsync` changes the account's password; both need the current password and throw `ArgumentException` when it is wrong. `LogoutAsync` signs out this device. `SetInvitesBlockedAsync` writes `m.invite_permission_config`, and changes from other apps arrive as `InvitesBlockedChanged`.
+`GetDevicesAsync` lists this device first, then the others by last activity. `DeleteDeviceAsync`, `ChangePasswordAsync`, `EmailVerification.CompleteAsync` and `DeactivateAccountAsync` need the current password and throw `ArgumentException` when it is wrong. `LogoutAsync` signs out this device; `DeactivateAccountAsync` permanently closes the account on the server and clears the local store. `SetInvitesBlockedAsync` writes `m.invite_permission_config`, and changes from other apps arrive as `InvitesBlockedChanged`.
 
 ## Diagnostics
 

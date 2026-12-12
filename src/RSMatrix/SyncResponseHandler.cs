@@ -222,6 +222,8 @@ internal sealed class SyncResponseHandler(MatrixClient client)
             updates.Add(new RoomChanged(room, RoomChange.Topic));
         if (after.AvatarUrl != before.AvatarUrl)
             updates.Add(new RoomChanged(room, RoomChange.Avatar));
+        if (!Equals(after.CanonicalAlias, before.CanonicalAlias) || !after.AltAliases.SequenceEqual(before.AltAliases))
+            updates.Add(new RoomChanged(room, RoomChange.CanonicalAlias));
         if (membersChanged)
             updates.Add(new RoomChanged(room, RoomChange.Members));
         if (after.IsEncrypted != before.IsEncrypted)
@@ -244,7 +246,8 @@ internal sealed class SyncResponseHandler(MatrixClient client)
             updates.Add(new RoomChanged(room, RoomChange.PinnedMessages));
     }
 
-    private sealed record RoomSnapshot(string DisplayName, string? Topic, string? AvatarUrl, bool IsEncrypted,
+    private sealed record RoomSnapshot(string DisplayName, string? Topic, string? AvatarUrl, MatrixId? CanonicalAlias,
+        IReadOnlyList<MatrixId> AltAliases, bool IsEncrypted,
         (int, int, bool) Unread, IReadOnlyList<RoomUser> TypingUsers, IReadOnlyList<ReadReceipt> ReadReceipts, string? SpaceOrder,
         (string EventId, string Content)? PowerLevelsState, RoomPriority Priority, HistoryVisibility HistoryVisibility, JoinRule JoinRule,
         IReadOnlyList<string> PinnedMessageIds)
@@ -252,7 +255,7 @@ internal sealed class SyncResponseHandler(MatrixClient client)
         public static RoomSnapshot Of(Room room)
         {
             var powerLevels = room.StateEvents.GetValueOrDefault(("m.room.power_levels", ""));
-            return new(room.DisplayName, room.Topic, room.AvatarUrl, room.IsEncrypted,
+            return new(room.DisplayName, room.Topic, room.AvatarUrl, room.CanonicalAlias, room.AltAliases, room.IsEncrypted,
                 (room.NotificationCount, room.MentionCount, room.HasUnread), room.TypingUsers, room.ReadReceipts, room.SpaceOrder,
                 powerLevels == null ? null : (powerLevels.EventId, powerLevels.Content.GetRawText()), room.Priority, room.HistoryVisibility, room.JoinRule,
                 room.PinnedMessageIds);
@@ -643,7 +646,11 @@ internal sealed class SyncResponseHandler(MatrixClient client)
             case "m.room.canonical_alias" when e.StateKey == "":
                 var parsed = client.ParseContent<CanonicalAliasContent>(e.Content!.Value);
                 RoomAlias.TryParse(parsed?.Alias, out MatrixId? alias);
-                var altAliases = parsed?.AltAliases?.Select(a => RoomAlias.TryParse(a, out MatrixId? id) ? id : null).Where(id => id != null).Select(id => id!).ToList();
+                IReadOnlyList<MatrixId> altAliases = parsed?.AltAliases?
+                    .Select(a => RoomAlias.TryParse(a, out MatrixId? id) ? id : null)
+                    .Where(id => id != null)
+                    .Select(id => id!)
+                    .ToList() ?? [];
                 lock (room)
                 {
                     room.CanonicalAlias = alias;

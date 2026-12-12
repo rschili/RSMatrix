@@ -14,7 +14,11 @@
       </StackPanel>
 
       <StackPanel Spacing="6">
-        <TextBlock Classes="caption secondary" Text="Password" />
+        <Grid ColumnDefinitions="*,Auto">
+          <TextBlock Classes="caption secondary" Text="Password" VerticalAlignment="Center" />
+          <Button Grid.Column="1" Classes="link" Content="Forgot password…" Command="{Binding OpenForgotPasswordCommand}"
+                  IsVisible="{Binding CanForgotPassword}" />
+        </Grid>
         <TextBox x:Name="PasswordBox" Text="{Binding Password}" PasswordChar="•" RevealPassword="False" />
       </StackPanel>
 
@@ -30,6 +34,9 @@
       </StackPanel>
 
       <ProgressBar IsIndeterminate="True" MinHeight="3" Height="3" IsVisible="{Binding IsConnecting}" />
+
+      <TextBlock Text="{Binding NoticeMessage}" IsVisible="{Binding NoticeMessage, Converter={x:Static ObjectConverters.IsNotNull}}"
+                 Classes="secondary" TextWrapping="Wrap" />
 
       <TextBlock Text="{Binding ErrorMessage}" IsVisible="{Binding ErrorMessage, Converter={x:Static ObjectConverters.IsNotNull}}"
                  Foreground="{DynamicResource ErrorBrush}" TextWrapping="Wrap" />

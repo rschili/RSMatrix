@@ -15,17 +15,31 @@ internal static class MatrixHelper
     /// Fetches the well-known URI from the server
     /// This is a low level method, it is implicitly called by LoginAsync
     /// </summary>
-    public static async Task<WellKnownUriResponse> FetchWellKnownUriAsync(HttpClientParameters parameters)
+    public static async Task<WellKnownUriResponse> FetchWellKnownUriAsync(HttpClientParameters parameters,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(parameters);
 
-        return await HttpClientHelper.SendAsync<WellKnownUriResponse>(parameters, "/.well-known/matrix/client").ConfigureAwait(false);
+        return await HttpClientHelper.SendAsync<WellKnownUriResponse>(parameters, "/.well-known/matrix/client",
+            cancellationToken: cancellationToken,
+            isExpectedError: ex => ex.StatusCode == System.Net.HttpStatusCode.NotFound).ConfigureAwait(false);
     }
 
-    public static async Task<SpecVersionsResponse> FetchSupportedSpecVersionsAsync(HttpClientParameters parameters)
+    internal static Task<WellKnownSupportResponse> FetchWellKnownSupportAsync(HttpClientParameters parameters,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(parameters);
-        return await HttpClientHelper.SendAsync<SpecVersionsResponse>(parameters, "/_matrix/client/versions").ConfigureAwait(false);
+        return HttpClientHelper.SendAsync<WellKnownSupportResponse>(parameters, "/.well-known/matrix/support",
+            cancellationToken: cancellationToken,
+            isExpectedError: ex => ex.StatusCode == System.Net.HttpStatusCode.NotFound);
+    }
+
+    public static async Task<SpecVersionsResponse> FetchSupportedSpecVersionsAsync(HttpClientParameters parameters,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(parameters);
+        return await HttpClientHelper.SendAsync<SpecVersionsResponse>(parameters, "/_matrix/client/versions",
+            cancellationToken: cancellationToken).ConfigureAwait(false);
     }
 
     public static async Task<AuthFlowsResponse> FetchSupportedAuthFlowsAsync(HttpClientParameters parameters)
@@ -93,6 +107,81 @@ internal static class MatrixHelper
         if (auth != null)
             body["auth"] = auth;
         return HttpClientHelper.SendAsync(parameters, "/_matrix/client/v3/account/password", HttpMethod.Post,
+            JsonContent.Create(body), cancellationToken);
+    }
+
+    internal static Task<ThreePidsResponse> GetThreePidsAsync(HttpClientParameters parameters, CancellationToken cancellationToken)
+        => HttpClientHelper.SendAsync<ThreePidsResponse>(parameters, "/_matrix/client/v3/account/3pid", cancellationToken: cancellationToken);
+
+    internal static Task<RequestTokenResponse> RequestAddEmailTokenAsync(HttpClientParameters parameters, string email,
+        string clientSecret, int sendAttempt, CancellationToken cancellationToken)
+        => HttpClientHelper.SendAsync<RequestTokenResponse>(parameters, "/_matrix/client/v3/account/3pid/email/requestToken",
+            HttpMethod.Post, JsonContent.Create(new JsonObject
+            {
+                ["client_secret"] = clientSecret,
+                ["email"] = email,
+                ["send_attempt"] = sendAttempt,
+            }), cancellationToken);
+
+    internal static Task<RequestTokenResponse> RequestPasswordResetEmailTokenAsync(HttpClientParameters parameters, string email,
+        string clientSecret, int sendAttempt, CancellationToken cancellationToken)
+        => HttpClientHelper.SendAsync<RequestTokenResponse>(parameters, "/_matrix/client/v3/account/password/email/requestToken",
+            HttpMethod.Post, JsonContent.Create(new JsonObject
+            {
+                ["client_secret"] = clientSecret,
+                ["email"] = email,
+                ["send_attempt"] = sendAttempt,
+            }), cancellationToken);
+
+    /// <summary>Posts a verification code to a server-supplied <c>submit_url</c> without sending any bearer token.</summary>
+    internal static Task<SubmitTokenResponse> SubmitValidationTokenAsync(HttpClientParameters parameters, Uri submitUrl,
+        string sid, string clientSecret, string token, CancellationToken cancellationToken)
+    {
+        var anonymous = parameters with { BaseUri = "", BearerToken = null };
+        return HttpClientHelper.SendAsync<SubmitTokenResponse>(anonymous, submitUrl.AbsoluteUri, HttpMethod.Post,
+            JsonContent.Create(new JsonObject
+            {
+                ["sid"] = sid,
+                ["client_secret"] = clientSecret,
+                ["token"] = token,
+            }), cancellationToken);
+    }
+
+    /// <param name="auth">The authentication object, or null for the first try.</param>
+    internal static Task AddThreePidAsync(HttpClientParameters parameters, string sid, string clientSecret,
+        JsonObject? auth, CancellationToken cancellationToken)
+    {
+        var body = new JsonObject
+        {
+            ["sid"] = sid,
+            ["client_secret"] = clientSecret,
+        };
+        if (auth != null)
+            body["auth"] = auth;
+        return HttpClientHelper.SendAsync(parameters, "/_matrix/client/v3/account/3pid/add", HttpMethod.Post,
+            JsonContent.Create(body), cancellationToken);
+    }
+
+    internal static Task DeleteThreePidAsync(HttpClientParameters parameters, string medium, string address,
+        CancellationToken cancellationToken)
+        => HttpClientHelper.SendAsync(parameters, "/_matrix/client/v3/account/3pid/delete", HttpMethod.Post,
+            JsonContent.Create(new JsonObject
+            {
+                ["medium"] = medium,
+                ["address"] = address,
+            }), cancellationToken);
+
+    /// <param name="auth">The authentication object, or null for the first try.</param>
+    internal static Task DeactivateAccountAsync(HttpClientParameters parameters, bool erase, JsonObject? auth,
+        CancellationToken cancellationToken)
+    {
+        var body = new JsonObject
+        {
+            ["erase"] = erase,
+        };
+        if (auth != null)
+            body["auth"] = auth;
+        return HttpClientHelper.SendAsync(parameters, "/_matrix/client/v3/account/deactivate", HttpMethod.Post,
             JsonContent.Create(body), cancellationToken);
     }
 
@@ -272,6 +361,65 @@ internal static class MatrixHelper
         CancellationToken cancellationToken)
         => HttpClientHelper.SendAsync<RoomIdResponse>(httpClientParameters, "/_matrix/client/v3/createRoom", HttpMethod.Post,
             JsonContent.Create(content), cancellationToken);
+
+    internal static Task<RoomAliasesResponse> GetLocalAliasesAsync(HttpClientParameters httpClientParameters, MatrixId roomId,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(httpClientParameters, nameof(httpClientParameters));
+        ArgumentNullException.ThrowIfNull(roomId, nameof(roomId));
+        var path = $"/_matrix/client/v3/rooms/{Uri.EscapeDataString(roomId.Full)}/aliases";
+        return HttpClientHelper.SendAsync<RoomAliasesResponse>(httpClientParameters, path, cancellationToken: cancellationToken);
+    }
+
+    internal static Task PutRoomAliasAsync(HttpClientParameters httpClientParameters, MatrixId alias, MatrixId roomId,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(httpClientParameters, nameof(httpClientParameters));
+        ArgumentNullException.ThrowIfNull(alias, nameof(alias));
+        ArgumentNullException.ThrowIfNull(roomId, nameof(roomId));
+        var path = $"/_matrix/client/v3/directory/room/{Uri.EscapeDataString(alias.Full)}";
+        return HttpClientHelper.SendAsync(httpClientParameters, path, HttpMethod.Put,
+            JsonContent.Create(new JsonObject { ["room_id"] = roomId.Full }), cancellationToken);
+    }
+
+    internal static Task DeleteRoomAliasAsync(HttpClientParameters httpClientParameters, MatrixId alias,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(httpClientParameters, nameof(httpClientParameters));
+        ArgumentNullException.ThrowIfNull(alias, nameof(alias));
+        var path = $"/_matrix/client/v3/directory/room/{Uri.EscapeDataString(alias.Full)}";
+        return HttpClientHelper.SendAsync(httpClientParameters, path, HttpMethod.Delete, cancellationToken: cancellationToken);
+    }
+
+    internal static Task<DirectoryVisibilityResponse> GetDirectoryVisibilityAsync(HttpClientParameters httpClientParameters,
+        MatrixId roomId, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(httpClientParameters, nameof(httpClientParameters));
+        ArgumentNullException.ThrowIfNull(roomId, nameof(roomId));
+        var path = $"/_matrix/client/v3/directory/list/room/{Uri.EscapeDataString(roomId.Full)}";
+        return HttpClientHelper.SendAsync<DirectoryVisibilityResponse>(httpClientParameters, path, cancellationToken: cancellationToken);
+    }
+
+    internal static Task PutDirectoryVisibilityAsync(HttpClientParameters httpClientParameters, MatrixId roomId, bool isPublic,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(httpClientParameters, nameof(httpClientParameters));
+        ArgumentNullException.ThrowIfNull(roomId, nameof(roomId));
+        var path = $"/_matrix/client/v3/directory/list/room/{Uri.EscapeDataString(roomId.Full)}";
+        return HttpClientHelper.SendAsync(httpClientParameters, path, HttpMethod.Put,
+            JsonContent.Create(new JsonObject { ["visibility"] = isPublic ? "public" : "private" }), cancellationToken);
+    }
+
+    internal static Task<UpgradeRoomResponse> PostUpgradeRoomAsync(HttpClientParameters httpClientParameters, MatrixId roomId,
+        string newVersion, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(httpClientParameters, nameof(httpClientParameters));
+        ArgumentNullException.ThrowIfNull(roomId, nameof(roomId));
+        ArgumentException.ThrowIfNullOrWhiteSpace(newVersion);
+        var path = $"/_matrix/client/v3/rooms/{Uri.EscapeDataString(roomId.Full)}/upgrade";
+        return HttpClientHelper.SendAsync<UpgradeRoomResponse>(httpClientParameters, path, HttpMethod.Post,
+            JsonContent.Create(new JsonObject { ["new_version"] = newVersion }), cancellationToken);
+    }
 
     /// <summary>Reads the user's account data of a type, or null if there is none.</summary>
     internal static async Task<JsonElement?> GetAccountDataAsync(HttpClientParameters httpClientParameters, MatrixId userId, string type,

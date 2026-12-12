@@ -522,6 +522,31 @@ public class SessionResumeTests
     }
 
     [Test]
+    public async Task DeactivateAccount_DeletesStore_AndCompletesUpdates()
+    {
+        var directory = NewDirectory();
+        try
+        {
+            var server = new FakeServer { HangOnSync = 2 };
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            var client = await LoginAsync(server, directory);
+            await server.SyncHanging.Task.WaitAsync(timeout.Token);
+
+            await client.DeactivateAccountAsync("password", erase: true).WaitAsync(timeout.Token);
+
+            await client.Updates.Completion.WaitAsync(timeout.Token);
+            await Assert.That(client.IsOnline).IsFalse();
+            await Assert.That(MatrixClient.GetStoredSession(directory, User)).IsNull();
+            await Assert.That(Directory.EnumerateFiles(directory, "encryption.json", SearchOption.AllDirectories).Any()).IsFalse();
+            await Assert.ThrowsAsync<ObjectDisposedException>(() => client.DeactivateAccountAsync("password"));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Test]
     public async Task Logout_WhenServerFails_Throws_AndKeepsRunning()
     {
         var directory = NewDirectory();
@@ -686,6 +711,13 @@ public class SessionResumeTests
             {
                 LoggedOutTokens.Add(request.Headers.Authorization?.Parameter ?? "");
                 return FailLogout ? Json("""{"errcode":"M_UNKNOWN"}""", HttpStatusCode.InternalServerError) : Json("{}");
+            }
+            if (path == "/_matrix/client/v3/account/deactivate")
+            {
+                var body = await request.Content!.ReadAsStringAsync(cancellationToken);
+                return body.Contains("\"auth\"")
+                    ? Json("""{"id_server_unbind_result":"success"}""")
+                    : Json("""{"session":"s","flows":[{"stages":["m.login.password"]}]}""", HttpStatusCode.Unauthorized);
             }
             if (path == "/_matrix/client/v3/account/whoami")
             {

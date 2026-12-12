@@ -628,6 +628,52 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         ChangePassword = dialog;
     }
 
+    /// <summary>The open Add email dialog, if any.</summary>
+    [ObservableProperty]
+    public partial AddEmailViewModel? AddEmail { get; private set; }
+
+    internal void OpenAddEmail()
+    {
+        AddEmailViewModel? dialog = null;
+        dialog = new AddEmailViewModel(_session, _lifetime.Token, () =>
+        {
+            if (AccountSettings != null)
+                _ = AccountSettings.Profile.LoadContactAddressesAsync();
+        }, () =>
+        {
+            if (AddEmail != dialog)
+                return;
+            AddEmail = null;
+            if (AccountSettings == null)
+                RequestComposerFocus();
+        });
+        AddEmail = dialog;
+    }
+
+    /// <summary>The open Deactivate account dialog, if any.</summary>
+    [ObservableProperty]
+    public partial DeactivateAccountViewModel? DeactivateAccount { get; private set; }
+
+    internal void OpenDeactivateAccount()
+    {
+        DeactivateAccountViewModel? dialog = null;
+        dialog = new DeactivateAccountViewModel(_session, _lifetime.Token, () => _ = FinishDeactivationAsync(), () =>
+        {
+            if (DeactivateAccount != dialog)
+                return;
+            DeactivateAccount = null;
+            if (AccountSettings == null)
+                RequestComposerFocus();
+        });
+        DeactivateAccount = dialog;
+    }
+
+    private async Task FinishDeactivationAsync()
+    {
+        await DisposeAsync();
+        _onSessionEnded(null);
+    }
+
     /// <summary>The question shown over the chat, if any. Further questions wait until it is answered.</summary>
     [ObservableProperty]
     public partial QuestionViewModel? Question { get; private set; }
@@ -833,28 +879,19 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         return Task.CompletedTask;
     }
 
+    [ObservableProperty]
+    public partial CreateRoomViewModel? CreateRoom { get; private set; }
+
     [RelayCommand]
     private void AskToCreateRoom()
     {
-        QuestionViewModel? question = null;
-        question = new QuestionViewModel("Create a room", "Only people you invite can join.",
-            [QuestionChoice.Cancel(), new("Create", () => CreateRoomAsync(question!.InputText), IsAccent: true)],
-            inputPlaceholder: "Name");
-        Ask(question);
-    }
-
-    private async Task CreateRoomAsync(string name)
-    {
-        if (string.IsNullOrWhiteSpace(name))
-            return;
-        try
+        CreateRoomViewModel? dialog = null;
+        dialog = new CreateRoomViewModel(_session, _lifetime.Token, OpenWhenJoined, () =>
         {
-            OpenWhenJoined(await _session.CreateRoomAsync(name.Trim(), _lifetime.Token));
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            ReportIssue($"Creating the room failed: {ex.Message}");
-        }
+            if (CreateRoom == dialog)
+                CreateRoom = null;
+        });
+        CreateRoom = dialog;
     }
 
     [RelayCommand]

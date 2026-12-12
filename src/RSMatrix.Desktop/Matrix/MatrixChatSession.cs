@@ -419,6 +419,69 @@ public sealed class MatrixChatSession : IChatSession
     public Task ChangePasswordAsync(string currentPassword, string newPassword, bool signOutOtherDevices, CancellationToken cancellationToken)
         => _client.ChangePasswordAsync(currentPassword, newPassword, signOutOtherDevices, cancellationToken);
 
+    public bool CanChangeContactAddresses => _client.Capabilities.ChangeContactAddresses;
+
+    public async Task<IReadOnlyList<ChatContactAddress>> GetContactAddressesAsync(CancellationToken cancellationToken)
+    {
+        var contacts = await _client.GetContactAddressesAsync(cancellationToken).ConfigureAwait(false);
+        return contacts.Select(c => new ChatContactAddress(c.Kind switch
+        {
+            ContactKind.Email => ChatContactKind.Email,
+            ContactKind.Phone => ChatContactKind.Phone,
+            _ => ChatContactKind.Other,
+        }, c.Address) { Native = c }).ToList();
+    }
+
+    public async Task<IEmailVerification> StartAddEmailAsync(string email, CancellationToken cancellationToken)
+        => new MatrixEmailVerification(await _client.StartAddEmailAsync(email, cancellationToken).ConfigureAwait(false));
+
+    public Task RemoveContactAddressAsync(ChatContactAddress contact, CancellationToken cancellationToken)
+    {
+        var native = contact.Native as ContactAddress ?? new ContactAddress(contact.Kind switch
+        {
+            ChatContactKind.Email => ContactKind.Email,
+            ChatContactKind.Phone => ContactKind.Phone,
+            _ => ContactKind.Other,
+        }, contact.Address, DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch);
+        return _client.RemoveContactAddressAsync(native, cancellationToken);
+    }
+
+    public Task DeactivateAccountAsync(string currentPassword, bool erase, CancellationToken cancellationToken)
+        => _client.DeactivateAccountAsync(currentPassword, erase, cancellationToken);
+
+    public async Task<ChatServerSupport?> GetServerSupportAsync(CancellationToken cancellationToken)
+    {
+        var support = await _client.GetServerSupportAsync(cancellationToken).ConfigureAwait(false);
+        if (support == null)
+            return null;
+        return new ChatServerSupport(support.SupportPage,
+            support.Contacts.Select(c => new ChatServerContact(c.Role, c.UserId?.Full, c.EmailAddress)).ToList());
+    }
+
+    private sealed class MatrixEmailVerification(EmailVerification inner) : IEmailVerification
+    {
+        public string Email => inner.Email;
+        public bool RequiresCode => inner.RequiresCode;
+        public Task ResendAsync(CancellationToken cancellationToken) => inner.ResendAsync(cancellationToken);
+        public Task SubmitCodeAsync(string code, CancellationToken cancellationToken) => inner.SubmitCodeAsync(code, cancellationToken);
+        public Task CompleteAsync(string currentPassword, CancellationToken cancellationToken) => inner.CompleteAsync(currentPassword, cancellationToken);
+    }
+
+    internal static async Task<IPasswordReset> StartPasswordResetAsync(string server, string email, ILogger? logger,
+        CancellationToken cancellationToken)
+        => new MatrixPasswordReset(await MatrixClient.StartPasswordResetAsync(server, email, logger, cancellationToken).ConfigureAwait(false));
+
+    private sealed class MatrixPasswordReset(PasswordReset inner) : IPasswordReset
+    {
+        public string Email => inner.Email;
+        public bool RequiresCode => inner.RequiresCode;
+        public Task ResendAsync(CancellationToken cancellationToken) => inner.ResendAsync(cancellationToken);
+        public Task SubmitCodeAsync(string code, CancellationToken cancellationToken) => inner.SubmitCodeAsync(code, cancellationToken);
+        public Task CompleteAsync(string newPassword, bool signOutOtherDevices, CancellationToken cancellationToken)
+            => inner.CompleteAsync(newPassword, signOutOtherDevices, cancellationToken);
+        public void Dispose() => inner.Dispose();
+    }
+
     public ChatRoomLink? ReadRoomLink(string link)
     {
         if (!RoomLink.TryParse(link, out var roomLink))
@@ -444,8 +507,86 @@ public sealed class MatrixChatSession : IChatSession
         }
     }
 
-    public async Task<string> CreateRoomAsync(string name, CancellationToken cancellationToken)
-        => (await _client.CreateRoomAsync(name, cancellationToken: cancellationToken).ConfigureAwait(false)).RoomId.Full;
+    public string? DefaultRoomVersion => _client.Capabilities.DefaultRoomVersion;
+
+    public string ServerDomain => _client.CurrentUser.UserId.Domain.ToString();
+
+    public async Task<string> CreateRoomAsync(CreateRoomRequest request, CancellationToken cancellationToken)
+    {
+        IReadOnlyList<MatrixId>? invites = request.InviteUserIds is { Count: > 0 }
+            ? request.InviteUserIds.Select(ToUserId).ToList()
+            : null;
+        try
+        {
+            var room = await _client.CreateRoomAsync(
+                request.Name,
+                topic: string.IsNullOrWhiteSpace(request.Topic) ? null : request.Topic.Trim(),
+                invite: invites,
+                alias: string.IsNullOrWhiteSpace(request.AliasLocalpart) ? null : request.AliasLocalpart.Trim(),
+                isPublic: request.IsPublic,
+                listInDirectory: request.IsPublic && request.ListInDirectory,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+            return room.RoomId.Full;
+        }
+        catch (MatrixResponseException ex) when (ex.ErrorCode == "M_ROOM_IN_USE")
+        {
+            throw new InvalidOperationException("That room address is already taken.", ex);
+        }
+    }
+
+    public Task SetRoomNameAsync(string roomId, string? name, CancellationToken cancellationToken)
+        => GetRoom(roomId).SetNameAsync(name, cancellationToken);
+
+    public Task SetRoomTopicAsync(string roomId, string? topic, CancellationToken cancellationToken)
+        => GetRoom(roomId).SetTopicAsync(topic, cancellationToken);
+
+    public async Task SetRoomAvatarAsync(string roomId, EncodedImage picture, CancellationToken cancellationToken)
+    {
+        using var content = new MemoryStream(picture.Content, writable: false);
+        await GetRoom(roomId).SetAvatarAsync(content, picture.MimeType, cancellationToken: cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    public Task RemoveRoomAvatarAsync(string roomId, CancellationToken cancellationToken)
+        => GetRoom(roomId).RemoveAvatarAsync(cancellationToken);
+
+    public async Task<IReadOnlyList<string>> GetRoomLocalAliasesAsync(string roomId, CancellationToken cancellationToken)
+        => (await GetRoom(roomId).GetLocalAliasesAsync(cancellationToken).ConfigureAwait(false)).Select(a => a.Full).ToList();
+
+    public async Task<string> AddRoomAliasAsync(string roomId, string localpart, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return (await GetRoom(roomId).AddAliasAsync(localpart, cancellationToken).ConfigureAwait(false)).Full;
+        }
+        catch (MatrixResponseException ex) when (ex.ErrorCode == "M_ROOM_IN_USE")
+        {
+            throw new InvalidOperationException("That room address is already taken.", ex);
+        }
+    }
+
+    public Task RemoveRoomAliasAsync(string roomId, string alias, CancellationToken cancellationToken)
+        => GetRoom(roomId).RemoveAliasAsync(ToRoomAlias(alias), cancellationToken);
+
+    public Task SetRoomCanonicalAliasAsync(string roomId, string? alias, IReadOnlyList<string> altAliases, CancellationToken cancellationToken)
+        => GetRoom(roomId).SetCanonicalAliasAsync(
+            string.IsNullOrWhiteSpace(alias) ? null : ToRoomAlias(alias),
+            altAliases.Select(ToRoomAlias).ToList(),
+            cancellationToken);
+
+    public Task<bool> IsRoomListedInDirectoryAsync(string roomId, CancellationToken cancellationToken)
+        => GetRoom(roomId).IsListedInDirectoryAsync(cancellationToken);
+
+    public Task SetRoomListedInDirectoryAsync(string roomId, bool listed, CancellationToken cancellationToken)
+        => GetRoom(roomId).SetListedInDirectoryAsync(listed, cancellationToken);
+
+    public async Task<string> UpgradeRoomAsync(string roomId, string newVersion, CancellationToken cancellationToken)
+        => (await GetRoom(roomId).UpgradeAsync(newVersion, cancellationToken).ConfigureAwait(false)).RoomId.Full;
+
+    private static MatrixId ToRoomAlias(string alias)
+        => RoomAlias.TryParse(alias.Trim(), out var parsed) && parsed != null
+            ? parsed
+            : throw new ArgumentException($"\"{alias}\" isn't a valid Matrix room address.", nameof(alias));
 
     public async Task<string> OpenDirectChatAsync(string userId, CancellationToken cancellationToken)
     {
@@ -893,10 +1034,15 @@ public sealed class MatrixChatSession : IChatSession
             room.NotificationCount, room.MentionCount, room.HasUnread, room.JoinedMemberCount, room.InvitedMemberCount)
         {
             Permissions = new ChatRoomPermissions(permissions.SendMessages, permissions.SendReactions, permissions.Invite,
-                permissions.DeleteOthersMessages, permissions.ChangeHistoryVisibility, permissions.ChangeJoinRules, permissions.PinMessages),
+                permissions.DeleteOthersMessages, permissions.ChangeHistoryVisibility, permissions.ChangeJoinRules, permissions.PinMessages,
+                permissions.ChangeName, permissions.ChangeTopic, permissions.ChangeAvatar, permissions.ChangeCanonicalAlias, permissions.Upgrade),
             IsFavourite = room.Priority == RoomPriority.Favourite,
             Topic = room.Topic,
             Alias = room.CanonicalAlias?.Full,
+            AltAliases = room.AltAliases.Select(a => a.Full).ToList(),
+            ExplicitName = room.Name ?? "",
+            RoomAvatarUrl = room.AvatarUrl,
+            RoomVersion = room.RoomVersion,
             IsUpgraded = room.ReplacementRoomId != null,
             NotificationMode = ToChatNotificationMode(room.NotificationMode),
             DefaultNotificationMode = ToChatNotificationMode(room.DefaultNotificationMode),
