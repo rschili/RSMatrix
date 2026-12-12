@@ -416,8 +416,17 @@ public sealed class MatrixChatSession : IChatSession
 
     public bool CanChangePassword => _client.Capabilities.ChangePassword;
 
-    public Task ChangePasswordAsync(string currentPassword, string newPassword, bool signOutOtherDevices, CancellationToken cancellationToken)
-        => _client.ChangePasswordAsync(currentPassword, newPassword, signOutOtherDevices, cancellationToken);
+    public async Task ChangePasswordAsync(string currentPassword, string newPassword, bool signOutOtherDevices, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await _client.ChangePasswordAsync(currentPassword, newPassword, signOutOtherDevices, cancellationToken).ConfigureAwait(false);
+        }
+        catch (MatrixResponseException ex) when (TryDescribeAccountError(ex, requiresCode: false) is { } message)
+        {
+            throw new InvalidOperationException(message, ex);
+        }
+    }
 
     public bool CanChangeContactAddresses => _client.Capabilities.ChangeContactAddresses;
 
@@ -433,7 +442,16 @@ public sealed class MatrixChatSession : IChatSession
     }
 
     public async Task<IEmailVerification> StartAddEmailAsync(string email, CancellationToken cancellationToken)
-        => new MatrixEmailVerification(await _client.StartAddEmailAsync(email, cancellationToken).ConfigureAwait(false));
+    {
+        try
+        {
+            return new MatrixEmailVerification(await _client.StartAddEmailAsync(email, cancellationToken).ConfigureAwait(false));
+        }
+        catch (MatrixResponseException ex) when (TryDescribeAccountError(ex, requiresCode: false) is { } message)
+        {
+            throw new InvalidOperationException(message, ex);
+        }
+    }
 
     public Task RemoveContactAddressAsync(ChatContactAddress contact, CancellationToken cancellationToken)
     {
@@ -462,25 +480,95 @@ public sealed class MatrixChatSession : IChatSession
     {
         public string Email => inner.Email;
         public bool RequiresCode => inner.RequiresCode;
-        public Task ResendAsync(CancellationToken cancellationToken) => inner.ResendAsync(cancellationToken);
+
+        public async Task ResendAsync(CancellationToken cancellationToken)
+        {
+            try
+            {
+                await inner.ResendAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (MatrixResponseException ex) when (TryDescribeAccountError(ex, RequiresCode) is { } message)
+            {
+                throw new InvalidOperationException(message, ex);
+            }
+        }
+
         public Task SubmitCodeAsync(string code, CancellationToken cancellationToken) => inner.SubmitCodeAsync(code, cancellationToken);
-        public Task CompleteAsync(string currentPassword, CancellationToken cancellationToken) => inner.CompleteAsync(currentPassword, cancellationToken);
+
+        public async Task CompleteAsync(string currentPassword, CancellationToken cancellationToken)
+        {
+            try
+            {
+                await inner.CompleteAsync(currentPassword, cancellationToken).ConfigureAwait(false);
+            }
+            catch (MatrixResponseException ex) when (TryDescribeAccountError(ex, RequiresCode) is { } message)
+            {
+                throw new InvalidOperationException(message, ex);
+            }
+        }
     }
 
     internal static async Task<IPasswordReset> StartPasswordResetAsync(string server, string email, ILogger? logger,
         CancellationToken cancellationToken)
-        => new MatrixPasswordReset(await MatrixClient.StartPasswordResetAsync(server, email, logger, cancellationToken).ConfigureAwait(false));
+    {
+        try
+        {
+            return new MatrixPasswordReset(await MatrixClient.StartPasswordResetAsync(server, email, logger, cancellationToken).ConfigureAwait(false));
+        }
+        catch (MatrixResponseException ex) when (TryDescribeAccountError(ex, requiresCode: false) is { } message)
+        {
+            throw new InvalidOperationException(message, ex);
+        }
+    }
 
     private sealed class MatrixPasswordReset(PasswordReset inner) : IPasswordReset
     {
         public string Email => inner.Email;
         public bool RequiresCode => inner.RequiresCode;
-        public Task ResendAsync(CancellationToken cancellationToken) => inner.ResendAsync(cancellationToken);
+
+        public async Task ResendAsync(CancellationToken cancellationToken)
+        {
+            try
+            {
+                await inner.ResendAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (MatrixResponseException ex) when (TryDescribeAccountError(ex, RequiresCode) is { } message)
+            {
+                throw new InvalidOperationException(message, ex);
+            }
+        }
+
         public Task SubmitCodeAsync(string code, CancellationToken cancellationToken) => inner.SubmitCodeAsync(code, cancellationToken);
-        public Task CompleteAsync(string newPassword, bool signOutOtherDevices, CancellationToken cancellationToken)
-            => inner.CompleteAsync(newPassword, signOutOtherDevices, cancellationToken);
+
+        public async Task CompleteAsync(string newPassword, bool signOutOtherDevices, CancellationToken cancellationToken)
+        {
+            try
+            {
+                await inner.CompleteAsync(newPassword, signOutOtherDevices, cancellationToken).ConfigureAwait(false);
+            }
+            catch (MatrixResponseException ex) when (TryDescribeAccountError(ex, RequiresCode) is { } message)
+            {
+                throw new InvalidOperationException(message, ex);
+            }
+        }
+
         public void Dispose() => inner.Dispose();
     }
+
+    internal static string? TryDescribeAccountError(MatrixResponseException ex, bool requiresCode) => ex.ErrorCode switch
+    {
+        "M_THREEPID_AUTH_FAILED" or "M_SESSION_NOT_VALIDATED" or "M_UNAUTHORIZED" => requiresCode
+            ? "Email isn't confirmed yet. Check the verification code and try again."
+            : "Email isn't confirmed yet. Click the link in the confirmation email, then try again.",
+        "M_THREEPID_IN_USE" => "That email address is already attached to an account on this server.",
+        "M_THREEPID_NOT_FOUND" => "No account on this server uses that email address.",
+        "M_THREEPID_DENIED" => "This server doesn't allow that email address.",
+        "M_THREEPID_MEDIUM_NOT_SUPPORTED" => "This server doesn't support email verification.",
+        "M_INVALID_PARAM" => "Enter a valid email address.",
+        "M_EMAIL_SEND_ERROR" => "The server couldn't send the email. Try again later.",
+        "M_WEAK_PASSWORD" => "That password is too weak. Choose a stronger password.",
+        _ => null,
+    };
 
     public ChatRoomLink? ReadRoomLink(string link)
     {

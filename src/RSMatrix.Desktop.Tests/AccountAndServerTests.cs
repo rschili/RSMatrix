@@ -1,5 +1,7 @@
 using RSMatrix.Desktop.Chat;
+using RSMatrix.Desktop.Matrix;
 using RSMatrix.Desktop.ViewModels;
+using RSMatrix.Http;
 using RSMatrix.Models;
 
 namespace RSMatrix.Desktop.Tests;
@@ -193,6 +195,23 @@ public class AccountAndServerTests
         await info.LoadSupportAsync();
 
         await Assert.That(info.HasSupport).IsFalse();
+    }
+
+    [Test]
+    public async Task EmailAndAccountErrors_TranslateToPlainMessages()
+    {
+        var unconfirmed = new MatrixResponseException("M_THREEPID_AUTH_FAILED", "No validated 3pid session found");
+        await Assert.That(MatrixChatSession.TryDescribeAccountError(unconfirmed, requiresCode: false))
+            .IsEqualTo("Email isn't confirmed yet. Click the link in the confirmation email, then try again.");
+        await Assert.That(MatrixChatSession.TryDescribeAccountError(unconfirmed, requiresCode: true))
+            .IsEqualTo("Email isn't confirmed yet. Check the verification code and try again.");
+
+        var inUse = new MatrixResponseException("M_THREEPID_IN_USE", "Email already in use");
+        await Assert.That(MatrixChatSession.TryDescribeAccountError(inUse, requiresCode: false))
+            .IsEqualTo("That email address is already attached to an account on this server.");
+
+        var other = new MatrixResponseException("M_UNKNOWN", "Something else");
+        await Assert.That(MatrixChatSession.TryDescribeAccountError(other, requiresCode: false)).IsNull();
     }
 
     private sealed class AccountManagementSession : TestChatSession
