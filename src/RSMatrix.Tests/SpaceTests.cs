@@ -371,6 +371,65 @@ public class SpaceTests
     }
 
     [Test]
+    public async Task BrowseSpace_ReportsReplacementInfoForKnownUpgradedRooms()
+    {
+        using var context = new MatrixTestContext();
+        await context.Process(Sync([
+            Joined("!old:example.org", [
+                Create("$cOld", isSpace: false),
+                State("$tOld", "m.room.tombstone", "", """{"replacement_room":"!new:example.org"}"""),
+            ]),
+            Joined("!new:example.org", [
+                State("$cNew", "m.room.create", "", """{"room_version":"11","predecessor":{"room_id":"!old:example.org"}}"""),
+            ]),
+            Joined("!upgraded:example.org", [
+                Create("$cUp", isSpace: false),
+                State("$tUp", "m.room.tombstone", "", """{"replacement_room":"!unjoined:example.org"}"""),
+            ]),
+            SpaceWith(),
+        ]));
+        var space = context.Client.Spaces.Single();
+
+        context.Send = (_, _) => Task.FromResult(MatrixTestContext.Json($$$"""
+            {
+                "rooms": [
+                    {
+                        "room_id": "{{{SpaceId}}}",
+                        "name": "Brigade",
+                        "room_type": "m.space",
+                        "num_joined_members": 10,
+                        "children_state": [
+                            {"type":"m.space.child","state_key":"!old:example.org","origin_server_ts":1,"content":{"via":["example.org"]}},
+                            {"type":"m.space.child","state_key":"!new:example.org","origin_server_ts":2,"content":{"via":["example.org"]}},
+                            {"type":"m.space.child","state_key":"!upgraded:example.org","origin_server_ts":3,"content":{"via":["example.org"]}},
+                            {"type":"m.space.child","state_key":"!unseen:example.org","origin_server_ts":4,"content":{"via":["example.org"]}}
+                        ]
+                    },
+                    {"room_id":"!old:example.org","name":"General","num_joined_members":14,"children_state":[]},
+                    {"room_id":"!new:example.org","name":"General","num_joined_members":13,"children_state":[]},
+                    {"room_id":"!upgraded:example.org","name":"Old","num_joined_members":5,"children_state":[]},
+                    {"room_id":"!unseen:example.org","name":"Public","num_joined_members":2,"children_state":[]}
+                ]
+            }
+            """));
+
+        var page = await space.BrowseSpaceAsync();
+        var byId = page.Rooms.ToDictionary(r => r.Room.RoomId.Full);
+
+        await Assert.That(byId["!old:example.org"].IsReplaced).IsTrue();
+        await Assert.That(byId["!old:example.org"].ReplacementRoomId!.Full).IsEqualTo("!new:example.org");
+
+        await Assert.That(byId["!new:example.org"].IsReplaced).IsFalse();
+        await Assert.That(byId["!new:example.org"].ReplacementRoomId).IsNull();
+
+        await Assert.That(byId["!upgraded:example.org"].IsReplaced).IsFalse();
+        await Assert.That(byId["!upgraded:example.org"].ReplacementRoomId!.Full).IsEqualTo("!unjoined:example.org");
+
+        await Assert.That(byId["!unseen:example.org"].IsReplaced).IsFalse();
+        await Assert.That(byId["!unseen:example.org"].ReplacementRoomId).IsNull();
+    }
+
+    [Test]
     public async Task RestrictedJoinRule_CreateAndUpdateRoom()
     {
         using var context = new MatrixTestContext();

@@ -576,7 +576,8 @@ public sealed record ChatRoomDirectoryPage(IReadOnlyList<ChatRoomPreview> Rooms,
     Func<CancellationToken, Task<ChatRoomDirectoryPage>>? NextPage);
 
 public sealed record ChatSpaceDirectoryEntry(ChatRoomPreview Room, string ParentSpaceId, bool IsSuggested, bool IsJoined,
-    IReadOnlyList<string> Via, Func<CancellationToken, Task<string>> JoinAsync);
+    IReadOnlyList<string> Via, Func<CancellationToken, Task<string>> JoinAsync,
+    string? ReplacementRoomId = null, bool IsReplaced = false);
 
 public sealed record ChatSpaceDirectoryPage(IReadOnlyList<ChatSpaceDirectoryEntry> Rooms, bool HasMore,
     Func<CancellationToken, Task<ChatSpaceDirectoryPage>>? NextPage);

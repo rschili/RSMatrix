@@ -136,6 +136,59 @@ public class SpaceAndThreadTests
     }
 
     [Test]
+    public async Task SpaceDirectory_MarksReplacedUpgradedAndJoinedRooms()
+    {
+        var session = new SpaceThreadSession();
+        static ChatRoomPreview Preview(string id, string name, bool isSpace = false, bool isJoined = true) => new(
+            id, name, null, null, null, 5, ChatJoinRule.Public, IsSpace: isSpace, IsWorldReadable: false,
+            IsEncrypted: false, IsJoined: isJoined, IsKnocked: false, CanJoinRestricted: false);
+
+        session.SpacePages.Add(new ChatSpaceDirectoryPage([
+            new ChatSpaceDirectoryEntry(Preview("!old:example.org", "General"), "!space:example.org", IsSuggested: true, IsJoined: true,
+                ["example.org"], _ => Task.FromResult("!old:example.org"), ReplacementRoomId: "!new:example.org", IsReplaced: true),
+            new ChatSpaceDirectoryEntry(Preview("!new:example.org", "General"), "!space:example.org", IsSuggested: false, IsJoined: true,
+                ["example.org"], _ => Task.FromResult("!new:example.org")),
+            new ChatSpaceDirectoryEntry(Preview("!up:example.org", "Legacy"), "!space:example.org", IsSuggested: false, IsJoined: true,
+                ["example.org"], _ => Task.FromResult("!up:example.org"), ReplacementRoomId: "!next:example.org", IsReplaced: false),
+            new ChatSpaceDirectoryEntry(Preview("!sub:example.org", "Sub", isSpace: true), "!space:example.org", IsSuggested: false, IsJoined: true,
+                ["example.org"], _ => Task.FromResult("!sub:example.org")),
+        ], HasMore: false, NextPage: null));
+
+        await using var chat = new ChatViewModel(session, _ => { });
+        chat.Apply(new SpacesChanged([new ChatSpaceInfo("!space:example.org", "Team", null, [])]));
+        chat.Apply(new ConnectionChanged(ConnectionState.Online, null));
+
+        chat.OpenSpaceDirectory("!space:example.org");
+        var dialog = chat.SpaceDirectory!;
+        await dialog.LoadAsync();
+
+        var replaced = dialog.Entries[0];
+        await Assert.That(replaced.IsReplaced).IsTrue();
+        await Assert.That(replaced.IsUpgraded).IsFalse();
+        await Assert.That(replaced.ShowJoinedBadge).IsFalse();
+        await Assert.That(replaced.ShowActionButton).IsFalse();
+        await Assert.That(replaced.CanAct).IsFalse();
+
+        var active = dialog.Entries[1];
+        await Assert.That(active.IsReplaced).IsFalse();
+        await Assert.That(active.ShowJoinedBadge).IsTrue();
+        await Assert.That(active.ShowActionButton).IsTrue();
+        await Assert.That(active.ActionText).IsEqualTo("Open");
+
+        var upgraded = dialog.Entries[2];
+        await Assert.That(upgraded.IsReplaced).IsFalse();
+        await Assert.That(upgraded.IsUpgraded).IsTrue();
+        await Assert.That(upgraded.ShowJoinedBadge).IsTrue();
+        await Assert.That(upgraded.ShowActionButton).IsTrue();
+        await Assert.That(upgraded.ActionText).IsEqualTo("Open");
+
+        var joinedSubspace = dialog.Entries[3];
+        await Assert.That(joinedSubspace.ShowJoinedBadge).IsTrue();
+        await Assert.That(joinedSubspace.ShowActionButton).IsFalse();
+        await Assert.That(joinedSubspace.CanAct).IsFalse();
+    }
+
+    [Test]
     public async Task LeaveSpace_DetectsLastOwner_AndLeavesSelectedRoomsAndSpace()
     {
         var session = new SpaceThreadSession

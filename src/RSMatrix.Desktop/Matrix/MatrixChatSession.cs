@@ -863,7 +863,8 @@ public sealed class MatrixChatSession : IChatSession
     private ChatSpaceDirectoryPage ToChatSpaceDirectoryPage(SpaceDirectoryPage page)
         => new(page.Rooms.Select(entry => new ChatSpaceDirectoryEntry(
                 ToChatRoomPreview(entry.Room), entry.ParentSpaceId.Full, entry.IsSuggested, entry.IsJoined, entry.Via,
-                async ct => (await entry.JoinAsync(ct).ConfigureAwait(false)).RoomId.Full)).ToList(),
+                async ct => (await entry.JoinAsync(ct).ConfigureAwait(false)).RoomId.Full,
+                entry.ReplacementRoomId?.Full, entry.IsReplaced)).ToList(),
             page.HasMore,
             page.HasMore ? async ct => ToChatSpaceDirectoryPage(await page.GetNextAsync(ct).ConfigureAwait(false)) : null);
 

@@ -275,6 +275,24 @@ public sealed class SpaceDirectoryEntry
     public bool IsJoined => (_client.KnownRooms.TryGetValue(Room.RoomId.Full, out var known) && known.IsJoined)
         || Room.Membership == Membership.Join;
 
+    /// <summary>
+    /// The room that continues this one after an upgrade, or null. Available when this room was synced in the current
+    /// session (joined, or left during this session) and has an m.room.tombstone. Stays null when the room wasn't
+    /// upgraded, or when this client has no synced state for it (such as an unjoined room, since the space hierarchy
+    /// API omits tombstones).
+    /// </summary>
+    public MatrixId? ReplacementRoomId
+        => _client.KnownRooms.TryGetValue(Room.RoomId.Full, out var known) ? known.ReplacementRoomId : null;
+
+    /// <summary>
+    /// Whether this room was upgraded and the current user is joined to its replacement
+    /// (<see cref="Models.Room.IsReplaced"/>). True only when this room was synced in the current session with a
+    /// tombstone and the user is joined to the replacement room whose m.room.create names this one as predecessor;
+    /// false otherwise, including for rooms this client hasn't synced.
+    /// </summary>
+    public bool IsReplaced
+        => _client.KnownRooms.TryGetValue(Room.RoomId.Full, out var known) && known.IsReplaced;
+
     /// <summary>Joins this room or subspace through its <see cref="Via"/> servers and returns it once synced.</summary>
     public Task<Room> JoinAsync(CancellationToken cancellationToken = default)
         => _client.JoinAndWaitAsync(Room.RoomId, Via, cancellationToken);

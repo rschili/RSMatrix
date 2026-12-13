@@ -44,13 +44,19 @@
                                 Data="{StaticResource EncryptedIcon}" IsVisible="{Binding IsEncrypted}" ToolTip.Tip="End-to-end encrypted" />
                           <TextBlock Classes="caption secondary" VerticalAlignment="Center" Text="Space" IsVisible="{Binding IsSpace}" />
                           <TextBlock Classes="caption secondary" VerticalAlignment="Center" Text="Suggested" IsVisible="{Binding IsSuggested}" />
+                          <TextBlock Classes="caption" Foreground="{DynamicResource WarningBrush}" VerticalAlignment="Center"
+                                     Text="Replaced" IsVisible="{Binding IsReplaced}" />
+                          <TextBlock Classes="caption" Foreground="{DynamicResource WarningBrush}" VerticalAlignment="Center"
+                                     Text="Upgraded" IsVisible="{Binding IsUpgraded}" />
+                          <TextBlock Classes="caption secondary" VerticalAlignment="Center" Text="Joined" IsVisible="{Binding ShowJoinedBadge}" />
                           <TextBlock Classes="caption secondary" VerticalAlignment="Center" Text="{Binding MemberCountText}" />
                         </StackPanel>
                         <TextBlock Classes="secondary" Text="{Binding Topic}" TextWrapping="Wrap" MaxLines="2"
                                    TextTrimming="CharacterEllipsis" IsVisible="{Binding HasTopic}" />
                       </StackPanel>
                       <Button Grid.Column="2" VerticalAlignment="Center" MinWidth="92" HorizontalContentAlignment="Center"
-                              Content="{Binding ActionText}" Command="{Binding ActCommand}" IsEnabled="{Binding CanAct}" />
+                              Content="{Binding ActionText}" Command="{Binding ActCommand}"
+                              IsEnabled="{Binding CanAct}" IsVisible="{Binding ShowActionButton}" />
                     </Grid>
                   </Border>
                 </DataTemplate>

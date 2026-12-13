@@ -215,13 +215,17 @@ public sealed partial class SpaceDirectoryEntryViewModel : ObservableObject
     public bool IsSpace => Entry.Room.IsSpace;
     public bool IsSuggested => Entry.IsSuggested;
     public bool IsEncrypted => Entry.Room.IsEncrypted == true;
+    public bool IsReplaced => Entry.IsReplaced;
+    public bool IsUpgraded => Entry.ReplacementRoomId != null && !Entry.IsReplaced;
+    public bool ShowJoinedBadge => IsJoined && !IsReplaced;
+    public bool ShowActionButton => !IsReplaced && !(IsJoined && IsSpace);
     public int Depth { get; }
     public Thickness IndentMargin => new(Depth * 20, 0, 0, 0);
 
     public string MemberCountText => Entry.Room.MemberCount == 1 ? "1 member" : $"{Entry.Room.MemberCount} members";
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ActionText), nameof(CanAct), nameof(CanJoinDirectly))]
+    [NotifyPropertyChangedFor(nameof(ActionText), nameof(CanAct), nameof(CanJoinDirectly), nameof(ShowJoinedBadge), nameof(ShowActionButton))]
     public partial bool IsJoined { get; private set; }
 
     [ObservableProperty]
@@ -232,7 +236,7 @@ public sealed partial class SpaceDirectoryEntryViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(ActionText), nameof(CanAct))]
     public partial bool IsBusy { get; private set; }
 
-    public bool CanJoinDirectly => !IsJoined && !IsKnocked && Entry.Room.JoinRule switch
+    public bool CanJoinDirectly => !IsJoined && !IsReplaced && !IsKnocked && Entry.Room.JoinRule switch
     {
         ChatJoinRule.Public => true,
         ChatJoinRule.Restricted => Entry.Room.CanJoinRestricted,
@@ -240,7 +244,8 @@ public sealed partial class SpaceDirectoryEntryViewModel : ObservableObject
         _ => false,
     };
 
-    public bool CanAct => !IsBusy && (IsJoined || CanJoinDirectly || (!IsKnocked && Entry.Room.JoinRule is ChatJoinRule.Knock or ChatJoinRule.KnockRestricted));
+    public bool CanAct => !IsBusy && !IsReplaced && ((IsJoined && !IsSpace) || CanJoinDirectly
+        || (!IsKnocked && Entry.Room.JoinRule is ChatJoinRule.Knock or ChatJoinRule.KnockRestricted));
 
     public string ActionText => IsBusy ? "Joining…"
         : IsJoined ? (IsSpace ? "Joined" : "Open")
@@ -255,7 +260,7 @@ public sealed partial class SpaceDirectoryEntryViewModel : ObservableObject
     [RelayCommand]
     private async Task ActAsync()
     {
-        if (!CanAct || (IsJoined && IsSpace))
+        if (!CanAct)
             return;
         IsBusy = true;
         try
