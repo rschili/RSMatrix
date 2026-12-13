@@ -93,7 +93,7 @@ public sealed partial class DeviceSecurityViewModel : ObservableObject
     public partial string Password { get; set; } = "";
 
     [ObservableProperty]
-    public partial string? ErrorMessage { get; private set; }
+    public partial string? ErrorText { get; private set; }
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(VerifyCommand), nameof(ResetCommand), nameof(SetUpCommand), nameof(SignOutCommand),
@@ -102,7 +102,7 @@ public sealed partial class DeviceSecurityViewModel : ObservableObject
 
     /// <summary>Sets up encryption on the first page; runs right away and again when the user retries.</summary>
     [RelayCommand(CanExecute = nameof(IsIdle))]
-    private Task SetUpAsync() => RunAsync(async () => ShowRecoveryKey(await _session.SetUpEncryptionAsync()),
+    private Task SetUpAsync() => RunAsync(async () => ShowRecoveryKey(await _session.SetUpEncryptionAsync(CancellationToken.None)),
         "Encryption couldn't be set up");
 
     private bool CanVerify() => !IsBusy && !string.IsNullOrWhiteSpace(EnteredRecoveryKey);
@@ -112,11 +112,11 @@ public sealed partial class DeviceSecurityViewModel : ObservableObject
     {
         try
         {
-            await _session.VerifyWithRecoveryKeyAsync(EnteredRecoveryKey.Trim());
+            await _session.VerifyWithRecoveryKeyAsync(EnteredRecoveryKey.Trim(), CancellationToken.None);
         }
         catch (ArgumentException)
         {
-            ErrorMessage = "That recovery key doesn't match your account.";
+            ErrorText = "That recovery key doesn't match your account.";
             return;
         }
         _close();
@@ -126,7 +126,7 @@ public sealed partial class DeviceSecurityViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(IsIdle))]
     private async Task VerifyFromOtherDeviceAsync()
     {
-        ErrorMessage = null;
+        ErrorText = null;
         Page = DeviceSecurityPage.WaitingForOtherDevice;
         IEmojiVerification verification;
         try
@@ -168,7 +168,7 @@ public sealed partial class DeviceSecurityViewModel : ObservableObject
     {
         if (_emojiVerification is not { } verification)
             return;
-        ErrorMessage = null;
+        ErrorText = null;
         IsBusy = true;
         try
         {
@@ -190,7 +190,7 @@ public sealed partial class DeviceSecurityViewModel : ObservableObject
             IsBusy = true;
             try
             {
-                var recoveryKey = await _session.CreateRecoveryKeyAsync();
+                var recoveryKey = await _session.CreateRecoveryKeyAsync(CancellationToken.None);
                 ShowRecoveryKey(recoveryKey);
                 return;
             }
@@ -234,20 +234,20 @@ public sealed partial class DeviceSecurityViewModel : ObservableObject
     private void ShowVerifyPage(string? error)
     {
         Page = DeviceSecurityPage.Verify;
-        ErrorMessage = error;
+        ErrorText = error;
     }
 
     [RelayCommand]
     private void ShowReset()
     {
-        ErrorMessage = null;
+        ErrorText = null;
         Page = DeviceSecurityPage.Reset;
     }
 
     [RelayCommand]
     private void Back()
     {
-        ErrorMessage = null;
+        ErrorText = null;
         Password = "";
         Page = DeviceSecurityPage.Verify;
     }
@@ -257,7 +257,7 @@ public sealed partial class DeviceSecurityViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(CanReset))]
     private Task ResetAsync() => RunAsync(async () =>
     {
-        var recoveryKey = await _session.ResetEncryptionAsync(Password);
+        var recoveryKey = await _session.ResetEncryptionAsync(Password, CancellationToken.None);
         Password = "";
         ShowRecoveryKey(recoveryKey);
     }, "Encryption couldn't be reset");
@@ -265,7 +265,7 @@ public sealed partial class DeviceSecurityViewModel : ObservableObject
     [RelayCommand]
     private void Continue() => _close();
 
-    public void ShowError(string message) => ErrorMessage = message;
+    public void ShowError(string message) => ErrorText = message;
 
     private bool IsIdle() => !IsBusy;
 
@@ -280,7 +280,7 @@ public sealed partial class DeviceSecurityViewModel : ObservableObject
 
     private async Task RunAsync(Func<Task> action, string failure)
     {
-        ErrorMessage = null;
+        ErrorText = null;
         IsBusy = true;
         try
         {
@@ -288,7 +288,7 @@ public sealed partial class DeviceSecurityViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            ErrorMessage = $"{failure}: {ex.Message}";
+            ErrorText = $"{failure}: {ex.Message}";
         }
         finally
         {

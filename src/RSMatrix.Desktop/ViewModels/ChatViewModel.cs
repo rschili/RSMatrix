@@ -90,7 +90,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
 
     private async Task SignOutAsync()
     {
-        await _session.SignOutAsync();
+        await _session.SignOutAsync(_lifetime.Token);
         await DisposeAsync();
         _onSessionEnded(null);
     }
@@ -986,6 +986,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
 
     internal void Ask(QuestionViewModel question)
     {
+        question.OnAnswer = AnswerAsync;
         if (Question == null)
             Question = question;
         else

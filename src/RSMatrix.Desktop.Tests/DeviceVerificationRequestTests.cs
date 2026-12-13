@@ -92,7 +92,7 @@ public class DeviceVerificationRequestTests
         await chat.DeviceVerificationRequest!.StartCommand.ExecuteAsync(null);
 
         await Assert.That(chat.DeviceVerificationRequest!.Page).IsEqualTo(DeviceVerificationRequestPage.Failed);
-        await Assert.That(chat.DeviceVerificationRequest!.ErrorMessage).IsEqualTo("The other device cancelled.");
+        await Assert.That(chat.DeviceVerificationRequest!.ErrorText).IsEqualTo("The other device cancelled.");
         await Assert.That(request.Verification.Disposed).IsTrue();
     }
 

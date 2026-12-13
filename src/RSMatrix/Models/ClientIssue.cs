@@ -20,7 +20,7 @@ public sealed class ClientIssue
 {
     public ClientIssueKind Kind { get; }
 
-    /// <summary>A readable description, the same text that goes to the log.</summary>
+    /// <summary>A readable description of what went wrong.</summary>
     public string Message { get; }
 
     public Room? Room { get; }

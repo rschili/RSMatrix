@@ -57,7 +57,7 @@
                     Command="{Binding Upload.CancelCommand, FallbackValue={x:Null}}" VerticalAlignment="Center" />
           </Grid>
         </StackPanel>
-        <TextBlock Classes="caption" Foreground="{DynamicResource ErrorBrush}" Text="Not sent" HorizontalAlignment="Left"
+        <TextBlock Classes="caption error" Text="Not sent" HorizontalAlignment="Left"
                    ToolTip.Tip="{Binding SendError}" IsVisible="{Binding SendError, Converter={x:Static ObjectConverters.IsNotNull}}" />
         <ItemsControl Classes="reactions" ItemsSource="{Binding Reactions}" IsVisible="{Binding !!Reactions.Count}" />
         <Button Classes="threadSummary" IsVisible="{Binding Thread.HasReplies, FallbackValue=False}"

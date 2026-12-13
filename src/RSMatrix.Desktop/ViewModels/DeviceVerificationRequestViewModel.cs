@@ -62,7 +62,7 @@ public sealed partial class DeviceVerificationRequestViewModel : ObservableObjec
     public partial IReadOnlyList<VerificationEmoji> Emojis { get; private set; } = [];
 
     [ObservableProperty]
-    public partial string? ErrorMessage { get; private set; }
+    public partial string? ErrorText { get; private set; }
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(StartCommand), nameof(DeclineCommand), nameof(EmojisMatchCommand), nameof(EmojisDoNotMatchCommand))]
@@ -172,7 +172,7 @@ public sealed partial class DeviceVerificationRequestViewModel : ObservableObjec
         await StopAsync();
         if (_closed)
             return;
-        ErrorMessage = message;
+        ErrorText = message;
         Page = DeviceVerificationRequestPage.Failed;
     }
 

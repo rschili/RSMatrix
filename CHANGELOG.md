@@ -8,6 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Enabling encryption on rooms.
 - Room permissions and member roles in Room settings.
 
+### Changed
+- SDK: `MatrixResponseException` moved from `RSMatrix.Http` to `RSMatrix`, alongside the other SDK exceptions.
+- SDK: `CancellationToken cancellationToken = default` is now the last parameter on `MatrixClient.LoginAsync` and `MatrixClient.ResumeAsync`, matching the rest of the API.
+- SDK: `mentions` parameters on `Room.SendMessageAsync`, `Room.EditMessageAsync`, `Message.ReplyAsync` and `Message.EditAsync` now take `IReadOnlyList<MatrixId>?` instead of `IList<MatrixId>?`.
+- SDK: `Room.RedactEventAsync` validates non-empty event IDs, `MatrixClient.SetStatusMessageAsync` checks disposal before updating state, and `Room` send/redact methods throw `InvalidOperationException` if the server returns an empty `event_id`.
+
 ## [2.3.0] - 2026-12-13
 
 ### Added

@@ -208,7 +208,7 @@ public sealed class MatrixClient : IAsyncDisposable
                 auth => MatrixHelper.DeleteDeviceAsync(HttpClientParameters, deviceId, auth, cancellationToken),
                 CurrentUser.UserId.Full, password, "delete a device").ConfigureAwait(false);
         }
-        catch (MatrixResponseException ex) when (ex.ErrorCode == "M_NOT_FOUND")
+        catch (MatrixResponseException ex) when (ex.IsNotFound)
         {
             Logger.LogInformation("Device {DeviceId} was deleted already.", deviceId);
             return;
@@ -490,6 +490,7 @@ public sealed class MatrixClient : IAsyncDisposable
     /// <summary>Sets a text others see with the current user's presence, like "lunch". Null clears it.</summary>
     public Task SetStatusMessageAsync(string? statusMessage, CancellationToken cancellationToken = default)
     {
+        ObjectDisposedException.ThrowIf(_disposed != 0, this);
         _requestedStatusMessage = string.IsNullOrEmpty(statusMessage) ? null : statusMessage;
         return PutPresenceAsync(cancellationToken);
     }
@@ -818,9 +819,10 @@ public sealed class MatrixClient : IAsyncDisposable
     /// </param>
     /// <exception cref="ArgumentException">Provided arguments not valid</exception>
     /// <exception cref="InvalidOperationException">Mostly if connection fails</exception>
-    public static Task<MatrixClient> LoginAsync(string userId, string password, CancellationToken cancellationToken,
+    public static Task<MatrixClient> LoginAsync(string userId, string password,
         string? deviceId = null, string? deviceDisplayName = null, string? storeDirectory = null, Uri? homeserver = null,
-        ILogger? logger = null, string? recoveryKey = null, OptionalUpdates optionalUpdates = OptionalUpdates.All)
+        ILogger? logger = null, string? recoveryKey = null, OptionalUpdates optionalUpdates = OptionalUpdates.All,
+        CancellationToken cancellationToken = default)
         => LoginWithHttpClientAsync(userId, password, cancellationToken, deviceId, deviceDisplayName, storeDirectory, homeserver, logger,
             recoveryKey, CreateHttpClient(), (delay, token) => Task.Delay(delay, token), optionalUpdates);
 
@@ -867,8 +869,9 @@ public sealed class MatrixClient : IAsyncDisposable
     /// <exception cref="SessionEndedException">The server deleted the device.</exception>
     /// <exception cref="AccountLockedException">The server's administrator locked the account.</exception>
     /// <exception cref="InvalidOperationException">Mostly if connection fails</exception>
-    public static Task<MatrixClient> ResumeAsync(StoredSession session, CancellationToken cancellationToken,
-        string? password = null, ILogger? logger = null, string? recoveryKey = null, OptionalUpdates optionalUpdates = OptionalUpdates.All)
+    public static Task<MatrixClient> ResumeAsync(StoredSession session,
+        string? password = null, ILogger? logger = null, string? recoveryKey = null, OptionalUpdates optionalUpdates = OptionalUpdates.All,
+        CancellationToken cancellationToken = default)
         => ResumeWithHttpClientAsync(session, cancellationToken, password, logger, recoveryKey, CreateHttpClient(),
             (delay, token) => Task.Delay(delay, token), optionalUpdates);
 
@@ -1057,7 +1060,7 @@ public sealed class MatrixClient : IAsyncDisposable
             var (content, info) = await MediaHelper.DownloadAsync(HttpClientParameters, new MediaSource(uri, null), cancellationToken).ConfigureAwait(false);
             return new MediaFile(content, info.ContentType, info.FileName);
         }
-        catch (MatrixResponseException ex) when (MediaHelper.IsNotFound(ex))
+        catch (MatrixResponseException ex) when (ex.IsNotFound)
         {
             return null;
         }
@@ -1132,8 +1135,7 @@ public sealed class MatrixClient : IAsyncDisposable
             }
         };
 
-        var currentStateFilter = JsonSerializer.SerializeToNode(filter,
-            new JsonSerializerOptions { DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull })!;
+        var currentStateFilter = JsonSerializer.SerializeToNode(filter, HttpClientHelper.IgnoreNullsJsonOptions)!;
         currentStateFilter["room"]!["timeline"] = new JsonObject { ["limit"] = 0, ["unread_thread_notifications"] = true };
         _currentStateFilter = currentStateFilter.ToJsonString();
 

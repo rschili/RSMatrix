@@ -106,7 +106,7 @@ internal sealed partial class EncryptionEngine
     }
 
     internal Task SendToDeviceAsync(string type, IEnumerable<DeviceKeys> devices, JsonObject content)
-        => RequestAsync($"Sending {type}", $"/_matrix/client/v3/sendToDevice/{Uri.EscapeDataString(type)}/{_http.NextTransactionId()}",
+        => RequestAsync($"Sending {type}", SendToDevicePath(type),
             HttpMethod.Put, CreateToDeviceBody(devices.Select(d => (d, content))), retry: true);
 
     /// <summary>
@@ -336,7 +336,7 @@ internal sealed partial class EncryptionEngine
         }
         // The advanced Olm session must be on disk before its message leaves.
         _store.Save();
-        await RequestAsync("Sending a secret", $"/_matrix/client/v3/sendToDevice/m.room.encrypted/{_http.NextTransactionId()}",
+        await RequestAsync("Sending a secret", SendToDevicePath("m.room.encrypted"),
             HttpMethod.Put, CreateToDeviceBody([(device, message)]), retry: true).ConfigureAwait(false);
         Logger.LogInformation("Sent {Secret} to device {DeviceId}.", name, device.DeviceId);
     }

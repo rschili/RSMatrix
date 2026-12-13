@@ -108,10 +108,10 @@ internal class TestChatSession : IChatSession
         => Task.FromResult<ChatServerSupport?>(null);
 
     public virtual bool HasRecoveryKey => true;
-    public virtual Task<string> SetUpEncryptionAsync(CancellationToken cancellationToken = default) => throw new NotSupportedException();
-    public virtual Task VerifyWithRecoveryKeyAsync(string recoveryKey, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-    public virtual Task<string> ResetEncryptionAsync(string password, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-    public virtual Task<string> CreateRecoveryKeyAsync(CancellationToken cancellationToken = default) => throw new NotSupportedException();
+    public virtual Task<string> SetUpEncryptionAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
+    public virtual Task VerifyWithRecoveryKeyAsync(string recoveryKey, CancellationToken cancellationToken) => throw new NotSupportedException();
+    public virtual Task<string> ResetEncryptionAsync(string password, CancellationToken cancellationToken) => throw new NotSupportedException();
+    public virtual Task<string> CreateRecoveryKeyAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
     public virtual Task<IEmojiVerification> VerifyFromOtherDeviceAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
 
     public virtual ChatRoomLink? ReadRoomLink(string link) => null;
@@ -185,7 +185,7 @@ internal class TestChatSession : IChatSession
     public virtual Task DeclineInviteAsync(string roomId, CancellationToken cancellationToken) => Task.CompletedTask;
     public virtual Task AcceptJoinRequestAsync(string roomId, string userId, CancellationToken cancellationToken) => Task.CompletedTask;
     public virtual Task DeclineJoinRequestAsync(string roomId, string userId, string? reason, CancellationToken cancellationToken) => Task.CompletedTask;
-    public virtual Task SignOutAsync() => Task.CompletedTask;
+    public virtual Task SignOutAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
     public virtual ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }

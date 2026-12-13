@@ -215,7 +215,7 @@ public sealed class Message
     /// <param name="quote">Shows this message as a quote above the answer. Without it, the answer just continues the thread or the room.</param>
     /// <param name="mentions">Users to notify.</param>
     /// <returns>The event ID of the sent message</returns>
-    public Task<string> ReplyAsync(string body, string? html = null, bool notice = false, bool quote = true, IList<MatrixId>? mentions = null,
+    public Task<string> ReplyAsync(string body, string? html = null, bool notice = false, bool quote = true, IReadOnlyList<MatrixId>? mentions = null,
         CancellationToken cancellationToken = default)
         => Room.SendMessageInternalAsync(notice ? "m.notice" : "m.text", body, html, quote ? Id : null, mentions, ThreadRootId, Id,
             cancellationToken);
@@ -273,7 +273,7 @@ public sealed class Message
     /// Edits this message, which only works for our own messages. Clients without edit support show the new text with a "* " in front.
     /// </summary>
     /// <returns>The event ID of the edit event</returns>
-    public Task<string> EditAsync(string newBody, string? newHtml = null, IList<MatrixId>? mentions = null,
+    public Task<string> EditAsync(string newBody, string? newHtml = null, IReadOnlyList<MatrixId>? mentions = null,
         CancellationToken cancellationToken = default)
         => Room.EditMessageInternalAsync(Id, Kind, newBody, newHtml, mentions, Mentions, cancellationToken);
 

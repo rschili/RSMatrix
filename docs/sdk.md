@@ -7,8 +7,8 @@ A minimal bot example is in [src/RSMatrix.Console](https://github.com/rschili/RS
 ## Logging in
 
 ```cs
-await using MatrixClient client = await MatrixClient.LoginAsync(userId, password, cancellationToken,
-    deviceId: "MYBOT");
+await using MatrixClient client = await MatrixClient.LoginAsync(userId, password,
+    deviceId: "MYBOT", cancellationToken: cancellationToken);
 ```
 
 Without a `homeserver` URL, the client looks it up through the `.well-known` file of the user ID's domain.
@@ -115,8 +115,8 @@ string store = Path.Combine(
     Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "mybot", "matrix");
 var session = MatrixClient.GetStoredSession(store, userId);
 await using MatrixClient client = session != null
-    ? await MatrixClient.ResumeAsync(session, cancellationToken)
-    : await MatrixClient.LoginAsync(userId, password, cancellationToken, storeDirectory: store);
+    ? await MatrixClient.ResumeAsync(session, cancellationToken: cancellationToken)
+    : await MatrixClient.LoginAsync(userId, password, storeDirectory: store, cancellationToken: cancellationToken);
 ```
 
 `ResumeAsync` continues at the stored sync position, so messages sent while the client was offline are delivered after resuming.

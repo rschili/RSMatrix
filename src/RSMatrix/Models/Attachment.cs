@@ -96,7 +96,7 @@ public sealed class Attachment
         {
             return (await MediaHelper.DownloadAsync(http, _thumbnail, cancellationToken).ConfigureAwait(false)).Content;
         }
-        catch (MatrixResponseException ex) when (MediaHelper.IsNotFound(ex))
+        catch (MatrixResponseException ex) when (ex.IsNotFound)
         {
             return null;
         }

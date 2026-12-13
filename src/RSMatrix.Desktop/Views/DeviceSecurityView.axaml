@@ -9,44 +9,29 @@
     <Style Selector="TextBlock">
       <Setter Property="TextWrapping" Value="Wrap" />
     </Style>
-    <Style Selector="TextBlock.error">
-      <Setter Property="Foreground" Value="{DynamicResource ErrorBrush}" />
-    </Style>
-    <Style Selector="ProgressBar">
-      <Setter Property="IsIndeterminate" Value="True" />
-      <Setter Property="MinHeight" Value="3" />
-      <Setter Property="Height" Value="3" />
-    </Style>
-    <Style Selector="Button.wide">
-      <Setter Property="MinWidth" Value="88" />
-      <Setter Property="HorizontalContentAlignment" Value="Center" />
-    </Style>
   </UserControl.Styles>
 
   <ScrollViewer>
     <StackPanel Classes="screen">
-      <Border Background="{DynamicResource SidebarBackgroundBrush}" CornerRadius="6" Padding="14,10"
-              IsVisible="{Binding Notice, Converter={x:Static ObjectConverters.IsNotNull}}">
-        <TextBlock FontWeight="SemiBold" Text="{Binding Notice}" />
-      </Border>
+      <controls:NoteView Text="{Binding Notice}" IsVisible="{Binding Notice, Converter={x:Static ObjectConverters.IsNotNull}}" />
 
       <!-- An account without encryption gets it during sign-in. -->
       <StackPanel Spacing="14" IsVisible="{Binding IsSettingUp}">
         <TextBlock Classes="title" Text="Setting up encryption" />
         <TextBlock Classes="secondary" Text="Your account doesn't use encryption yet. The app sets it up now and gives you a recovery key." />
-        <ProgressBar IsVisible="{Binding IsBusy}" />
-        <TextBlock Classes="error" Text="{Binding ErrorMessage}" IsVisible="{Binding ErrorMessage, Converter={x:Static ObjectConverters.IsNotNull}}" />
+        <ProgressBar Classes="thin" IsVisible="{Binding IsBusy}" />
+        <TextBlock Classes="error" Text="{Binding ErrorText}" IsVisible="{Binding ErrorText, Converter={x:Static ObjectConverters.IsNotNull}}" />
         <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
           <Button Classes="wide" Content="Sign out" Command="{Binding SignOutCommand}" />
           <Button Classes="wide accent" Content="Try again" Command="{Binding SetUpCommand}"
-                  IsVisible="{Binding ErrorMessage, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                  IsVisible="{Binding ErrorText, Converter={x:Static ObjectConverters.IsNotNull}}" />
         </StackPanel>
       </StackPanel>
 
       <StackPanel Spacing="14" IsVisible="{Binding IsShowingRecoveryKey}">
         <TextBlock Classes="title" Text="Your recovery key" />
         <Border Background="{DynamicResource SidebarBackgroundBrush}" CornerRadius="6" Padding="14,12">
-          <SelectableTextBlock Text="{Binding RecoveryKey}" FontFamily="{DynamicResource MonospaceFont}" FontSize="16" TextWrapping="Wrap" />
+          <SelectableTextBlock Text="{Binding RecoveryKey}" FontFamily="{DynamicResource MonospaceFont}" FontSize="{DynamicResource FontSizeTitle}" TextWrapping="Wrap" />
         </Border>
         <StackPanel Orientation="Horizontal" Spacing="8">
           <Button Classes="wide" Content="Copy" Click="OnCopyClick" />
@@ -54,7 +39,7 @@
         </StackPanel>
         <TextBlock Text="Whenever you sign in with your password, verify the new device from a device where you're already signed in, or enter this recovery key." />
         <controls:NoteView IsWarning="True" Text="Keep it in a password manager or another safe place. If you lose it while you're signed out everywhere, your encrypted messages are gone for good." />
-        <TextBlock Classes="error" Text="{Binding ErrorMessage}" IsVisible="{Binding ErrorMessage, Converter={x:Static ObjectConverters.IsNotNull}}" />
+        <TextBlock Classes="error" Text="{Binding ErrorText}" IsVisible="{Binding ErrorText, Converter={x:Static ObjectConverters.IsNotNull}}" />
         <Button Classes="wide accent" HorizontalAlignment="Right" Content="Continue" Command="{Binding ContinueCommand}" />
       </StackPanel>
 
@@ -72,8 +57,8 @@
             </TextBox.KeyBindings>
           </TextBox>
         </StackPanel>
-        <ProgressBar IsVisible="{Binding IsBusy}" />
-        <TextBlock Classes="error" Text="{Binding ErrorMessage}" IsVisible="{Binding ErrorMessage, Converter={x:Static ObjectConverters.IsNotNull}}" />
+        <ProgressBar Classes="thin" IsVisible="{Binding IsBusy}" />
+        <TextBlock Classes="error" Text="{Binding ErrorText}" IsVisible="{Binding ErrorText, Converter={x:Static ObjectConverters.IsNotNull}}" />
         <Grid ColumnDefinitions="*,Auto">
           <StackPanel Orientation="Horizontal" Spacing="18" VerticalAlignment="Center">
             <Button Classes="link" Content="Can't verify?" Command="{Binding ShowResetCommand}" />
@@ -86,7 +71,7 @@
       <StackPanel Spacing="14" IsVisible="{Binding IsWaitingForOtherDevice}">
         <TextBlock Classes="title" Text="Verify from another device" />
         <TextBlock Text="Open Element or another app on a device where you're signed in, and accept the request there." />
-        <ProgressBar />
+        <ProgressBar Classes="thin" />
         <Button Classes="wide" HorizontalAlignment="Right" Content="Cancel" Command="{Binding StopWaitingCommand}" />
       </StackPanel>
 
@@ -102,13 +87,13 @@
           <ItemsControl.ItemTemplate>
             <DataTemplate x:DataType="chat:VerificationEmoji">
               <StackPanel Spacing="4" Margin="2,0">
-                <TextBlock Classes="emoji" Text="{Binding Symbol}" FontSize="32" TextWrapping="NoWrap" HorizontalAlignment="Center" />
+                <TextBlock Classes="emoji" Text="{Binding Symbol}" FontSize="{DynamicResource FontSizeEmojiVerification}" TextWrapping="NoWrap" HorizontalAlignment="Center" />
                 <TextBlock Classes="caption" Text="{Binding Name}" TextAlignment="Center" HorizontalAlignment="Center" />
               </StackPanel>
             </DataTemplate>
           </ItemsControl.ItemTemplate>
         </ItemsControl>
-        <ProgressBar IsVisible="{Binding IsBusy}" />
+        <ProgressBar Classes="thin" IsVisible="{Binding IsBusy}" />
         <TextBlock Classes="secondary" Text="Waiting for the other device…" IsVisible="{Binding IsBusy}" />
         <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
           <Button Classes="wide" Content="They don't match" Command="{Binding EmojisDoNotMatchCommand}" />
@@ -128,8 +113,8 @@
             </TextBox.KeyBindings>
           </TextBox>
         </StackPanel>
-        <ProgressBar IsVisible="{Binding IsBusy}" />
-        <TextBlock Classes="error" Text="{Binding ErrorMessage}" IsVisible="{Binding ErrorMessage, Converter={x:Static ObjectConverters.IsNotNull}}" />
+        <ProgressBar Classes="thin" IsVisible="{Binding IsBusy}" />
+        <TextBlock Classes="error" Text="{Binding ErrorText}" IsVisible="{Binding ErrorText, Converter={x:Static ObjectConverters.IsNotNull}}" />
         <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
           <Button Classes="wide" Content="Back" Command="{Binding BackCommand}" />
           <Button Classes="wide accent" Content="Reset encryption" Command="{Binding ResetCommand}" />

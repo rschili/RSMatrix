@@ -234,16 +234,16 @@ public interface IChatSession : IAsyncDisposable
     bool HasRecoveryKey { get; }
 
     /// <summary>Creates the account's encryption keys and verifies this device. Returns the recovery key.</summary>
-    Task<string> SetUpEncryptionAsync(CancellationToken cancellationToken = default);
+    Task<string> SetUpEncryptionAsync(CancellationToken cancellationToken);
 
     /// <summary>Verifies this device with the account's recovery key. Throws <see cref="ArgumentException"/> when the key is wrong.</summary>
-    Task VerifyWithRecoveryKeyAsync(string recoveryKey, CancellationToken cancellationToken = default);
+    Task VerifyWithRecoveryKeyAsync(string recoveryKey, CancellationToken cancellationToken);
 
     /// <summary>Replaces the account's encryption keys and verifies this device. Returns the new recovery key.</summary>
-    Task<string> ResetEncryptionAsync(string password, CancellationToken cancellationToken = default);
+    Task<string> ResetEncryptionAsync(string password, CancellationToken cancellationToken);
 
     /// <summary>Creates a new recovery key without replacing the encryption keys. Returns the new recovery key.</summary>
-    Task<string> CreateRecoveryKeyAsync(CancellationToken cancellationToken = default);
+    Task<string> CreateRecoveryKeyAsync(CancellationToken cancellationToken);
 
     /// <summary>
     /// Asks the user's other verified devices to verify this one by comparing emojis. Returns once the request is out.
@@ -384,7 +384,7 @@ public interface IChatSession : IAsyncDisposable
     Task DeclineJoinRequestAsync(string roomId, string userId, string? reason, CancellationToken cancellationToken);
 
     /// <summary>Removes this device from the account. The session ends; dispose it afterwards.</summary>
-    Task SignOutAsync();
+    Task SignOutAsync(CancellationToken cancellationToken);
 }
 
 /// <summary>

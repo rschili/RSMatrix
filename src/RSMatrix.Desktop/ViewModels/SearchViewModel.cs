@@ -37,7 +37,7 @@ public sealed partial class SearchViewModel(ChatViewModel chat) : ObservableObje
     public partial string? SummaryText { get; private set; }
 
     [ObservableProperty]
-    public partial string? Error { get; private set; }
+    public partial string? ErrorText { get; private set; }
 
     [ObservableProperty]
     public partial bool IsSearching { get; private set; }
@@ -53,20 +53,23 @@ public sealed partial class SearchViewModel(ChatViewModel chat) : ObservableObje
         if (query.Length == 0 || chat.SelectedConversation?.Room is not { } room)
             return;
         var search = StartSearch(room);
+        var token = search.Token;
         IsOpen = true;
         IsSearching = true;
         _words = query.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
         try
         {
-            ShowPage(await chat.Session.SearchMessagesAsync(room.RoomId, query, search.Token), clear: true);
+            var page = await chat.Session.SearchMessagesAsync(room.RoomId, query, token);
+            if (search == _search)
+                ShowPage(page, clear: true);
         }
-        catch (OperationCanceledException) when (search.IsCancellationRequested)
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
         }
         catch (Exception ex)
         {
             if (search == _search)
-                Error = $"Search failed: {ex.Message}";
+                ErrorText = $"Search failed: {ex.Message}";
         }
         finally
         {
@@ -80,18 +83,21 @@ public sealed partial class SearchViewModel(ChatViewModel chat) : ObservableObje
     {
         if (_lastPage?.LoadMoreAsync is not { } loadMore || IsSearching || _search is not { } search)
             return;
+        var token = search.Token;
         IsSearching = true;
         try
         {
-            ShowPage(await loadMore(search.Token), clear: false);
+            var page = await loadMore(token);
+            if (search == _search)
+                ShowPage(page, clear: false);
         }
-        catch (OperationCanceledException) when (search.IsCancellationRequested)
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
         }
         catch (Exception ex)
         {
             if (search == _search)
-                Error = $"Loading more results failed: {ex.Message}";
+                ErrorText = $"Loading more results failed: {ex.Message}";
         }
         finally
         {
@@ -104,7 +110,8 @@ public sealed partial class SearchViewModel(ChatViewModel chat) : ObservableObje
     [RelayCommand]
     internal void Close()
     {
-        StartSearch(null).Cancel();
+        CancelSearch();
+        _room = null;
         Query = "";
         IsOpen = false;
     }
@@ -132,21 +139,32 @@ public sealed partial class SearchViewModel(ChatViewModel chat) : ObservableObje
             Close();
             return;
         }
-        StartSearch(room).Cancel();
+        CancelSearch();
+        _room = room;
+    }
+
+    private void CancelSearch()
+    {
+        if (_search is { } previous)
+        {
+            _search = null;
+            previous.Cancel();
+            previous.Dispose();
+        }
+        _lastPage = null;
+        Results.Clear();
+        SummaryText = null;
+        ErrorText = null;
+        HasMore = false;
+        IsSearching = false;
     }
 
     /// <summary>Cancels the running search and clears the results.</summary>
     private CancellationTokenSource StartSearch(RoomViewModel? room)
     {
-        _search?.Cancel();
+        CancelSearch();
         _search = CancellationTokenSource.CreateLinkedTokenSource(chat.Lifetime);
         _room = room;
-        _lastPage = null;
-        Results.Clear();
-        SummaryText = null;
-        Error = null;
-        HasMore = false;
-        IsSearching = false;
         return _search;
     }
 

@@ -321,7 +321,10 @@
                           <Grid Grid.Column="1" ColumnDefinitions="Auto,Auto,*" ColumnSpacing="6" VerticalAlignment="Center">
                             <TextBlock Text="{Binding User.DisplayName}" TextTrimming="CharacterEllipsis" MaxWidth="200" VerticalAlignment="Center" />
                             <TextBlock Grid.Column="1" Classes="caption secondary" Text="{Binding TagText}" IsVisible="{Binding HasTag}" VerticalAlignment="Center" />
-                            <TextBlock Grid.Column="2" Classes="caption secondary" Text="{Binding User.UserId}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                            <Grid Grid.Column="2" ColumnDefinitions="*,Auto" ColumnSpacing="2" HorizontalAlignment="Left">
+                              <TextBlock Classes="caption secondary" Text="{Binding User.UserId}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                              <controls:CopyButton Grid.Column="1" Text="{Binding User.UserId}" ToolTip.Tip="Copy Matrix ID" />
+                            </Grid>
                           </Grid>
                           <TextBlock Grid.Column="2" Classes="secondary" Text="Creator" VerticalAlignment="Center" Margin="0,0,8,0"
                                      IsVisible="{Binding IsCreator}" />
@@ -343,7 +346,7 @@
               <TextBlock Classes="title" Text="Invited" />
               <TextBlock Classes="secondary" Text="Nobody is invited." IsVisible="{Binding HasNoInvited}" />
               <ItemsControl ItemsSource="{Binding Invited}" />
-              <TextBlock Text="{Binding ErrorText}" Foreground="{DynamicResource ErrorBrush}" TextWrapping="Wrap"
+              <TextBlock Classes="error" Text="{Binding ErrorText}" TextWrapping="Wrap"
                          IsVisible="{Binding ErrorText, Converter={x:Static ObjectConverters.IsNotNull}}" />
             </StackPanel>
           </ScrollViewer>
@@ -354,7 +357,7 @@
               <TextBlock Classes="title" Text="Banned" />
               <TextBlock Classes="secondary" Text="Nobody is banned." IsVisible="{Binding HasNoBanned}" />
               <ItemsControl ItemsSource="{Binding Banned}" />
-              <TextBlock Text="{Binding ErrorText}" Foreground="{DynamicResource ErrorBrush}" TextWrapping="Wrap"
+              <TextBlock Classes="error" Text="{Binding ErrorText}" TextWrapping="Wrap"
                          IsVisible="{Binding ErrorText, Converter={x:Static ObjectConverters.IsNotNull}}" />
             </StackPanel>
           </ScrollViewer>

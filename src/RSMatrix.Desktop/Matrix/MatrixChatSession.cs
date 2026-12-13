@@ -6,7 +6,6 @@ using Microsoft.Extensions.Logging;
 using RSMatrix.Desktop.Chat;
 using RSMatrix.Desktop.Content;
 using RSMatrix.Desktop.Storage;
-using RSMatrix.Http;
 using RSMatrix.Models;
 using ConnectionChanged = RSMatrix.Desktop.Chat.ConnectionChanged;
 using PresenceChanged = RSMatrix.Desktop.Chat.PresenceChanged;
@@ -102,7 +101,7 @@ public sealed class MatrixChatSession : IChatSession
         {
             try
             {
-                client = await MatrixClient.ResumeAsync(stored, cancellationToken, login.Password, logger, recoveryKey).ConfigureAwait(false);
+                client = await MatrixClient.ResumeAsync(stored, login.Password, logger, recoveryKey, cancellationToken: cancellationToken).ConfigureAwait(false);
             }
             catch (SessionEndedException) when (login.Password != null)
             {
@@ -110,10 +109,10 @@ public sealed class MatrixChatSession : IChatSession
             }
         }
         client ??= await MatrixClient.LoginAsync(login.UserId,
-            login.Password ?? throw new InvalidOperationException("Enter the password to sign in."), cancellationToken,
+            login.Password ?? throw new InvalidOperationException("Enter the password to sign in."),
             deviceDisplayName: login.DeviceName ?? DefaultDeviceName.Get(), storeDirectory: localData.StoreDirectory,
             homeserver: login.Homeserver, logger: logger,
-            recoveryKey: recoveryKey).ConfigureAwait(false);
+            recoveryKey: recoveryKey, cancellationToken: cancellationToken).ConfigureAwait(false);
         return new MatrixChatSession(client, loggerFactory.CreateLogger<MatrixChatSession>(), login.RecoveryKeyFile);
     }
 
@@ -349,19 +348,19 @@ public sealed class MatrixChatSession : IChatSession
 
     public bool HasRecoveryKey => _client.HasRecoveryKey;
 
-    public async Task<string> SetUpEncryptionAsync(CancellationToken cancellationToken = default)
+    public async Task<string> SetUpEncryptionAsync(CancellationToken cancellationToken)
         => await KeepRecoveryKeyAsync(await _client.SetUpEncryptionAsync(cancellationToken).ConfigureAwait(false)).ConfigureAwait(false);
 
-    public async Task VerifyWithRecoveryKeyAsync(string recoveryKey, CancellationToken cancellationToken = default)
+    public async Task VerifyWithRecoveryKeyAsync(string recoveryKey, CancellationToken cancellationToken)
     {
         await _client.VerifyWithRecoveryKeyAsync(recoveryKey, cancellationToken).ConfigureAwait(false);
         await KeepRecoveryKeyAsync(recoveryKey).ConfigureAwait(false);
     }
 
-    public async Task<string> ResetEncryptionAsync(string password, CancellationToken cancellationToken = default)
+    public async Task<string> ResetEncryptionAsync(string password, CancellationToken cancellationToken)
         => await KeepRecoveryKeyAsync(await _client.ResetEncryptionAsync(password, cancellationToken).ConfigureAwait(false)).ConfigureAwait(false);
 
-    public async Task<string> CreateRecoveryKeyAsync(CancellationToken cancellationToken = default)
+    public async Task<string> CreateRecoveryKeyAsync(CancellationToken cancellationToken)
         => await KeepRecoveryKeyAsync(await _client.CreateRecoveryKeyAsync(cancellationToken).ConfigureAwait(false)).ConfigureAwait(false);
 
     public async Task<IEmojiVerification> VerifyFromOtherDeviceAsync(CancellationToken cancellationToken)
@@ -416,7 +415,7 @@ public sealed class MatrixChatSession : IChatSession
         }, ex);
     }
 
-    public Task SignOutAsync() => _client.LogoutAsync();
+    public Task SignOutAsync(CancellationToken cancellationToken) => _client.LogoutAsync(cancellationToken);
 
     public async Task<IReadOnlyList<ChatDevice>> GetDevicesAsync(CancellationToken cancellationToken)
         => (await _client.GetDevicesAsync(cancellationToken).ConfigureAwait(false))
@@ -508,7 +507,17 @@ public sealed class MatrixChatSession : IChatSession
             }
         }
 
-        public Task SubmitCodeAsync(string code, CancellationToken cancellationToken) => inner.SubmitCodeAsync(code, cancellationToken);
+        public async Task SubmitCodeAsync(string code, CancellationToken cancellationToken)
+        {
+            try
+            {
+                await inner.SubmitCodeAsync(code, cancellationToken).ConfigureAwait(false);
+            }
+            catch (MatrixResponseException ex) when (TryDescribeAccountError(ex, RequiresCode) is { } message)
+            {
+                throw new InvalidOperationException(message, ex);
+            }
+        }
 
         public async Task CompleteAsync(string currentPassword, CancellationToken cancellationToken)
         {
@@ -553,7 +562,17 @@ public sealed class MatrixChatSession : IChatSession
             }
         }
 
-        public Task SubmitCodeAsync(string code, CancellationToken cancellationToken) => inner.SubmitCodeAsync(code, cancellationToken);
+        public async Task SubmitCodeAsync(string code, CancellationToken cancellationToken)
+        {
+            try
+            {
+                await inner.SubmitCodeAsync(code, cancellationToken).ConfigureAwait(false);
+            }
+            catch (MatrixResponseException ex) when (TryDescribeAccountError(ex, RequiresCode) is { } message)
+            {
+                throw new InvalidOperationException(message, ex);
+            }
+        }
 
         public async Task CompleteAsync(string newPassword, bool signOutOtherDevices, CancellationToken cancellationToken)
         {

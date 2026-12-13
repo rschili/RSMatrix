@@ -46,16 +46,18 @@ try
     if (session == null && string.IsNullOrWhiteSpace(password))
         throw new ArgumentException("Please provide MATRIX_PASSWORD to log in.");
     await using var client = session != null
-        ? await MatrixClient.ResumeAsync(session, cancellationTokenSource.Token,
+        ? await MatrixClient.ResumeAsync(session,
             password: string.IsNullOrWhiteSpace(password) ? null : password,
             logger: logger,
-            recoveryKey: string.IsNullOrWhiteSpace(recoveryKey) ? null : recoveryKey)
-        : await MatrixClient.LoginAsync(userid, password!, cancellationTokenSource.Token,
+            recoveryKey: string.IsNullOrWhiteSpace(recoveryKey) ? null : recoveryKey,
+            cancellationToken: cancellationTokenSource.Token)
+        : await MatrixClient.LoginAsync(userid, password!,
             deviceId: string.IsNullOrWhiteSpace(device) ? null : device,
             storeDirectory: string.IsNullOrWhiteSpace(store) ? null : store,
             homeserver: string.IsNullOrWhiteSpace(homeserver) ? null : new Uri(homeserver),
             logger: logger,
-            recoveryKey: string.IsNullOrWhiteSpace(recoveryKey) ? null : recoveryKey);
+            recoveryKey: string.IsNullOrWhiteSpace(recoveryKey) ? null : recoveryKey,
+            cancellationToken: cancellationTokenSource.Token);
 
     await foreach (var update in client.Updates.ReadAllAsync(cancellationTokenSource.Token))
     {

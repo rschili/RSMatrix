@@ -291,6 +291,44 @@ public class PowerLevelsTests
         await Assert.That(page.DetailPermissions.All(r => !r.CanChange)).IsTrue();
     }
 
+    [Test]
+    public async Task PermissionsPage_SendMessagesReadsEventOverrideForPlainAndEncryptedRooms()
+    {
+        var session = new PowerLevelsSession
+        {
+            Members = [new(Me, IsInvited: false, Role: ChatRole.Admin)],
+            PowerLevels = new ChatPowerLevels
+            {
+                Users = new Dictionary<string, long>(StringComparer.Ordinal) { [Me.UserId] = 100 },
+                EventsDefault = 0,
+                Events = new Dictionary<string, long>(StringComparer.Ordinal)
+                {
+                    ["m.room.message"] = 50,
+                    ["m.room.encrypted"] = 100,
+                },
+            },
+        };
+        await using var chat = new ChatViewModel(session, _ => { });
+        chat.Apply(new RoomJoined(General, null));
+        chat.Apply(new RoomJoined(General with { RoomId = "!secret:example.org", IsEncrypted = true }, null));
+
+        var plainSettings = new RoomSettingsViewModel(chat, chat.Rooms.Single(r => r.RoomId == General.RoomId), () => { });
+        await plainSettings.LoadAsync();
+        var plainSend = plainSettings.PermissionsPage.MessagePermissions.Single(r => r.Title == "Send messages");
+        await Assert.That(plainSend.SelectedOption.Level).IsEqualTo(50);
+
+        var encryptedSettings = new RoomSettingsViewModel(chat, chat.Rooms.Single(r => r.RoomId == "!secret:example.org"), () => { });
+        await encryptedSettings.LoadAsync();
+        var encryptedSend = encryptedSettings.PermissionsPage.MessagePermissions.Single(r => r.Title == "Send messages");
+        await Assert.That(encryptedSend.SelectedOption.Level).IsEqualTo(100);
+
+        // Lowering back to Member updates both EventsDefault and the explicit event overrides.
+        encryptedSend.SelectedOption = encryptedSend.Options.Single(o => o.Level == 0);
+        await Assert.That(session.PowerLevels.EventsDefault).IsEqualTo(0);
+        await Assert.That(session.PowerLevels.Events["m.room.message"]).IsEqualTo(0);
+        await Assert.That(session.PowerLevels.Events["m.room.encrypted"]).IsEqualTo(0);
+    }
+
     private sealed class PowerLevelsSession : TestChatSession
     {
         public ChatPowerLevels PowerLevels { get; set; } = new();

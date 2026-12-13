@@ -68,6 +68,12 @@
     <DataTemplate DataType="vm:CreateRoomViewModel">
       <views:CreateRoomDialog />
     </DataTemplate>
+    <DataTemplate DataType="vm:QuestionViewModel">
+      <views:QuestionDialog />
+    </DataTemplate>
+    <DataTemplate DataType="vm:UploadViewModel">
+      <views:UploadDialog />
+    </DataTemplate>
     <!-- A person in a settings list, with one action -->
     <DataTemplate DataType="vm:PersonRowViewModel">
       <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12" Margin="0,6">

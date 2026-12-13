@@ -56,7 +56,7 @@ public class DeviceManagementTests
         await Assert.That(devices.Select(d => d.DeviceId)).DoesNotContain(otherDevice);
 
         var fullUserId = first.CurrentUser.UserId.Full;
-        await using var relogin = await MatrixClient.LoginAsync(fullUserId, newPassword, CancellationToken.None,
+        await using var relogin = await MatrixClient.LoginAsync(fullUserId, newPassword,
             deviceId: $"RELOGIN{Guid.NewGuid():N}", homeserver: server.BaseUri);
         await Assert.That(relogin.CurrentUser.UserId.Full).IsEqualTo(fullUserId);
     }

@@ -363,8 +363,8 @@
                 <ProgressBar DockPanel.Dock="Top" IsIndeterminate="True" MinHeight="2" Height="2" IsVisible="{Binding Threads.IsLoading}" />
                 <ScrollViewer MaxHeight="476">
                   <StackPanel Margin="12" Spacing="10">
-                    <TextBlock Foreground="{DynamicResource ErrorBrush}" TextWrapping="Wrap" Text="{Binding Threads.Error}"
-                               IsVisible="{Binding Threads.Error, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                    <TextBlock Classes="error" TextWrapping="Wrap" Text="{Binding Threads.ErrorText}"
+                               IsVisible="{Binding Threads.ErrorText, Converter={x:Static ObjectConverters.IsNotNull}}" />
                     <TextBlock Classes="secondary" Margin="4,8" TextWrapping="Wrap" Text="No threads in this room."
                                IsVisible="{Binding Threads.IsEmpty}" />
                     <ItemsControl ItemsSource="{Binding Threads.Items}">
@@ -442,8 +442,8 @@
                 <ProgressBar DockPanel.Dock="Top" IsIndeterminate="True" MinHeight="2" Height="2" IsVisible="{Binding PinnedMessages.IsLoading}" />
                 <ScrollViewer MaxHeight="476">
                   <StackPanel Margin="12" Spacing="10">
-                    <TextBlock Foreground="{DynamicResource ErrorBrush}" TextWrapping="Wrap" Text="{Binding PinnedMessages.Error}"
-                               IsVisible="{Binding PinnedMessages.Error, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                    <TextBlock Classes="error" TextWrapping="Wrap" Text="{Binding PinnedMessages.ErrorText}"
+                               IsVisible="{Binding PinnedMessages.ErrorText, Converter={x:Static ObjectConverters.IsNotNull}}" />
                     <TextBlock Classes="secondary" Margin="4,8" TextWrapping="Wrap" Text="No pinned messages in this room."
                                IsVisible="{Binding PinnedMessages.IsEmpty}" />
                     <ItemsControl ItemsSource="{Binding PinnedMessages.Items}">
@@ -687,7 +687,7 @@
                 <MultiBinding Converter="{x:Static BoolConverters.And}">
                   <Binding Path="!Search.IsSearching" />
                   <Binding Path="Search.SummaryText" Converter="{x:Static ObjectConverters.IsNull}" />
-                  <Binding Path="Search.Error" Converter="{x:Static ObjectConverters.IsNull}" />
+                  <Binding Path="Search.ErrorText" Converter="{x:Static ObjectConverters.IsNull}" />
                 </MultiBinding>
               </TextBlock.IsVisible>
             </TextBlock>
@@ -714,8 +714,8 @@
                 </DataTemplate>
               </ItemsControl.ItemTemplate>
             </ItemsControl>
-            <TextBlock Margin="8,4" TextWrapping="Wrap" Foreground="{DynamicResource ErrorBrush}" Text="{Binding Search.Error}"
-                       IsVisible="{Binding Search.Error, Converter={x:Static ObjectConverters.IsNotNull}}" />
+            <TextBlock Margin="8,4" Classes="error" TextWrapping="Wrap" Text="{Binding Search.ErrorText}"
+                       IsVisible="{Binding Search.ErrorText, Converter={x:Static ObjectConverters.IsNotNull}}" />
             <Button Classes="link" Margin="8,6" HorizontalAlignment="Left" Content="Load more results"
                     Command="{Binding Search.LoadMoreCommand}" IsEnabled="{Binding !Search.IsSearching}" IsVisible="{Binding Search.HasMore}" />
           </StackPanel>
@@ -794,25 +794,23 @@
     </controls:HoverCard>
     <views:ImageViewer x:Name="Viewer" Grid.ColumnSpan="4" />
     <!-- Below the question dialog, which asks for confirmations from these -->
-    <ContentControl x:Name="RoomSettingsHost" Grid.ColumnSpan="4" Content="{Binding RoomSettings}" />
-    <ContentControl x:Name="RoomPreviewHost" Grid.ColumnSpan="4" Content="{Binding RoomPreview}" />
-    <ContentControl x:Name="RoomDirectoryHost" Grid.ColumnSpan="4" Content="{Binding RoomDirectory}" />
-    <ContentControl x:Name="SpaceDirectoryHost" Grid.ColumnSpan="4" Content="{Binding SpaceDirectory}" />
-    <ContentControl x:Name="LeaveSpaceHost" Grid.ColumnSpan="4" Content="{Binding LeaveSpace}" />
-    <ContentControl x:Name="AccountSettingsHost" Grid.ColumnSpan="4" Content="{Binding AccountSettings}" />
-    <ContentControl x:Name="ServerInfoHost" Grid.ColumnSpan="4" Content="{Binding ServerInfo}" />
-    <ContentControl x:Name="MessageSourceHost" Grid.ColumnSpan="4" Content="{Binding MessageSource}" />
-    <ContentControl x:Name="DeviceVerificationRequestHost" Grid.ColumnSpan="4" Content="{Binding DeviceVerificationRequest}" />
-    <ContentControl x:Name="RecoveryKeyHost" Grid.ColumnSpan="4" Content="{Binding RecoveryKey}" />
-    <ContentControl x:Name="ChangePasswordHost" Grid.ColumnSpan="4" Content="{Binding ChangePassword}" />
-    <ContentControl x:Name="AddEmailHost" Grid.ColumnSpan="4" Content="{Binding AddEmail}" />
-    <ContentControl x:Name="DeactivateAccountHost" Grid.ColumnSpan="4" Content="{Binding DeactivateAccount}" />
-    <ContentControl x:Name="CreateRoomHost" Grid.ColumnSpan="4" Content="{Binding CreateRoom}" />
-    <Panel Grid.ColumnSpan="4" IsVisible="{Binding Question, Converter={x:Static ObjectConverters.IsNotNull}}">
-      <views:QuestionDialog />
-    </Panel>
-    <Panel Grid.ColumnSpan="4" IsVisible="{Binding Upload, Converter={x:Static ObjectConverters.IsNotNull}}">
-      <views:UploadDialog DataContext="{Binding Upload}" />
+    <Panel x:Name="DialogHosts" Grid.ColumnSpan="4">
+      <ContentControl Content="{Binding RoomSettings}" />
+      <ContentControl Content="{Binding RoomPreview}" />
+      <ContentControl Content="{Binding RoomDirectory}" />
+      <ContentControl Content="{Binding SpaceDirectory}" />
+      <ContentControl Content="{Binding LeaveSpace}" />
+      <ContentControl Content="{Binding AccountSettings}" />
+      <ContentControl Content="{Binding ServerInfo}" />
+      <ContentControl Content="{Binding MessageSource}" />
+      <ContentControl Content="{Binding DeviceVerificationRequest}" />
+      <ContentControl Content="{Binding RecoveryKey}" />
+      <ContentControl Content="{Binding ChangePassword}" />
+      <ContentControl Content="{Binding AddEmail}" />
+      <ContentControl Content="{Binding DeactivateAccount}" />
+      <ContentControl Content="{Binding CreateRoom}" />
+      <ContentControl Content="{Binding Question}" />
+      <ContentControl Content="{Binding Upload}" />
     </Panel>
   </Grid>
 </UserControl>

@@ -51,7 +51,7 @@
             <TextBlock Text="Invite people" Margin="0,8,0,0" />
             <TextBox Text="{Binding InviteUsersText}" PlaceholderText="@alice:example.org, @bob:example.org" />
           </StackPanel>
-          <TextBlock Foreground="{DynamicResource ErrorBrush}" TextWrapping="Wrap" Text="{Binding ErrorText}"
+          <TextBlock Classes="error" TextWrapping="Wrap" Text="{Binding ErrorText}"
                      IsVisible="{Binding ErrorText, Converter={x:Static ObjectConverters.IsNotNull}}" />
         </StackPanel>
       </DockPanel>

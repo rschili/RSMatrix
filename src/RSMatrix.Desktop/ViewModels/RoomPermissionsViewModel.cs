@@ -206,10 +206,11 @@ public sealed partial class RoomPermissionsViewModel : ObservableObject
             .Select(m => BuildMemberRow(m, ownId, ownLevel, canEdit))
             .ToList();
 
+        var sendMessagesLevel = _powerLevels.GetEventLevel(_room.IsEncrypted ? "m.room.encrypted" : "m.room.message", isState: false);
         MessagePermissions = _isSpace
             ? []
             : [
-                BuildPermissionRow("Send messages", _powerLevels.EventsDefault, ownLevel, canEdit, SetSendMessages),
+                BuildPermissionRow("Send messages", sendMessagesLevel, ownLevel, canEdit, SetSendMessages),
                 BuildPermissionRow("Delete messages", _powerLevels.Redact, ownLevel, canEdit, (pl, level) => pl with { Redact = level }),
                 BuildPermissionRow("Pin messages", _powerLevels.GetEventLevel("m.room.pinned_events", isState: true), ownLevel, canEdit,
                     (pl, level) => WithEventLevel(pl, "m.room.pinned_events", level)),

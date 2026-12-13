@@ -444,13 +444,13 @@ public sealed class Room
     /// A failed send throws and doesn't hold back the ones after it.
     /// </remarks>
     public Task<string> SendMessageAsync(string body, string? html = null, bool notice = false, string? replyToId = null,
-        string? threadRootId = null, IList<MatrixId>? mentions = null, string? transactionId = null,
+        string? threadRootId = null, IReadOnlyList<MatrixId>? mentions = null, string? transactionId = null,
         CancellationToken cancellationToken = default)
         => SendMessageInternalAsync(notice ? "m.notice" : "m.text", body, html, replyToId, mentions, threadRootId,
             FindThreadFallbackId(threadRootId), cancellationToken, transactionId);
 
     internal async Task<string> SendMessageInternalAsync(string msgType, string body, string? html,
-        string? replyToId, IList<MatrixId>? mentions, string? threadRootId, string? threadFallbackId, CancellationToken cancellationToken,
+        string? replyToId, IReadOnlyList<MatrixId>? mentions, string? threadRootId, string? threadFallbackId, CancellationToken cancellationToken,
         string? transactionId = null)
     {
         EnsureNotSpace();
@@ -592,7 +592,7 @@ public sealed class Room
     /// A notice or emote stays one when the client has the message in memory.
     /// </summary>
     /// <returns>The event ID of the edit event</returns>
-    public Task<string> EditMessageAsync(string originalEventId, string newBody, string? newHtml = null, IList<MatrixId>? mentions = null,
+    public Task<string> EditMessageAsync(string originalEventId, string newBody, string? newHtml = null, IReadOnlyList<MatrixId>? mentions = null,
         CancellationToken cancellationToken = default)
     {
         Message? original;
@@ -606,7 +606,7 @@ public sealed class Room
     /// The mentions of the current version, or null when unknown. Only users mentioned for the first time are notified again.
     /// </param>
     internal async Task<string> EditMessageInternalAsync(string originalEventId, MessageKind kind, string newBody, string? newHtml,
-        IList<MatrixId>? mentions, IReadOnlyList<RoomUser>? previousMentions, CancellationToken cancellationToken)
+        IReadOnlyList<MatrixId>? mentions, IReadOnlyList<RoomUser>? previousMentions, CancellationToken cancellationToken)
     {
         EnsureNotSpace();
         ArgumentException.ThrowIfNullOrEmpty(originalEventId);
@@ -641,7 +641,7 @@ public sealed class Room
     /// The spec recommends m.mentions on every message, empty without mentions, so servers don't fall back to finding
     /// names in the body. Our own ID is left out, since a message can't notify its sender.
     /// </summary>
-    private Mentions ToMentions(IList<MatrixId>? mentions)
+    private Mentions ToMentions(IReadOnlyList<MatrixId>? mentions)
     {
         var userIds = mentions?.Select(id => id.Full).Where(id => id != Client.CurrentUser.UserId.Full).Distinct(StringComparer.Ordinal).ToList();
         return new Mentions { UserIds = userIds is { Count: > 0 } ? userIds : null };
@@ -1239,9 +1239,12 @@ public sealed class Room
     /// <returns>The event ID of the redaction event</returns>
     public async Task<string> RedactEventAsync(string eventId, string? reason = null, CancellationToken cancellationToken = default)
     {
+        ArgumentException.ThrowIfNullOrEmpty(eventId);
         var response = await MatrixHelper.PutRedactionAsync(Client.HttpClientParameters, RoomId, eventId, reason, cancellationToken)
             .ConfigureAwait(false);
-        return response.EventId ?? "";
+        return string.IsNullOrEmpty(response.EventId)
+            ? throw new InvalidOperationException("The server didn't return an event ID.")
+            : response.EventId;
     }
 
     // Brings the member events of the page's senders, so their names and pictures are known.
@@ -1494,7 +1497,7 @@ public sealed class Room
         {
             e = await MatrixHelper.GetRoomEventAsync(Client.HttpClientParameters, RoomId, eventId, cancellationToken).ConfigureAwait(false);
         }
-        catch (MatrixResponseException ex) when (ex.ErrorCode is "M_NOT_FOUND" or "M_FORBIDDEN")
+        catch (MatrixResponseException ex) when (ex.IsNotFound || ex.ErrorCode == "M_FORBIDDEN")
         {
             return null;
         }
@@ -1883,14 +1886,12 @@ public sealed class Room
         }
     }
 
-    private static readonly JsonSerializerOptions SendOptions = new() { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
-
     private readonly SendQueue _sendQueue = new();
 
     private async Task<string> SendRoomEventAsync(string eventType, object content, CancellationToken cancellationToken,
         string? transactionId = null)
     {
-        var json = JsonSerializer.SerializeToNode(content, SendOptions)!.AsObject();
+        var json = JsonSerializer.SerializeToNode(content, HttpClientHelper.IgnoreNullsJsonOptions)!.AsObject();
         if (FindRoomForEncryption() is { } room)
         {
             json = await Client.Encryption!.EncryptRoomEventAsync(room, eventType, json).ConfigureAwait(false);
@@ -1898,7 +1899,9 @@ public sealed class Room
         }
         var response = await MatrixHelper.PutRoomEventAsync(Client.HttpClientParameters, RoomId, eventType, json, transactionId, cancellationToken)
             .ConfigureAwait(false);
-        return response.EventId ?? "";
+        return string.IsNullOrEmpty(response.EventId)
+            ? throw new InvalidOperationException("The server didn't return an event ID.")
+            : response.EventId;
     }
 
     /// <summary>The room to encrypt for, or null if this room isn't encrypted.</summary>

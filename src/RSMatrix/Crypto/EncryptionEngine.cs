@@ -64,6 +64,8 @@ internal sealed partial class EncryptionEngine
 
     // Olm sessions, the account, device lists and outbound sessions change under this lock.
     // Decryption of room events only reads inbound sessions and does not need it.
+    // Intentionally not disposed on shutdown: concurrent callers unwinding during DisposeAsync still release it,
+    // and SemaphoreSlim allocates no OS wait handle unless AvailableWaitHandle is accessed.
     private readonly SemaphoreSlim _lock = new(1, 1);
     private readonly Dictionary<string, Dictionary<string, DeviceKeys>> _devices = [];
     private readonly Dictionary<string, UserIdentity?> _identities = [];
@@ -155,6 +157,7 @@ internal sealed partial class EncryptionEngine
         _store.Save();
         if (pinned != null && userId != _userId)
         {
+            Logger.LogWarning("The cross-signing identity of {UserId} changed. Only devices signed by the new identity are trusted now.", userId);
             _client.ReportIssue(ClientIssueKind.IdentityChanged,
                 $"The cross-signing identity of {userId} changed. Only devices signed by the new identity are trusted now.", userId: userId);
         }
@@ -514,7 +517,7 @@ internal sealed partial class EncryptionEngine
             if (EncryptToDevice(device, "m.dummy", new JsonObject(), _crossSignedDeviceKeys) is not { } encrypted)
                 return false;
             await RequestAsync("Unwedging an Olm session",
-                $"/_matrix/client/v3/sendToDevice/m.room.encrypted/{_http.NextTransactionId()}",
+                SendToDevicePath("m.room.encrypted"),
                 HttpMethod.Put, CreateToDeviceBody([(device, encrypted)]), retry: false).ConfigureAwait(false);
             Logger.LogInformation("Sent m.dummy to {Sender} ({DeviceId}) to recover a wedged Olm session.", sender, device.DeviceId);
             return true;
@@ -873,7 +876,7 @@ internal sealed partial class EncryptionEngine
 
         foreach (var batch in messages.Chunk(ToDeviceBatchSize))
         {
-            await RequestAsync("Sharing a room key", $"/_matrix/client/v3/sendToDevice/m.room.encrypted/{_http.NextTransactionId()}",
+            await RequestAsync("Sharing a room key", SendToDevicePath("m.room.encrypted"),
                 HttpMethod.Put, CreateToDeviceBody(batch), retry: false).ConfigureAwait(false);
             foreach (var (device, _) in batch)
                 outbound.SharedWith[device.Id] = device.Curve25519;
@@ -909,7 +912,7 @@ internal sealed partial class EncryptionEngine
         {
             try
             {
-                await RequestAsync("Withholding a room key", $"/_matrix/client/v3/sendToDevice/m.room_key.withheld/{_http.NextTransactionId()}",
+                await RequestAsync("Withholding a room key", SendToDevicePath("m.room_key.withheld"),
                     HttpMethod.Put, CreateToDeviceBody(batch.Select(d => (d, content))), retry: false).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is MatrixResponseException or HttpRequestException)
@@ -1115,6 +1118,9 @@ internal sealed partial class EncryptionEngine
         var displayName = value.TryGetProperty("unsigned", out var unsignedData) ? GetString(unsignedData, "device_display_name") : null;
         return new DeviceKeys(userId, actualDeviceId, curve25519, ed25519, DisplayName: displayName);
     }
+
+    private string SendToDevicePath(string type)
+        => $"/_matrix/client/v3/sendToDevice/{Uri.EscapeDataString(type)}/{Uri.EscapeDataString(_http.NextTransactionId())}";
 
     private Task<JsonElement> RequestAsync(string operation, string path, HttpMethod method, JsonNode? body, bool retry,
         CancellationToken cancellationToken = default)

@@ -54,7 +54,7 @@ public sealed partial class LoginViewModel : ObservableObject
     public partial string DeviceName { get; set; }
 
     [ObservableProperty]
-    public partial string? ErrorMessage { get; set; }
+    public partial string? ErrorText { get; set; }
 
     [ObservableProperty]
     public partial string? NoticeMessage { get; set; }
@@ -71,12 +71,12 @@ public sealed partial class LoginViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(CanSignIn), IncludeCancelCommand = true)]
     private async Task SignInAsync(CancellationToken cancellationToken)
     {
-        ErrorMessage = null;
+        ErrorText = null;
         NoticeMessage = null;
         var userId = NormalizeUserId(UserId);
         if (!userId.StartsWith('@') || !userId.Contains(':'))
         {
-            ErrorMessage = "Enter the full user ID, like @alice:example.org.";
+            ErrorText = "Enter the full user ID, like @alice:example.org.";
             return;
         }
         UserId = userId;
@@ -85,7 +85,7 @@ public sealed partial class LoginViewModel : ObservableObject
         if (!string.IsNullOrWhiteSpace(Homeserver) &&
             (!Uri.TryCreate(Homeserver.Trim(), UriKind.Absolute, out homeserver) || homeserver.Scheme is not ("http" or "https")))
         {
-            ErrorMessage = "The homeserver must be a URL like https://matrix.example.org.";
+            ErrorText = "The homeserver must be a URL like https://matrix.example.org.";
             return;
         }
 
@@ -110,7 +110,7 @@ public sealed partial class LoginViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            ErrorMessage = ex.Message;
+            ErrorText = ex.Message;
             return false;
         }
     }
@@ -144,11 +144,11 @@ public sealed partial class LoginViewModel : ObservableObject
         }
         catch (PasswordRequiredException)
         {
-            ErrorMessage = "The server ended the session. Enter the password to continue.";
+            ErrorText = "The server ended the session. Enter the password to continue.";
         }
         catch (Exception ex)
         {
-            ErrorMessage = ex.Message;
+            ErrorText = ex.Message;
         }
         finally
         {
@@ -179,7 +179,7 @@ public sealed partial class LoginViewModel : ObservableObject
     public void OnPasswordReset()
     {
         Password = "";
-        ErrorMessage = null;
+        ErrorText = null;
         NoticeMessage = "Your password was reset. Sign in with your new password.";
     }
 
@@ -194,5 +194,5 @@ public sealed partial class LoginViewModel : ObservableObject
     }
 
     /// <summary>Shows why the previous session ended.</summary>
-    public void ShowError(string message) => ErrorMessage = message;
+    public void ShowError(string message) => ErrorText = message;
 }
