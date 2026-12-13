@@ -211,6 +211,7 @@
                       </MenuItem>
                       <Separator />
                       <MenuItem Header="Invite…" Command="{Binding AskToInviteCommand}" IsVisible="{Binding Permissions.Invite}" />
+                      <MenuItem Header="Enable encryption…" Command="{Binding AskToEnableEncryptionCommand}" IsVisible="{Binding CanEnableEncryption}" />
                       <MenuItem Header="Room settings…" Command="{Binding OpenRoomSettingsCommand}" />
                       <MenuItem Header="Remove from space…"
                                 Command="{Binding $parent[views:ChatView].((vm:ChatViewModel)DataContext).RemoveRoomFromSelectedSpaceCommand}"

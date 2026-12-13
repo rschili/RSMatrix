@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.Logging;
+using RSMatrix.Crypto;
 using RSMatrix.Http;
 
 namespace RSMatrix.Models;
@@ -934,6 +935,28 @@ public sealed class Room
             () => Client.KnownRooms.TryGetValue(replacementId.Full, out var replacement) && replacement.IsJoined && IsReplaced,
             cancellationToken).ConfigureAwait(false);
         return Client.KnownRooms[replacementId.Full];
+    }
+
+    /// <summary>
+    /// Turns on end-to-end encryption for this room by sending <c>m.room.encryption</c>. Encryption can never be turned
+    /// off afterwards. Needs <see cref="RoomPermissions.EnableEncryption"/>. Returns once the sync has the change; does
+    /// nothing when the room is already encrypted.
+    /// </summary>
+    /// <exception cref="NotSupportedException">This room is a space, or this client has encryption off.</exception>
+    /// <exception cref="InvalidOperationException">This device isn't verified yet.</exception>
+    public async Task EnableEncryptionAsync(CancellationToken cancellationToken = default)
+    {
+        if (IsSpace)
+            throw new NotSupportedException("Spaces can't be encrypted.");
+        if (Client.Encryption == null)
+            throw new NotSupportedException("This client has encryption off, so it can't enable encryption.");
+        if (Client.EncryptionState != EncryptionState.Operational)
+            throw new InvalidOperationException("This device isn't verified yet, so it can't enable encryption.");
+        if (IsEncrypted)
+            return;
+        await MatrixHelper.PutStateEventAsync(Client.HttpClientParameters, RoomId, "m.room.encryption", "",
+            new JsonObject { ["algorithm"] = EncryptionEngine.MegolmAlgorithm }, cancellationToken).ConfigureAwait(false);
+        await Client.WaitForSyncAsync(() => IsEncrypted, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>

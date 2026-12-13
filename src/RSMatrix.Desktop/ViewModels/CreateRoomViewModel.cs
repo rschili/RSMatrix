@@ -98,6 +98,11 @@ public sealed partial class CreateRoomViewModel : ObservableObject
         }
     }
 
+    public bool ShowEncryptionOption => !IsSpace && !IsPublic;
+
+    [ObservableProperty]
+    public partial bool IsEncrypted { get; set; } = true;
+
     private void SetAccess(CreateAccessMode mode)
     {
         if (_access == mode)
@@ -106,6 +111,7 @@ public sealed partial class CreateRoomViewModel : ObservableObject
         OnPropertyChanged(nameof(IsPrivate));
         OnPropertyChanged(nameof(IsSpaceMembers));
         OnPropertyChanged(nameof(IsPublic));
+        OnPropertyChanged(nameof(ShowEncryptionOption));
     }
 
     [ObservableProperty]
@@ -186,7 +192,8 @@ public sealed partial class CreateRoomViewModel : ObservableObject
                     InviteUserIds: invites,
                     JoinRule: joinRule,
                     AllowedRoomIds: allowed,
-                    ParentSpaceId: _parentSpaceId);
+                    ParentSpaceId: _parentSpaceId,
+                    IsEncrypted: !IsPublic && IsEncrypted);
                 createdId = await _session.CreateRoomAsync(request, _cancellationToken);
             }
             _close();

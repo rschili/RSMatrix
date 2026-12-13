@@ -31,6 +31,12 @@
             <RadioButton GroupName="CreateRoomAccess" IsChecked="{Binding IsPrivate}" Content="Private (invite only)" />
             <RadioButton GroupName="CreateRoomAccess" IsChecked="{Binding IsPublic}" Content="Public (anyone can join)" />
 
+            <StackPanel Spacing="2" Margin="0,6,0,0" IsVisible="{Binding ShowEncryptionOption}">
+              <CheckBox IsChecked="{Binding IsEncrypted}" Content="Enable end-to-end encryption" />
+              <TextBlock Classes="caption secondary" Margin="28,0,0,0" TextWrapping="Wrap"
+                         Text="Can't be turned off later. Search won't work in encrypted rooms." />
+            </StackPanel>
+
             <StackPanel Spacing="6" Margin="0,6,0,0" IsVisible="{Binding IsPublic}">
               <TextBlock Text="{Binding AddressLabel}" />
               <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="4">

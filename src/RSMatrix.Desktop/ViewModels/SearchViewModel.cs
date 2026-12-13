@@ -102,7 +102,7 @@ public sealed partial class SearchViewModel(ChatViewModel chat) : ObservableObje
 
     /// <summary>Closes the results and empties the search box. Members show again if their list was open.</summary>
     [RelayCommand]
-    private void Close()
+    internal void Close()
     {
         StartSearch(null).Cancel();
         Query = "";

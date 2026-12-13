@@ -18,11 +18,17 @@
             <TextBlock DockPanel.Dock="Top" Classes="caption secondary" Margin="20,4,16,8" Text="{Binding Room.Name}"
                        TextTrimming="CharacterEllipsis" />
             <ListBox x:Name="Pages" Classes="sidebar" SelectedIndex="0">
+              <ListBox.ItemsPanel>
+                <ItemsPanelTemplate>
+                  <StackPanel />
+                </ItemsPanelTemplate>
+              </ListBox.ItemsPanel>
               <ListBoxItem Content="General" />
               <ListBoxItem Content="Access" />
               <ListBoxItem Content="Addresses" />
               <ListBoxItem Content="History" IsVisible="{Binding !IsSpace}" />
               <ListBoxItem Content="Rooms" IsVisible="{Binding IsSpace}" />
+              <ListBoxItem Content="Permissions" />
               <ListBoxItem Content="Invited" />
               <ListBoxItem Content="Banned" />
             </ListBox>
@@ -71,6 +77,13 @@
                   <controls:CopyButton Text="{Binding Room.RoomId}" ToolTip.Tip="Copy ID" />
                 </StackPanel>
                 <TextBlock Classes="caption secondary" Text="{Binding VersionText}" />
+              </StackPanel>
+
+              <StackPanel Spacing="8" Margin="0,8,0,0" IsVisible="{Binding CanEnableEncryption}">
+                <TextBlock Text="Encryption" FontWeight="SemiBold" />
+                <TextBlock Classes="secondary" TextWrapping="Wrap"
+                           Text="End-to-end encryption keeps messages private between room members. Once enabled, it can never be turned off." />
+                <Button HorizontalAlignment="Left" Content="Enable encryption…" Command="{Binding AskToEnableEncryptionCommand}" />
               </StackPanel>
 
               <StackPanel Spacing="8" Margin="0,8,0,0" IsVisible="{Binding CanUpgradeRoom}">
@@ -237,6 +250,90 @@
                          IsVisible="{Binding !Room.Permissions.ManageSpaceChildren}" />
               <TextBlock Classes="error" TextWrapping="Wrap" Text="{Binding SpaceChildrenError}"
                          IsVisible="{Binding SpaceChildrenError, Converter={x:Static ObjectConverters.IsNotNull}}" />
+            </StackPanel>
+          </ScrollViewer>
+
+          <!-- Permissions -->
+          <ScrollViewer>
+            <StackPanel Classes="settingsPage" Spacing="14">
+              <StackPanel.DataTemplates>
+                <DataTemplate DataType="vm:PermissionRowViewModel">
+                  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" Margin="0,2,18,2">
+                    <TextBlock Text="{Binding Title}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                    <ComboBox Grid.Column="1" Width="120" MinHeight="28" Padding="8,3"
+                              ItemsSource="{Binding Options}" SelectedItem="{Binding SelectedOption}"
+                              IsEnabled="{Binding CanChange}" VerticalAlignment="Center" />
+                  </Grid>
+                </DataTemplate>
+              </StackPanel.DataTemplates>
+
+              <TextBlock Classes="title" Text="Permissions" />
+              <TextBlock Classes="caption secondary" TextWrapping="Wrap"
+                         Text="{Binding PermissionsPage.ReadOnlyNote}"
+                         IsVisible="{Binding !PermissionsPage.CanEdit}" />
+              <TextBlock Classes="error" TextWrapping="Wrap" Text="{Binding PermissionsPage.ErrorText}"
+                         IsVisible="{Binding PermissionsPage.ErrorText, Converter={x:Static ObjectConverters.IsNotNull}}" />
+
+              <StackPanel Spacing="12" IsEnabled="{Binding !PermissionsPage.IsSaving}">
+                <StackPanel Spacing="4" IsVisible="{Binding PermissionsPage.ShowMessagesSection}">
+                  <TextBlock Text="Messages" FontWeight="SemiBold" />
+                  <ItemsControl ItemsSource="{Binding PermissionsPage.MessagePermissions}">
+                    <ItemsControl.ItemsPanel>
+                      <ItemsPanelTemplate>
+                        <UniformGrid Columns="2" />
+                      </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                  </ItemsControl>
+                </StackPanel>
+
+                <StackPanel Spacing="4">
+                  <TextBlock Text="Members" FontWeight="SemiBold" />
+                  <ItemsControl ItemsSource="{Binding PermissionsPage.MemberPermissions}">
+                    <ItemsControl.ItemsPanel>
+                      <ItemsPanelTemplate>
+                        <UniformGrid Columns="2" />
+                      </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                  </ItemsControl>
+                </StackPanel>
+
+                <StackPanel Spacing="4">
+                  <TextBlock Text="{Binding PermissionsPage.DetailsSectionTitle}" FontWeight="SemiBold" />
+                  <ItemsControl ItemsSource="{Binding PermissionsPage.DetailPermissions}">
+                    <ItemsControl.ItemsPanel>
+                      <ItemsPanelTemplate>
+                        <UniformGrid Columns="2" />
+                      </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                  </ItemsControl>
+                </StackPanel>
+
+                <Border Height="1" Background="{DynamicResource DividerBrush}" Margin="0,4" />
+
+                <StackPanel Spacing="4">
+                  <TextBlock Text="Member roles" FontWeight="SemiBold" />
+                  <ItemsControl ItemsSource="{Binding PermissionsPage.Members}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate DataType="vm:MemberRoleRowViewModel">
+                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10" Margin="0,2">
+                          <controls:AvatarView Width="24" Height="24" DisplayName="{Binding User.DisplayName}"
+                                               ColorSeed="{Binding User.UserId}" AvatarUrl="{Binding User.AvatarUrl}" VerticalAlignment="Center" />
+                          <Grid Grid.Column="1" ColumnDefinitions="Auto,Auto,*" ColumnSpacing="6" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding User.DisplayName}" TextTrimming="CharacterEllipsis" MaxWidth="200" VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="1" Classes="caption secondary" Text="{Binding TagText}" IsVisible="{Binding HasTag}" VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="2" Classes="caption secondary" Text="{Binding User.UserId}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                          </Grid>
+                          <TextBlock Grid.Column="2" Classes="secondary" Text="Creator" VerticalAlignment="Center" Margin="0,0,8,0"
+                                     IsVisible="{Binding IsCreator}" />
+                          <ComboBox Grid.Column="2" Width="120" MinHeight="28" Padding="8,3"
+                                    ItemsSource="{Binding Options}" SelectedItem="{Binding SelectedOption}"
+                                    IsEnabled="{Binding CanChange}" IsVisible="{Binding !IsCreator}" VerticalAlignment="Center" />
+                        </Grid>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </StackPanel>
+              </StackPanel>
             </StackPanel>
           </ScrollViewer>
 

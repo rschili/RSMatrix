@@ -150,6 +150,7 @@ internal class TestChatSession : IChatSession
     public virtual Task SetRoomListedInDirectoryAsync(string roomId, bool listed, CancellationToken cancellationToken) => Task.CompletedTask;
     public virtual Task<string> UpgradeRoomAsync(string roomId, string newVersion, CancellationToken cancellationToken)
         => throw new NotSupportedException();
+    public virtual Task EnableEncryptionAsync(string roomId, CancellationToken cancellationToken) => Task.CompletedTask;
     public virtual Task<string> OpenDirectChatAsync(string userId, CancellationToken cancellationToken) => throw new NotSupportedException();
     public virtual Task LeaveRoomAsync(string roomId, CancellationToken cancellationToken) => Task.CompletedTask;
     public virtual Task SetFavouriteAsync(string roomId, bool isFavourite, CancellationToken cancellationToken) => Task.CompletedTask;
@@ -175,6 +176,9 @@ internal class TestChatSession : IChatSession
         CancellationToken cancellationToken)
         => SetJoinRuleAsync(roomId, joinRule, cancellationToken);
     public virtual Task SetJoinRuleAsync(string roomId, ChatJoinRule joinRule, CancellationToken cancellationToken)
+        => Task.CompletedTask;
+    public virtual ChatPowerLevels GetPowerLevels(string roomId) => new();
+    public virtual Task SetPowerLevelsAsync(string roomId, ChatPowerLevels powerLevels, CancellationToken cancellationToken)
         => Task.CompletedTask;
     public virtual Task InviteAsync(string roomId, string userId, CancellationToken cancellationToken) => Task.CompletedTask;
     public virtual Task AcceptInviteAsync(string roomId, CancellationToken cancellationToken) => Task.CompletedTask;

@@ -34,10 +34,13 @@ public sealed partial class RoomSettingsViewModel : ObservableObject
         RoomTopic = _savedTopic;
         _historyVisibility = room.HistoryVisibility;
         _joinRule = room.JoinRule;
+        PermissionsPage = new RoomPermissionsViewModel(chat, room, isSpace);
         room.PropertyChanged += OnRoomChanged;
         if (isSpace)
             RebuildSpaceChildren();
     }
+
+    public RoomPermissionsViewModel PermissionsPage { get; }
 
     public static RoomSettingsViewModel ForSpace(ChatViewModel chat, ChatSpaceInfo space, Action close)
         => new(chat, new RoomViewModel(ToRoomInfo(space), chat), close, isSpace: true, spaceInfo: space);
@@ -115,6 +118,10 @@ public sealed partial class RoomSettingsViewModel : ObservableObject
             case nameof(RoomViewModel.RoomVersion) or nameof(RoomViewModel.IsUpgraded):
                 OnPropertyChanged(nameof(CanUpgradeRoom));
                 OnPropertyChanged(nameof(UpgradeNote));
+                OnPropertyChanged(nameof(CanEnableEncryption));
+                break;
+            case nameof(RoomViewModel.IsEncrypted):
+                OnPropertyChanged(nameof(CanEnableEncryption));
                 break;
             case nameof(RoomViewModel.Permissions):
                 OnPropertyChanged(nameof(CanChangeName));
@@ -125,9 +132,11 @@ public sealed partial class RoomSettingsViewModel : ObservableObject
                 OnPropertyChanged(nameof(CanChangeCanonicalAlias));
                 OnPropertyChanged(nameof(CanUnsetMainAlias));
                 OnPropertyChanged(nameof(CanUpgradeRoom));
+                OnPropertyChanged(nameof(CanEnableEncryption));
                 OnPropertyChanged(nameof(CanManageSpaceChildren));
                 SaveGeneralCommand.NotifyCanExecuteChanged();
                 RebuildLocalAliasRows();
+                PermissionsPage.Refresh();
                 if (IsSpace)
                     RebuildSpaceChildren();
                 break;
@@ -250,6 +259,43 @@ public sealed partial class RoomSettingsViewModel : ObservableObject
         finally
         {
             IsSavingGeneral = false;
+        }
+    }
+
+    // --- Encryption ---
+
+    public bool CanEnableEncryption => !IsSpace && Room.CanEnableEncryption && !IsEnablingEncryption;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanEnableEncryption))]
+    public partial bool IsEnablingEncryption { get; private set; }
+
+    [RelayCommand]
+    private void AskToEnableEncryption()
+    {
+        if (!CanEnableEncryption)
+            return;
+        _chat.AskToEnableEncryption(Room, EnableEncryptionAsync);
+    }
+
+    internal async Task EnableEncryptionAsync()
+    {
+        IsEnablingEncryption = true;
+        GeneralError = null;
+        try
+        {
+            await _chat.Session.EnableEncryptionAsync(Room.RoomId, _chat.Lifetime);
+        }
+        catch (OperationCanceledException) when (_chat.Lifetime.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            GeneralError = $"Enabling encryption failed: {ex.Message}";
+        }
+        finally
+        {
+            IsEnablingEncryption = false;
         }
     }
 
@@ -807,6 +853,7 @@ public sealed partial class RoomSettingsViewModel : ObservableObject
             _savedListedInDirectory = await directoryTask;
             ShowDirectoryListing(_savedListedInDirectory);
             RebuildLocalAliasRows();
+            PermissionsPage.Load(members);
 
             Invited = members.Where(m => m.IsInvited)
                 .OrderBy(m => m.User.DisplayName, StringComparer.CurrentCultureIgnoreCase)
@@ -829,6 +876,8 @@ public sealed partial class RoomSettingsViewModel : ObservableObject
             IsLoading = false;
         }
     }
+
+    internal void RefreshPowerLevels() => PermissionsPage.Refresh();
 
     private async Task<IReadOnlyList<string>> LoadAliasesSafeAsync()
     {

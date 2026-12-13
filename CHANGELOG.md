@@ -2,6 +2,12 @@
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
+## [Unreleased]
+
+### Added
+- Enabling encryption on rooms.
+- Room permissions and member roles in Room settings.
+
 ## [2.3.0] - 2026-12-13
 
 ### Added

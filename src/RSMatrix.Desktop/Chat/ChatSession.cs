@@ -315,6 +315,7 @@ public interface IChatSession : IAsyncDisposable
     Task<bool> IsRoomListedInDirectoryAsync(string roomId, CancellationToken cancellationToken);
     Task SetRoomListedInDirectoryAsync(string roomId, bool listed, CancellationToken cancellationToken);
     Task<string> UpgradeRoomAsync(string roomId, string newVersion, CancellationToken cancellationToken);
+    Task EnableEncryptionAsync(string roomId, CancellationToken cancellationToken);
 
     /// <summary>
     /// Returns the ID of the direct chat with the user, or creates one, invites them and returns its ID. A new chat is
@@ -360,6 +361,12 @@ public interface IChatSession : IAsyncDisposable
 
     Task SetJoinRuleAsync(string roomId, ChatJoinRule joinRule, CancellationToken cancellationToken)
         => SetJoinRuleAsync(roomId, joinRule, allowedRoomIds: null, cancellationToken);
+
+    /// <summary>The room's or space's current power levels.</summary>
+    ChatPowerLevels GetPowerLevels(string roomId);
+
+    /// <summary>Saves updated power levels for a room or space. The change comes as <see cref="PowerLevelsChanged"/>.</summary>
+    Task SetPowerLevelsAsync(string roomId, ChatPowerLevels powerLevels, CancellationToken cancellationToken);
 
     /// <summary>Invites a user. Throws <see cref="ArgumentException"/> when the text isn't a user ID.</summary>
     Task InviteAsync(string roomId, string userId, CancellationToken cancellationToken);
@@ -476,7 +483,8 @@ public enum ChatRole
 
 public sealed record CreateRoomRequest(string Name, string? Topic = null, bool IsPublic = false,
     string? AliasLocalpart = null, bool ListInDirectory = false, IReadOnlyList<string>? InviteUserIds = null,
-    ChatJoinRule? JoinRule = null, IReadOnlyList<string>? AllowedRoomIds = null, string? ParentSpaceId = null);
+    ChatJoinRule? JoinRule = null, IReadOnlyList<string>? AllowedRoomIds = null, string? ParentSpaceId = null,
+    bool IsEncrypted = false);
 
 public sealed record CreateSpaceRequest(string Name, string? Topic = null, bool IsPublic = false,
     string? AliasLocalpart = null, bool ListInDirectory = false, IReadOnlyList<string>? InviteUserIds = null,
@@ -486,11 +494,34 @@ public sealed record CreateSpaceRequest(string Name, string? Topic = null, bool 
 public sealed record ChatRoomPermissions(bool SendMessages, bool SendReactions, bool Invite, bool DeleteOthersMessages,
     bool ChangeHistoryVisibility, bool ChangeJoinRules = true, bool PinMessages = true,
     bool ChangeName = true, bool ChangeTopic = true, bool ChangeAvatar = true, bool ChangeCanonicalAlias = true,
-    bool Upgrade = true, bool ManageSpaceChildren = true)
+    bool Upgrade = true, bool ManageSpaceChildren = true, bool EnableEncryption = true, bool ChangePowerLevels = true)
 {
     public static ChatRoomPermissions All { get; } = new(SendMessages: true, SendReactions: true, Invite: true, DeleteOthersMessages: true,
         ChangeHistoryVisibility: true, ChangeJoinRules: true, PinMessages: true,
-        ChangeName: true, ChangeTopic: true, ChangeAvatar: true, ChangeCanonicalAlias: true, Upgrade: true, ManageSpaceChildren: true);
+        ChangeName: true, ChangeTopic: true, ChangeAvatar: true, ChangeCanonicalAlias: true, Upgrade: true, ManageSpaceChildren: true,
+        EnableEncryption: true, ChangePowerLevels: true);
+}
+
+/// <summary>A room's or space's power levels configuration.</summary>
+public sealed record ChatPowerLevels
+{
+    public IReadOnlyDictionary<string, long> Users { get; init; } = new Dictionary<string, long>(StringComparer.Ordinal);
+    public long UsersDefault { get; init; }
+    public long EventsDefault { get; init; }
+    public long StateDefault { get; init; } = 50;
+    public IReadOnlyDictionary<string, long> Events { get; init; } = new Dictionary<string, long>(StringComparer.Ordinal);
+    public long Invite { get; init; }
+    public long Kick { get; init; } = 50;
+    public long Ban { get; init; } = 50;
+    public long Redact { get; init; } = 50;
+    public long RoomNotification { get; init; } = 50;
+    public IReadOnlySet<string> Creators { get; init; } = new HashSet<string>(StringComparer.Ordinal);
+
+    public long GetLevel(string userId)
+        => Creators.Contains(userId) ? long.MaxValue : Users.TryGetValue(userId, out var level) ? level : UsersDefault;
+
+    public long GetEventLevel(string eventType, bool isState)
+        => Events.TryGetValue(eventType, out var level) ? level : isState ? StateDefault : EventsDefault;
 }
 
 public enum PresenceState
@@ -764,6 +795,9 @@ public sealed record RoomLeft(string RoomId, ChatRemoval? Removal = null) : Chat
 
 /// <summary>The user's spaces in their order. Comes at the start and after any change to a space or its rooms.</summary>
 public sealed record SpacesChanged(IReadOnlyList<ChatSpaceInfo> Spaces) : ChatEvent;
+
+/// <summary>A room's or space's power levels changed.</summary>
+public sealed record PowerLevelsChanged(string RoomId) : ChatEvent;
 
 /// <summary>Rooms the user knocked on and is waiting to join. Comes at the start and on every change.</summary>
 public sealed record KnockedRoomsChanged(IReadOnlyList<ChatKnockedRoom> Rooms) : ChatEvent;

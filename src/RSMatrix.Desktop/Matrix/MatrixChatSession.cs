@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Collections.Immutable;
 using System.Runtime.CompilerServices;
 using System.Threading.Channels;
 using Microsoft.Extensions.Logging;
@@ -630,6 +631,7 @@ public sealed class MatrixChatSession : IChatSession
                 invite: invites,
                 alias: string.IsNullOrWhiteSpace(request.AliasLocalpart) ? null : request.AliasLocalpart.Trim(),
                 isPublic: request.IsPublic,
+                encrypted: request.IsEncrypted,
                 listInDirectory: request.IsPublic && request.ListInDirectory,
                 joinRule: joinRule,
                 allowedRoomIds: allowedRoomIds,
@@ -735,6 +737,9 @@ public sealed class MatrixChatSession : IChatSession
     public async Task<string> UpgradeRoomAsync(string roomId, string newVersion, CancellationToken cancellationToken)
         => (await GetRoom(roomId).UpgradeAsync(newVersion, cancellationToken).ConfigureAwait(false)).RoomId.Full;
 
+    public Task EnableEncryptionAsync(string roomId, CancellationToken cancellationToken)
+        => GetRoom(roomId).EnableEncryptionAsync(cancellationToken);
+
     private static MatrixId ToRoomAlias(string alias)
         => RoomAlias.TryParse(alias.Trim(), out var parsed) && parsed != null
             ? parsed
@@ -809,6 +814,44 @@ public sealed class MatrixChatSession : IChatSession
         if (sdkRule is JoinRule.Restricted or JoinRule.KnockRestricted)
             return GetRoom(roomId).SetJoinRuleAsync(sdkRule, (allowedRoomIds ?? []).Select(ToRoomId).ToList(), cancellationToken);
         return GetRoom(roomId).SetJoinRuleAsync(sdkRule, cancellationToken);
+    }
+
+    public ChatPowerLevels GetPowerLevels(string roomId)
+    {
+        var pl = GetRoom(roomId).PowerLevels;
+        return new ChatPowerLevels
+        {
+            Users = pl.Users,
+            UsersDefault = pl.UsersDefault,
+            EventsDefault = pl.EventsDefault,
+            StateDefault = pl.StateDefault,
+            Events = pl.Events,
+            Invite = pl.Invite,
+            Kick = pl.Kick,
+            Ban = pl.Ban,
+            Redact = pl.Redact,
+            RoomNotification = pl.RoomNotification,
+            Creators = pl.Creators,
+        };
+    }
+
+    public Task SetPowerLevelsAsync(string roomId, ChatPowerLevels powerLevels, CancellationToken cancellationToken)
+    {
+        var room = GetRoom(roomId);
+        var updated = room.PowerLevels with
+        {
+            Users = powerLevels.Users.ToImmutableDictionary(StringComparer.Ordinal),
+            UsersDefault = powerLevels.UsersDefault,
+            EventsDefault = powerLevels.EventsDefault,
+            StateDefault = powerLevels.StateDefault,
+            Events = powerLevels.Events.ToImmutableDictionary(StringComparer.Ordinal),
+            Invite = powerLevels.Invite,
+            Kick = powerLevels.Kick,
+            Ban = powerLevels.Ban,
+            Redact = powerLevels.Redact,
+            RoomNotification = powerLevels.RoomNotification,
+        };
+        return room.SetPowerLevelsAsync(updated, cancellationToken);
     }
 
     private static JoinRule ToSdkJoinRule(ChatJoinRule joinRule) => joinRule switch
@@ -1132,7 +1175,11 @@ public sealed class MatrixChatSession : IChatSession
             case Models.PresenceChanged { User: var user } when ToChatPresence(user) is { } presence:
                 _events.Writer.TryWrite(new PresenceChanged(user.UserId.Full, presence));
                 break;
-            case RoomChanged { Room: { IsSpace: true } }:
+            case RoomChanged { Room: { IsSpace: true } } changed:
+                WriteSpaces();
+                if (changed.Change == RoomChange.PowerLevels)
+                    _events.Writer.TryWrite(new PowerLevelsChanged(changed.Room.RoomId.Full));
+                break;
             case RoomChanged { Change: RoomChange.Spaces or RoomChange.Children or RoomChange.Order }:
                 WriteSpaces();
                 break;
@@ -1157,6 +1204,10 @@ public sealed class MatrixChatSession : IChatSession
                 break;
             case RoomChanged { Room: var room, Change: RoomChange.Typing }:
                 _events.Writer.TryWrite(new TypingChanged(room.RoomId.Full, room.TypingUsers.Select(ToChatUser).ToList()));
+                break;
+            case RoomChanged { Room: var room, Change: RoomChange.PowerLevels }:
+                _events.Writer.TryWrite(new RoomUpdated(ToRoomInfo(room)));
+                _events.Writer.TryWrite(new PowerLevelsChanged(room.RoomId.Full));
                 break;
             case RoomChanged { Room: var room }:
                 _events.Writer.TryWrite(new RoomUpdated(ToRoomInfo(room)));
@@ -1243,7 +1294,7 @@ public sealed class MatrixChatSession : IChatSession
         => new(permissions.SendMessages, permissions.SendReactions, permissions.Invite,
             permissions.DeleteOthersMessages, permissions.ChangeHistoryVisibility, permissions.ChangeJoinRules, permissions.PinMessages,
             permissions.ChangeName, permissions.ChangeTopic, permissions.ChangeAvatar, permissions.ChangeCanonicalAlias,
-            permissions.Upgrade, permissions.ManageSpaceChildren);
+            permissions.Upgrade, permissions.ManageSpaceChildren, permissions.EnableEncryption, permissions.ChangePowerLevels);
 
     private void WriteKnockedRooms()
         => _events.Writer.TryWrite(new Chat.KnockedRoomsChanged(KnockedRooms));
