@@ -141,8 +141,13 @@ public class ReadStateTests
         await Assert.That(room.ReadReceipts.Single() is { MessageId: "$a", User.User.UserId.Full: "@carol:example.org" }).IsTrue();
         await Assert.That(RoomChanges(context)).IsEmpty();
 
-        // Thread receipts, private ones of others and our own aren't listed; an unknown event is kept as it is.
+        // Thread receipts go to GetThreadReadReceipts and emit Receipts, without touching main ReadReceipts.
         await context.Process(Sync([], receipts: Receipt("$b", "@carol:example.org", threadId: ""","thread_id":"$a" """)));
+        await Assert.That(room.ReadReceipts.Single().MessageId).IsEqualTo("$a");
+        await Assert.That(room.GetThreadReadReceipts("$a").Single() is { MessageId: "$b", User.User.UserId.Full: "@carol:example.org" }).IsTrue();
+        await Assert.That(RoomChanges(context).Single().Change).IsEqualTo(RoomChange.Receipts);
+
+        // Private receipts of others and our own aren't listed; an unknown event is kept as it is.
         await context.Process(Sync([], receipts: Receipt("$b", "@dave:example.org", type: "m.read.private")));
         await context.Process(Sync([], receipts: Receipt("$b")));
         await Assert.That(RoomChanges(context)).IsEmpty();
@@ -165,8 +170,11 @@ public class ReadStateTests
 
         await room.MarkAsReadAsync();
 
+        var receipt = context.Requests.Single(r => r.Path.Contains("/receipt/m.read/"));
+        await Assert.That(receipt.Path).EndsWith("/receipt/m.read/%24r");
+        await Assert.That(receipt.Body).IsEqualTo("""{"thread_id":"main"}""");
         var request = context.Requests.Single(r => r.Path.Contains("/read_markers"));
-        await Assert.That(request.Body).IsEqualTo("""{"m.read":"$r","m.fully_read":"$r"}""");
+        await Assert.That(request.Body).IsEqualTo("""{"m.fully_read":"$r"}""");
         await Assert.That(room.NotificationCount).IsEqualTo(0);
         await Assert.That(room.MentionCount).IsEqualTo(0);
         await Assert.That(room.HasUnread).IsFalse();
@@ -218,8 +226,8 @@ public class ReadStateTests
 
         var targets = context.Requests.Where(r => r.Path.Contains("/read_markers")).Select(r => r.Body).ToList();
         await Assert.That(targets).IsEquivalentTo([
-            """{"m.read":"$a","m.fully_read":"$a"}""",
-            """{"m.read":"$c","m.fully_read":"$c"}"""]);
+            """{"m.fully_read":"$a"}""",
+            """{"m.fully_read":"$c"}"""]);
         await Assert.That(room.HasUnread).IsFalse();
     }
 
@@ -255,12 +263,140 @@ public class ReadStateTests
 
         await room.MarkAsReadAsync();
 
+        var receipt = context.Requests.Single(r => r.Path.Contains("/receipt/m.read/"));
+        await Assert.That(receipt.Path).EndsWith("/receipt/m.read/%24from-alice");
+        await Assert.That(receipt.Body).IsEqualTo("""{"thread_id":"main"}""");
         var marker = context.Requests.Single(r => r.Path.Contains("/read_markers"));
-        await Assert.That(marker.Body).IsEqualTo("""{"m.read":"$from-alice","m.fully_read":"$from-alice"}""");
+        await Assert.That(marker.Body).IsEqualTo("""{"m.fully_read":"$from-alice"}""");
         await Assert.That(room.NotificationCount).IsEqualTo(0);
         await Assert.That(room.MentionCount).IsEqualTo(0);
         await Assert.That(room.HasUnread).IsFalse();
         await Assert.That(RoomChanges(context).Single().Change).IsEqualTo(RoomChange.Unread);
+    }
+
+    [Test]
+    public async Task ThreadUnreadCounts_CombineIntoRoomTotals_AndClearIndependently()
+    {
+        using var context = new MatrixTestContext();
+        var threadReply = Event("$reply1", "m.room.message",
+            """{"msgtype":"m.text","body":"thread hi","m.relates_to":{"rel_type":"m.thread","event_id":"$root","is_falling_back":true,"m.in_reply_to":{"event_id":"$root"}}}""");
+        await context.Process($$$"""
+            {
+                "next_batch": "s1",
+                "rooms": {
+                    "join": {
+                        "!room:example.org": {
+                            "timeline": { "events": [{{{Text("$root", "topic")}}}, {{{threadReply}}}] },
+                            "unread_notifications": { "notification_count": 1, "highlight_count": 0 },
+                            "unread_thread_notifications": {
+                                "$root": { "notification_count": 2, "highlight_count": 1 }
+                            }
+                        }
+                    }
+                }
+            }
+            """);
+        context.ReadUpdates();
+        var room = context.Room();
+
+        await Assert.That(room.NotificationCount).IsEqualTo(3);
+        await Assert.That(room.MentionCount).IsEqualTo(1);
+        await Assert.That(room.GetThreadUnreadCount("$root")).IsEqualTo(new UnreadCount(2, 1));
+        await Assert.That(room.ThreadUnreadCounts.Keys).IsEquivalentTo(["$root"]);
+
+        // Marking main timeline read clears only main counts, keeping thread unread.
+        await room.MarkAsReadAsync();
+        await Assert.That(room.NotificationCount).IsEqualTo(2);
+        await Assert.That(room.MentionCount).IsEqualTo(1);
+        await Assert.That(room.HasUnread).IsTrue();
+        await Assert.That(room.GetThreadUnreadCount("$root")).IsEqualTo(new UnreadCount(2, 1));
+        context.ReadUpdates();
+
+        // Marking the thread read sends a threaded receipt and clears the thread count.
+        await room.MarkThreadAsReadAsync("$root");
+        var threadReceipt = context.Requests.Last(r => r.Path.Contains("/receipt/m.read/"));
+        await Assert.That(threadReceipt.Path).EndsWith("/receipt/m.read/%24reply1");
+        await Assert.That(threadReceipt.Body).IsEqualTo("""{"thread_id":"$root"}""");
+        await Assert.That(room.NotificationCount).IsEqualTo(0);
+        await Assert.That(room.MentionCount).IsEqualTo(0);
+        await Assert.That(room.HasUnread).IsFalse();
+        await Assert.That(room.ThreadUnreadCounts).IsEmpty();
+        await Assert.That(RoomChanges(context).Single().Change).IsEqualTo(RoomChange.Unread);
+    }
+
+    [Test]
+    public async Task GetThreadsAsync_PaginatesAndIncludesBundledThreadSummaries()
+    {
+        using var context = new MatrixTestContext();
+        await context.Process(Sync([Text("$a", "hi")]));
+        var room = context.Room();
+
+        var call = 0;
+        context.Send = (_, _) =>
+        {
+            call++;
+            if (call == 1)
+            {
+                return Task.FromResult(MatrixTestContext.Json("""
+                    {
+                        "chunk": [
+                            {
+                                "event_id": "$root1",
+                                "type": "m.room.message",
+                                "sender": "@alice:example.org",
+                                "origin_server_ts": 1700000000000,
+                                "content": { "msgtype": "m.text", "body": "First thread" },
+                                "unsigned": {
+                                    "m.relations": {
+                                        "m.thread": {
+                                            "count": 3,
+                                            "current_user_participated": true,
+                                            "latest_event": {
+                                                "event_id": "$r3",
+                                                "type": "m.room.message",
+                                                "sender": "@bob:example.org",
+                                                "origin_server_ts": 1700000005000,
+                                                "content": { "msgtype": "m.text", "body": "Latest reply" }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        ],
+                        "next_batch": "t2"
+                    }
+                    """));
+            }
+            return Task.FromResult(MatrixTestContext.Json("""
+                {
+                    "chunk": [
+                        {
+                            "event_id": "$root2",
+                            "type": "m.room.message",
+                            "sender": "@bob:example.org",
+                            "origin_server_ts": 1700000001000,
+                            "content": { "msgtype": "m.text", "body": "Second thread" }
+                        }
+                    ]
+                }
+                """));
+        };
+
+        var page1 = await room.GetThreadsAsync(participatedOnly: true, limit: 1);
+        await Assert.That(page1.Threads.Count).IsEqualTo(1);
+        await Assert.That(page1.Threads[0].Id).IsEqualTo("$root1");
+        await Assert.That(page1.Threads[0].Thread?.ReplyCount).IsEqualTo(3);
+        await Assert.That(page1.Threads[0].Thread?.CurrentUserParticipated).IsTrue();
+        await Assert.That(page1.Threads[0].Thread?.LatestReply?.Body).IsEqualTo("Latest reply");
+        await Assert.That(page1.HasMore).IsTrue();
+
+        var page2 = await page1.GetNextAsync();
+        await Assert.That(page2.Threads.Single().Id).IsEqualTo("$root2");
+        await Assert.That(page2.HasMore).IsFalse();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => page2.GetNextAsync());
+
+        await Assert.That(context.Requests[0].Path).Contains("/threads?limit=1&include=participated");
+        await Assert.That(context.Requests[1].Path).Contains("from=t2");
     }
 
     [Test]

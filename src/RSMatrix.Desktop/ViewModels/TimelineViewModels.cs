@@ -403,7 +403,7 @@ public sealed class RoomMessages(string currentUserId)
 {
     private readonly Dictionary<string, MessageViewModel> _messagesByEventId = new(StringComparer.Ordinal);
     private readonly Dictionary<string, List<MessageViewModel>> _waitingRepliesByEventId = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, (string EventId, ChatUser User)> _receiptsByUserId = new(StringComparer.Ordinal);
+    private readonly Dictionary<(string UserId, string ThreadKey), (string EventId, ChatUser User)> _receiptsByUserAndThread = new();
     // Messages loaded on their own for reply previews and thread roots. They aren't in any timeline.
     private readonly Dictionary<string, MessageViewModel> _loadedTargetsByEventId = new(StringComparer.Ordinal);
 
@@ -481,19 +481,20 @@ public sealed class RoomMessages(string currentUserId)
             message.SetReactions(reactions, currentUserId);
     }
 
-    /// <summary>Moves the user's avatar to the message they read last. The current user's receipts are not shown.</summary>
-    public void ApplyReceipt(string eventId, ChatUser user)
+    /// <summary>Moves the user's avatar to the message they read last in the main timeline or a thread. The current user's receipts are not shown.</summary>
+    public void ApplyReceipt(string eventId, ChatUser user, string? threadRootId = null)
     {
         if (user.UserId == currentUserId)
             return;
-        if (_receiptsByUserId.TryGetValue(user.UserId, out var previous))
+        var key = (user.UserId, threadRootId ?? "");
+        if (_receiptsByUserAndThread.TryGetValue(key, out var previous))
         {
             if (previous.EventId == eventId)
                 return;
             if (_messagesByEventId.TryGetValue(previous.EventId, out var previousMessage))
                 previousMessage.RemoveReader(user.UserId);
         }
-        _receiptsByUserId[user.UserId] = (eventId, user);
+        _receiptsByUserAndThread[key] = (eventId, user);
         if (_messagesByEventId.TryGetValue(eventId, out var message))
             message.AddReader(user);
     }
@@ -530,15 +531,19 @@ public sealed class RoomMessages(string currentUserId)
                 reply.ReplyTo = message;
         }
         // A receipt can come before we know the reader's name and picture. Their messages bring the current ones.
-        if (_receiptsByUserId.TryGetValue(message.Sender.UserId, out var senderReceipt) && senderReceipt.User != message.Sender)
+        foreach (var (key, senderReceipt) in _receiptsByUserAndThread.ToList())
         {
-            _receiptsByUserId[message.Sender.UserId] = (senderReceipt.EventId, message.Sender);
-            if (_messagesByEventId.TryGetValue(senderReceipt.EventId, out var readMessage))
-                readMessage.UpdateReader(message.Sender);
+            if (key.UserId == message.Sender.UserId && senderReceipt.User != message.Sender)
+            {
+                _receiptsByUserAndThread[key] = (senderReceipt.EventId, message.Sender);
+                if (_messagesByEventId.TryGetValue(senderReceipt.EventId, out var readMessage))
+                    readMessage.UpdateReader(message.Sender);
+            }
         }
-        foreach (var (eventId, user) in _receiptsByUserId.Values)
+        var threadKey = message.ThreadRootId ?? "";
+        foreach (var (key, (eventId, user)) in _receiptsByUserAndThread)
         {
-            if (eventId == message.EventId)
+            if (key.ThreadKey == threadKey && eventId == message.EventId)
                 message.AddReader(user);
         }
         return true;

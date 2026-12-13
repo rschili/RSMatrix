@@ -366,10 +366,12 @@ public class MessageUpdateTests
         await newer.MarkAsReadAsync();
         await older.MarkAsReadAsync();
 
+        var receipt = context.Requests.Single(r => r.Path.Contains("/receipt/m.read/"));
+        await Assert.That(receipt.Path).EndsWith("/receipt/m.read/%24new");
+        await Assert.That(receipt.Body).IsEqualTo("""{"thread_id":"main"}""");
         var request = context.Requests.Single(r => r.Path.Contains("/read_markers"));
         await Assert.That(request.Path).EndsWith(RoomPath + "read_markers");
-        await Assert.That(request.Body).Contains("\"m.fully_read\":\"$new\"");
-        await Assert.That(request.Body).Contains("\"m.read\":\"$new\"");
+        await Assert.That(request.Body).IsEqualTo("""{"m.fully_read":"$new"}""");
     }
 
     [Test]
@@ -381,8 +383,11 @@ public class MessageUpdateTests
 
         await own.MarkAsReadAsync();
 
+        var receipt = context.Requests.Single(r => r.Path.Contains("/receipt/m.read/"));
+        await Assert.That(receipt.Path).EndsWith("/receipt/m.read/%24theirs");
+        await Assert.That(receipt.Body).IsEqualTo("""{"thread_id":"main"}""");
         var request = context.Requests.Single(r => r.Path.Contains("/read_markers"));
-        await Assert.That(request.Body).IsEqualTo("""{"m.read":"$theirs","m.fully_read":"$theirs"}""");
+        await Assert.That(request.Body).IsEqualTo("""{"m.fully_read":"$theirs"}""");
     }
 
     [Test]

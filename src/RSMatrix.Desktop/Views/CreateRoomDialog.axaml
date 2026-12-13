@@ -10,24 +10,29 @@
           <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
             <Button MinWidth="88" HorizontalContentAlignment="Center" Content="Cancel" Command="{Binding CancelCommand}"
                     ToolTip.Tip="Esc" />
-            <Button MinWidth="112" HorizontalContentAlignment="Center" Classes="accent" Content="Create room"
+            <Button MinWidth="112" HorizontalContentAlignment="Center" Classes="accent" Content="{Binding CreateButtonText}"
                     Command="{Binding CreateCommand}" ToolTip.Tip="Enter" />
           </StackPanel>
         </Border>
         <StackPanel Margin="20,16,20,18" Spacing="12">
-          <TextBlock Classes="title" Text="Create a room" />
+          <StackPanel Spacing="2">
+            <TextBlock Classes="title" Text="{Binding DialogTitle}" />
+            <TextBlock Classes="caption secondary" Text="{Binding ParentSpaceNote}" IsVisible="{Binding HasParentSpace}" />
+          </StackPanel>
           <StackPanel Spacing="6" IsEnabled="{Binding !IsCreating}">
             <TextBlock Text="Name" />
-            <TextBox x:Name="NameBox" Text="{Binding Name}" PlaceholderText="e.g. Design" />
+            <TextBox x:Name="NameBox" Text="{Binding Name}" PlaceholderText="{Binding NamePlaceholder}" />
             <TextBlock Text="Topic" Margin="0,6,0,0" />
             <TextBox Text="{Binding Topic}" PlaceholderText="Optional" />
 
             <TextBlock Text="Access" Margin="0,8,0,0" />
+            <RadioButton GroupName="CreateRoomAccess" IsChecked="{Binding IsSpaceMembers}"
+                         Content="{Binding SpaceMembersLabel}" IsVisible="{Binding HasSpaceMembersOption}" />
             <RadioButton GroupName="CreateRoomAccess" IsChecked="{Binding IsPrivate}" Content="Private (invite only)" />
             <RadioButton GroupName="CreateRoomAccess" IsChecked="{Binding IsPublic}" Content="Public (anyone can join)" />
 
             <StackPanel Spacing="6" Margin="0,6,0,0" IsVisible="{Binding IsPublic}">
-              <TextBlock Text="Room address" />
+              <TextBlock Text="{Binding AddressLabel}" />
               <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="4">
                 <TextBlock Grid.Column="0" Text="#" Classes="secondary" VerticalAlignment="Center" />
                 <TextBox Grid.Column="1" Text="{Binding AliasLocalpart}" PlaceholderText="Optional" />

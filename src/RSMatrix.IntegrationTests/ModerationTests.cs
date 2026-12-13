@@ -108,7 +108,9 @@ public class ModerationTests
         await bobsRoom.SetNotificationModeAsync(RoomNotificationMode.AllMessages, server.CancellationToken);
 
         await bob.NotificationSettings.MuteUserAsync(alice.CurrentUser.UserId, server.CancellationToken);
-        await ReceiveUpdateAsync<NotificationSettingsChanged>(bobsOtherLogin, _ => true, server.CancellationToken);
+        await ReceiveUpdateAsync<NotificationSettingsChanged>(bobsOtherLogin,
+            _ => bobsOtherLogin.NotificationSettings.MutedUsers.Contains(alice.CurrentUser.UserId),
+            server.CancellationToken);
         await Assert.That(bobsOtherLogin.NotificationSettings.MutedUsers).Contains(alice.CurrentUser.UserId);
 
         var mutedMessage = await room.SendMessageAsync("Noisy bot message");

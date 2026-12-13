@@ -147,8 +147,8 @@ public class RoomDiscoveryTests
         {
             DirectoryPages =
             [
-                new ChatPublicRoomsPage([roomA], TotalEstimate: 2, HasMore: true, NextPage: null),
-                new ChatPublicRoomsPage([roomB], TotalEstimate: 2, HasMore: false, NextPage: null),
+                new ChatRoomDirectoryPage([roomA], TotalEstimate: 2, HasMore: true, NextPage: null),
+                new ChatRoomDirectoryPage([roomB], TotalEstimate: 2, HasMore: false, NextPage: null),
             ],
         };
         await using var chat = new ChatViewModel(session, _ => { });
@@ -203,7 +203,7 @@ public class RoomDiscoveryTests
         public ChatRoomPreview? Preview { get; init; }
         public bool FailPreview { get; init; }
         public bool FailJoinRule { get; set; }
-        public List<ChatPublicRoomsPage> DirectoryPages { get; init; } = [];
+        public List<ChatRoomDirectoryPage> DirectoryPages { get; init; } = [];
 
         public override Task<ChatRoomPreview> GetRoomPreviewAsync(string roomIdAliasOrLink, CancellationToken cancellationToken)
             => FailPreview ? Task.FromException<ChatRoomPreview>(new InvalidOperationException("Not found."))
@@ -247,15 +247,15 @@ public class RoomDiscoveryTests
             return Task.CompletedTask;
         }
 
-        public override Task<ChatPublicRoomsPage> GetPublicRoomsAsync(string? searchTerm, string? server, ChatPublicRoomKind kind, int limit,
+        public override Task<ChatRoomDirectoryPage> BrowseRoomDirectoryAsync(string? searchTerm, string? server, ChatRoomDirectoryKind kind, int limit,
             CancellationToken cancellationToken)
         {
             if (DirectoryPages.Count == 0)
-                return Task.FromResult(new ChatPublicRoomsPage([], 0, false, null));
+                return Task.FromResult(new ChatRoomDirectoryPage([], 0, false, null));
             return Task.FromResult(PageAt(0));
         }
 
-        private ChatPublicRoomsPage PageAt(int index)
+        private ChatRoomDirectoryPage PageAt(int index)
         {
             var page = DirectoryPages[index];
             var hasMore = index + 1 < DirectoryPages.Count;

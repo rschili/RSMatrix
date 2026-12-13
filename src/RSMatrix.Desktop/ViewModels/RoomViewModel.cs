@@ -223,6 +223,24 @@ public sealed partial class RoomViewModel : ConversationViewModel
     [ObservableProperty]
     public partial ChatJoinRule JoinRule { get; private set; } = ChatJoinRule.Invite;
 
+    /// <summary>For restricted rooms, the spaces or rooms whose members may join directly.</summary>
+    [ObservableProperty]
+    public partial IReadOnlyList<string> AllowedRoomIds { get; private set; } = [];
+
+    /// <summary>Server-counted unread notifications per thread, keyed by thread root event ID.</summary>
+    public IReadOnlyDictionary<string, ChatUnreadCount> ThreadUnreadCounts => _info.ThreadUnreadCounts;
+
+    public int UnreadThreadCount => _info.ThreadUnreadCounts.Count;
+
+    public bool HasUnreadThreads => UnreadThreadCount > 0;
+
+    public string ThreadsButtonToolTip => UnreadThreadCount switch
+    {
+        0 => "Threads",
+        1 => "Threads (1 unread)",
+        var count => $"Threads ({count} unread)",
+    };
+
     /// <summary>The room was upgraded; the conversation continues in a new room the user can join.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanSendMessages), nameof(IsReadOnly))]
@@ -331,8 +349,20 @@ public sealed partial class RoomViewModel : ConversationViewModel
         IsUpgraded = info.IsUpgraded;
         HistoryVisibility = info.HistoryVisibility;
         JoinRule = info.JoinRule;
+        AllowedRoomIds = info.AllowedRoomIds;
         IsServerNoticeRoom = info.IsServerNoticeRoom;
         PinnedMessageIds = info.PinnedMessageIds;
+        foreach (var (rootId, thread) in _threadsByRootId)
+        {
+            if (Chat.SelectedConversation == thread && Chat.CanSeeChat)
+                continue;
+            thread.ApplyServerUnread(info.ThreadUnreadCounts.GetValueOrDefault(rootId));
+        }
+        OnPropertyChanged(nameof(ThreadUnreadCounts));
+        OnPropertyChanged(nameof(UnreadThreadCount));
+        OnPropertyChanged(nameof(HasUnreadThreads));
+        OnPropertyChanged(nameof(ThreadsButtonToolTip));
+        OnPropertyChanged(nameof(CanMarkAsRead));
         OnPropertyChanged(nameof(ComposerPlaceholder));
     }
 
@@ -455,10 +485,21 @@ public sealed partial class RoomViewModel : ConversationViewModel
             return thread;
         thread = new ThreadViewModel(this, rootEventId, Chat);
         _threadsByRootId.Add(rootEventId, thread);
+        if (_info.ThreadUnreadCounts.TryGetValue(rootEventId, out var unread))
+            thread.ApplyServerUnread(unread);
         if (Timeline.Messages.Find(rootEventId) is { } root)
             LinkThread(root, thread);
         else
             _ = LoadThreadRootAsync(thread);
+        return thread;
+    }
+
+    /// <summary>Opens a thread from the threads popup, reusing the loaded root message right away.</summary>
+    internal ThreadViewModel OpenThreadFromSummary(ChatMessage rootMessage)
+    {
+        var thread = GetOrCreateThread(rootMessage.EventId);
+        if (thread.Root == null)
+            thread.Root = CreateMessageViewModel(rootMessage);
         return thread;
     }
 

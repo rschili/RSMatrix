@@ -108,4 +108,134 @@ public class ReadStateTests
         await ReceiveUpdateAsync<RoomChanged>(aliceClient,
             c => c.Change == RoomChange.Typing && c.Room.TypingUsers.All(u => u.User.UserId.Full != $"@{bobName}:localhost"), server.CancellationToken);
     }
+
+    [Test]
+    public async Task Threads_ListUnreadCountsAndThreadedReceipts()
+    {
+        await using var server = new LocalHomeserver();
+        var ct = server.CancellationToken;
+        var alice = await server.LoginClientAsync(await server.RegisterUserAsync("alice"));
+        var bob = await server.LoginClientAsync(await server.RegisterUserAsync("bob"));
+
+        var aliceRoom = await alice.CreateRoomAsync("Thread Room", isPublic: true, cancellationToken: ct);
+        var bobRoom = await bob.JoinRoomAsync(aliceRoom.RoomId.Full, ct);
+
+        var rootId = await aliceRoom.SendMessageAsync("Thread root", cancellationToken: ct);
+        await ReceiveAsync(bob, rootId, ct);
+        await bobRoom.MarkAsReadAsync(ct);
+
+        var replyId = await aliceRoom.SendMessageAsync("Reply one", threadRootId: rootId, cancellationToken: ct);
+        await ReceiveUpdateAsync<RoomChanged>(bob,
+            c => c.Change == RoomChange.Unread && bobRoom.GetThreadUnreadCount(rootId).NotificationCount > 0, ct);
+        await Assert.That(bobRoom.GetThreadUnreadCount(rootId).NotificationCount).IsEqualTo(1);
+        await Assert.That(bobRoom.NotificationCount).IsEqualTo(1);
+
+        var threads = await bobRoom.GetThreadsAsync(cancellationToken: ct);
+        await Assert.That(threads.Threads.Single().Id).IsEqualTo(rootId);
+        await Assert.That(threads.Threads.Single().Thread?.ReplyCount).IsEqualTo(1);
+
+        await bobRoom.MarkThreadAsReadAsync(rootId, ct);
+        await Assert.That(bobRoom.GetThreadUnreadCount(rootId)).IsEqualTo(UnreadCount.Zero);
+        await Assert.That(bobRoom.NotificationCount).IsEqualTo(0);
+
+        await ReceiveUpdateAsync<RoomChanged>(alice,
+            c => c.Change == RoomChange.Receipts && aliceRoom.GetThreadReadReceipts(rootId).Any(r => r.MessageId == replyId), ct);
+    }
+
+    [Test]
+    public async Task Threads_MainReadPreservesUnreadThreads_PagingParticipatedAndResume()
+    {
+        await using var server = new LocalHomeserver();
+        var ct = server.CancellationToken;
+        var bobStore = Path.Combine(server.StoreRoot, "bob");
+        var alice = await server.LoginClientAsync(await server.RegisterUserAsync("alice"));
+        var bobUser = await server.RegisterUserAsync("bob");
+        var bob = await server.LoginClientAsync(bobUser, bobStore);
+
+        var aliceRoom = await alice.CreateRoomAsync("Multi Thread Room", isPublic: true, cancellationToken: ct);
+        var bobRoom = await bob.JoinRoomAsync(aliceRoom.RoomId.Full, ct);
+
+        var root1 = await aliceRoom.SendMessageAsync("Root one", cancellationToken: ct);
+        var root2 = await aliceRoom.SendMessageAsync("Root two", cancellationToken: ct);
+        await ReceiveAsync(bob, root2, ct);
+        await bobRoom.MarkAsReadAsync(ct);
+
+        await aliceRoom.SendMessageAsync("Reply in one", threadRootId: root1, cancellationToken: ct);
+        var reply2Id = await aliceRoom.SendMessageAsync("Reply in two", threadRootId: root2, cancellationToken: ct);
+        var mainAfter = await aliceRoom.SendMessageAsync("Main message after threads", cancellationToken: ct);
+        await ReceiveUpdateAsync<RoomChanged>(bob,
+            c => c.Change == RoomChange.Unread && bobRoom.NotificationCount == 3
+                && bobRoom.GetThreadUnreadCount(root1).NotificationCount == 1
+                && bobRoom.GetThreadUnreadCount(root2).NotificationCount == 1, ct);
+
+        // Marking the main timeline read must leave both unread threads unread (and Alice sees Bob's main receipt).
+        await bobRoom.MarkAsReadAsync(ct);
+        await Assert.That(bobRoom.GetThreadUnreadCount(root1).NotificationCount).IsEqualTo(1);
+        await Assert.That(bobRoom.GetThreadUnreadCount(root2).NotificationCount).IsEqualTo(1);
+        await Assert.That(bobRoom.NotificationCount).IsEqualTo(2);
+        await ReceiveUpdateAsync<RoomChanged>(alice,
+            c => c.Change == RoomChange.Receipts && aliceRoom.ReadReceipts.Any(r => r.MessageId == mainAfter), ct);
+
+        // A resumed session using the current-state sync filter still gets the server's thread unread counts.
+        await bob.DisposeAsync();
+        var bobResumed = await server.ResumeClientAsync(bobUser, bobStore);
+        var resumedRoom = bobResumed.Rooms.Single(r => r.RoomId.Equals(aliceRoom.RoomId));
+        await Assert.That(resumedRoom.GetThreadUnreadCount(root1).NotificationCount).IsEqualTo(1);
+        await Assert.That(resumedRoom.GetThreadUnreadCount(root2).NotificationCount).IsEqualTo(1);
+        await Assert.That(resumedRoom.NotificationCount).IsEqualTo(2);
+
+        // Bob participates only in root1.
+        await resumedRoom.SendMessageAsync("Bob joins thread one", threadRootId: root1, cancellationToken: ct);
+        var participated = await resumedRoom.GetThreadsAsync(participatedOnly: true, cancellationToken: ct);
+        await Assert.That(participated.Threads.Single().Id).IsEqualTo(root1);
+        await Assert.That(participated.Threads.Single().Thread?.CurrentUserParticipated).IsTrue();
+
+        // Paging through all threads one at a time returns both roots.
+        var page1 = await resumedRoom.GetThreadsAsync(participatedOnly: false, limit: 1, cancellationToken: ct);
+        await Assert.That(page1.Threads.Count).IsEqualTo(1);
+        await Assert.That(page1.HasMore).IsTrue();
+        var page2 = await page1.GetNextAsync(ct);
+        await Assert.That(page2.Threads.Count).IsEqualTo(1);
+        var listedIds = page1.Threads.Concat(page2.Threads).Select(m => m.Id).ToHashSet();
+        await Assert.That(listedIds).Contains(root1);
+        await Assert.That(listedIds).Contains(root2);
+
+        // Marking a thread reply read clears that thread's unread count without clobbering Alice's main-timeline receipt.
+        var replies = await resumedRoom.GetThreadMessagesAsync(root2, limit: 10, cancellationToken: ct);
+        var reply2 = replies.Single(m => m.Id == reply2Id);
+        await reply2.MarkAsReadAsync(ct);
+        await Assert.That(resumedRoom.GetThreadUnreadCount(root2)).IsEqualTo(UnreadCount.Zero);
+        await Assert.That(resumedRoom.GetThreadUnreadCount(root1).NotificationCount).IsEqualTo(1);
+
+        await ReceiveUpdateAsync<RoomChanged>(alice,
+            c => c.Change == RoomChange.Receipts && aliceRoom.GetThreadReadReceipts(root2).Any(r => r.MessageId == reply2Id), ct);
+        await Assert.That(aliceRoom.ReadReceipts.Any(r => r.MessageId == mainAfter)).IsTrue();
+    }
+
+    [Test]
+    public async Task Threads_EncryptedRoom_ListsAndDecryptsThreads()
+    {
+        await using var server = new LocalHomeserver();
+        var ct = server.CancellationToken;
+        var alice = await server.LoginClientAsync(await server.RegisterUserAsync("alice"), Path.Combine(server.StoreRoot, "alice"));
+        var bob = await server.LoginClientAsync(await server.RegisterUserAsync("bob"), Path.Combine(server.StoreRoot, "bob"));
+
+        var aliceRoom = await alice.CreateRoomAsync("Secret Threads", invite: [bob.CurrentUser.UserId], encrypted: true, cancellationToken: ct);
+        await AcceptInviteAsync(bob, aliceRoom.RoomId.Full, ct);
+        var bobRoom = (await ReceiveUpdateAsync<RoomChanged>(bob, c => c.Room.RoomId.Equals(aliceRoom.RoomId) && c.Room.IsJoined, ct)).Room;
+        await ReceiveUpdateAsync<RoomChanged>(alice,
+            c => c.Room.RoomId.Equals(aliceRoom.RoomId) && aliceRoom.Users.TryGetValue(bob.CurrentUser.UserId.Full, out var u) && u.Membership == Membership.Join, ct);
+
+        var rootId = await aliceRoom.SendMessageAsync("Encrypted root", cancellationToken: ct);
+        var replyId = await aliceRoom.SendMessageAsync("Encrypted reply", threadRootId: rootId, cancellationToken: ct);
+        await ReceiveAsync(bob, replyId, ct);
+
+        var threads = await bobRoom.GetThreadsAsync(cancellationToken: ct);
+        var root = threads.Threads.Single();
+        await Assert.That(root.Id).IsEqualTo(rootId);
+        await Assert.That(root.Body).IsEqualTo("Encrypted root");
+        await Assert.That(root.IsEncrypted).IsTrue();
+        await Assert.That(root.Thread?.ReplyCount).IsEqualTo(1);
+        await Assert.That(root.Thread?.LatestReply?.Body).IsEqualTo("Encrypted reply");
+    }
 }

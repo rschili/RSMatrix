@@ -79,9 +79,15 @@ internal sealed class SyncResponseHandler(MatrixClient client)
                 {
                     lock (room.TimelineLock)
                     {
-                        room.ReadState.NotificationCount = unread.NotificationCount ?? 0;
-                        room.ReadState.MentionCount = unread.HighlightCount ?? 0;
+                        room.ReadState.MainNotificationCount = unread.NotificationCount ?? 0;
+                        room.ReadState.MainMentionCount = unread.HighlightCount ?? 0;
+                        room.ReadState.SetThreadUnreadCounts(roomEvents.UnreadThreadNotifications);
                     }
+                }
+                else if (roomEvents.UnreadThreadNotifications is { } threadUnread)
+                {
+                    lock (room.TimelineLock)
+                        room.ReadState.SetThreadUnreadCounts(threadUnread);
                 }
                 var newlyJoined = !room.IsJoined;
                 if (newlyJoined)
@@ -93,13 +99,7 @@ internal sealed class SyncResponseHandler(MatrixClient client)
                     }
                     joinedOrLeft.Add(room);
                 }
-                if (room.Space is { } space)
-                {
-                    // Spaces have no messages to report.
-                    AddSpaceChanges(space, before, membersChanged, newlyJoined, updates);
-                    continue;
-                }
-                // The first sync fills in every room, and a room we just joined is new as a whole. Reporting each
+                // The first sync fills in every room and space, and one we just joined is new as a whole. Reporting each
                 // detail of that as a change would only be noise.
                 if (_hasSynced && newlyJoined)
                 {
@@ -109,7 +109,7 @@ internal sealed class SyncResponseHandler(MatrixClient client)
                 }
                 else if (_hasSynced)
                     AddRoomChanges(room, before, membersChanged, updates);
-                if (client.ReportsMessages)
+                if (!room.IsSpace && client.ReportsMessages)
                     updates.AddRange(messageUpdates);
             }
         }
@@ -130,10 +130,7 @@ internal sealed class SyncResponseHandler(MatrixClient client)
                 joinedOrLeft.Add(room);
                 if (!_hasSynced)
                     continue;
-                if (room.Space is { } space)
-                    updates.Add(new SpaceChanged(space, SpaceChange.Members));
-                else
-                    updates.Add(new RoomChanged(room, RoomChange.Members));
+                updates.Add(new RoomChanged(room, RoomChange.Members));
             }
         }
 
@@ -226,62 +223,48 @@ internal sealed class SyncResponseHandler(MatrixClient client)
             updates.Add(new RoomChanged(room, RoomChange.CanonicalAlias));
         if (membersChanged)
             updates.Add(new RoomChanged(room, RoomChange.Members));
+        if (after.PowerLevelsState != before.PowerLevelsState)
+            updates.Add(new RoomChanged(room, RoomChange.PowerLevels));
+        if (after.JoinRule != before.JoinRule || !after.AllowedRoomIds.SequenceEqual(before.AllowedRoomIds))
+            updates.Add(new RoomChanged(room, RoomChange.JoinRule));
+        if (room.IsSpace)
+        {
+            if (after.SpaceOrder != before.SpaceOrder)
+                updates.Add(new RoomChanged(room, RoomChange.Order));
+            return;
+        }
         if (after.IsEncrypted != before.IsEncrypted)
             updates.Add(new RoomChanged(room, RoomChange.Encryption));
         if (after.Unread != before.Unread)
             updates.Add(new RoomChanged(room, RoomChange.Unread));
         if (!after.TypingUsers.SequenceEqual(before.TypingUsers))
             updates.Add(new RoomChanged(room, RoomChange.Typing));
-        if (after.ReadReceipts != before.ReadReceipts)
+        if (after.ReadReceipts != before.ReadReceipts || after.ThreadReadReceipts != before.ThreadReadReceipts)
             updates.Add(new RoomChanged(room, RoomChange.Receipts));
-        if (after.PowerLevelsState != before.PowerLevelsState)
-            updates.Add(new RoomChanged(room, RoomChange.PowerLevels));
         if (after.Priority != before.Priority)
             updates.Add(new RoomChanged(room, RoomChange.Priority));
         if (after.HistoryVisibility != before.HistoryVisibility)
             updates.Add(new RoomChanged(room, RoomChange.HistoryVisibility));
-        if (after.JoinRule != before.JoinRule)
-            updates.Add(new RoomChanged(room, RoomChange.JoinRule));
         if (!after.PinnedMessageIds.SequenceEqual(before.PinnedMessageIds, StringComparer.Ordinal))
             updates.Add(new RoomChanged(room, RoomChange.PinnedMessages));
     }
 
     private sealed record RoomSnapshot(string DisplayName, string? Topic, string? AvatarUrl, MatrixId? CanonicalAlias,
         IReadOnlyList<MatrixId> AltAliases, bool IsEncrypted,
-        (int, int, bool) Unread, IReadOnlyList<RoomUser> TypingUsers, IReadOnlyList<ReadReceipt> ReadReceipts, string? SpaceOrder,
+        (int, int, bool, int) Unread, IReadOnlyList<RoomUser> TypingUsers, IReadOnlyList<ReadReceipt> ReadReceipts,
+        ImmutableDictionary<string, IReadOnlyList<ReadReceipt>> ThreadReadReceipts, string? SpaceOrder,
         (string EventId, string Content)? PowerLevelsState, RoomPriority Priority, HistoryVisibility HistoryVisibility, JoinRule JoinRule,
-        IReadOnlyList<string> PinnedMessageIds)
+        IReadOnlyList<MatrixId> AllowedRoomIds, IReadOnlyList<string> PinnedMessageIds)
     {
         public static RoomSnapshot Of(Room room)
         {
             var powerLevels = room.StateEvents.GetValueOrDefault(("m.room.power_levels", ""));
             return new(room.DisplayName, room.Topic, room.AvatarUrl, room.CanonicalAlias, room.AltAliases, room.IsEncrypted,
-                (room.NotificationCount, room.MentionCount, room.HasUnread), room.TypingUsers, room.ReadReceipts, room.SpaceOrder,
+                (room.NotificationCount, room.MentionCount, room.HasUnread, room.ThreadUnreadVersion), room.TypingUsers, room.ReadReceipts,
+                room.ThreadReadReceiptsByThread, room.SpaceOrder,
                 powerLevels == null ? null : (powerLevels.EventId, powerLevels.Content.GetRawText()), room.Priority, room.HistoryVisibility, room.JoinRule,
-                room.PinnedMessageIds);
+                room.AllowedRoomIds, room.PinnedMessageIds);
         }
-    }
-
-    private void AddSpaceChanges(Space space, RoomSnapshot before, bool membersChanged, bool newlyJoined, List<Update> updates)
-    {
-        if (!_hasSynced)
-            return;
-        if (newlyJoined)
-        {
-            updates.Add(new SpaceChanged(space, SpaceChange.Members));
-            return;
-        }
-        var after = RoomSnapshot.Of(space.Room);
-        if (after.DisplayName != before.DisplayName)
-            updates.Add(new SpaceChanged(space, SpaceChange.Name));
-        if (after.Topic != before.Topic)
-            updates.Add(new SpaceChanged(space, SpaceChange.Topic));
-        if (after.AvatarUrl != before.AvatarUrl)
-            updates.Add(new SpaceChanged(space, SpaceChange.Avatar));
-        if (membersChanged)
-            updates.Add(new SpaceChanged(space, SpaceChange.Members));
-        if (after.SpaceOrder != before.SpaceOrder)
-            updates.Add(new SpaceChanged(space, SpaceChange.Order));
     }
 
     /// <summary>
@@ -293,7 +276,7 @@ internal sealed class SyncResponseHandler(MatrixClient client)
     {
         foreach (var room in client.KnownRooms.Values)
         {
-            var replacementId = room.Space == null ? FindReplacementRoomId(room) : null;
+            var replacementId = FindReplacementRoomId(room);
             var isReplaced = replacementId != null && client.KnownRooms.TryGetValue(replacementId.Full, out var replacement) &&
                 replacement.IsJoined && ReadPredecessorRoomId(replacement) == room.RoomId.Full;
             if (isReplaced == room.IsReplaced && Equals(replacementId, room.ReplacementRoomId))
@@ -324,73 +307,88 @@ internal sealed class SyncResponseHandler(MatrixClient client)
     }
 
     /// <summary>
-    /// Recomputes <see cref="Space.Rooms"/> and <see cref="Room.Spaces"/> from the m.space.child events of the joined
-    /// spaces. Rooms and spaces joined or left in this sync already got their own update.
+    /// Recomputes <see cref="Room.ChildRooms"/>, <see cref="Room.Subspaces"/> and <see cref="Room.Spaces"/> from the
+    /// m.space.child events of the joined spaces. Rooms and spaces joined or left in this sync already got their own update.
     /// </summary>
     private void UpdateSpaceLinks(HashSet<Room> joinedOrLeft, List<Update> updates)
     {
         var spaces = client.Spaces;
-        var spacesByRoom = new Dictionary<Room, List<Space>>();
+        var spacesByRoom = new Dictionary<Room, List<Room>>();
         foreach (var space in spaces)
         {
-            var children = ReadSpaceChildren(space.Room);
-            foreach (var child in children)
+            var (childRooms, subspaces) = ReadSpaceChildren(space);
+            foreach (var child in childRooms.Concat(subspaces))
             {
                 if (!spacesByRoom.TryGetValue(child, out var parents))
                     spacesByRoom[child] = parents = [];
                 parents.Add(space);
             }
-            if (children.SequenceEqual(space.Rooms))
+            if (childRooms.SequenceEqual(space.ChildRooms) && subspaces.SequenceEqual(space.Subspaces))
                 continue;
-            lock (space.Room)
-                space.Rooms = children;
-            if (_hasSynced && !joinedOrLeft.Contains(space.Room))
-                updates.Add(new SpaceChanged(space, SpaceChange.Rooms));
+            lock (space)
+            {
+                space.ChildRooms = childRooms;
+                space.Subspaces = subspaces;
+            }
+            if (_hasSynced && !joinedOrLeft.Contains(space))
+                updates.Add(new RoomChanged(space, RoomChange.Children));
         }
 
         foreach (var room in client.KnownRooms.Values)
         {
-            if (room.Space is { IsJoined: false, Rooms.Count: > 0 } leftSpace)
+            if (room.IsSpace && !room.IsJoined && (room.ChildRooms.Count > 0 || room.Subspaces.Count > 0))
             {
                 lock (room)
-                    leftSpace.Rooms = [];
-                continue;
+                {
+                    room.ChildRooms = [];
+                    room.Subspaces = [];
+                }
             }
-            IReadOnlyList<Space> parents = spacesByRoom.TryGetValue(room, out var found) ? found : [];
+            IReadOnlyList<Room> parents = room.IsJoined && !room.IsReplaced && spacesByRoom.TryGetValue(room, out var found) ? found : [];
             var previous = room.Spaces;
             if (parents.SequenceEqual(previous))
                 continue;
             lock (room)
                 room.Spaces = parents;
             // A renamed space can reorder the list without changing it.
-            if (_hasSynced && MatrixClient.IsListed(room) && !joinedOrLeft.Contains(room) && !parents.ToHashSet().SetEquals(previous))
+            var listed = room.IsJoined && !room.IsReplaced;
+            if (_hasSynced && listed && !joinedOrLeft.Contains(room) && !parents.ToHashSet().SetEquals(previous))
                 updates.Add(new RoomChanged(room, RoomChange.Spaces));
         }
     }
 
     /// <summary>
-    /// The joined rooms a space lists, sorted as the spec orders space children: by a valid order string, then by the
-    /// time the child was added, then by room ID. Children without servers to join through don't count.
+    /// The joined rooms and subspaces a space lists, sorted as the spec orders space children: by a valid order string,
+    /// then by the time the child was added, then by room ID. Children without servers to join through don't count.
     /// </summary>
-    private List<Room> ReadSpaceChildren(Room space)
+    private (List<Room> ChildRooms, List<Room> Subspaces) ReadSpaceChildren(Room space)
     {
         var children = new List<(Room Room, string? Order, long Timestamp)>();
         foreach (var ((type, stateKey), childEvent) in space.StateEvents)
         {
-            if (type != "m.space.child" || !HasVia(childEvent.Content))
+            if (type != "m.space.child" || stateKey == space.RoomId.Full || !HasVia(childEvent.Content))
                 continue;
-            if (!client.KnownRooms.TryGetValue(stateKey, out var room) || !MatrixClient.IsListed(room))
+            if (!client.KnownRooms.TryGetValue(stateKey, out var room) || !room.IsJoined || room.IsReplaced)
                 continue;
             var order = childEvent.Content.TryGetProperty("order", out var orderValue) ? ReadOrder(orderValue) : null;
             children.Add((room, order, childEvent.OriginServerTs));
         }
-        return children
+        var ordered = children
             .OrderBy(child => child.Order == null)
             .ThenBy(child => child.Order, StringComparer.Ordinal)
             .ThenBy(child => child.Timestamp)
             .ThenBy(child => child.Room.RoomId.Full, StringComparer.Ordinal)
-            .Select(child => child.Room)
-            .ToList();
+            .Select(child => child.Room);
+        var childRooms = new List<Room>();
+        var subspaces = new List<Room>();
+        foreach (var child in ordered)
+        {
+            if (child.IsSpace)
+                subspaces.Add(child);
+            else
+                childRooms.Add(child);
+        }
+        return (childRooms, subspaces);
 
         static bool HasVia(JsonElement content)
             => content.TryGetProperty("via", out var via) && via.ValueKind == JsonValueKind.Array
@@ -529,6 +527,8 @@ internal sealed class SyncResponseHandler(MatrixClient client)
             return;
         Dictionary<string, ReadReceipt>? othersByUserId = null;
         var othersChanged = false;
+        Dictionary<string, Dictionary<string, ReadReceipt>>? threadOthers = null;
+        var threadOthersChanged = false;
         foreach (var target in receipts.EnumerateObject())
         {
             if (target.Value.ValueKind != JsonValueKind.Object)
@@ -540,13 +540,35 @@ internal sealed class SyncResponseHandler(MatrixClient client)
                 foreach (var user in type.Value.EnumerateObject())
                 {
                     var (userIdText, receipt) = (user.Name, user.Value);
-                    // Receipts for a single thread don't cover the main timeline.
-                    if (receipt.ValueKind == JsonValueKind.Object && receipt.TryGetProperty("thread_id", out var thread)
-                        && thread.ValueKind == JsonValueKind.String && thread.GetString() != "main")
-                        continue;
+                    var threadId = receipt.ValueKind == JsonValueKind.Object && receipt.TryGetProperty("thread_id", out var thread)
+                        && thread.ValueKind == JsonValueKind.String ? thread.GetString() : null;
                     var timestamp = receipt.ValueKind == JsonValueKind.Object && receipt.TryGetProperty("ts", out var ts)
                         && ts.ValueKind == JsonValueKind.Number && ts.TryGetInt64(out var milliseconds)
                         && milliseconds is >= 0 and <= MaxUnixTimeMs ? DateTimeOffset.FromUnixTimeMilliseconds(milliseconds) : default;
+                    if (threadId is { Length: > 0 } && threadId != "main")
+                    {
+                        if (userIdText == client.CurrentUser.UserId.Full)
+                        {
+                            lock (room.TimelineLock)
+                                room.ReadState.SetThreadReceipt(threadId, target.Name);
+                            continue;
+                        }
+                        if (type.Name != "m.read" || !UserId.TryParse(userIdText, out var threadUserId) || threadUserId == null)
+                            continue;
+                        threadOthers ??= new Dictionary<string, Dictionary<string, ReadReceipt>>(StringComparer.Ordinal);
+                        if (!threadOthers.TryGetValue(threadId, out var perUser))
+                        {
+                            perUser = room.GetThreadReadReceipts(threadId).ToDictionary(r => r.User.User.UserId.Full, StringComparer.Ordinal);
+                            threadOthers[threadId] = perUser;
+                        }
+                        if (perUser.TryGetValue(userIdText, out var existingThreadReceipt) && existingThreadReceipt.Timestamp > timestamp)
+                            continue;
+                        if (existingThreadReceipt?.MessageId == target.Name)
+                            continue;
+                        perUser[userIdText] = new ReadReceipt(client.GetOrAddUser(client.GetOrAddUser(threadUserId), room), target.Name, timestamp);
+                        threadOthersChanged = true;
+                        continue;
+                    }
                     if (userIdText == client.CurrentUser.UserId.Full)
                     {
                         lock (room.TimelineLock)
@@ -571,6 +593,13 @@ internal sealed class SyncResponseHandler(MatrixClient client)
         }
         if (othersChanged)
             room.ReadReceipts = othersByUserId!.Values.ToList();
+        if (threadOthersChanged)
+        {
+            var builder = room.ThreadReadReceiptsByThread.ToBuilder();
+            foreach (var (tid, perUser) in threadOthers!)
+                builder[tid] = perUser.Values.ToList();
+            room.ThreadReadReceiptsByThread = builder.ToImmutable();
+        }
     }
 
     /// <summary>Returns whether the room's members changed.</summary>
@@ -663,10 +692,10 @@ internal sealed class SyncResponseHandler(MatrixClient client)
                 break;
             case "m.room.create" when e.StateKey == "":
                 // The room type is set at creation and never changes.
-                if (IsSpaceType(e.Content!.Value) && room.Space == null)
+                if (IsSpaceType(e.Content!.Value) && !room.IsSpace)
                 {
                     lock (room)
-                        room.Space = new Space(room);
+                        room.IsSpace = true;
                 }
                 break;
             case "m.space.child":
@@ -1423,7 +1452,7 @@ internal sealed class SyncResponseHandler(MatrixClient client)
         var directRoomIds = client.DirectRooms.Values.SelectMany(roomIds => roomIds).ToHashSet(StringComparer.Ordinal);
         foreach (var room in client.KnownRooms.Values)
         {
-            var isDirect = room.Space == null && directRoomIds.Contains(room.RoomId.Full);
+            var isDirect = !room.IsSpace && directRoomIds.Contains(room.RoomId.Full);
             if (isDirect == room.IsDirect)
                 continue;
             lock (room)

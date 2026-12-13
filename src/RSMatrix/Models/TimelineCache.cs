@@ -74,6 +74,20 @@ internal sealed class TimelineCache(Room room, bool holdsNewest)
     public MessageEntry? FindLatestInThread(string threadRootId)
         => _relatedByTarget.GetValueOrDefault(threadRootId)?.OfType<MessageEntry>().LastOrDefault(m => m.ThreadRootId == threadRootId);
 
+    public MessageEntry? FindLatestReplyFromOthers(string threadRootId, string? upToEventId = null)
+    {
+        var list = _relatedByTarget.GetValueOrDefault(threadRootId);
+        if (list == null)
+            return null;
+        var end = upToEventId == null ? list.Count - 1 : list.FindIndex(e => e.EventId == upToEventId);
+        for (var i = end; i >= 0; i--)
+        {
+            if (list[i] is MessageEntry { IsOwn: false } reply && reply.ThreadRootId == threadRootId)
+                return reply;
+        }
+        return null;
+    }
+
     /// <summary>Marks the room as being read, which postpones cutting.</summary>
     public void MarkRead() => _lastReadAt = Time.GetTimestamp();
 

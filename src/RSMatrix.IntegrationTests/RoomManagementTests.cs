@@ -77,7 +77,7 @@ public class RoomManagementTests
         var bobsRoom = (await ReceiveUpdateAsync<RoomChanged>(bob, c => c.Room.RoomId.Equals(room.RoomId) && c.Room.IsJoined, ct)).Room;
 
         await Assert.That(await room.IsListedInDirectoryAsync(ct)).IsTrue();
-        var directory = await bob.GetPublicRoomsAsync(searchTerm: $"DirRoom-{unique}", cancellationToken: ct);
+        var directory = await bob.BrowseRoomDirectoryAsync(searchTerm: $"DirRoom-{unique}", cancellationToken: ct);
         await Assert.That(directory.Rooms.Select(r => r.RoomId)).Contains(room.RoomId);
 
         await room.SetListedInDirectoryAsync(false, ct);

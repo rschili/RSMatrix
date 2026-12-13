@@ -29,6 +29,12 @@
     <DataTemplate DataType="vm:RoomDirectoryViewModel">
       <views:RoomDirectoryDialog />
     </DataTemplate>
+    <DataTemplate DataType="vm:SpaceDirectoryViewModel">
+      <views:SpaceDirectoryDialog />
+    </DataTemplate>
+    <DataTemplate DataType="vm:LeaveSpaceViewModel">
+      <views:LeaveSpaceDialog />
+    </DataTemplate>
     <DataTemplate DataType="vm:AccountSettingsViewModel">
       <views:AccountSettingsDialog />
     </DataTemplate>

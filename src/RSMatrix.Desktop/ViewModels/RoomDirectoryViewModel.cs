@@ -15,7 +15,7 @@ public sealed partial class RoomDirectoryViewModel : ObservableObject
     private readonly Action _close;
     private CancellationTokenSource _lifetime;
     private CancellationTokenSource? _searchLifetime;
-    private Func<CancellationToken, Task<ChatPublicRoomsPage>>? _nextPage;
+    private Func<CancellationToken, Task<ChatRoomDirectoryPage>>? _nextPage;
 
     public RoomDirectoryViewModel(ChatViewModel chat, Action close)
     {
@@ -33,27 +33,27 @@ public sealed partial class RoomDirectoryViewModel : ObservableObject
     [ObservableProperty]
     public partial string Server { get; set; } = "";
 
-    private ChatPublicRoomKind _kind = ChatPublicRoomKind.All;
+    private ChatRoomDirectoryKind _kind = ChatRoomDirectoryKind.All;
 
     public bool IsAllKind
     {
-        get => _kind == ChatPublicRoomKind.All;
-        set => SelectKind(value, ChatPublicRoomKind.All);
+        get => _kind == ChatRoomDirectoryKind.All;
+        set => SelectKind(value, ChatRoomDirectoryKind.All);
     }
 
     public bool IsRoomsKind
     {
-        get => _kind == ChatPublicRoomKind.Rooms;
-        set => SelectKind(value, ChatPublicRoomKind.Rooms);
+        get => _kind == ChatRoomDirectoryKind.Rooms;
+        set => SelectKind(value, ChatRoomDirectoryKind.Rooms);
     }
 
     public bool IsSpacesKind
     {
-        get => _kind == ChatPublicRoomKind.Spaces;
-        set => SelectKind(value, ChatPublicRoomKind.Spaces);
+        get => _kind == ChatRoomDirectoryKind.Spaces;
+        set => SelectKind(value, ChatRoomDirectoryKind.Spaces);
     }
 
-    private void SelectKind(bool isChecked, ChatPublicRoomKind kind)
+    private void SelectKind(bool isChecked, ChatRoomDirectoryKind kind)
     {
         if (!isChecked || _kind == kind)
             return;
@@ -114,7 +114,7 @@ public sealed partial class RoomDirectoryViewModel : ObservableObject
         {
             var term = string.IsNullOrWhiteSpace(Query) ? null : Query.Trim();
             var server = string.IsNullOrWhiteSpace(Server) ? null : Server.Trim();
-            var page = await _chat.Session.GetPublicRoomsAsync(term, server, _kind, PageSize, token);
+            var page = await _chat.Session.BrowseRoomDirectoryAsync(term, server, _kind, PageSize, token);
             ApplyPage(page);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
@@ -161,7 +161,7 @@ public sealed partial class RoomDirectoryViewModel : ObservableObject
         }
     }
 
-    private void ApplyPage(ChatPublicRoomsPage page)
+    private void ApplyPage(ChatRoomDirectoryPage page)
     {
         foreach (var room in page.Rooms)
             Entries.Add(new RoomDirectoryEntryViewModel(this, room));

@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Diagnostics;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -97,6 +98,12 @@ public partial class ChatView : UserControl
         }
     }
 
+    private static readonly (string MimeType, string FileName)[] WaylandImageTypes =
+    [
+        ("image/png", "image.png"),
+        ("image/jpeg", "image.jpg"),
+    ];
+
     private static async Task<IReadOnlyList<UploadSource>?> ReadUploadsAsync(IClipboard clipboard)
     {
         if (await clipboard.TryGetFilesAsync() is { } items && items.OfType<IStorageFile>().ToList() is { Count: > 0 } files)
@@ -104,13 +111,97 @@ public partial class ChatView : UserControl
         // Some apps put a picture next to copied text; the text is what the user meant then.
         if (!string.IsNullOrEmpty(await clipboard.TryGetTextAsync()))
             return null;
-        using var bitmap = await clipboard.TryGetBitmapAsync();
-        if (bitmap == null)
+        return await ReadImageUploadAsync(clipboard) is { } image ? [image] : null;
+    }
+
+    private static async Task<UploadSource?> ReadImageUploadAsync(IClipboard clipboard)
+    {
+        try
+        {
+            using var bitmap = await clipboard.TryGetBitmapAsync();
+            if (bitmap == null)
+                return null;
+            using var png = new MemoryStream();
+            bitmap.Save(png, new PngBitmapEncoderOptions());
+            var content = png.ToArray();
+            return new UploadSource("image.png", content.Length, () => new MemoryStream(content, writable: false));
+        }
+        catch (ArgumentException) when (IsWaylandSession())
+        {
+            if (await TryReadWaylandClipboardImageAsync() is { } image)
+                return image;
+            throw;
+        }
+    }
+
+    private static bool IsWaylandSession()
+        => OperatingSystem.IsLinux() && !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("WAYLAND_DISPLAY"));
+
+    /// <summary>
+    /// Workaround for KWin's Wayland-to-X11 clipboard bridge under XWayland. Avalonia uses X11 on Linux, so payloads
+    /// above 63 KB travel over X11's chunked INCR protocol. In KWin's <c>TransferWltoX</c>, a fast X11 reader can
+    /// trigger <c>flushSourceData</c> on a half-filled 63 KB chunk, which sends the full 63 KB buffer padded with
+    /// uninitialized heap bytes and makes <see cref="ClipboardExtensions.TryGetBitmapAsync"/> fail PNG decoding with
+    /// <see cref="ArgumentException"/>. Reading directly from Wayland with <c>wl-paste</c> bypasses XWayland; drop
+    /// this once the app runs on native Wayland or KWin fixes the bridge.
+    /// </summary>
+    private static async Task<UploadSource?> TryReadWaylandClipboardImageAsync()
+    {
+        foreach (var (mimeType, fileName) in WaylandImageTypes)
+        {
+            var content = await TryRunWlPasteAsync(mimeType);
+            if (content is not { Length: > 0 })
+                continue;
+            try
+            {
+                using var _ = new Bitmap(new MemoryStream(content, writable: false));
+            }
+            catch (ArgumentException)
+            {
+                continue;
+            }
+            return new UploadSource(fileName, content.Length, () => new MemoryStream(content, writable: false));
+        }
+        return null;
+    }
+
+    private static async Task<byte[]?> TryRunWlPasteAsync(string mimeType)
+    {
+        using var process = new Process
+        {
+            StartInfo = new ProcessStartInfo("wl-paste")
+            {
+                ArgumentList = { "--no-newline", "--type", mimeType },
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            },
+        };
+        try
+        {
+            if (!process.Start())
+                return null;
+        }
+        catch (Exception ex) when (ex is Win32Exception or FileNotFoundException)
+        {
             return null;
-        using var png = new MemoryStream();
-        bitmap.Save(png, new PngBitmapEncoderOptions());
-        var content = png.ToArray();
-        return [new UploadSource("image.png", content.Length, () => new MemoryStream(content, writable: false))];
+        }
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        try
+        {
+            using var output = new MemoryStream();
+            var readOutput = process.StandardOutput.BaseStream.CopyToAsync(output, timeout.Token);
+            var readError = process.StandardError.ReadToEndAsync(timeout.Token);
+            await Task.WhenAll(readOutput, readError);
+            await process.WaitForExitAsync(timeout.Token);
+            return process.ExitCode == 0 ? output.ToArray() : null;
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or IOException)
+        {
+            try { process.Kill(entireProcessTree: true); } catch { }
+            return null;
+        }
     }
 
     /// <summary>Reads from the file's path when it has one, which keeps large files out of memory.</summary>

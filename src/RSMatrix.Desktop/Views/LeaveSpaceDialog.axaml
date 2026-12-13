@@ -1,0 +1,61 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:RSMatrix.Desktop.ViewModels"
+             xmlns:controls="using:RSMatrix.Desktop.Controls"
+             x:Class="RSMatrix.Desktop.Views.LeaveSpaceDialog"
+             x:DataType="vm:LeaveSpaceViewModel" Focusable="True">
+  <Panel Classes="dialogBackdrop">
+    <Border Classes="dialog" Width="460" MaxHeight="620">
+      <DockPanel>
+        <Border DockPanel.Dock="Bottom" Classes="dialogButtons">
+          <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+            <Button MinWidth="88" HorizontalContentAlignment="Center" Content="Cancel" Command="{Binding CancelCommand}"
+                    ToolTip.Tip="Esc" />
+            <Button MinWidth="112" HorizontalContentAlignment="Center" Classes="accent" Content="Leave space"
+                    Command="{Binding LeaveCommand}" />
+          </StackPanel>
+        </Border>
+
+        <StackPanel DockPanel.Dock="Top" Margin="20,16,20,12" Spacing="10">
+          <TextBlock Classes="title" Text="{Binding Title}" />
+          <TextBlock Classes="secondary" TextWrapping="Wrap"
+                     Text="You can also leave rooms that belong to this space."
+                     IsVisible="{Binding HasChildren}" />
+          <TextBlock Classes="secondary" TextWrapping="Wrap"
+                     Text="You haven't joined any rooms in this space."
+                     IsVisible="{Binding !HasChildren}" />
+          <StackPanel Orientation="Horizontal" Spacing="12" IsVisible="{Binding HasChildren}">
+            <Button Classes="link" Content="Select all" Command="{Binding SelectAllCommand}" IsEnabled="{Binding !IsLeaving}" />
+            <Button Classes="link" Content="Select none" Command="{Binding SelectNoneCommand}" IsEnabled="{Binding !IsLeaving}" />
+          </StackPanel>
+          <TextBlock Classes="error" TextWrapping="Wrap" Text="{Binding ErrorText}"
+                     IsVisible="{Binding ErrorText, Converter={x:Static ObjectConverters.IsNotNull}}" />
+        </StackPanel>
+
+        <ScrollViewer Margin="20,0,20,12" IsVisible="{Binding HasChildren}" IsEnabled="{Binding !IsLeaving}">
+          <ItemsControl ItemsSource="{Binding Items}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:LeaveSpaceItemViewModel">
+                <Border Padding="0,6" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,0,1">
+                  <Grid ColumnDefinitions="Auto,Auto,*" ColumnSpacing="10">
+                    <CheckBox IsChecked="{Binding IsSelected}" VerticalAlignment="Center" />
+                    <controls:AvatarView Grid.Column="1" Width="26" Height="26" IsSquare="True" VerticalAlignment="Center"
+                                         DisplayName="{Binding Name}" ColorSeed="{Binding RoomId}" AvatarUrl="{Binding AvatarUrl}" />
+                    <StackPanel Grid.Column="2" VerticalAlignment="Center" Spacing="2">
+                      <StackPanel Orientation="Horizontal" Spacing="6">
+                        <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Classes="caption secondary" Text="Subspace" VerticalAlignment="Center" IsVisible="{Binding IsSpace}" />
+                      </StackPanel>
+                      <TextBlock Classes="caption" Foreground="{DynamicResource WarningBrush}" Text="You are the last admin of this room."
+                                 IsVisible="{Binding IsLastOwner}" />
+                    </StackPanel>
+                  </Grid>
+                </Border>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </ScrollViewer>
+      </DockPanel>
+    </Border>
+  </Panel>
+</UserControl>

@@ -21,7 +21,8 @@
               <ListBoxItem Content="General" />
               <ListBoxItem Content="Access" />
               <ListBoxItem Content="Addresses" />
-              <ListBoxItem Content="History" />
+              <ListBoxItem Content="History" IsVisible="{Binding !IsSpace}" />
+              <ListBoxItem Content="Rooms" IsVisible="{Binding IsSpace}" />
               <ListBoxItem Content="Invited" />
               <ListBoxItem Content="Banned" />
             </ListBox>
@@ -49,7 +50,7 @@
 
               <StackPanel Spacing="6" Width="360" HorizontalAlignment="Left">
                 <TextBlock Text="Name" />
-                <TextBox Text="{Binding RoomName}" IsEnabled="{Binding CanChangeName}" PlaceholderText="Unnamed room" />
+                <TextBox Text="{Binding RoomName}" IsEnabled="{Binding CanChangeName}" PlaceholderText="{Binding NamePlaceholder}" />
               </StackPanel>
               <StackPanel Spacing="6" Width="360" HorizontalAlignment="Left">
                 <TextBlock Text="Topic" />
@@ -64,13 +65,12 @@
                          IsVisible="{Binding GeneralError, Converter={x:Static ObjectConverters.IsNotNull}}" />
 
               <StackPanel Spacing="6" Margin="0,8,0,0">
-                <TextBlock Text="Room ID" />
+                <TextBlock Text="{Binding IdLabel}" />
                 <StackPanel Orientation="Horizontal" Spacing="2">
                   <SelectableTextBlock Classes="secondary" Text="{Binding Room.RoomId}" VerticalAlignment="Center" />
-                  <controls:CopyButton Text="{Binding Room.RoomId}" ToolTip.Tip="Copy room ID" />
+                  <controls:CopyButton Text="{Binding Room.RoomId}" ToolTip.Tip="Copy ID" />
                 </StackPanel>
-                <TextBlock Classes="caption secondary"
-                           Text="{Binding Room.RoomVersion, StringFormat='Room version {0}'}" />
+                <TextBlock Classes="caption secondary" Text="{Binding VersionText}" />
               </StackPanel>
 
               <StackPanel Spacing="8" Margin="0,8,0,0" IsVisible="{Binding CanUpgradeRoom}">
@@ -85,18 +85,20 @@
           <ScrollViewer>
             <StackPanel Classes="settingsPage">
               <TextBlock Classes="title" Text="Access" />
-              <TextBlock Classes="secondary" TextWrapping="Wrap" Text="Who can join this room." />
+              <TextBlock Classes="secondary" TextWrapping="Wrap" Text="{Binding AccessDescription}" />
               <StackPanel Spacing="6" IsEnabled="{Binding CanChangeJoinRule}">
                 <RadioButton GroupName="JoinRule" IsChecked="{Binding IsInviteJoinRule}"
                              Content="Invite only" />
+                <RadioButton GroupName="JoinRule" IsChecked="{Binding IsSpaceMembersJoinRule}"
+                             Content="Space members" IsVisible="{Binding CanChooseSpaceMembersJoinRule}" />
                 <RadioButton GroupName="JoinRule" IsChecked="{Binding IsKnockJoinRule}"
                              Content="Ask to join" />
                 <RadioButton GroupName="JoinRule" IsChecked="{Binding IsPublicJoinRule}"
                              Content="Anyone" />
               </StackPanel>
-              <controls:NoteView IsVisible="{Binding IsRestrictedJoinRule}"
+              <controls:NoteView IsVisible="{Binding ShowExternalRestrictedNote}"
                                  Text="This room currently allows members of another room or space to join directly. Choosing one of the options above replaces that." />
-              <TextBlock Classes="caption secondary" TextWrapping="Wrap" Text="Your role in this room doesn't allow changing this."
+              <TextBlock Classes="caption secondary" TextWrapping="Wrap" Text="Your role doesn't allow changing this."
                          IsVisible="{Binding !Room.Permissions.ChangeJoinRules}" />
               <TextBlock Classes="error" TextWrapping="Wrap" Text="{Binding JoinRuleError}"
                          IsVisible="{Binding JoinRuleError, Converter={x:Static ObjectConverters.IsNotNull}}" />
@@ -104,7 +106,7 @@
               <StackPanel Spacing="6" Margin="0,12,0,0">
                 <TextBlock Text="Public room directory" FontWeight="SemiBold" />
                 <CheckBox IsChecked="{Binding IsListedInDirectory}" IsEnabled="{Binding CanChangeDirectoryListing}"
-                          Content="List this room in the server's public room directory" />
+                          Content="{Binding DirectoryDescription}" />
                 <TextBlock Classes="error" TextWrapping="Wrap" Text="{Binding DirectoryListingError}"
                            IsVisible="{Binding DirectoryListingError, Converter={x:Static ObjectConverters.IsNotNull}}" />
               </StackPanel>
@@ -192,6 +194,49 @@
                                  Text="New members can only read older encrypted messages when they get the keys for them. Some apps, like Element, hand them over when inviting someone; RSMatrix doesn't yet." />
               <TextBlock Classes="error" TextWrapping="Wrap" Text="{Binding HistoryVisibilityError}"
                          IsVisible="{Binding HistoryVisibilityError, Converter={x:Static ObjectConverters.IsNotNull}}" />
+            </StackPanel>
+          </ScrollViewer>
+
+          <!-- Rooms (spaces only) -->
+          <ScrollViewer>
+            <StackPanel Classes="settingsPage">
+              <TextBlock Classes="title" Text="Rooms" />
+              <TextBlock Classes="secondary" TextWrapping="Wrap"
+                         Text="Joined rooms and subspaces listed in this space." />
+              <TextBlock Classes="secondary" Text="No joined rooms in this space yet." IsVisible="{Binding HasNoSpaceChildren}" />
+              <ItemsControl ItemsSource="{Binding SpaceChildren}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate DataType="vm:SpaceChildRowViewModel">
+                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12" Margin="0,6">
+                      <controls:AvatarView Width="30" Height="30" IsSquare="True" DisplayName="{Binding Name}"
+                                           ColorSeed="{Binding RoomId}" AvatarUrl="{Binding AvatarUrl}" VerticalAlignment="Center" />
+                      <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                        <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Classes="caption secondary" Text="Subspace" IsVisible="{Binding IsSpace}" />
+                      </StackPanel>
+                      <Button Grid.Column="2" VerticalAlignment="Center" Content="Remove…" Command="{Binding RemoveCommand}"
+                              IsVisible="{Binding CanRemove}" />
+                    </Grid>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+
+              <StackPanel Spacing="6" Margin="0,8,0,0" Width="400" HorizontalAlignment="Left"
+                          IsVisible="{Binding CanManageSpaceChildren}">
+                <TextBlock Text="Add an existing room or space" FontWeight="SemiBold" />
+                <TextBlock Classes="secondary" Text="All of your other rooms are already in this space."
+                           IsVisible="{Binding !HasAvailableRoomsToAdd}" />
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" IsVisible="{Binding HasAvailableRoomsToAdd}">
+                  <ComboBox ItemsSource="{Binding AvailableRoomsToAdd}" SelectedItem="{Binding SelectedRoomToAdd}"
+                            HorizontalAlignment="Stretch" />
+                  <Button Grid.Column="1" Content="Add" Command="{Binding AddSpaceChildCommand}" />
+                </Grid>
+              </StackPanel>
+
+              <TextBlock Classes="caption secondary" TextWrapping="Wrap" Text="Your role doesn't allow changing rooms in this space."
+                         IsVisible="{Binding !Room.Permissions.ManageSpaceChildren}" />
+              <TextBlock Classes="error" TextWrapping="Wrap" Text="{Binding SpaceChildrenError}"
+                         IsVisible="{Binding SpaceChildrenError, Converter={x:Static ObjectConverters.IsNotNull}}" />
             </StackPanel>
           </ScrollViewer>
 

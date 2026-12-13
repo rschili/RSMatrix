@@ -1,7 +1,7 @@
 namespace RSMatrix.Models;
 
 /// <summary>Everything the client receives, as one of a few small records.</summary>
-public union Update(NewMessage, MessageChanged, RoomChanged, SpaceChanged, PresenceChanged, ProfileChanged, IgnoredUsersChanged, InvitesBlockedChanged, NotificationSettingsChanged, KnockedRoomsChanged, Request, ConnectionChanged, EncryptionChanged, ClientIssue);
+public union Update(NewMessage, MessageChanged, RoomChanged, PresenceChanged, ProfileChanged, IgnoredUsersChanged, InvitesBlockedChanged, NotificationSettingsChanged, KnockedRoomsChanged, Request, ConnectionChanged, EncryptionChanged, ClientIssue);
 
 public sealed record NewMessage(Message Message);
 
@@ -40,8 +40,9 @@ public enum MessageChange
 }
 
 /// <summary>
-/// Something changed on a room the client is in. <see cref="Room"/> already holds the new values. The first sync of a
-/// session fills in all rooms without reporting changes; <see cref="MatrixClient.Rooms"/> lists them.
+/// Something changed on a room or space the client is in. <see cref="Room"/> already holds the new values. The first
+/// sync of a session fills in all rooms and spaces without reporting changes; <see cref="MatrixClient.Rooms"/> and
+/// <see cref="MatrixClient.Spaces"/> list them.
 /// </summary>
 /// <param name="Change">What changed. Most consumers redraw the room and don't need it.</param>
 public sealed record RoomChanged(Room Room, RoomChange Change);
@@ -104,8 +105,12 @@ public enum RoomChange
     Typing,
     /// <summary><see cref="Room.ReadReceipts"/> changed.</summary>
     Receipts,
-    /// <summary><see cref="Room.Spaces"/> changed: a space added or removed the room, or the user joined or left a space that lists it.</summary>
+    /// <summary><see cref="Room.Spaces"/> changed: a space added or removed this room or subspace, or the user joined or left a parent space.</summary>
     Spaces,
+    /// <summary>A space's <see cref="Room.ChildRooms"/> or <see cref="Room.Subspaces"/> changed: children were added, removed or reordered.</summary>
+    Children,
+    /// <summary>The user moved a space to another position in <see cref="MatrixClient.Spaces"/>, in another client.</summary>
+    Order,
     /// <summary><see cref="Room.IsDirect"/> changed.</summary>
     Direct,
     /// <summary><see cref="Room.Priority"/> changed: the user marked the room as favourite or low priority, or took that back.</summary>
@@ -130,26 +135,4 @@ public enum RoomChange
     /// loads the ones in between.
     /// </summary>
     MessagesSkipped,
-}
-
-/// <summary>
-/// Something changed on a space. <see cref="Space"/> already holds the new values. The first sync of a session fills in
-/// all spaces without reporting changes; <see cref="MatrixClient.Spaces"/> lists them.
-/// </summary>
-public sealed record SpaceChanged(Space Space, SpaceChange Change);
-
-public enum SpaceChange
-{
-    /// <summary>The result of <see cref="Space.DisplayName"/> changed.</summary>
-    Name,
-    Topic,
-    Avatar,
-    /// <summary>
-    /// Someone joined or left the space. Also comes when the current user joined or left it, see <see cref="Space.IsJoined"/>.
-    /// </summary>
-    Members,
-    /// <summary><see cref="Space.Rooms"/> changed: rooms were added, removed or reordered.</summary>
-    Rooms,
-    /// <summary>The user moved the space to another position in <see cref="MatrixClient.Spaces"/>, in another client.</summary>
-    Order,
 }

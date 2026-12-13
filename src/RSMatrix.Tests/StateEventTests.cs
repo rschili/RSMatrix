@@ -193,7 +193,7 @@ public class StateEventTests
         ]));
         var room = RoomFor(client);
         await Assert.That(room.IsEncrypted).IsTrue();
-        await Assert.That(room.Space).IsNotNull();
+        await Assert.That(room.IsSpace).IsTrue();
 
         await client.HandleSyncResponseForTestingAsync(Sync(timeline: [
             Redaction("$r1", "$create"),
@@ -201,7 +201,7 @@ public class StateEventTests
         ]));
 
         await Assert.That(room.IsEncrypted).IsTrue();
-        await Assert.That(room.Space).IsNotNull();
+        await Assert.That(room.IsSpace).IsTrue();
         await Assert.That(room.StateEvents[("m.room.create", "")].Content.GetProperty("type").GetString()).IsEqualTo("m.space");
         await Assert.That(room.StateEvents[("m.room.encryption", "")].Content.EnumerateObject().Count()).IsEqualTo(0);
         await Assert.That(log.Levels.Any(l => l >= LogLevel.Warning)).IsFalse();

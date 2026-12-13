@@ -60,7 +60,22 @@ public sealed partial class ThreadViewModel : ConversationViewModel
 
     internal void RefreshTitle() => OnPropertyChanged(nameof(Title));
 
-    // The server counts unread messages per room only, so threads count what arrives while the app runs.
+    internal void ApplyServerUnread(ChatUnreadCount? count)
+    {
+        if (count is { NotificationCount: > 0 } || count is { MentionCount: > 0 })
+        {
+            UnreadCount = count.NotificationCount;
+            HasMention = count.MentionCount > 0;
+            HasUnread = true;
+        }
+        else if (UnreadCount > 0 || HasMention)
+        {
+            UnreadCount = 0;
+            HasMention = false;
+            HasUnread = false;
+        }
+    }
+
     internal void CountUnread()
     {
         UnreadCount++;
@@ -70,6 +85,7 @@ public sealed partial class ThreadViewModel : ConversationViewModel
     internal void ClearUnread()
     {
         UnreadCount = 0;
+        HasMention = false;
         HasUnread = false;
     }
 

@@ -43,8 +43,9 @@ public sealed class MatrixChatSession : IChatSession
     private readonly string? _recoveryKeyFile;
     private readonly ConcurrentDictionary<string, RoomInvite> _invitesByRoomId = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<(string RoomId, string UserId), JoinRequest> _joinRequests = new();
-    // The receipts forwarded last per room, so a change forwards only the ones that moved.
+    // The receipts forwarded last per room (and per thread), so a change forwards only the ones that moved.
     private readonly Dictionary<string, IReadOnlyList<ReadReceipt>> _forwardedReceipts = new(StringComparer.Ordinal);
+    private readonly Dictionary<(string RoomId, string ThreadRootId), IReadOnlyList<ReadReceipt>> _forwardedThreadReceipts = new();
 
     private MatrixChatSession(MatrixClient client, ILogger logger, string? recoveryKeyFile)
     {
@@ -235,6 +236,19 @@ public sealed class MatrixChatSession : IChatSession
         if (await GetRoom(roomId).GetMessageAsync(eventId, cancellationToken).ConfigureAwait(false) is { } message)
             await message.MarkAsReadAsync(cancellationToken).ConfigureAwait(false);
     }
+
+    public async Task<ChatThreadsPage> GetThreadsAsync(string roomId, bool participatedOnly, int limit, CancellationToken cancellationToken)
+    {
+        var page = await GetRoom(roomId).GetThreadsAsync(participatedOnly, limit, cancellationToken).ConfigureAwait(false);
+        return ToChatThreadsPage(page);
+    }
+
+    private ChatThreadsPage ToChatThreadsPage(ThreadsPage page)
+        => new(page.Threads.Select(ToChatMessage).ToList(), page.HasMore,
+            page.HasMore ? async ct => ToChatThreadsPage(await page.GetNextAsync(ct).ConfigureAwait(false)) : null);
+
+    public Task MarkThreadAsReadAsync(string roomId, string threadRootId, CancellationToken cancellationToken)
+        => GetRoom(roomId).MarkThreadAsReadAsync(threadRootId, cancellationToken);
 
     public async Task<IReadOnlyList<ChatReaction>?> GetReactionsAsync(string roomId, string eventId, CancellationToken cancellationToken)
     {
@@ -604,6 +618,10 @@ public sealed class MatrixChatSession : IChatSession
         IReadOnlyList<MatrixId>? invites = request.InviteUserIds is { Count: > 0 }
             ? request.InviteUserIds.Select(ToUserId).ToList()
             : null;
+        IReadOnlyList<MatrixId>? allowedRoomIds = request.AllowedRoomIds is { Count: > 0 }
+            ? request.AllowedRoomIds.Select(ToRoomId).ToList()
+            : null;
+        JoinRule? joinRule = request.JoinRule is { } rule ? ToSdkJoinRule(rule) : null;
         try
         {
             var room = await _client.CreateRoomAsync(
@@ -613,7 +631,14 @@ public sealed class MatrixChatSession : IChatSession
                 alias: string.IsNullOrWhiteSpace(request.AliasLocalpart) ? null : request.AliasLocalpart.Trim(),
                 isPublic: request.IsPublic,
                 listInDirectory: request.IsPublic && request.ListInDirectory,
+                joinRule: joinRule,
+                allowedRoomIds: allowedRoomIds,
                 cancellationToken: cancellationToken).ConfigureAwait(false);
+            if (!string.IsNullOrEmpty(request.ParentSpaceId))
+            {
+                var parentSpace = GetRoom(request.ParentSpaceId);
+                await parentSpace.AddChildAsync(room.RoomId, cancellationToken: cancellationToken).ConfigureAwait(false);
+            }
             return room.RoomId.Full;
         }
         catch (MatrixResponseException ex) when (ex.ErrorCode == "M_ROOM_IN_USE")
@@ -621,6 +646,45 @@ public sealed class MatrixChatSession : IChatSession
             throw new InvalidOperationException("That room address is already taken.", ex);
         }
     }
+
+    public async Task<string> CreateSpaceAsync(CreateSpaceRequest request, CancellationToken cancellationToken)
+    {
+        IReadOnlyList<MatrixId>? invites = request.InviteUserIds is { Count: > 0 }
+            ? request.InviteUserIds.Select(ToUserId).ToList()
+            : null;
+        try
+        {
+            var space = await _client.CreateSpaceAsync(
+                request.Name,
+                topic: string.IsNullOrWhiteSpace(request.Topic) ? null : request.Topic.Trim(),
+                invite: invites,
+                alias: string.IsNullOrWhiteSpace(request.AliasLocalpart) ? null : request.AliasLocalpart.Trim(),
+                isPublic: request.IsPublic,
+                listInDirectory: request.IsPublic && request.ListInDirectory,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+            if (!string.IsNullOrEmpty(request.ParentSpaceId))
+            {
+                var parentSpace = GetRoom(request.ParentSpaceId);
+                await parentSpace.AddChildAsync(space.RoomId, cancellationToken: cancellationToken).ConfigureAwait(false);
+            }
+            return space.RoomId.Full;
+        }
+        catch (MatrixResponseException ex) when (ex.ErrorCode == "M_ROOM_IN_USE")
+        {
+            throw new InvalidOperationException("That room address is already taken.", ex);
+        }
+    }
+
+    public Task AddSpaceChildAsync(string spaceId, string childRoomId, bool suggested, CancellationToken cancellationToken)
+        => GetRoom(spaceId).AddChildAsync(ToRoomId(childRoomId), suggested, cancellationToken: cancellationToken);
+
+    public Task RemoveSpaceChildAsync(string spaceId, string childRoomId, CancellationToken cancellationToken)
+        => GetRoom(spaceId).RemoveChildAsync(ToRoomId(childRoomId), cancellationToken);
+
+    private static MatrixId ToRoomId(string roomId)
+        => RoomId.TryParse(roomId.Trim(), out var parsed) && parsed != null
+            ? parsed
+            : throw new ArgumentException($"\"{roomId}\" isn't a valid Matrix room ID.", nameof(roomId));
 
     public Task SetRoomNameAsync(string roomId, string? name, CancellationToken cancellationToken)
         => GetRoom(roomId).SetNameAsync(name, cancellationToken);
@@ -738,13 +802,23 @@ public sealed class MatrixChatSession : IChatSession
             _ => HistoryVisibility.Shared,
         }, cancellationToken);
 
-    public Task SetJoinRuleAsync(string roomId, ChatJoinRule joinRule, CancellationToken cancellationToken)
-        => GetRoom(roomId).SetJoinRuleAsync(joinRule switch
-        {
-            ChatJoinRule.Public => JoinRule.Public,
-            ChatJoinRule.Knock => JoinRule.Knock,
-            _ => JoinRule.Invite,
-        }, cancellationToken);
+    public Task SetJoinRuleAsync(string roomId, ChatJoinRule joinRule, IReadOnlyList<string>? allowedRoomIds,
+        CancellationToken cancellationToken)
+    {
+        var sdkRule = ToSdkJoinRule(joinRule);
+        if (sdkRule is JoinRule.Restricted or JoinRule.KnockRestricted)
+            return GetRoom(roomId).SetJoinRuleAsync(sdkRule, (allowedRoomIds ?? []).Select(ToRoomId).ToList(), cancellationToken);
+        return GetRoom(roomId).SetJoinRuleAsync(sdkRule, cancellationToken);
+    }
+
+    private static JoinRule ToSdkJoinRule(ChatJoinRule joinRule) => joinRule switch
+    {
+        ChatJoinRule.Public => JoinRule.Public,
+        ChatJoinRule.Knock => JoinRule.Knock,
+        ChatJoinRule.Restricted => JoinRule.Restricted,
+        ChatJoinRule.KnockRestricted => JoinRule.KnockRestricted,
+        _ => JoinRule.Invite,
+    };
 
     public IReadOnlyList<ChatKnockedRoom> KnockedRooms
         => _client.KnockedRooms.Select(ToChatKnockedRoom).ToList();
@@ -761,22 +835,37 @@ public sealed class MatrixChatSession : IChatSession
             await knocked.WithdrawAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    public async Task<ChatPublicRoomsPage> GetPublicRoomsAsync(string? searchTerm, string? server, ChatPublicRoomKind kind, int limit,
+    public async Task<ChatRoomDirectoryPage> BrowseRoomDirectoryAsync(string? searchTerm, string? server, ChatRoomDirectoryKind kind, int limit,
         CancellationToken cancellationToken)
     {
         var sdkKind = kind switch
         {
-            ChatPublicRoomKind.Rooms => PublicRoomKind.Rooms,
-            ChatPublicRoomKind.Spaces => PublicRoomKind.Spaces,
-            _ => PublicRoomKind.All,
+            ChatRoomDirectoryKind.Rooms => RoomDirectoryKind.Rooms,
+            ChatRoomDirectoryKind.Spaces => RoomDirectoryKind.Spaces,
+            _ => RoomDirectoryKind.All,
         };
-        var page = await _client.GetPublicRoomsAsync(searchTerm, server, sdkKind, limit, cancellationToken).ConfigureAwait(false);
-        return ToChatPublicRoomsPage(page);
+        var page = await _client.BrowseRoomDirectoryAsync(searchTerm, server, sdkKind, limit, cancellationToken).ConfigureAwait(false);
+        return ToChatRoomDirectoryPage(page);
     }
 
-    private ChatPublicRoomsPage ToChatPublicRoomsPage(PublicRoomsPage page)
+    private ChatRoomDirectoryPage ToChatRoomDirectoryPage(RoomDirectoryPage page)
         => new(page.Rooms.Select(ToChatRoomPreview).ToList(), page.TotalEstimate, page.HasMore,
-            page.HasMore ? async ct => ToChatPublicRoomsPage(await page.GetNextAsync(ct).ConfigureAwait(false)) : null);
+            page.HasMore ? async ct => ToChatRoomDirectoryPage(await page.GetNextAsync(ct).ConfigureAwait(false)) : null);
+
+    public async Task<ChatSpaceDirectoryPage> BrowseSpaceAsync(string spaceId, int? maxDepth, bool suggestedOnly, int limit,
+        CancellationToken cancellationToken)
+    {
+        var page = await _client.BrowseSpaceAsync(ToRoomId(spaceId), maxDepth, suggestedOnly, limit, cancellationToken)
+            .ConfigureAwait(false);
+        return ToChatSpaceDirectoryPage(page);
+    }
+
+    private ChatSpaceDirectoryPage ToChatSpaceDirectoryPage(SpaceDirectoryPage page)
+        => new(page.Rooms.Select(entry => new ChatSpaceDirectoryEntry(
+                ToChatRoomPreview(entry.Room), entry.ParentSpaceId.Full, entry.IsSuggested, entry.IsJoined, entry.Via,
+                async ct => (await entry.JoinAsync(ct).ConfigureAwait(false)).RoomId.Full)).ToList(),
+            page.HasMore,
+            page.HasMore ? async ct => ToChatSpaceDirectoryPage(await page.GetNextAsync(ct).ConfigureAwait(false)) : null);
 
     private ChatRoomPreview ToChatRoomPreview(RoomPreview preview)
     {
@@ -950,7 +1039,10 @@ public sealed class MatrixChatSession : IChatSession
     }
 
     private Room GetRoom(string roomId)
-        => _rooms.TryGetValue(roomId, out var room) ? room : throw new InvalidOperationException($"Unknown room {roomId}.");
+        => _rooms.TryGetValue(roomId, out var room)
+            ? room
+            : _client.Spaces.FirstOrDefault(s => s.RoomId.Full == roomId)
+              ?? throw new InvalidOperationException($"Unknown room {roomId}.");
 
     private async Task ForwardUpdatesAsync()
     {
@@ -1039,8 +1131,14 @@ public sealed class MatrixChatSession : IChatSession
             case Models.PresenceChanged { User: var user } when ToChatPresence(user) is { } presence:
                 _events.Writer.TryWrite(new PresenceChanged(user.UserId.Full, presence));
                 break;
+            case RoomChanged { Room: { IsSpace: true } }:
+            case RoomChanged { Change: RoomChange.Spaces or RoomChange.Children or RoomChange.Order }:
+                WriteSpaces();
+                break;
             case RoomChanged { Room: var room } when !room.IsJoined || room.IsReplaced:
                 _forwardedReceipts.Remove(room.RoomId.Full);
+                foreach (var key in _forwardedThreadReceipts.Keys.Where(k => k.RoomId == room.RoomId.Full).ToList())
+                    _forwardedThreadReceipts.Remove(key);
                 if (_rooms.TryRemove(room.RoomId.Full, out _))
                 {
                     _events.Writer.TryWrite(new RoomLeft(room.RoomId.Full, room.Removal is { } removal
@@ -1058,9 +1156,6 @@ public sealed class MatrixChatSession : IChatSession
                 break;
             case RoomChanged { Room: var room, Change: RoomChange.Typing }:
                 _events.Writer.TryWrite(new TypingChanged(room.RoomId.Full, room.TypingUsers.Select(ToChatUser).ToList()));
-                break;
-            case SpaceChanged or RoomChanged { Change: RoomChange.Spaces }:
-                WriteSpaces();
                 break;
             case RoomChanged { Room: var room }:
                 _events.Writer.TryWrite(new RoomUpdated(ToRoomInfo(room)));
@@ -1104,13 +1199,50 @@ public sealed class MatrixChatSession : IChatSession
         foreach (var receipt in receipts.Except(forwarded))
             _events.Writer.TryWrite(new ReceiptReceived(room.RoomId.Full, receipt.MessageId, ToChatUser(receipt.User)));
         _forwardedReceipts[room.RoomId.Full] = receipts;
+
+        foreach (var (threadRootId, threadReceipts) in room.ThreadReadReceipts)
+        {
+            var key = (room.RoomId.Full, threadRootId);
+            var prev = _forwardedThreadReceipts.GetValueOrDefault(key) ?? [];
+            foreach (var receipt in threadReceipts.Except(prev))
+                _events.Writer.TryWrite(new ReceiptReceived(room.RoomId.Full, receipt.MessageId, ToChatUser(receipt.User), threadRootId));
+            _forwardedThreadReceipts[key] = threadReceipts;
+        }
     }
 
     private void WriteSpaces()
         => _events.Writer.TryWrite(new SpacesChanged(_client.Spaces
-            .Select(space => new ChatSpaceInfo(space.RoomId.Full, space.DisplayName, space.AvatarUrl,
-                space.Rooms.Select(room => room.RoomId.Full).ToList()))
+            .Select(space =>
+            {
+                var permissions = space.Permissions;
+                return new ChatSpaceInfo(
+                    space.RoomId.Full,
+                    space.DisplayName,
+                    space.AvatarUrl,
+                    space.ChildRooms.Select(room => room.RoomId.Full).ToList(),
+                    space.Subspaces.Select(sub => sub.RoomId.Full).ToList(),
+                    space.Spaces.Select(parent => parent.RoomId.Full).ToList())
+                {
+                    ExplicitName = space.Name ?? "",
+                    Topic = space.Topic,
+                    Alias = space.CanonicalAlias?.Full,
+                    AltAliases = space.AltAliases.Select(a => a.Full).ToList(),
+                    RoomVersion = space.RoomVersion,
+                    IsUpgraded = space.ReplacementRoomId != null,
+                    JoinRule = ToChatJoinRule(space.JoinRule),
+                    AllowedRoomIds = space.AllowedRoomIds.Select(id => id.Full).ToList(),
+                    JoinedMemberCount = space.JoinedMemberCount,
+                    InvitedMemberCount = space.InvitedMemberCount,
+                    Permissions = ToChatPermissions(permissions),
+                };
+            })
             .ToList()));
+
+    private static ChatRoomPermissions ToChatPermissions(RoomPermissions permissions)
+        => new(permissions.SendMessages, permissions.SendReactions, permissions.Invite,
+            permissions.DeleteOthersMessages, permissions.ChangeHistoryVisibility, permissions.ChangeJoinRules, permissions.PinMessages,
+            permissions.ChangeName, permissions.ChangeTopic, permissions.ChangeAvatar, permissions.ChangeCanonicalAlias,
+            permissions.Upgrade, permissions.ManageSpaceChildren);
 
     private void WriteKnockedRooms()
         => _events.Writer.TryWrite(new Chat.KnockedRoomsChanged(KnockedRooms));
@@ -1118,12 +1250,14 @@ public sealed class MatrixChatSession : IChatSession
     private ChatRoomInfo ToRoomInfo(Room room)
     {
         var permissions = room.Permissions;
+        var threadUnreads = room.ThreadUnreadCounts.ToDictionary(
+            pair => pair.Key,
+            pair => new ChatUnreadCount(pair.Value.NotificationCount, pair.Value.MentionCount),
+            StringComparer.Ordinal);
         return new(room.RoomId.Full, room.DisplayName, room.IsEncrypted, room.IsDirect, GetRoomAvatarUrl(room),
             room.NotificationCount, room.MentionCount, room.HasUnread, room.JoinedMemberCount, room.InvitedMemberCount)
         {
-            Permissions = new ChatRoomPermissions(permissions.SendMessages, permissions.SendReactions, permissions.Invite,
-                permissions.DeleteOthersMessages, permissions.ChangeHistoryVisibility, permissions.ChangeJoinRules, permissions.PinMessages,
-                permissions.ChangeName, permissions.ChangeTopic, permissions.ChangeAvatar, permissions.ChangeCanonicalAlias, permissions.Upgrade),
+            Permissions = ToChatPermissions(permissions),
             IsFavourite = room.Priority == RoomPriority.Favourite,
             Topic = room.Topic,
             Alias = room.CanonicalAlias?.Full,
@@ -1142,8 +1276,10 @@ public sealed class MatrixChatSession : IChatSession
                 _ => ChatHistoryVisibility.Shared,
             },
             JoinRule = ToChatJoinRule(room.JoinRule),
+            AllowedRoomIds = room.AllowedRoomIds.Select(id => id.Full).ToList(),
             PinnedMessageIds = room.PinnedMessageIds,
             IsServerNoticeRoom = room.IsServerNoticeRoom,
+            ThreadUnreadCounts = threadUnreads,
         };
     }
 
@@ -1181,12 +1317,16 @@ public sealed class MatrixChatSession : IChatSession
         var serverNotice = message.ServerNotice is { } notice
             ? new ChatServerNotice(notice.Type, notice.LimitType, notice.AdminContact)
             : null;
+        var threadSummary = message.Thread is { } thread
+            ? new ChatThreadSummary(thread.ReplyCount, thread.LatestReply is { } latest ? ToChatMessage(latest) : null,
+                thread.CurrentUserParticipated)
+            : null;
         var chatMessage = new ChatMessage(message.Room.RoomId.Full, message.Id, sender, message.Timestamp, kind,
             message.Body, content, message.IsEncrypted, message.ThreadRootId, message.ReplyToId,
             Reactions: ToChatReactions(message.Reactions), IsEdited: message.EditedAt != null, IsDeleted: message.IsDeleted,
             TransactionId: message.TransactionId,
             MentionsCurrentUser: message.Mentions.Any(user => user.User.UserId.Equals(_client.CurrentUser.UserId)),
-            ServerNotice: serverNotice);
+            ServerNotice: serverNotice, Thread: threadSummary);
         if (message.Attachment is not { } attachment)
             return chatMessage;
         _attachmentsByUri[attachment.MxcUri] = attachment;

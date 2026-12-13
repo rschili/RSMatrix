@@ -118,7 +118,7 @@ public sealed class Room
 
     /// <summary>
     /// Whether someone else wrote since the user's read receipt or the user's own last event, also in rooms that don't
-    /// notify. Room lists show such rooms in bold.
+    /// notify, or any thread has unread notifications. Room lists show such rooms in bold.
     /// </summary>
     public bool HasUnread
     {
@@ -126,6 +126,36 @@ public sealed class Room
         {
             lock (TimelineLock)
                 return ReadState.HasUnread;
+        }
+    }
+
+    /// <summary>
+    /// Server-counted unread notifications per thread, keyed by thread root event ID (only threads with non-zero counts).
+    /// Populated from <c>/sync</c> without extra requests. Changes come as <see cref="RoomChange.Unread"/>.
+    /// </summary>
+    public IReadOnlyDictionary<string, UnreadCount> ThreadUnreadCounts
+    {
+        get
+        {
+            lock (TimelineLock)
+                return ReadState.ThreadUnreadCounts;
+        }
+    }
+
+    /// <summary>Returns the unread notification and mention counts for one thread, or <see cref="UnreadCount.Zero"/>.</summary>
+    public UnreadCount GetThreadUnreadCount(string threadRootId)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(threadRootId);
+        lock (TimelineLock)
+            return ReadState.ThreadUnreadCounts.GetValueOrDefault(threadRootId) ?? UnreadCount.Zero;
+    }
+
+    internal int ThreadUnreadVersion
+    {
+        get
+        {
+            lock (TimelineLock)
+                return ReadState.ThreadUnreadVersion;
         }
     }
 
@@ -148,11 +178,30 @@ public sealed class Room
     public bool IsDirect { get; internal set; }
 
     /// <summary>
-    /// The joined spaces that list this room, in the order of <see cref="MatrixClient.Spaces"/>. Empty for rooms in no space.
-    /// Only the space's own list counts; a room naming a parent space is not enough. Changes come as
-    /// <see cref="RoomChange.Spaces"/>.
+    /// Whether this room is a space (<c>m.space</c>): a room that groups other rooms and subspaces and has no messages.
+    /// Spaces appear in <see cref="MatrixClient.Spaces"/> instead of <see cref="MatrixClient.Rooms"/>.
     /// </summary>
-    public IReadOnlyList<Space> Spaces { get; internal set; } = [];
+    public bool IsSpace { get; internal set; }
+
+    /// <summary>
+    /// The joined spaces that list this room or subspace, in the order of <see cref="MatrixClient.Spaces"/>. Empty for
+    /// rooms in no space and for root spaces. Only the space's own list counts; a room naming a parent space is not enough.
+    /// Changes come as <see cref="RoomChange.Spaces"/>.
+    /// </summary>
+    public IReadOnlyList<Room> Spaces { get; internal set; } = [];
+
+    /// <summary>
+    /// For a space, the joined chat rooms it directly lists, in the order the space sets. Empty on ordinary rooms and for
+    /// rooms the user hasn't joined yet; use <see cref="BrowseSpaceAsync"/> to discover unjoined rooms. Changes come as
+    /// <see cref="RoomChange.Children"/>.
+    /// </summary>
+    public IReadOnlyList<Room> ChildRooms { get; internal set; } = [];
+
+    /// <summary>
+    /// For a space, the joined subspaces it directly lists, in the order the space sets. Empty on ordinary rooms. Changes
+    /// come as <see cref="RoomChange.Children"/>.
+    /// </summary>
+    public IReadOnlyList<Room> Subspaces { get; internal set; } = [];
 
     /// <summary>
     /// Whether the user marked the room as favourite or low priority, from the m.favourite and m.lowpriority tags in its
@@ -180,9 +229,6 @@ public sealed class Room
     /// Pinned <see cref="MessageKind.ServerNotice"/> messages here are active notices from the server.
     /// </summary>
     public bool IsServerNoticeRoom { get; internal set; }
-
-    /// <summary>Set when the room is a space. Spaces aren't listed in <see cref="MatrixClient.Rooms"/>.</summary>
-    internal Space? Space { get; set; }
 
     /// <summary>Where the user sorted this space in their space list, from m.space_order room account data. Null if unset or invalid.</summary>
     internal string? SpaceOrder { get; set; }
@@ -243,6 +289,31 @@ public sealed class Room
             : JoinRule.Invite;
 
     /// <summary>
+    /// For <see cref="JoinRule.Restricted"/> and <see cref="JoinRule.KnockRestricted"/> rooms, the rooms or spaces whose
+    /// members may join directly. Empty otherwise. Changes come as <see cref="RoomChange.JoinRule"/>.
+    /// </summary>
+    public IReadOnlyList<MatrixId> AllowedRoomIds => ReadAllowedRoomIds(StateEvents.GetValueOrDefault(("m.room.join_rules", "")));
+
+    private static IReadOnlyList<MatrixId> ReadAllowedRoomIds(RoomStateEvent? stateEvent)
+    {
+        if (stateEvent?.Content is not { ValueKind: JsonValueKind.Object } content ||
+            !content.TryGetProperty("allow", out var allow) || allow.ValueKind != JsonValueKind.Array)
+            return [];
+        var ids = new List<MatrixId>();
+        foreach (var entry in allow.EnumerateArray())
+        {
+            if (entry.ValueKind == JsonValueKind.Object
+                && entry.TryGetProperty("type", out var type) && type.ValueKind == JsonValueKind.String
+                && type.GetString() == "m.room_membership"
+                && entry.TryGetProperty("room_id", out var roomIdValue) && roomIdValue.ValueKind == JsonValueKind.String
+                && Models.RoomId.TryParse(roomIdValue.GetString(), out var id) && id != null
+                && !ids.Contains(id))
+                ids.Add(id);
+        }
+        return ids;
+    }
+
+    /// <summary>
     /// Event IDs pinned in this room, in the order of <c>m.room.pinned_events</c> (oldest pinned first, newest last).
     /// Load the messages with <see cref="GetMessageAsync"/>. Changes come as <see cref="RoomChange.PinnedMessages"/>.
     /// </summary>
@@ -289,11 +360,42 @@ public sealed class Room
     /// </summary>
     public IReadOnlyList<ReadReceipt> ReadReceipts { get; internal set; } = [];
 
+    internal ImmutableDictionary<string, IReadOnlyList<ReadReceipt>> ThreadReadReceiptsByThread { get; set; }
+        = ImmutableDictionary<string, IReadOnlyList<ReadReceipt>>.Empty.WithComparers(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Other members' read receipts per thread, keyed by thread root event ID. Empty without
+    /// <see cref="OptionalUpdates.Receipts"/>. Changes come as <see cref="RoomChange.Receipts"/>.
+    /// </summary>
+    public IReadOnlyDictionary<string, IReadOnlyList<ReadReceipt>> ThreadReadReceipts => ThreadReadReceiptsByThread;
+
+    /// <summary>
+    /// Other members' read receipts inside a thread, the newest one per user. Empty without
+    /// <see cref="OptionalUpdates.Receipts"/>. Changes come as <see cref="RoomChange.Receipts"/>.
+    /// </summary>
+    public IReadOnlyList<ReadReceipt> GetThreadReadReceipts(string threadRootId)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(threadRootId);
+        return ThreadReadReceiptsByThread.GetValueOrDefault(threadRootId) ?? [];
+    }
+
     private static readonly TimeSpan TypingTimeout = TimeSpan.FromSeconds(4);
     private static readonly TimeSpan TypingResendInterval = TimeSpan.FromSeconds(3);
     private long? _typingSentAt;
 
     internal TimeProvider Time { get; set; } = TimeProvider.System;
+
+    private void EnsureNotSpace()
+    {
+        if (IsSpace)
+            throw new NotSupportedException("Spaces don't have messages.");
+    }
+
+    private void EnsureSpace()
+    {
+        if (!IsSpace)
+            throw new NotSupportedException("This room is not a space.");
+    }
 
     /// <summary>
     /// Tells the room whether the user is typing. Call it on every change of the input: typing ends by itself four
@@ -302,6 +404,7 @@ public sealed class Room
     /// </summary>
     public Task SetTypingAsync(bool isTyping, CancellationToken cancellationToken = default)
     {
+        EnsureNotSpace();
         var now = Time.GetTimestamp();
         var sentAt = _typingSentAt;
         if (isTyping)
@@ -349,6 +452,7 @@ public sealed class Room
         string? replyToId, IList<MatrixId>? mentions, string? threadRootId, string? threadFallbackId, CancellationToken cancellationToken,
         string? transactionId = null)
     {
+        EnsureNotSpace();
         ArgumentException.ThrowIfNullOrEmpty(body);
         var content = new RoomMessageContent
         {
@@ -414,6 +518,7 @@ public sealed class Room
         ThumbnailUpload? thumbnail, string? caption, string? replyToId, string? threadRootId, string? transactionId,
         CancellationToken cancellationToken)
     {
+        EnsureNotSpace();
         ArgumentNullException.ThrowIfNull(content);
         ArgumentException.ThrowIfNullOrEmpty(mimeType);
         ArgumentException.ThrowIfNullOrEmpty(fileName);
@@ -502,6 +607,7 @@ public sealed class Room
     internal async Task<string> EditMessageInternalAsync(string originalEventId, MessageKind kind, string newBody, string? newHtml,
         IList<MatrixId>? mentions, IReadOnlyList<RoomUser>? previousMentions, CancellationToken cancellationToken)
     {
+        EnsureNotSpace();
         ArgumentException.ThrowIfNullOrEmpty(originalEventId);
         ArgumentException.ThrowIfNullOrEmpty(newBody);
         if (kind == MessageKind.Sticker)
@@ -551,6 +657,7 @@ public sealed class Room
     /// <returns>The event ID of the sent reaction</returns>
     public async Task<string> SendReactionAsync(string eventId, string key, CancellationToken cancellationToken = default)
     {
+        EnsureNotSpace();
         ArgumentException.ThrowIfNullOrEmpty(eventId, nameof(eventId));
         ArgumentException.ThrowIfNullOrEmpty(key, nameof(key));
         var reaction = new ReactionContent
@@ -852,17 +959,199 @@ public sealed class Room
 
     /// <summary>
     /// Sets who can join the room (<see cref="JoinRule.Public"/>, <see cref="JoinRule.Invite"/> or <see cref="JoinRule.Knock"/>).
+    /// For restricted rules, use <see cref="SetJoinRuleAsync(JoinRule, IReadOnlyList{MatrixId}, CancellationToken)"/>.
     /// Needs <see cref="RoomPermissions.ChangeJoinRules"/>. Returns once the sync has the change.
     /// </summary>
-    public async Task SetJoinRuleAsync(JoinRule joinRule, CancellationToken cancellationToken = default)
+    public Task SetJoinRuleAsync(JoinRule joinRule, CancellationToken cancellationToken = default)
+        => SetJoinRuleCoreAsync(joinRule, allowedRoomIds: null, cancellationToken);
+
+    /// <summary>
+    /// Sets who can join the room, with the rooms or spaces whose members may join directly for
+    /// <see cref="JoinRule.Restricted"/> and <see cref="JoinRule.KnockRestricted"/>.
+    /// Needs <see cref="RoomPermissions.ChangeJoinRules"/>. Returns once the sync has the change.
+    /// </summary>
+    public Task SetJoinRuleAsync(JoinRule joinRule, IReadOnlyList<MatrixId> allowedRoomIds,
+        CancellationToken cancellationToken = default)
+        => SetJoinRuleCoreAsync(joinRule, allowedRoomIds, cancellationToken);
+
+    private async Task SetJoinRuleCoreAsync(JoinRule joinRule, IReadOnlyList<MatrixId>? allowedRoomIds,
+        CancellationToken cancellationToken)
     {
-        if (joinRule is not (JoinRule.Public or JoinRule.Invite or JoinRule.Knock))
-            throw new ArgumentException("Only Public, Invite and Knock join rules can be set directly.", nameof(joinRule));
-        if (JoinRule == joinRule)
+        var allowed = ValidateJoinRule(joinRule, allowedRoomIds);
+        if (JoinRule == joinRule && AllowedRoomIds.SequenceEqual(allowed))
             return;
         await MatrixHelper.PutStateEventAsync(Client.HttpClientParameters, RoomId, "m.room.join_rules", "",
-            new JsonObject { ["join_rule"] = JoinRuleHelper.ToProtocolValue(joinRule) }, cancellationToken).ConfigureAwait(false);
-        await Client.WaitForSyncAsync(() => JoinRule == joinRule, cancellationToken).ConfigureAwait(false);
+            BuildJoinRuleContent(joinRule, allowed), cancellationToken).ConfigureAwait(false);
+        await Client.WaitForSyncAsync(() => JoinRule == joinRule && AllowedRoomIds.SequenceEqual(allowed),
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    internal static List<MatrixId> ValidateJoinRule(JoinRule joinRule, IReadOnlyList<MatrixId>? allowedRoomIds)
+    {
+        if (!Enum.IsDefined(joinRule))
+            throw new ArgumentOutOfRangeException(nameof(joinRule));
+        if (joinRule is not (JoinRule.Restricted or JoinRule.KnockRestricted))
+            return [];
+        if (allowedRoomIds is not { Count: > 0 })
+            throw new ArgumentException("Restricted join rules require at least one allowed room or space ID.", nameof(allowedRoomIds));
+        var list = new List<MatrixId>(allowedRoomIds.Count);
+        foreach (var id in allowedRoomIds)
+        {
+            if (id == null || id.Kind != IdKind.Room)
+                throw new ArgumentException("Allowed entries must be room IDs starting with '!'.", nameof(allowedRoomIds));
+            if (!list.Contains(id))
+                list.Add(id);
+        }
+        return list;
+    }
+
+    internal static JsonObject BuildJoinRuleContent(JoinRule joinRule, IReadOnlyList<MatrixId> allowedRoomIds)
+    {
+        var content = new JsonObject { ["join_rule"] = JoinRuleHelper.ToProtocolValue(joinRule) };
+        if (allowedRoomIds.Count > 0)
+        {
+            var allow = new JsonArray();
+            foreach (var id in allowedRoomIds)
+                allow.Add(new JsonObject { ["type"] = "m.room_membership", ["room_id"] = id.Full });
+            content["allow"] = allow;
+        }
+        return content;
+    }
+
+    /// <summary>
+    /// Adds a room or subspace to this space by writing <c>m.space.child</c> (and <c>m.space.parent</c> in the child when
+    /// joined and allowed). Needs <see cref="RoomPermissions.ManageSpaceChildren"/>. Returns once the sync has the change.
+    /// </summary>
+    /// <param name="childRoomId">The room ID of the room or subspace to add.</param>
+    /// <param name="suggested">Marks the child as suggested when users browse or join the space.</param>
+    /// <param name="order">Optional sort key: up to 50 printable ASCII characters (<c>0x20</c>–<c>0x7E</c>).</param>
+    public async Task AddChildAsync(MatrixId childRoomId, bool suggested = false, string? order = null,
+        CancellationToken cancellationToken = default)
+    {
+        EnsureSpace();
+        ArgumentNullException.ThrowIfNull(childRoomId);
+        if (childRoomId.Kind != IdKind.Room)
+            throw new ArgumentException("Pass a room ID starting with '!'.", nameof(childRoomId));
+        if (childRoomId.Equals(RoomId))
+            throw new ArgumentException("A space can't be a child of itself.", nameof(childRoomId));
+        if (order != null && (order.Length > 50 || order.Any(c => c is < '\x20' or > '\x7E')))
+            throw new ArgumentException("Order must be at most 50 printable ASCII characters.", nameof(order));
+
+        var via = CollectViaServers(childRoomId);
+        var content = new JsonObject { ["via"] = new JsonArray([.. via.Select(server => (JsonNode)server)]) };
+        if (suggested)
+            content["suggested"] = true;
+        if (order != null)
+            content["order"] = order;
+
+        await MatrixHelper.PutStateEventAsync(Client.HttpClientParameters, RoomId, "m.space.child", childRoomId.Full,
+            content, cancellationToken).ConfigureAwait(false);
+        await Client.WaitForSyncAsync(() => MatchesChildState(childRoomId.Full, suggested, order), cancellationToken)
+            .ConfigureAwait(false);
+
+        if (Client.KnownRooms.TryGetValue(childRoomId.Full, out var childRoom) && childRoom.IsJoined
+            && childRoom.PowerLevels.CanSendState(Client.CurrentUser.UserId.Full, "m.space.parent"))
+        {
+            var parentContent = new JsonObject
+            {
+                ["via"] = new JsonArray([.. CollectViaServers(RoomId).Select(server => (JsonNode)server)]),
+            };
+            try
+            {
+                await MatrixHelper.PutStateEventAsync(Client.HttpClientParameters, childRoomId, "m.space.parent", RoomId.Full,
+                    parentContent, cancellationToken).ConfigureAwait(false);
+            }
+            catch (MatrixResponseException ex)
+            {
+                Client.Logger.LogWarning(ex, "Couldn't write m.space.parent in {ChildRoomId} for space {SpaceId}.",
+                    childRoomId.Full, RoomId.Full);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Removes a room or subspace from this space by clearing <c>m.space.child</c> (and <c>m.space.parent</c> in the child
+    /// when joined and allowed). Needs <see cref="RoomPermissions.ManageSpaceChildren"/>. Returns once the sync has the change.
+    /// </summary>
+    public async Task RemoveChildAsync(MatrixId childRoomId, CancellationToken cancellationToken = default)
+    {
+        EnsureSpace();
+        ArgumentNullException.ThrowIfNull(childRoomId);
+        if (childRoomId.Kind != IdKind.Room)
+            throw new ArgumentException("Pass a room ID starting with '!'.", nameof(childRoomId));
+
+        await MatrixHelper.PutStateEventAsync(Client.HttpClientParameters, RoomId, "m.space.child", childRoomId.Full,
+            new JsonObject(), cancellationToken).ConfigureAwait(false);
+        await Client.WaitForSyncAsync(() => !HasActiveChild(childRoomId.Full), cancellationToken).ConfigureAwait(false);
+
+        if (Client.KnownRooms.TryGetValue(childRoomId.Full, out var childRoom) && childRoom.IsJoined
+            && childRoom.StateEvents.TryGetValue(("m.space.parent", RoomId.Full), out var parentEvent)
+            && SpaceDirectoryPage.ReadVia(parentEvent.Content).Count > 0
+            && childRoom.PowerLevels.CanSendState(Client.CurrentUser.UserId.Full, "m.space.parent"))
+        {
+            try
+            {
+                await MatrixHelper.PutStateEventAsync(Client.HttpClientParameters, childRoomId, "m.space.parent", RoomId.Full,
+                    new JsonObject(), cancellationToken).ConfigureAwait(false);
+            }
+            catch (MatrixResponseException ex)
+            {
+                Client.Logger.LogWarning(ex, "Couldn't clear m.space.parent in {ChildRoomId} for space {SpaceId}.",
+                    childRoomId.Full, RoomId.Full);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Queries the server for rooms and subspaces listed in this space, including ones the user hasn't joined yet.
+    /// To list only rooms you're already in without a server call, use <see cref="ChildRooms"/> and <see cref="Subspaces"/>.
+    /// </summary>
+    public Task<SpaceDirectoryPage> BrowseSpaceAsync(int? maxDepth = null, bool suggestedOnly = false, int limit = 20,
+        CancellationToken cancellationToken = default)
+    {
+        EnsureSpace();
+        return Client.BrowseSpaceAsync(RoomId, maxDepth, suggestedOnly, limit, cancellationToken);
+    }
+
+    private List<string> CollectViaServers(MatrixId targetRoomId)
+    {
+        var servers = new List<string>();
+        void Add(ReadOnlySpan<char> server)
+        {
+            if (server.IsEmpty || servers.Count >= 3)
+                return;
+            var text = server.ToString();
+            if (!servers.Contains(text, StringComparer.Ordinal))
+                servers.Add(text);
+        }
+
+        Add(Client.CurrentUser.UserId.Domain);
+        if (Client.KnownRooms.TryGetValue(targetRoomId.Full, out var target))
+        {
+            foreach (var member in target.Users.Values)
+            {
+                if (member.Membership == Membership.Join)
+                    Add(member.User.UserId.Domain);
+            }
+        }
+        Add(targetRoomId.Domain);
+        return servers;
+    }
+
+    private bool HasActiveChild(string childRoomId)
+        => StateEvents.TryGetValue(("m.space.child", childRoomId), out var ev)
+            && SpaceDirectoryPage.ReadVia(ev.Content).Count > 0;
+
+    private bool MatchesChildState(string childRoomId, bool suggested, string? order)
+    {
+        if (!StateEvents.TryGetValue(("m.space.child", childRoomId), out var ev)
+            || SpaceDirectoryPage.ReadVia(ev.Content).Count == 0)
+            return false;
+        var evSuggested = ev.Content.TryGetProperty("suggested", out var suggestedVal) && suggestedVal.ValueKind == JsonValueKind.True;
+        var evOrder = ev.Content.TryGetProperty("order", out var orderVal) && orderVal.ValueKind == JsonValueKind.String
+            ? orderVal.GetString()
+            : null;
+        return evSuggested == suggested && evOrder == order;
     }
 
     /// <summary>
@@ -883,6 +1172,7 @@ public sealed class Room
     /// </summary>
     public async Task PinMessageAsync(string eventId, CancellationToken cancellationToken = default)
     {
+        EnsureNotSpace();
         ArgumentException.ThrowIfNullOrEmpty(eventId);
         var current = PinnedMessageIds;
         if (current.Contains(eventId, StringComparer.Ordinal))
@@ -898,6 +1188,7 @@ public sealed class Room
     /// </summary>
     public async Task UnpinMessageAsync(string eventId, CancellationToken cancellationToken = default)
     {
+        EnsureNotSpace();
         ArgumentException.ThrowIfNullOrEmpty(eventId);
         var current = PinnedMessageIds;
         if (!current.Contains(eventId, StringComparer.Ordinal))
@@ -958,6 +1249,7 @@ public sealed class Room
 
     private async Task<IReadOnlyList<Message>> GetMessagesCoreAsync(int limit, string? beforeId, string? beforeToken, CancellationToken cancellationToken)
     {
+        EnsureNotSpace();
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit);
         List<Message> messages; // newest first, like the pages
         TimelineCache cache;
@@ -1035,6 +1327,7 @@ public sealed class Room
     /// </summary>
     public async Task<IReadOnlyList<Message>> GetMessagesAroundAsync(string eventId, int limit, CancellationToken cancellationToken = default)
     {
+        EnsureNotSpace();
         ArgumentException.ThrowIfNullOrEmpty(eventId);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit);
         var olderCount = (limit - 1) / 2;
@@ -1096,6 +1389,7 @@ public sealed class Room
 
     private async Task<IReadOnlyList<Message>> GetNewerMessagesCoreAsync(int limit, string afterId, string? token, CancellationToken cancellationToken)
     {
+        EnsureNotSpace();
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit);
         lock (TimelineLock)
         {
@@ -1151,7 +1445,10 @@ public sealed class Room
     /// </summary>
     public Task<MessageSearchPage> SearchMessagesAsync(string searchTerm, SearchOrder order = SearchOrder.Newest, int limit = 20,
         CancellationToken cancellationToken = default)
-        => Client.SearchMessagesAsync(searchTerm, [this], order, limit, cancellationToken);
+    {
+        EnsureNotSpace();
+        return Client.SearchMessagesAsync(searchTerm, [this], order, limit, cancellationToken);
+    }
 
     /// <summary>
     /// Returns the message with this ID, from memory or from the server. A message from the server may miss
@@ -1160,6 +1457,7 @@ public sealed class Room
     /// </summary>
     public async Task<Message?> GetMessageAsync(string eventId, CancellationToken cancellationToken = default)
     {
+        EnsureNotSpace();
         ArgumentException.ThrowIfNullOrEmpty(eventId);
         lock (TimelineLock)
         {
@@ -1194,6 +1492,7 @@ public sealed class Room
     public async Task<IReadOnlyList<Message>> GetThreadMessagesAsync(string threadRootId, int limit, Message? before = null,
         CancellationToken cancellationToken = default)
     {
+        EnsureNotSpace();
         ArgumentException.ThrowIfNullOrEmpty(threadRootId);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit);
         // Replies are newer than their thread's first message, so the cache holds all of them if it holds that one.
@@ -1234,6 +1533,39 @@ public sealed class Room
             token = response.NextBatch;
         }
         return Chronological(messages);
+    }
+
+    /// <summary>
+    /// Lists the threads in this room from the server, ordered by newest reply first, page by page.
+    /// Each returned message is the thread's first message with <see cref="Message.Thread"/> populated.
+    /// </summary>
+    /// <param name="participatedOnly">When true, returns only threads the current user started or replied to.</param>
+    public Task<ThreadsPage> GetThreadsAsync(bool participatedOnly = false, int limit = 20,
+        CancellationToken cancellationToken = default)
+    {
+        EnsureNotSpace();
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit);
+        return FetchThreadsPageAsync(participatedOnly, limit, from: null, cancellationToken);
+    }
+
+    internal async Task<ThreadsPage> FetchThreadsPageAsync(bool participatedOnly, int limit, string? from,
+        CancellationToken cancellationToken)
+    {
+        var response = await MatrixHelper.GetThreadsAsync(Client.HttpClientParameters, RoomId, participatedOnly, limit,
+            from, cancellationToken).ConfigureAwait(false);
+        List<Message> threads;
+        lock (TimelineLock)
+        {
+            var cache = new TimelineCache(this, holdsNewest: false);
+            var entries = Client.EventReader.ReadHistoryEntries(this, response.Chunk ?? []);
+            cache.Prepend(entries, null, false);
+            threads = entries.OfType<MessageEntry>()
+                .Where(e => !cache.IsIgnored(e))
+                .Select(cache.Build)
+                .ToList();
+        }
+        var next = response.Chunk is { Count: > 0 } && !string.IsNullOrEmpty(response.NextBatch) ? response.NextBatch : null;
+        return new ThreadsPage(this, participatedOnly, limit, next, threads);
     }
 
     internal async Task<IReadOnlyList<Reaction>> GetReactionsAsync(string messageId, CancellationToken cancellationToken)
@@ -1303,6 +1635,7 @@ public sealed class Room
     /// </summary>
     public async Task<Message?> GetFirstUnreadMessageAsync(CancellationToken cancellationToken = default)
     {
+        EnsureNotSpace();
         bool isKnown;
         string? firstUnreadId;
         string? receiptId;
@@ -1356,29 +1689,57 @@ public sealed class Room
     private string? _readMarkerTarget;
 
     /// <summary>
-    /// Marks the room as read: puts the read receipt and the read marker on the newest event from someone else, of any
-    /// type, so the server's counts drop to zero. Call it when the user sees the newest message, for example for each
-    /// new message while the room is open and the window has focus. Calls are combined while a request runs.
+    /// Marks the room's main timeline as read: puts a main-timeline read receipt and the read marker on the newest
+    /// main-timeline event from someone else, of any type, so the main timeline's counts drop to zero without clearing
+    /// unread threads. Call it when the user sees the newest message, for example for each new message while the room
+    /// is open and the window has focus. Calls are combined while a request runs.
     /// </summary>
     public async Task MarkAsReadAsync(CancellationToken cancellationToken = default)
     {
+        EnsureNotSpace();
         string? target;
-        bool hasUnread;
+        bool hasMainUnread;
         lock (TimelineLock)
         {
             target = ReadState.NewestFromOthers;
-            hasUnread = ReadState.HasUnread;
+            hasMainUnread = ReadState.HasMainUnread;
         }
         if (target == null)
         {
-            // After a resumed sync with no new timeline events, look up the newest event from someone else on the server.
-            if (!hasUnread)
+            // After a resumed sync with no new timeline events, look up the newest main-timeline event from someone else.
+            if (!hasMainUnread)
                 return;
             target = await FindNewestEventFromOthersAsync(cancellationToken).ConfigureAwait(false);
             if (target == null)
                 return;
         }
         await SendReadMarkersAsync(target, isNewest: true, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Marks a thread as read up to its newest reply from someone else by sending a threaded read receipt, clearing
+    /// that thread's unread count in <see cref="ThreadUnreadCounts"/>.
+    /// </summary>
+    public async Task MarkThreadAsReadAsync(string threadRootId, CancellationToken cancellationToken = default)
+    {
+        EnsureNotSpace();
+        ArgumentException.ThrowIfNullOrEmpty(threadRootId);
+        string? target;
+        bool hasThreadUnread;
+        lock (TimelineLock)
+        {
+            target = Cache.FindLatestReplyFromOthers(threadRootId)?.EventId;
+            hasThreadUnread = ReadState.ThreadUnreadCounts.ContainsKey(threadRootId);
+        }
+        if (target == null)
+        {
+            if (!hasThreadUnread)
+                return;
+            target = await FindNewestThreadEventFromOthersAsync(threadRootId, cancellationToken).ConfigureAwait(false);
+            if (target == null)
+                return;
+        }
+        await SendThreadReceiptAsync(threadRootId, target, cancellationToken).ConfigureAwait(false);
     }
 
     private async Task<string?> FindNewestEventFromOthersAsync(CancellationToken cancellationToken)
@@ -1391,7 +1752,7 @@ public sealed class Room
                 new MessagesParameters { Dir = "b", From = token, Limit = 20, Filter = HistoryFilter }, cancellationToken).ConfigureAwait(false);
             foreach (var e in response.Chunk)
             {
-                if (e != null && !string.IsNullOrEmpty(e.EventId) && e.Sender != ownId)
+                if (e != null && !string.IsNullOrEmpty(e.EventId) && e.Sender != ownId && !IsThreadReplyEvent(e))
                     return e.EventId;
             }
             if (response.End == null || response.End == token || response.Chunk.Count == 0)
@@ -1401,13 +1762,66 @@ public sealed class Room
         return null;
     }
 
+    private async Task<string?> FindNewestThreadEventFromOthersAsync(string threadRootId, CancellationToken cancellationToken)
+    {
+        var ownId = Client.CurrentUser.UserId.Full;
+        string? token = null;
+        for (var page = 0; page < 5; page++)
+        {
+            var response = await MatrixHelper.GetRelationsAsync(Client.HttpClientParameters, RoomId, threadRootId,
+                "m.thread", token, 20, cancellationToken).ConfigureAwait(false);
+            foreach (var e in response.Chunk)
+            {
+                if (e != null && !string.IsNullOrEmpty(e.EventId) && e.Sender != ownId)
+                    return e.EventId;
+            }
+            if (response.NextBatch == null || response.NextBatch == token || response.Chunk.Count == 0)
+                return null;
+            token = response.NextBatch;
+        }
+        return null;
+    }
+
+    private static bool IsThreadReplyEvent(RoomEvent e)
+        => e.Content is { ValueKind: JsonValueKind.Object } content
+            && content.TryGetProperty("m.relates_to", out var relates) && relates.ValueKind == JsonValueKind.Object
+            && relates.TryGetProperty("rel_type", out var relType) && relType.ValueKind == JsonValueKind.String
+            && relType.GetString() == "m.thread";
+
     internal Task MarkAsReadUpToAsync(Message message, CancellationToken cancellationToken)
     {
+        EnsureNotSpace();
+        if (message.ThreadRootId is { } threadRootId)
+        {
+            string? threadTarget;
+            lock (TimelineLock)
+                threadTarget = message.IsOwn ? Cache.FindLatestReplyFromOthers(threadRootId, message.Id)?.EventId : message.Id;
+            return threadTarget == null ? Task.CompletedTask : SendThreadReceiptAsync(threadRootId, threadTarget, cancellationToken);
+        }
         string? target;
         // The spec says not to send read receipts for our own events, so ours point at the newest one before it.
         lock (TimelineLock)
             target = message.IsOwn ? ReadState.FromOthersUpTo(message.Id) : message.Id;
         return target == null ? Task.CompletedTask : SendReadMarkersAsync(target, isNewest: false, cancellationToken);
+    }
+
+    private async Task SendThreadReceiptAsync(string threadRootId, string eventId, CancellationToken cancellationToken)
+    {
+        lock (TimelineLock)
+        {
+            var existing = ReadState.GetThreadReceipt(threadRootId);
+            if (!ReadState.ThreadUnreadCounts.ContainsKey(threadRootId) && existing == eventId)
+                return;
+            if (ReadState.IsBefore(eventId, existing))
+                return;
+        }
+        await MatrixHelper.PostReceiptAsync(Client.HttpClientParameters, RoomId, eventId, threadRootId, cancellationToken)
+            .ConfigureAwait(false);
+        bool changed;
+        lock (TimelineLock)
+            changed = ReadState.MarkThreadAsRead(threadRootId, eventId);
+        if (changed)
+            Client.ReportRoomChange(this, RoomChange.Unread);
     }
 
     private async Task SendReadMarkersAsync(string eventId, bool isNewest, CancellationToken cancellationToken)
@@ -1429,10 +1843,11 @@ public sealed class Room
                 target = _readMarkerTarget;
                 _readMarkerTarget = null;
                 // The request before this one may have moved the receipt past it.
-                if (target == null || (!ReadState.HasUnread && target == ReadState.ReceiptEventId) || ReadState.IsBefore(target, ReadState.ReceiptEventId))
+                if (target == null || (!ReadState.HasMainUnread && target == ReadState.ReceiptEventId) || ReadState.IsBefore(target, ReadState.ReceiptEventId))
                     return;
             }
-            await MatrixHelper.PostReadMarkersAsync(Client.HttpClientParameters, RoomId, target, cancellationToken).ConfigureAwait(false);
+            await MatrixHelper.PostReceiptAsync(Client.HttpClientParameters, RoomId, target, "main", cancellationToken).ConfigureAwait(false);
+            await MatrixHelper.PostReadMarkersAsync(Client.HttpClientParameters, RoomId, target, cancellationToken, includeRead: false).ConfigureAwait(false);
             bool changed;
             lock (TimelineLock)
                 changed = ReadState.MarkAsRead(target, isNewest);

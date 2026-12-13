@@ -1,3 +1,4 @@
+using System.Text.Json;
 using RSMatrix.Models;
 using static RSMatrix.Tests.MessageUpdateTests;
 
@@ -59,12 +60,50 @@ public class SpaceTests
 
         await Assert.That(context.ReadUpdates()).IsEmpty();
         var space = context.Client.Spaces.Single();
+        await Assert.That(space.IsSpace).IsTrue();
         await Assert.That(space.DisplayName).IsEqualTo("Brigade");
-        await Assert.That(space.Rooms.Select(r => r.RoomId.Full))
+        await Assert.That(space.ChildRooms.Select(r => r.RoomId.Full))
             .IsEquivalentTo(["!b:example.org", "!a:example.org", "!d:example.org", "!c:example.org"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
         await Assert.That(context.Client.Rooms.Any(r => r.RoomId.Full == SpaceId)).IsFalse();
         await Assert.That(context.Room("!a:example.org").Spaces.Single()).IsEqualTo(space);
         await Assert.That(context.Room("!alone:example.org").Spaces).IsEmpty();
+    }
+
+    [Test]
+    public async Task NestedSpaces_PopulateSubspacesAndParentSpaces()
+    {
+        using var context = new MatrixTestContext();
+        await context.Process(Sync([
+            Room("!welcome:example.org"),
+            Room("!bruecke:example.org"),
+            Joined("!sub:example.org", [Create("$createSub", isSpace: true), Name("Piratenbucht"), Child("!bruecke:example.org")]),
+            SpaceWith(Child("!welcome:example.org", order: "1"), Child("!sub:example.org", order: "2")),
+        ]));
+
+        var root = context.Client.Spaces.Single(s => s.RoomId.Full == SpaceId);
+        var sub = context.Client.Spaces.Single(s => s.RoomId.Full == "!sub:example.org");
+        await Assert.That(root.Spaces).IsEmpty();
+        await Assert.That(root.ChildRooms.Select(r => r.RoomId.Full)).IsEquivalentTo(["!welcome:example.org"]);
+        await Assert.That(root.Subspaces.Single()).IsEqualTo(sub);
+        await Assert.That(sub.Spaces.Single()).IsEqualTo(root);
+        await Assert.That(sub.ChildRooms.Select(r => r.RoomId.Full)).IsEquivalentTo(["!bruecke:example.org"]);
+    }
+
+    [Test]
+    public async Task CyclicSpaces_IgnoreSelfLinksAndDoNotLoop()
+    {
+        using var context = new MatrixTestContext();
+        await context.Process(Sync([
+            Joined("!a:example.org", [Create("$ca", isSpace: true), Name("A"), Child("!a:example.org"), Child("!b:example.org")]),
+            Joined("!b:example.org", [Create("$cb", isSpace: true), Name("B"), Child("!a:example.org")]),
+        ]));
+
+        var a = context.Client.Spaces.Single(s => s.RoomId.Full == "!a:example.org");
+        var b = context.Client.Spaces.Single(s => s.RoomId.Full == "!b:example.org");
+        await Assert.That(a.Subspaces.Single()).IsEqualTo(b);
+        await Assert.That(b.Subspaces.Single()).IsEqualTo(a);
+        await Assert.That(a.Spaces.Single()).IsEqualTo(b);
+        await Assert.That(b.Spaces.Single()).IsEqualTo(a);
     }
 
     [Test]
@@ -90,12 +129,12 @@ public class SpaceTests
         var room = context.Room("!a:example.org");
 
         await context.Process(Sync([Joined(SpaceId, [Child("!a:example.org")])]));
-        await Assert.That(Values(context)).IsEquivalentTo(new object[] { new SpaceChanged(space, SpaceChange.Rooms), new RoomChanged(room, RoomChange.Spaces) });
-        await Assert.That(space.Rooms.Single()).IsEqualTo(room);
+        await Assert.That(Values(context)).IsEquivalentTo(new object[] { new RoomChanged(space, RoomChange.Children), new RoomChanged(room, RoomChange.Spaces) });
+        await Assert.That(space.ChildRooms.Single()).IsEqualTo(room);
 
         await context.Process(Sync([Joined(SpaceId, [State("$removed", "m.space.child", "!a:example.org", "{}")])]));
-        await Assert.That(Values(context)).IsEquivalentTo(new object[] { new SpaceChanged(space, SpaceChange.Rooms), new RoomChanged(room, RoomChange.Spaces) });
-        await Assert.That(space.Rooms).IsEmpty();
+        await Assert.That(Values(context)).IsEquivalentTo(new object[] { new RoomChanged(space, RoomChange.Children), new RoomChanged(room, RoomChange.Spaces) });
+        await Assert.That(space.ChildRooms).IsEmpty();
         await Assert.That(room.Spaces).IsEmpty();
     }
 
@@ -109,8 +148,8 @@ public class SpaceTests
 
         await context.Process(Sync([Joined(SpaceId, [Child("!a:example.org", order: "3")])]));
 
-        await Assert.That(Values(context)).IsEquivalentTo(new object[] { new SpaceChanged(space, SpaceChange.Rooms) });
-        await Assert.That(space.Rooms[0].RoomId.Full).IsEqualTo("!b:example.org");
+        await Assert.That(Values(context)).IsEquivalentTo(new object[] { new RoomChanged(space, RoomChange.Children) });
+        await Assert.That(space.ChildRooms[0].RoomId.Full).IsEqualTo("!b:example.org");
     }
 
     [Test]
@@ -122,19 +161,19 @@ public class SpaceTests
 
         await context.Process(Sync([SpaceWith(Child("!a:example.org"))]));
         var space = context.Client.Spaces.Single();
-        await Assert.That(Values(context)).IsEquivalentTo(new object[] { new SpaceChanged(space, SpaceChange.Members), new RoomChanged(room, RoomChange.Spaces) });
+        await Assert.That(Values(context)).IsEquivalentTo(new object[] { new RoomChanged(space, RoomChange.Members), new RoomChanged(room, RoomChange.Spaces) });
         await Assert.That(room.Spaces.Single()).IsEqualTo(space);
 
         await context.Process(Sync(left: [SpaceId]));
-        await Assert.That(Values(context)).IsEquivalentTo(new object[] { new SpaceChanged(space, SpaceChange.Members), new RoomChanged(room, RoomChange.Spaces) });
+        await Assert.That(Values(context)).IsEquivalentTo(new object[] { new RoomChanged(space, RoomChange.Members), new RoomChanged(room, RoomChange.Spaces) });
         await Assert.That(context.Client.Spaces).IsEmpty();
         await Assert.That(space.IsJoined).IsFalse();
-        await Assert.That(space.Rooms).IsEmpty();
+        await Assert.That(space.ChildRooms).IsEmpty();
         await Assert.That(room.Spaces).IsEmpty();
     }
 
     [Test]
-    public async Task SpaceChanges_ComeAsSpaceChanged_WithoutMessages()
+    public async Task SpaceChanges_ComeAsRoomChanged_WithoutMessages()
     {
         using var context = new MatrixTestContext();
         await context.Process(Sync([SpaceWith()]));
@@ -142,8 +181,10 @@ public class SpaceTests
 
         await context.Process($$$"""{"next_batch":"next","rooms":{"join":{"{{{SpaceId}}}":{"timeline":{"events":[{{{Name("Renamed")}}},{{{Text("$1", "hello")}}}]""" + "}}}}}");
 
-        await Assert.That(Values(context)).IsEquivalentTo(new object[] { new SpaceChanged(space, SpaceChange.Name) });
+        await Assert.That(Values(context)).IsEquivalentTo(new object[] { new RoomChanged(space, RoomChange.Name) });
         await Assert.That(space.DisplayName).IsEqualTo("Renamed");
+        await Assert.ThrowsAsync<NotSupportedException>(() => space.SendMessageAsync("nope"));
+        await Assert.ThrowsAsync<NotSupportedException>(() => space.GetMessagesAsync(10));
     }
 
     [Test]
@@ -162,7 +203,7 @@ public class SpaceTests
         await context.Process(Sync([Joined("!a:example.org", [], [SpaceOrder("0")])]));
         var ant = context.Client.Spaces[0];
         await Assert.That(ant.DisplayName).IsEqualTo("Ant");
-        await Assert.That(Values(context)).IsEquivalentTo(new object[] { new SpaceChanged(ant, SpaceChange.Order) });
+        await Assert.That(Values(context)).IsEquivalentTo(new object[] { new RoomChanged(ant, RoomChange.Order) });
     }
 
     [Test]
@@ -175,5 +216,193 @@ public class SpaceTests
 
         var invite = context.ReadUpdates().Select(u => u.Value).OfType<Request>().Select(r => r.Value).OfType<RoomInvite>().Single();
         await Assert.That(invite.IsSpace).IsTrue();
+    }
+
+    [Test]
+    public async Task CreateSpace_SendsSpaceTypeAndEventsDefault100()
+    {
+        using var context = new MatrixTestContext();
+        await context.Process("""{"next_batch":"s1"}""");
+        context.Send = (_, _) => Task.FromResult(MatrixTestContext.Json("""{"room_id":"!newspace:example.org"}"""));
+
+        var creating = context.Client.CreateSpaceAsync("Nein", topic: "HQ", isPublic: false);
+        for (var i = 0; i < 100 && context.Requests.Count == 0; i++)
+            await Task.Delay(20);
+        await Assert.That(creating.IsCompleted).IsFalse();
+
+        await context.Process(Sync([Joined("!newspace:example.org", [Create("$c", isSpace: true), Name("Nein")])]));
+        var created = await creating;
+
+        await Assert.That(created.IsSpace).IsTrue();
+        await Assert.That(created.DisplayName).IsEqualTo("Nein");
+        using var body = JsonDocument.Parse(context.Requests.Single().Body!);
+        await Assert.That(body.RootElement.GetProperty("creation_content").GetProperty("type").GetString()).IsEqualTo("m.space");
+        await Assert.That(body.RootElement.GetProperty("power_levels_content_override").GetProperty("events_default").GetInt32()).IsEqualTo(100);
+    }
+
+    [Test]
+    public async Task AddAndRemoveChild_UpdatesSpaceChildAndParent()
+    {
+        using var context = new MatrixTestContext();
+        var adminPower = State("$pl", "m.room.power_levels", "", """{"users":{"@bot:example.org":100},"state_default":50}""");
+        await context.Process(Sync([
+            Joined("!child:example.org", [Create("$cc", isSpace: false), adminPower]),
+            Joined(SpaceId, [Create("$cs", isSpace: true), Name("Brigade"), adminPower]),
+        ]));
+        var space = context.Client.Spaces.Single();
+        var child = context.Room("!child:example.org");
+        await Assert.That(space.Permissions.ManageSpaceChildren).IsTrue();
+
+        context.Send = async (req, _) =>
+        {
+            if (req.RequestUri!.AbsolutePath.Contains("m.space.child"))
+            {
+                var body = await req.Content!.ReadAsStringAsync();
+                await context.Process(Sync([Joined(SpaceId, [State("$sc1", "m.space.child", "!child:example.org", body)])]));
+            }
+            else if (req.RequestUri.AbsolutePath.Contains("m.space.parent"))
+            {
+                var body = await req.Content!.ReadAsStringAsync();
+                await context.Process(Sync([Joined("!child:example.org", [State("$sp1", "m.space.parent", SpaceId, body)])]));
+            }
+            return MatrixTestContext.Json("""{"event_id":"$ev"}""");
+        };
+
+        await space.AddChildAsync(child.RoomId, suggested: true, order: "01");
+        await Assert.That(space.ChildRooms.Single()).IsEqualTo(child);
+        await Assert.That(context.Requests.Count).IsEqualTo(2);
+        using var childBody = JsonDocument.Parse(context.Requests[0].Body!);
+        await Assert.That(childBody.RootElement.GetProperty("suggested").GetBoolean()).IsTrue();
+        await Assert.That(childBody.RootElement.GetProperty("order").GetString()).IsEqualTo("01");
+        await Assert.That(childBody.RootElement.GetProperty("via")[0].GetString()).IsEqualTo("example.org");
+        await Assert.That(context.Requests[1].Path).Contains("m.space.parent");
+
+        await space.RemoveChildAsync(child.RoomId);
+        await Assert.That(space.ChildRooms).IsEmpty();
+        await Assert.That(context.Requests.Count).IsEqualTo(4);
+        await Assert.That(context.Requests[2].Body).IsEqualTo("{}");
+        await Assert.That(context.Requests[3].Body).IsEqualTo("{}");
+    }
+
+    [Test]
+    public async Task BrowseSpace_PaginatesAndResolvesParentLinksAcrossPages()
+    {
+        using var context = new MatrixTestContext();
+        await context.Process(Sync([Room("!joined:example.org"), SpaceWith()]));
+        var space = context.Client.Spaces.Single();
+
+        var call = 0;
+        context.Send = (_, _) =>
+        {
+            call++;
+            if (call == 1)
+            {
+                return Task.FromResult(MatrixTestContext.Json($$$"""
+                    {
+                        "rooms": [
+                            {
+                                "room_id": "{{{SpaceId}}}",
+                                "name": "Brigade",
+                                "room_type": "m.space",
+                                "num_joined_members": 10,
+                                "children_state": [
+                                    {"type":"m.space.child","state_key":"!joined:example.org","origin_server_ts":1,"content":{"via":["example.org"],"suggested":true}},
+                                    {"type":"m.space.child","state_key":"!sub:example.org","origin_server_ts":2,"content":{"via":["remote.org"]}}
+                                ]
+                            },
+                            {
+                                "room_id": "!joined:example.org",
+                                "name": "General",
+                                "join_rule": "restricted",
+                                "allowed_room_ids": ["{{{SpaceId}}}"],
+                                "num_joined_members": 8,
+                                "children_state": []
+                            },
+                            {
+                                "room_id": "!sub:example.org",
+                                "name": "Piratenbucht",
+                                "room_type": "m.space",
+                                "num_joined_members": 4,
+                                "children_state": [
+                                    {"type":"m.space.child","state_key":"!deep:example.org","origin_server_ts":3,"content":{"via":["remote.org"],"suggested":true}}
+                                ]
+                            }
+                        ],
+                        "next_batch": "p2"
+                    }
+                    """));
+            }
+            return Task.FromResult(MatrixTestContext.Json("""
+                {
+                    "rooms": [
+                        {
+                            "room_id": "!deep:example.org",
+                            "name": "Bruecke",
+                            "join_rule": "public",
+                            "num_joined_members": 3,
+                            "children_state": []
+                        }
+                    ]
+                }
+                """));
+        };
+
+        var page1 = await space.BrowseSpaceAsync(maxDepth: 2, limit: 3);
+        await Assert.That(page1.Rooms.Count).IsEqualTo(2);
+        await Assert.That(page1.Rooms[0].Room.RoomId.Full).IsEqualTo("!joined:example.org");
+        await Assert.That(page1.Rooms[0].IsJoined).IsTrue();
+        await Assert.That(page1.Rooms[0].IsSuggested).IsTrue();
+        await Assert.That(page1.Rooms[0].ParentSpaceId.Full).IsEqualTo(SpaceId);
+        await Assert.That(page1.Rooms[1].Room.IsSpace).IsTrue();
+        await Assert.That(page1.Rooms[1].IsJoined).IsFalse();
+        await Assert.That(page1.HasMore).IsTrue();
+
+        var page2 = await page1.GetNextAsync();
+        await Assert.That(page2.Rooms.Count).IsEqualTo(1);
+        await Assert.That(page2.Rooms[0].Room.RoomId.Full).IsEqualTo("!deep:example.org");
+        await Assert.That(page2.Rooms[0].ParentSpaceId.Full).IsEqualTo("!sub:example.org");
+        await Assert.That(page2.Rooms[0].IsSuggested).IsTrue();
+        await Assert.That(page2.Rooms[0].Via).IsEquivalentTo(["remote.org"]);
+        await Assert.That(page2.HasMore).IsFalse();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => page2.GetNextAsync());
+
+        await Assert.That(context.Requests[0].Path).Contains("/hierarchy?limit=3&max_depth=2");
+        await Assert.That(context.Requests[1].Path).Contains("from=p2");
+    }
+
+    [Test]
+    public async Task RestrictedJoinRule_CreateAndUpdateRoom()
+    {
+        using var context = new MatrixTestContext();
+        await context.Process(Sync([Room("!r:example.org"), SpaceWith()]));
+        var room = context.Room("!r:example.org");
+        var space = context.Client.Spaces.Single();
+
+        context.Send = async (req, _) =>
+        {
+            if (req.RequestUri!.AbsolutePath.Contains("m.room.join_rules"))
+            {
+                var body = await req.Content!.ReadAsStringAsync();
+                await context.Process(Sync([Joined("!r:example.org", [State("$jr", "m.room.join_rules", "", body)])]));
+                return MatrixTestContext.Json("""{"event_id":"$jr"}""");
+            }
+            return MatrixTestContext.Json("""{"room_id":"!created:example.org"}""");
+        };
+
+        await Assert.ThrowsAsync<ArgumentException>(() => room.SetJoinRuleAsync(JoinRule.Restricted));
+        await room.SetJoinRuleAsync(JoinRule.Restricted, [space.RoomId]);
+        await Assert.That(room.JoinRule).IsEqualTo(JoinRule.Restricted);
+        await Assert.That(room.AllowedRoomIds.Single()).IsEqualTo(space.RoomId);
+
+        var creating = context.Client.CreateRoomAsync("Deck", joinRule: JoinRule.Restricted, allowedRoomIds: [space.RoomId]);
+        for (var i = 0; i < 100 && context.Requests.Count < 2; i++)
+            await Task.Delay(20);
+        await context.Process(Sync([Joined("!created:example.org", [Create("$cc", isSpace: false), Name("Deck")])]));
+        await creating;
+        using var createBody = JsonDocument.Parse(context.Requests[1].Body!);
+        var joinState = createBody.RootElement.GetProperty("initial_state").EnumerateArray()
+            .Single(e => e.GetProperty("type").GetString() == "m.room.join_rules");
+        await Assert.That(joinState.GetProperty("content").GetProperty("join_rule").GetString()).IsEqualTo("restricted");
+        await Assert.That(joinState.GetProperty("content").GetProperty("allow")[0].GetProperty("room_id").GetString()).IsEqualTo(SpaceId);
     }
 }

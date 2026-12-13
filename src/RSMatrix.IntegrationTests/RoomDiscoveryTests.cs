@@ -117,8 +117,8 @@ public class RoomDiscoveryTests
             $"/_matrix/client/v3/directory/list/room/{Uri.EscapeDataString(created.RoomId)}", cancellationToken: ct);
         var isPublished = visibility.TryGetProperty("visibility", out var vis) && vis.GetString() == "public";
 
-        var roomsPage = await bob.GetPublicRoomsAsync(searchTerm: tag, kind: PublicRoomKind.Rooms, cancellationToken: ct);
-        var spacesPage = await bob.GetPublicRoomsAsync(searchTerm: tag, kind: PublicRoomKind.Spaces, cancellationToken: ct);
+        var roomsPage = await bob.BrowseRoomDirectoryAsync(searchTerm: tag, kind: RoomDirectoryKind.Rooms, cancellationToken: ct);
+        var spacesPage = await bob.BrowseRoomDirectoryAsync(searchTerm: tag, kind: RoomDirectoryKind.Spaces, cancellationToken: ct);
         await Assert.That(spacesPage.Rooms.Any(r => r.RoomId.Equals(roomId))).IsFalse();
         if (isPublished)
             await Assert.That(roomsPage.Rooms.Any(r => r.RoomId.Equals(roomId) && r.DisplayName == $"Lobby {tag}")).IsTrue();

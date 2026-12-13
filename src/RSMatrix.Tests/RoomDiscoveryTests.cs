@@ -227,7 +227,7 @@ public class RoomDiscoveryTests
                   """));
         };
 
-        var page1 = await context.Client.GetPublicRoomsAsync(searchTerm: "test", server: "remote.org", kind: PublicRoomKind.Rooms, limit: 10);
+        var page1 = await context.Client.BrowseRoomDirectoryAsync(searchTerm: "test", server: "remote.org", kind: RoomDirectoryKind.Rooms, limit: 10);
         await Assert.That(page1.Rooms.Count).IsEqualTo(1);
         await Assert.That(page1.Rooms[0].JoinRule).IsEqualTo(JoinRule.Public);
         await Assert.That(page1.Rooms[0].IsEncrypted).IsNull();
@@ -255,12 +255,12 @@ public class RoomDiscoveryTests
     }
 
     [Test]
-    public async Task GetPublicRooms_SpacesKind_SendsSpaceRoomType()
+    public async Task BrowseRoomDirectory_SpacesKind_SendsSpaceRoomType()
     {
         using var context = new MatrixTestContext();
         context.Send = (_, _) => Task.FromResult(MatrixTestContext.Json("""{"chunk":[]}"""));
 
-        await context.Client.GetPublicRoomsAsync(kind: PublicRoomKind.Spaces);
+        await context.Client.BrowseRoomDirectoryAsync(kind: RoomDirectoryKind.Spaces);
 
         await Assert.That(context.Requests.Single().Path).IsEqualTo("/_matrix/client/v3/publicRooms");
         using var body = JsonDocument.Parse(context.Requests.Single().Body!);

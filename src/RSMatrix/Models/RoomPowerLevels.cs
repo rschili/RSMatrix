@@ -64,6 +64,9 @@ public sealed record RoomPowerLevels
     internal long GetRequiredLevel(string eventType, bool isState)
         => Events.TryGetValue(eventType, out var level) ? level : isState ? StateDefault : EventsDefault;
 
+    internal bool CanSendState(string userId, string eventType)
+        => GetLevel(userId) >= GetRequiredLevel(eventType, isState: true);
+
     /// <param name="isEncrypted">Messages and reactions in encrypted rooms are sent as m.room.encrypted, so that type's level counts.</param>
     internal RoomPermissions GetPermissions(string userId, bool isEncrypted)
     {
@@ -83,7 +86,8 @@ public sealed record RoomPowerLevels
             ChangeTopic: May("m.room.topic", isState: true),
             ChangeAvatar: May("m.room.avatar", isState: true),
             ChangeCanonicalAlias: May("m.room.canonical_alias", isState: true),
-            Upgrade: May("m.room.tombstone", isState: true))
+            Upgrade: May("m.room.tombstone", isState: true),
+            ManageSpaceChildren: May("m.space.child", isState: true))
         {
             PowerLevels = this,
             OwnLevel = level,
@@ -227,7 +231,8 @@ public sealed record RoomPermissions(
     bool ChangeTopic = false,
     bool ChangeAvatar = false,
     bool ChangeCanonicalAlias = false,
-    bool Upgrade = false)
+    bool Upgrade = false,
+    bool ManageSpaceChildren = false)
 {
     internal RoomPowerLevels PowerLevels { get; init; } = new();
     internal long OwnLevel { get; init; }

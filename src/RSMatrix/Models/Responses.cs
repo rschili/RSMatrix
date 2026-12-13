@@ -341,7 +341,7 @@ internal class SyncJoinedRoom
     public UnreadNotifications? UnreadNotifications { get; set; }
 
     [JsonPropertyName("unread_thread_notifications")]
-    public UnreadNotifications? UnreadThreadNotifications { get; set; }
+    public Dictionary<string, UnreadNotifications>? UnreadThreadNotifications { get; set; }
 }
 
 internal class RoomSummary
@@ -527,6 +527,36 @@ internal class RoomSummaryResponse : PublicRoomsChunk
     public string? RoomVersion { get; set; }
 }
 
+internal class SpaceHierarchyResponse
+{
+    [JsonPropertyName("rooms")]
+    public List<SpaceHierarchyRoomsChunk>? Rooms { get; set; }
+
+    [JsonPropertyName("next_batch")]
+    public string? NextBatch { get; set; }
+}
+
+internal class SpaceHierarchyRoomsChunk : RoomSummaryResponse
+{
+    [JsonPropertyName("children_state")]
+    public List<StrippedChildStateEvent>? ChildrenState { get; set; }
+}
+
+internal class StrippedChildStateEvent
+{
+    [JsonPropertyName("type")]
+    public string? Type { get; set; }
+
+    [JsonPropertyName("state_key")]
+    public string? StateKey { get; set; }
+
+    [JsonPropertyName("content")]
+    public JsonElement Content { get; set; }
+
+    [JsonPropertyName("origin_server_ts")]
+    public long OriginServerTs { get; set; }
+}
+
 internal class RoomAliasesResponse
 {
     [JsonPropertyName("aliases")]
@@ -543,6 +573,15 @@ internal class UpgradeRoomResponse
 {
     [JsonPropertyName("replacement_room")]
     public required string ReplacementRoom { get; set; }
+}
+
+internal class ThreadsResponse
+{
+    [JsonPropertyName("chunk")]
+    public List<RoomEvent>? Chunk { get; set; }
+
+    [JsonPropertyName("next_batch")]
+    public string? NextBatch { get; set; }
 }
 
 internal class ThreePidsResponse

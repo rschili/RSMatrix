@@ -28,6 +28,43 @@ public sealed record Reaction(string Key, IReadOnlyList<RoomUser> Users);
 /// <param name="CurrentUserParticipated">The logged-in user started the thread or replied to it.</param>
 public sealed record ThreadSummary(int ReplyCount, Message? LatestReply, bool CurrentUserParticipated);
 
+/// <summary>Server-counted unread notifications and mentions for a thread.</summary>
+public sealed record UnreadCount(int NotificationCount, int MentionCount)
+{
+    public static UnreadCount Zero { get; } = new(0, 0);
+}
+
+/// <summary>
+/// One page of threads in a room, ordered by newest reply first, from <see cref="Room.GetThreadsAsync"/>.
+/// Each item is the thread's first message with <see cref="Message.Thread"/> populated.
+/// </summary>
+public sealed class ThreadsPage
+{
+    private readonly Room _room;
+    private readonly bool _participatedOnly;
+    private readonly int _limit;
+    private readonly string? _nextBatch;
+
+    internal ThreadsPage(Room room, bool participatedOnly, int limit, string? nextBatch, IReadOnlyList<Message> threads)
+    {
+        _room = room;
+        _participatedOnly = participatedOnly;
+        _limit = limit;
+        _nextBatch = nextBatch;
+        Threads = threads;
+    }
+
+    public IReadOnlyList<Message> Threads { get; }
+
+    public bool HasMore => _nextBatch != null;
+
+    /// <summary>Loads the next page of threads. Throws <see cref="InvalidOperationException"/> without <see cref="HasMore"/>.</summary>
+    public Task<ThreadsPage> GetNextAsync(CancellationToken cancellationToken = default)
+        => _nextBatch == null
+            ? throw new InvalidOperationException("There are no more threads.")
+            : _room.FetchThreadsPageAsync(_participatedOnly, _limit, _nextBatch, cancellationToken);
+}
+
 /// <summary>Where a member has read the room up to.</summary>
 /// <param name="MessageId">
 /// The newest message at or before the event the receipt points at, since receipts often sit on reactions or joins. The

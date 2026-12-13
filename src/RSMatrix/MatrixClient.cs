@@ -421,13 +421,14 @@ public sealed class MatrixClient : IAsyncDisposable
     /// </summary>
     public IReadOnlyList<Room> Rooms => KnownRooms.Values.Where(IsListed).ToList();
 
-    internal static bool IsListed(Room room) => room.IsJoined && room.Space == null && !room.IsReplaced;
+    internal static bool IsListed(Room room) => room.IsJoined && !room.IsSpace && !room.IsReplaced;
 
     /// <summary>
-    /// The spaces the current user is in, in the order the user set in another client, then by name. Subspaces are
-    /// listed like other spaces. Filled by the first sync like <see cref="Rooms"/>. Changes come as <see cref="SpaceChanged"/>.
+    /// The spaces the current user is in (<see cref="Room.IsSpace"/> is true), in the order the user set in another client,
+    /// then by name. Subspaces are listed alongside root spaces; root spaces have an empty <see cref="Room.Spaces"/>.
+    /// Filled by the first sync like <see cref="Rooms"/>. Changes come as <see cref="RoomChanged"/>.
     /// </summary>
-    public IReadOnlyList<Space> Spaces => SortSpaces(KnownRooms.Values.Where(room => room.IsJoined).Select(room => room.Space).OfType<Space>());
+    public IReadOnlyList<Room> Spaces => SortSpaces(KnownRooms.Values.Where(room => room.IsJoined && room.IsSpace && !room.IsReplaced));
 
     internal ImmutableDictionary<string, KnockedRoom> KnockedRoomsById { get; set; }
         = ImmutableDictionary<string, KnockedRoom>.Empty.WithComparers(StringComparer.Ordinal);
@@ -1118,7 +1119,7 @@ public sealed class MatrixClient : IAsyncDisposable
             Room = new()
             {
                 Ephemeral = ephemeralNotTypes.Count == 0 ? null : new() { NotTypes = ephemeralNotTypes },
-                Timeline = new(),
+                Timeline = new() { UnreadThreadNotifications = true },
                 State = new()
                 {
                     NotTypes = new() { "m.room.guest_access", "im.vector.modular.widgets" },
@@ -1133,7 +1134,7 @@ public sealed class MatrixClient : IAsyncDisposable
 
         var currentStateFilter = JsonSerializer.SerializeToNode(filter,
             new JsonSerializerOptions { DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull })!;
-        currentStateFilter["room"]!["timeline"] = new JsonObject { ["limit"] = 0 };
+        currentStateFilter["room"]!["timeline"] = new JsonObject { ["limit"] = 0, ["unread_thread_notifications"] = true };
         _currentStateFilter = currentStateFilter.ToJsonString();
 
         FilterId = await UploadFilterAsync(filter).ConfigureAwait(false);
@@ -1288,9 +1289,9 @@ public sealed class MatrixClient : IAsyncDisposable
         _sessionStore.Save(SessionLogin.CreateSessionData(HttpClientParameters, CurrentUser.UserId, _deviceId!, syncToken, presence));
     }
 
-    private static List<Space> SortSpaces(IEnumerable<Space> spaces) => spaces
-        .OrderBy(space => space.Room.SpaceOrder == null)
-        .ThenBy(space => space.Room.SpaceOrder, StringComparer.Ordinal)
+    private static List<Room> SortSpaces(IEnumerable<Room> spaces) => spaces
+        .OrderBy(space => space.SpaceOrder == null)
+        .ThenBy(space => space.SpaceOrder, StringComparer.Ordinal)
         .ThenBy(space => space.DisplayName, StringComparer.CurrentCultureIgnoreCase)
         .ThenBy(space => space.RoomId.Full, StringComparer.Ordinal)
         .ToList();
@@ -1399,6 +1400,7 @@ public sealed class MatrixClient : IAsyncDisposable
     /// <exception cref="NotSupportedException"><paramref name="encrypted"/> is set and this client has encryption off.</exception>
     public async Task<Room> CreateRoomAsync(string name, string? topic = null, IReadOnlyList<MatrixId>? invite = null,
         string? alias = null, bool isPublic = false, bool encrypted = false, bool listInDirectory = false,
+        JoinRule? joinRule = null, IReadOnlyList<MatrixId>? allowedRoomIds = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
@@ -1407,9 +1409,13 @@ public sealed class MatrixClient : IAsyncDisposable
         if (encrypted && Encryption == null)
             throw new NotSupportedException("This client has encryption off, so it can't create encrypted rooms.");
 
+        var effectiveJoinRule = joinRule ?? (isPublic ? JoinRule.Public : JoinRule.Invite);
+        var allowed = Room.ValidateJoinRule(effectiveJoinRule, allowedRoomIds);
+        var publicPreset = effectiveJoinRule == JoinRule.Public;
+
         var content = new JsonObject
         {
-            ["preset"] = isPublic ? "public_chat" : "private_chat",
+            ["preset"] = publicPreset ? "public_chat" : "private_chat",
             ["visibility"] = listInDirectory ? "public" : "private",
             ["name"] = name,
         };
@@ -1420,8 +1426,17 @@ public sealed class MatrixClient : IAsyncDisposable
         if (invite is { Count: > 0 })
             content["invite"] = new JsonArray([.. invite.Select(userId => (JsonNode)userId.Full)]);
         var initialState = new JsonArray();
-        if (!isPublic)
+        if (!publicPreset)
             initialState.Add(InvitedHistoryState());
+        if (joinRule != null)
+        {
+            initialState.Add(new JsonObject
+            {
+                ["type"] = "m.room.join_rules",
+                ["state_key"] = "",
+                ["content"] = Room.BuildJoinRuleContent(effectiveJoinRule, allowed),
+            });
+        }
         if (encrypted)
         {
             initialState.Add(new JsonObject
@@ -1438,6 +1453,39 @@ public sealed class MatrixClient : IAsyncDisposable
         // The server writes the room's first events one after another, and the sync may come in between. The name
         // follows the initial state.
         await WaitForSyncAsync(() => KnownRooms.TryGetValue(roomId.Full, out var room) && room.IsJoined && room.Name == name,
+            cancellationToken).ConfigureAwait(false);
+        return KnownRooms[roomId.Full];
+    }
+
+    /// <summary>
+    /// Creates a new space (<c>m.space</c>) and returns it once the sync has delivered it into <see cref="Spaces"/>.
+    /// To make it a subspace, add it to its parent space with <see cref="Room.AddChildAsync"/>.
+    /// </summary>
+    public async Task<Room> CreateSpaceAsync(string name, string? topic = null, IReadOnlyList<MatrixId>? invite = null,
+        string? alias = null, bool isPublic = false, bool listInDirectory = false,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        if (alias != null && (alias.Length == 0 || alias.IndexOfAny(['#', ':']) >= 0))
+            throw new ArgumentException("Pass the address without # and server, like \"rsmatrix\".", nameof(alias));
+
+        var content = new JsonObject
+        {
+            ["preset"] = isPublic ? "public_chat" : "private_chat",
+            ["visibility"] = listInDirectory ? "public" : "private",
+            ["name"] = name,
+            ["creation_content"] = new JsonObject { ["type"] = "m.space" },
+            ["power_levels_content_override"] = new JsonObject { ["events_default"] = 100 },
+        };
+        if (!string.IsNullOrWhiteSpace(topic))
+            content["topic"] = topic;
+        if (alias != null)
+            content["room_alias_name"] = alias;
+        if (invite is { Count: > 0 })
+            content["invite"] = new JsonArray([.. invite.Select(userId => (JsonNode)userId.Full)]);
+        var roomId = await PostCreateRoomAsync(content, cancellationToken).ConfigureAwait(false);
+        Logger.LogInformation("Created space {RoomId}.", roomId.Full);
+        await WaitForSyncAsync(() => KnownRooms.TryGetValue(roomId.Full, out var room) && room.IsJoined && room.IsSpace && room.Name == name,
             cancellationToken).ConfigureAwait(false);
         return KnownRooms[roomId.Full];
     }
@@ -1508,13 +1556,23 @@ public sealed class MatrixClient : IAsyncDisposable
     }
 
     /// <summary>
-    /// Searches or browses the public room directory of this server or <paramref name="server"/>, page by page.
+    /// Searches or browses the room directory of this server or <paramref name="server"/>, page by page, to discover
+    /// rooms and spaces the user can join. Use <see cref="Rooms"/> and <see cref="Spaces"/> for ones already joined.
     /// </summary>
     /// <param name="searchTerm">Optional text to match against room names, topics and aliases.</param>
     /// <param name="server">Server name whose directory to list, or null for the user's own homeserver.</param>
-    public Task<PublicRoomsPage> GetPublicRoomsAsync(string? searchTerm = null, string? server = null,
-        PublicRoomKind kind = PublicRoomKind.All, int limit = 20, CancellationToken cancellationToken = default)
-        => PublicRoomsPage.LoadAsync(this, searchTerm, server, kind, limit, since: null, cancellationToken);
+    public Task<RoomDirectoryPage> BrowseRoomDirectoryAsync(string? searchTerm = null, string? server = null,
+        RoomDirectoryKind kind = RoomDirectoryKind.All, int limit = 20, CancellationToken cancellationToken = default)
+        => RoomDirectoryPage.LoadAsync(this, searchTerm, server, kind, limit, since: null, cancellationToken);
+
+    /// <summary>
+    /// Queries the server for rooms and subspaces listed in a space, including ones the user hasn't joined yet. Works
+    /// both for joined spaces and public spaces before joining. For rooms already joined in a space without a server
+    /// call, use <see cref="Room.ChildRooms"/> and <see cref="Room.Subspaces"/>.
+    /// </summary>
+    public Task<SpaceDirectoryPage> BrowseSpaceAsync(MatrixId spaceId, int? maxDepth = null, bool suggestedOnly = false,
+        int limit = 20, CancellationToken cancellationToken = default)
+        => SpaceDirectoryPage.LoadAsync(this, spaceId, maxDepth, suggestedOnly, limit, cancellationToken);
 
     internal async Task<Room> JoinAndWaitAsync(MatrixId roomIdOrAlias, IReadOnlyList<string> via, CancellationToken cancellationToken)
     {

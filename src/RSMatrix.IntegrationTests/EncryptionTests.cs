@@ -174,6 +174,12 @@ public class EncryptionTests
         await ReceiveAsync(carol, beforeId, server.CancellationToken);
         var firstSession = await GetSessionIdAsync(alice, roomPath, beforeId);
 
+        // Remove Carol's server key backup so the new device tests Megolm ratcheting rather than backup restore.
+        var backupVersion = (await LocalHomeserver.RequestAsync(carol.HttpClientParameters,
+            "/_matrix/client/v3/room_keys/version", HttpMethod.Get)).GetProperty("version").GetString()!;
+        await LocalHomeserver.RequestAsync(carol.HttpClientParameters,
+            $"/_matrix/client/v3/room_keys/version/{Uri.EscapeDataString(backupVersion)}", HttpMethod.Delete);
+
         // Carol adds a second device. A later plaintext ping shows that Bob has synced past its device list change.
         var carolPhone = await server.LoginClientAsync(carolUser, Path.Combine(storeRoot, "carol-phone"));
         var pingId = await SendPlaintextAsync(alice, roomPath, "ping");

@@ -74,7 +74,7 @@ public class SessionResumeTests
             await Assert.That(first.CurrentStateQueries.Count).IsEqualTo(0);
             await Assert.That(second.CurrentStateQueries.Single()).DoesNotContain("since=");
             await Assert.That(Uri.UnescapeDataString(second.CurrentStateQueries.Single())).Contains("""
-                "timeline":{"limit":0}
+                "timeline":{"limit":0,"unread_thread_notifications":true}
                 """);
             await Assert.That(second.SyncQueries[0]).Contains("since=batch-1");
             // Answers right away instead of waiting for news, so resuming doesn't hang when nothing happened offline.

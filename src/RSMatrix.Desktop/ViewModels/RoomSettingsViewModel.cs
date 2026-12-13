@@ -19,12 +19,15 @@ public sealed partial class RoomSettingsViewModel : ObservableObject
     private string _savedTopic;
     private bool _removePicture;
     private IReadOnlyList<string> _localAliasNames = [];
+    private ChatSpaceInfo? _spaceInfo;
 
-    public RoomSettingsViewModel(ChatViewModel chat, RoomViewModel room, Action close)
+    public RoomSettingsViewModel(ChatViewModel chat, RoomViewModel room, Action close, bool isSpace = false, ChatSpaceInfo? spaceInfo = null)
     {
         _chat = chat;
         Room = room;
         _close = close;
+        IsSpace = isSpace;
+        _spaceInfo = spaceInfo;
         _savedName = room.ExplicitName;
         _savedTopic = room.Topic ?? "";
         RoomName = _savedName;
@@ -32,7 +35,47 @@ public sealed partial class RoomSettingsViewModel : ObservableObject
         _historyVisibility = room.HistoryVisibility;
         _joinRule = room.JoinRule;
         room.PropertyChanged += OnRoomChanged;
+        if (isSpace)
+            RebuildSpaceChildren();
     }
+
+    public static RoomSettingsViewModel ForSpace(ChatViewModel chat, ChatSpaceInfo space, Action close)
+        => new(chat, new RoomViewModel(ToRoomInfo(space), chat), close, isSpace: true, spaceInfo: space);
+
+    public bool IsSpace { get; }
+    public string KindLabel => IsSpace ? "space" : "room";
+    public string IdLabel => IsSpace ? "Space ID" : "Room ID";
+    public string VersionText => IsSpace ? $"Space version {Room.RoomVersion}" : $"Room version {Room.RoomVersion}";
+    public string NamePlaceholder => IsSpace ? "Unnamed space" : "Unnamed room";
+    public string AccessDescription => IsSpace ? "Who can join this space." : "Who can join this room.";
+    public string DirectoryDescription => IsSpace
+        ? "List this space in the server's public room directory"
+        : "List this room in the server's public room directory";
+
+    internal void RefreshFromSpace(ChatSpaceInfo space)
+    {
+        if (!IsSpace || space.SpaceId != Room.RoomId)
+            return;
+        _spaceInfo = space;
+        Room.Update(ToRoomInfo(space));
+        RebuildSpaceChildren();
+    }
+
+    private static ChatRoomInfo ToRoomInfo(ChatSpaceInfo space)
+        => new(space.SpaceId, space.Name, IsEncrypted: false, IsDirect: false, space.AvatarUrl,
+            JoinedMemberCount: space.JoinedMemberCount, InvitedMemberCount: space.InvitedMemberCount)
+        {
+            ExplicitName = space.ExplicitName ?? space.Name,
+            Topic = space.Topic,
+            RoomAvatarUrl = space.AvatarUrl,
+            Alias = space.Alias,
+            AltAliases = space.AltAliases,
+            RoomVersion = space.RoomVersion,
+            IsUpgraded = space.IsUpgraded,
+            JoinRule = space.JoinRule,
+            AllowedRoomIds = space.AllowedRoomIds,
+            Permissions = space.Permissions,
+        };
 
     private void OnRoomChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
@@ -82,8 +125,11 @@ public sealed partial class RoomSettingsViewModel : ObservableObject
                 OnPropertyChanged(nameof(CanChangeCanonicalAlias));
                 OnPropertyChanged(nameof(CanUnsetMainAlias));
                 OnPropertyChanged(nameof(CanUpgradeRoom));
+                OnPropertyChanged(nameof(CanManageSpaceChildren));
                 SaveGeneralCommand.NotifyCanExecuteChanged();
                 RebuildLocalAliasRows();
+                if (IsSpace)
+                    RebuildSpaceChildren();
                 break;
         }
     }
@@ -352,7 +398,19 @@ public sealed partial class RoomSettingsViewModel : ObservableObject
         set => SelectJoinRule(value, ChatJoinRule.Public);
     }
 
+    private IReadOnlyList<string> ParentSpaceIdsForRestriction
+        => IsSpace ? [] : _chat.GetRestrictionSpaceIdsForRoom(Room.RoomId);
+
+    public bool CanChooseSpaceMembersJoinRule => !IsSpace && ParentSpaceIdsForRestriction.Count > 0;
+
+    public bool IsSpaceMembersJoinRule
+    {
+        get => _joinRule is ChatJoinRule.Restricted or ChatJoinRule.KnockRestricted && CanChooseSpaceMembersJoinRule;
+        set => SelectJoinRule(value, ChatJoinRule.Restricted);
+    }
+
     public bool IsRestrictedJoinRule => _joinRule is ChatJoinRule.Restricted or ChatJoinRule.KnockRestricted;
+    public bool ShowExternalRestrictedNote => IsRestrictedJoinRule && !CanChooseSpaceMembersJoinRule;
 
     public bool CanChangeJoinRule => Room.Permissions.ChangeJoinRules && !IsSavingJoinRule;
 
@@ -376,7 +434,8 @@ public sealed partial class RoomSettingsViewModel : ObservableObject
         JoinRuleError = null;
         try
         {
-            await _chat.Session.SetJoinRuleAsync(Room.RoomId, joinRule, _chat.Lifetime);
+            var allowed = joinRule == ChatJoinRule.Restricted ? ParentSpaceIdsForRestriction : null;
+            await _chat.Session.SetJoinRuleAsync(Room.RoomId, joinRule, allowed, _chat.Lifetime);
         }
         catch (OperationCanceledException) when (_chat.Lifetime.IsCancellationRequested)
         {
@@ -398,7 +457,129 @@ public sealed partial class RoomSettingsViewModel : ObservableObject
         OnPropertyChanged(nameof(IsInviteJoinRule));
         OnPropertyChanged(nameof(IsKnockJoinRule));
         OnPropertyChanged(nameof(IsPublicJoinRule));
+        OnPropertyChanged(nameof(IsSpaceMembersJoinRule));
         OnPropertyChanged(nameof(IsRestrictedJoinRule));
+        OnPropertyChanged(nameof(ShowExternalRestrictedNote));
+    }
+
+    // --- Space rooms management ---
+
+    public bool CanManageSpaceChildren => IsSpace && Room.Permissions.ManageSpaceChildren && !IsSavingSpaceChildren;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanManageSpaceChildren))]
+    [NotifyCanExecuteChangedFor(nameof(AddSpaceChildCommand))]
+    public partial bool IsSavingSpaceChildren { get; private set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasNoSpaceChildren))]
+    public partial IReadOnlyList<SpaceChildRowViewModel> SpaceChildren { get; private set; } = [];
+
+    public bool HasNoSpaceChildren => SpaceChildren.Count == 0;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasAvailableRoomsToAdd))]
+    public partial IReadOnlyList<SpaceCandidateOption> AvailableRoomsToAdd { get; private set; } = [];
+
+    public bool HasAvailableRoomsToAdd => AvailableRoomsToAdd.Count > 0;
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(AddSpaceChildCommand))]
+    public partial SpaceCandidateOption? SelectedRoomToAdd { get; set; }
+
+    [ObservableProperty]
+    public partial string? SpaceChildrenError { get; private set; }
+
+    private void RebuildSpaceChildren()
+    {
+        if (!IsSpace || _spaceInfo is not { } space)
+            return;
+        var canManage = Room.Permissions.ManageSpaceChildren;
+        var rows = new List<SpaceChildRowViewModel>();
+        var existingIds = new HashSet<string>(StringComparer.Ordinal) { space.SpaceId };
+        foreach (var roomId in space.RoomIds)
+        {
+            existingIds.Add(roomId);
+            var room = _chat.FindRoom(roomId);
+            if (room == null)
+                continue;
+            rows.Add(new SpaceChildRowViewModel(room.RoomId, room.Name, room.AvatarUrl, isSpace: false, canManage,
+                () => AskToRemoveChild(room.RoomId, room.Name, isSubspace: false)));
+        }
+        foreach (var subId in space.Subspaces)
+        {
+            existingIds.Add(subId);
+            var sub = _chat.FindSpace(subId);
+            if (sub == null)
+                continue;
+            rows.Add(new SpaceChildRowViewModel(sub.SpaceId, sub.Name, sub.AvatarUrl, isSpace: true, canManage,
+                () => AskToRemoveChild(sub.SpaceId, sub.Name, isSubspace: true)));
+        }
+        SpaceChildren = rows;
+
+        var candidates = new List<SpaceCandidateOption>();
+        foreach (var room in _chat.Rooms.Where(r => !r.IsDirect && !existingIds.Contains(r.RoomId)).OrderBy(r => r.Name, StringComparer.CurrentCultureIgnoreCase))
+            candidates.Add(new SpaceCandidateOption(room.RoomId, room.Name, IsSpace: false));
+        foreach (var otherSpace in _chat.GetAllSpaces().Where(s => !existingIds.Contains(s.SpaceId)).OrderBy(s => s.Name, StringComparer.CurrentCultureIgnoreCase))
+            candidates.Add(new SpaceCandidateOption(otherSpace.SpaceId, $"{otherSpace.Name} (Space)", IsSpace: true));
+        AvailableRoomsToAdd = candidates;
+        if (SelectedRoomToAdd == null || !candidates.Any(c => c.RoomId == SelectedRoomToAdd.RoomId))
+            SelectedRoomToAdd = candidates.FirstOrDefault();
+    }
+
+    private bool CanAddSpaceChild() => CanManageSpaceChildren && SelectedRoomToAdd != null;
+
+    [RelayCommand(CanExecute = nameof(CanAddSpaceChild))]
+    private async Task AddSpaceChildAsync()
+    {
+        if (SelectedRoomToAdd is not { } candidate)
+            return;
+        IsSavingSpaceChildren = true;
+        SpaceChildrenError = null;
+        try
+        {
+            await _chat.Session.AddSpaceChildAsync(Room.RoomId, candidate.RoomId, suggested: false, _chat.Lifetime);
+        }
+        catch (OperationCanceledException) when (_chat.Lifetime.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            SpaceChildrenError = $"Couldn't add {candidate.DisplayName}: {ex.Message}";
+        }
+        finally
+        {
+            IsSavingSpaceChildren = false;
+        }
+    }
+
+    private void AskToRemoveChild(string childId, string childName, bool isSubspace)
+    {
+        var kind = isSubspace ? "subspace" : "room";
+        _chat.Ask(new QuestionViewModel($"Remove {childName} from {Room.Name}?",
+            $"The {kind} stays on the server; it just won't be listed in {Room.Name} anymore.",
+            [QuestionChoice.Cancel(), new("Remove", () => RemoveSpaceChildAsync(childId, childName), IsAccent: true)]));
+    }
+
+    private async Task RemoveSpaceChildAsync(string childId, string childName)
+    {
+        IsSavingSpaceChildren = true;
+        SpaceChildrenError = null;
+        try
+        {
+            await _chat.Session.RemoveSpaceChildAsync(Room.RoomId, childId, _chat.Lifetime);
+        }
+        catch (OperationCanceledException) when (_chat.Lifetime.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            SpaceChildrenError = $"Couldn't remove {childName}: {ex.Message}";
+        }
+        finally
+        {
+            IsSavingSpaceChildren = false;
+        }
     }
 
     private bool _isListedInDirectory;
@@ -724,6 +905,26 @@ public sealed partial class RoomSettingsViewModel : ObservableObject
         Room.PropertyChanged -= OnRoomChanged;
         _close();
     }
+}
+
+/// <summary>A child room or subspace row in Space settings → Rooms.</summary>
+public sealed partial class SpaceChildRowViewModel(string roomId, string name, string? avatarUrl, bool isSpace,
+    bool canRemove, Action remove) : ObservableObject
+{
+    public string RoomId => roomId;
+    public string Name => name;
+    public string? AvatarUrl => avatarUrl;
+    public bool IsSpace => isSpace;
+    public bool CanRemove => canRemove;
+
+    [RelayCommand]
+    private void Remove() => remove();
+}
+
+/// <summary>An existing room or space that can be added to a space from Space settings → Rooms.</summary>
+public sealed record SpaceCandidateOption(string RoomId, string DisplayName, bool IsSpace)
+{
+    public override string ToString() => DisplayName;
 }
 
 /// <summary>A local room address row in Room settings → Addresses.</summary>

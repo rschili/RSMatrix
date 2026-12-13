@@ -56,6 +56,9 @@ internal class TestChatSession : IChatSession
     public virtual Task RenameDeviceAsync(string deviceId, string name, CancellationToken cancellationToken) => Task.CompletedTask;
     public virtual Task SignOutDeviceAsync(string deviceId, string password, CancellationToken cancellationToken) => Task.CompletedTask;
     public virtual Task MarkAsReadUpToAsync(string roomId, string eventId, CancellationToken cancellationToken) => Task.CompletedTask;
+    public virtual Task<ChatThreadsPage> GetThreadsAsync(string roomId, bool participatedOnly, int limit, CancellationToken cancellationToken)
+        => Task.FromResult(new ChatThreadsPage([], HasMore: false, NextPage: null));
+    public virtual Task MarkThreadAsReadAsync(string roomId, string threadRootId, CancellationToken cancellationToken) => Task.CompletedTask;
     public virtual Task SetTypingAsync(string roomId, bool isTyping, CancellationToken cancellationToken) => Task.CompletedTask;
 
     public virtual Task<IReadOnlyList<ChatMember>> GetMembersAsync(string roomId, CancellationToken cancellationToken)
@@ -118,9 +121,15 @@ internal class TestChatSession : IChatSession
     public virtual Task KnockRoomAsync(string roomIdAliasOrLink, string? reason, CancellationToken cancellationToken)
         => Task.CompletedTask;
     public virtual Task WithdrawKnockAsync(string roomId, CancellationToken cancellationToken) => Task.CompletedTask;
-    public virtual Task<ChatPublicRoomsPage> GetPublicRoomsAsync(string? searchTerm, string? server, ChatPublicRoomKind kind, int limit,
+    public virtual Task<ChatRoomDirectoryPage> BrowseRoomDirectoryAsync(string? searchTerm, string? server, ChatRoomDirectoryKind kind, int limit,
         CancellationToken cancellationToken)
-        => Task.FromResult(new ChatPublicRoomsPage([], TotalEstimate: 0, HasMore: false, NextPage: null));
+        => Task.FromResult(new ChatRoomDirectoryPage([], TotalEstimate: 0, HasMore: false, NextPage: null));
+    public virtual Task<ChatSpaceDirectoryPage> BrowseSpaceAsync(string spaceId, int? maxDepth, bool suggestedOnly, int limit,
+        CancellationToken cancellationToken)
+        => Task.FromResult(new ChatSpaceDirectoryPage([], HasMore: false, NextPage: null));
+    public virtual Task<string> CreateSpaceAsync(CreateSpaceRequest request, CancellationToken cancellationToken) => throw new NotSupportedException();
+    public virtual Task AddSpaceChildAsync(string spaceId, string childRoomId, bool suggested, CancellationToken cancellationToken) => Task.CompletedTask;
+    public virtual Task RemoveSpaceChildAsync(string spaceId, string childRoomId, CancellationToken cancellationToken) => Task.CompletedTask;
     public virtual Task<string> JoinRoomAsync(string roomIdAliasOrLink, CancellationToken cancellationToken) => throw new NotSupportedException();
     public virtual Task<string> JoinReplacementRoomAsync(string roomId, CancellationToken cancellationToken) => throw new NotSupportedException();
     public virtual string? DefaultRoomVersion => null;
@@ -162,6 +171,9 @@ internal class TestChatSession : IChatSession
         => Task.CompletedTask;
     public virtual Task SetHistoryVisibilityAsync(string roomId, ChatHistoryVisibility visibility, CancellationToken cancellationToken)
         => Task.CompletedTask;
+    public virtual Task SetJoinRuleAsync(string roomId, ChatJoinRule joinRule, IReadOnlyList<string>? allowedRoomIds,
+        CancellationToken cancellationToken)
+        => SetJoinRuleAsync(roomId, joinRule, cancellationToken);
     public virtual Task SetJoinRuleAsync(string roomId, ChatJoinRule joinRule, CancellationToken cancellationToken)
         => Task.CompletedTask;
     public virtual Task InviteAsync(string roomId, string userId, CancellationToken cancellationToken) => Task.CompletedTask;

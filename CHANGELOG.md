@@ -11,6 +11,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Password reset by email on password servers ("Forgot password…" on the sign-in screen and `MatrixClient.StartPasswordResetAsync`).
 - Account deactivation
 - Server support information (`/.well-known/matrix/support`)
+- Nested spaces and space management: create spaces and subspaces, add and remove rooms, browse a space's directory (including suggested rooms), restrict room access to space members, and pick which rooms to leave when leaving a space.
+- Thread browsing and per-thread unread tracking: list all or participated threads in a room, track unread counts per thread, and mark threads read independently from the main timeline.
+
+### Changed
+- SDK: spaces are now represented as `Room` instances (`Room.IsSpace`) instead of a separate `Space` type, and public room directory APIs were renamed to `BrowseRoomDirectoryAsync`, `RoomDirectoryPage` and `RoomDirectoryKind` alongside `BrowseSpaceAsync`.
 
 ### Fixed
 - Desktop app: the red "New" marker works correctly at startup.

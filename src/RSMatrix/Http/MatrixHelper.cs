@@ -262,7 +262,8 @@ internal static class MatrixHelper
         await HttpClientHelper.SendAsync(parameters, path, HttpMethod.Put, content, cancellationToken).ConfigureAwait(false);
     }
 
-    public static async Task PostReceiptAsync(HttpClientParameters parameters, MatrixId room, string eventId, string? threadId)
+    public static async Task PostReceiptAsync(HttpClientParameters parameters, MatrixId room, string eventId, string? threadId,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(parameters);
         ArgumentNullException.ThrowIfNull(room);
@@ -271,15 +272,16 @@ internal static class MatrixHelper
         var content = JsonContent.Create(
             receipt, options: new JsonSerializerOptions { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull });
         string path = $"/_matrix/client/v3/rooms/{Uri.EscapeDataString(room.Full)}/receipt/m.read/{Uri.EscapeDataString(eventId)}";
-        await HttpClientHelper.SendAsync(parameters, path, HttpMethod.Post, content).ConfigureAwait(false);
+        await HttpClientHelper.SendAsync(parameters, path, HttpMethod.Post, content, cancellationToken).ConfigureAwait(false);
     }
 
-    public static async Task PostReadMarkersAsync(HttpClientParameters parameters, MatrixId room, string eventId, CancellationToken cancellationToken)
+    public static async Task PostReadMarkersAsync(HttpClientParameters parameters, MatrixId room, string eventId, CancellationToken cancellationToken,
+        bool includeRead = true)
     {
         ArgumentNullException.ThrowIfNull(parameters);
         ArgumentNullException.ThrowIfNull(room);
         ArgumentNullException.ThrowIfNull(eventId);
-        var request = new ReadMarkerRequest { FullyRead = eventId, Read = eventId };
+        var request = new ReadMarkerRequest { FullyRead = eventId, Read = includeRead ? eventId : null };
         var content = JsonContent.Create(
             request, options: new JsonSerializerOptions { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull });
         string path = $"/_matrix/client/v3/rooms/{Uri.EscapeDataString(room.Full)}/read_markers";
@@ -538,6 +540,45 @@ internal static class MatrixHelper
             path += $"?server={Uri.EscapeDataString(server)}";
         return await HttpClientHelper.SendAsync<PublicRoomsResponse>(httpClientParameters, path, HttpMethod.Post,
             JsonContent.Create(request), cancellationToken: cancellationToken).ConfigureAwait(false);
+    }
+
+    internal static async Task<SpaceHierarchyResponse> GetSpaceHierarchyAsync(HttpClientParameters httpClientParameters, MatrixId spaceId,
+        int? maxDepth = null, bool suggestedOnly = false, int? limit = null, string? from = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(httpClientParameters, nameof(httpClientParameters));
+        ArgumentNullException.ThrowIfNull(spaceId, nameof(spaceId));
+
+        var query = new List<string>();
+        if (suggestedOnly)
+            query.Add("suggested_only=true");
+        if (limit.HasValue)
+            query.Add($"limit={limit.Value}");
+        if (maxDepth.HasValue)
+            query.Add($"max_depth={maxDepth.Value}");
+        if (!string.IsNullOrEmpty(from))
+            query.Add($"from={Uri.EscapeDataString(from)}");
+        var path = $"/_matrix/client/v1/rooms/{Uri.EscapeDataString(spaceId.Full)}/hierarchy";
+        if (query.Count > 0)
+            path += "?" + string.Join("&", query);
+        return await HttpClientHelper.SendAsync<SpaceHierarchyResponse>(httpClientParameters, path, cancellationToken: cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    internal static async Task<ThreadsResponse> GetThreadsAsync(HttpClientParameters httpClientParameters, MatrixId roomId,
+        bool participatedOnly, int limit, string? from, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(httpClientParameters, nameof(httpClientParameters));
+        ArgumentNullException.ThrowIfNull(roomId, nameof(roomId));
+
+        var query = new List<string> { $"limit={limit}" };
+        if (participatedOnly)
+            query.Add("include=participated");
+        if (!string.IsNullOrEmpty(from))
+            query.Add($"from={Uri.EscapeDataString(from)}");
+        var path = $"/_matrix/client/v1/rooms/{Uri.EscapeDataString(roomId.Full)}/threads?{string.Join("&", query)}";
+        return await HttpClientHelper.SendAsync<ThreadsResponse>(httpClientParameters, path, cancellationToken: cancellationToken)
+            .ConfigureAwait(false);
     }
 
     /// <summary>Changes another user's membership in a room.</summary>

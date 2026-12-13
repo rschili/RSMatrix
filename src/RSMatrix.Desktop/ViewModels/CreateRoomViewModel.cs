@@ -4,21 +4,58 @@ using RSMatrix.Desktop.Chat;
 
 namespace RSMatrix.Desktop.ViewModels;
 
-/// <summary>Dialog for creating a private or public room with optional topic, address, directory listing and invites.</summary>
+/// <summary>
+/// Dialog for creating a room (private, restricted to a space's members, or public) or a space / subspace, with
+/// optional topic, address, directory listing and invites.
+/// </summary>
 public sealed partial class CreateRoomViewModel : ObservableObject
 {
     private readonly IChatSession _session;
     private readonly CancellationToken _cancellationToken;
     private readonly Action<string> _onCreated;
     private readonly Action _close;
+    private readonly string? _parentSpaceId;
+    private readonly string? _restrictedSpaceId;
 
-    public CreateRoomViewModel(IChatSession session, CancellationToken cancellationToken, Action<string> onCreated, Action close)
+    public CreateRoomViewModel(IChatSession session, CancellationToken cancellationToken, Action<string> onCreated, Action close,
+        bool isSpace = false, string? parentSpaceId = null, string? parentSpaceName = null,
+        string? restrictedSpaceId = null, string? restrictedSpaceName = null)
     {
         _session = session;
         _cancellationToken = cancellationToken;
         _onCreated = onCreated;
         _close = close;
+        IsSpace = isSpace;
+        _parentSpaceId = parentSpaceId;
+        ParentSpaceName = parentSpaceName;
+        _restrictedSpaceId = isSpace ? null : (restrictedSpaceId ?? parentSpaceId);
+        RestrictedSpaceName = isSpace ? null : (restrictedSpaceName ?? parentSpaceName);
+        if (HasSpaceMembersOption)
+            _access = CreateAccessMode.SpaceMembers;
     }
+
+    private enum CreateAccessMode { Private, SpaceMembers, Public }
+
+    private CreateAccessMode _access = CreateAccessMode.Private;
+
+    public bool IsSpace { get; }
+    public string? ParentSpaceName { get; }
+    public bool HasParentSpace => !string.IsNullOrEmpty(ParentSpaceName);
+    public string? RestrictedSpaceName { get; }
+    public bool HasSpaceMembersOption => !IsSpace && !string.IsNullOrEmpty(_restrictedSpaceId);
+
+    public string DialogTitle => IsSpace
+        ? (HasParentSpace ? "Create a subspace" : "Create a space")
+        : "Create a room";
+
+    public string ParentSpaceNote => IsSpace
+        ? $"Inside {ParentSpaceName}"
+        : $"In space: {ParentSpaceName}";
+
+    public string NamePlaceholder => IsSpace ? "e.g. Engineering" : "e.g. Design";
+    public string AddressLabel => IsSpace ? "Space address" : "Room address";
+    public string CreateButtonText => IsSpace ? "Create space" : "Create room";
+    public string SpaceMembersLabel => $"Space members (anyone in {RestrictedSpaceName} can join)";
 
     public string ServerDomain => _session.ServerDomain;
 
@@ -29,18 +66,46 @@ public sealed partial class CreateRoomViewModel : ObservableObject
     [ObservableProperty]
     public partial string Topic { get; set; } = "";
 
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsPrivate))]
-    public partial bool IsPublic { get; set; }
-
     public bool IsPrivate
     {
-        get => !IsPublic;
+        get => _access == CreateAccessMode.Private;
         set
         {
             if (value)
-                IsPublic = false;
+                SetAccess(CreateAccessMode.Private);
         }
+    }
+
+    public bool IsSpaceMembers
+    {
+        get => _access == CreateAccessMode.SpaceMembers;
+        set
+        {
+            if (value)
+                SetAccess(CreateAccessMode.SpaceMembers);
+        }
+    }
+
+    public bool IsPublic
+    {
+        get => _access == CreateAccessMode.Public;
+        set
+        {
+            if (value)
+                SetAccess(CreateAccessMode.Public);
+            else if (_access == CreateAccessMode.Public)
+                SetAccess(CreateAccessMode.Private);
+        }
+    }
+
+    private void SetAccess(CreateAccessMode mode)
+    {
+        if (_access == mode)
+            return;
+        _access = mode;
+        OnPropertyChanged(nameof(IsPrivate));
+        OnPropertyChanged(nameof(IsSpaceMembers));
+        OnPropertyChanged(nameof(IsPublic));
     }
 
     [ObservableProperty]
@@ -93,16 +158,39 @@ public sealed partial class CreateRoomViewModel : ObservableObject
         IsCreating = true;
         try
         {
-            var request = new CreateRoomRequest(
-                Name: name,
-                Topic: string.IsNullOrWhiteSpace(Topic) ? null : Topic.Trim(),
-                IsPublic: IsPublic,
-                AliasLocalpart: alias,
-                ListInDirectory: IsPublic && ListInDirectory,
-                InviteUserIds: invites);
-            var roomId = await _session.CreateRoomAsync(request, _cancellationToken);
+            string createdId;
+            if (IsSpace)
+            {
+                var request = new CreateSpaceRequest(
+                    Name: name,
+                    Topic: string.IsNullOrWhiteSpace(Topic) ? null : Topic.Trim(),
+                    IsPublic: IsPublic,
+                    AliasLocalpart: alias,
+                    ListInDirectory: IsPublic && ListInDirectory,
+                    InviteUserIds: invites,
+                    ParentSpaceId: _parentSpaceId);
+                createdId = await _session.CreateSpaceAsync(request, _cancellationToken);
+            }
+            else
+            {
+                var joinRule = _access == CreateAccessMode.SpaceMembers ? ChatJoinRule.Restricted : (ChatJoinRule?)null;
+                IReadOnlyList<string>? allowed = _access == CreateAccessMode.SpaceMembers && _restrictedSpaceId != null
+                    ? [_restrictedSpaceId]
+                    : null;
+                var request = new CreateRoomRequest(
+                    Name: name,
+                    Topic: string.IsNullOrWhiteSpace(Topic) ? null : Topic.Trim(),
+                    IsPublic: IsPublic,
+                    AliasLocalpart: alias,
+                    ListInDirectory: IsPublic && ListInDirectory,
+                    InviteUserIds: invites,
+                    JoinRule: joinRule,
+                    AllowedRoomIds: allowed,
+                    ParentSpaceId: _parentSpaceId);
+                createdId = await _session.CreateRoomAsync(request, _cancellationToken);
+            }
             _close();
-            _onCreated(roomId);
+            _onCreated(createdId);
         }
         catch (OperationCanceledException) when (_cancellationToken.IsCancellationRequested)
         {

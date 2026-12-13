@@ -28,36 +28,131 @@ public class SpaceTests
         await Assert.That(((RoomInvite)spaceInvite.Value!).IsSpace).IsTrue();
         await spaceInvite.AcceptAsync(server.CancellationToken);
 
-        var joined = await ReceiveUpdateAsync<SpaceChanged>(bob, c => c.Space.RoomId.Full == spaceId, server.CancellationToken);
-        var space = joined.Space;
-        await Assert.That(joined.Change).IsEqualTo(SpaceChange.Members);
+        var joined = await ReceiveUpdateAsync<RoomChanged>(bob, c => c.Room.RoomId.Full == spaceId, server.CancellationToken);
+        var space = joined.Room;
+        await Assert.That(joined.Change).IsEqualTo(RoomChange.Members);
+        await Assert.That(space.IsSpace).IsTrue();
         await Assert.That(space.DisplayName).IsEqualTo("Brigade");
         await Assert.That(bob.Spaces.Single()).IsEqualTo(space);
         await Assert.That(bob.Rooms.Single()).IsEqualTo(room);
 
         var childPath = $"/_matrix/client/v3/rooms/{Uri.EscapeDataString(spaceId)}/state/m.space.child/{Uri.EscapeDataString(roomId)}";
         await LocalHomeserver.RequestAsync(alice, childPath, HttpMethod.Put, new { via = new[] { "localhost" } });
-        await ReceiveUpdateAsync<SpaceChanged>(bob, c => c.Space == space && c.Change == SpaceChange.Rooms, server.CancellationToken);
+        await ReceiveUpdateAsync<RoomChanged>(bob, c => c.Room == space && c.Change == RoomChange.Children, server.CancellationToken);
         await ReceiveUpdateAsync<RoomChanged>(bob, c => c.Room == room && c.Change == RoomChange.Spaces, server.CancellationToken);
-        await Assert.That(space.Rooms.Single()).IsEqualTo(room);
+        await Assert.That(space.ChildRooms.Single()).IsEqualTo(room);
         await Assert.That(room.Spaces.Single()).IsEqualTo(space);
 
         // Another device of Bob gets the space and its rooms from its first sync.
         var secondDevice = await server.LoginClientAsync(bobName);
         var seen = secondDevice.Spaces.Single();
         await Assert.That(seen.RoomId.Full).IsEqualTo(spaceId);
-        await Assert.That(seen.Rooms.Single().RoomId.Full).IsEqualTo(roomId);
+        await Assert.That(seen.ChildRooms.Single().RoomId.Full).IsEqualTo(roomId);
         await Assert.That(secondDevice.Rooms.Single().RoomId.Full).IsEqualTo(roomId);
 
         await LocalHomeserver.RequestAsync(alice, childPath, HttpMethod.Put, new { });
         await ReceiveUpdateAsync<RoomChanged>(bob, c => c.Room == room && c.Change == RoomChange.Spaces, server.CancellationToken);
-        await Assert.That(space.Rooms).IsEmpty();
+        await Assert.That(space.ChildRooms).IsEmpty();
         await Assert.That(room.Spaces).IsEmpty();
 
         var bobRaw = await server.LoginAsync(bobName);
         await LocalHomeserver.RequestAsync(bobRaw, $"/_matrix/client/v3/rooms/{Uri.EscapeDataString(spaceId)}/leave", HttpMethod.Post, new { });
-        await ReceiveUpdateAsync<SpaceChanged>(bob, c => c.Space == space && c.Change == SpaceChange.Members, server.CancellationToken);
+        await ReceiveUpdateAsync<RoomChanged>(bob, c => c.Room == space && c.Change == RoomChange.Members, server.CancellationToken);
         await Assert.That(space.IsJoined).IsFalse();
         await Assert.That(bob.Spaces).IsEmpty();
+    }
+
+    [Test]
+    public async Task CreateNestedSpace_BrowseAndJoinRestrictedRoom()
+    {
+        await using var server = new LocalHomeserver();
+        var ct = server.CancellationToken;
+        var alice = await server.LoginClientAsync(await server.RegisterUserAsync("alice"));
+        var bob = await server.LoginClientAsync(await server.RegisterUserAsync("bob"));
+
+        var root = await alice.CreateSpaceAsync("Nein", isPublic: true, cancellationToken: ct);
+        var sub = await alice.CreateSpaceAsync("Piratenbucht", isPublic: true, cancellationToken: ct);
+        var restricted = await alice.CreateRoomAsync("bruecke", joinRule: JoinRule.Restricted,
+            allowedRoomIds: [root.RoomId], cancellationToken: ct);
+        await root.AddChildAsync(sub.RoomId, cancellationToken: ct);
+        await sub.AddChildAsync(restricted.RoomId, suggested: true, cancellationToken: ct);
+
+        await Assert.That(root.Subspaces.Single()).IsEqualTo(sub);
+        await Assert.That(sub.Spaces.Single()).IsEqualTo(root);
+        await Assert.That(sub.ChildRooms.Single()).IsEqualTo(restricted);
+
+        await bob.JoinRoomAsync(root.RoomId.Full, ct);
+        var bobRoot = bob.Spaces.Single(s => s.RoomId.Equals(root.RoomId));
+        var page = await bobRoot.BrowseSpaceAsync(maxDepth: 2, cancellationToken: ct);
+        var subEntry = page.Rooms.Single(e => e.Room.RoomId.Equals(sub.RoomId));
+        var roomEntry = page.Rooms.Single(e => e.Room.RoomId.Equals(restricted.RoomId));
+        await Assert.That(subEntry.Room.IsSpace).IsTrue();
+        await Assert.That(roomEntry.IsSuggested).IsTrue();
+        await Assert.That(roomEntry.ParentSpaceId).IsEqualTo(sub.RoomId);
+
+        await subEntry.JoinAsync(ct);
+        await roomEntry.JoinAsync(ct);
+        await Assert.That(bobRoot.Subspaces.Single().RoomId).IsEqualTo(sub.RoomId);
+        await Assert.That(bobRoot.Subspaces.Single().ChildRooms.Single().RoomId).IsEqualTo(restricted.RoomId);
+
+        await sub.RemoveChildAsync(restricted.RoomId, ct);
+        await Assert.That(sub.ChildRooms).IsEmpty();
+    }
+
+    [Test]
+    public async Task SpaceHierarchy_PagesWithSuggestedFilter_RestrictedJoinRuleChanges_AndExternalChild()
+    {
+        await using var server = new LocalHomeserver();
+        var ct = server.CancellationToken;
+        var alice = await server.LoginClientAsync(await server.RegisterUserAsync("alice"));
+        var bob = await server.LoginClientAsync(await server.RegisterUserAsync("bob"));
+
+        var root = await alice.CreateSpaceAsync("Root", isPublic: true, cancellationToken: ct);
+        var sub = await alice.CreateSpaceAsync("Sub", isPublic: true, cancellationToken: ct);
+        var plain = await alice.CreateRoomAsync("Plain", isPublic: true, cancellationToken: ct);
+        var suggested = await alice.CreateRoomAsync("Suggested", isPublic: true, cancellationToken: ct);
+        var bobsRoom = await bob.CreateRoomAsync("BobsRoom", isPublic: true, cancellationToken: ct);
+
+        // Changing join rules to Restricted and KnockRestricted updates JoinRule and AllowedRoomIds.
+        await plain.SetJoinRuleAsync(JoinRule.Restricted, [root.RoomId], ct);
+        await Assert.That(plain.JoinRule).IsEqualTo(JoinRule.Restricted);
+        await Assert.That(plain.AllowedRoomIds.Single()).IsEqualTo(root.RoomId);
+
+        await plain.SetJoinRuleAsync(JoinRule.KnockRestricted, [root.RoomId], ct);
+        await Assert.That(plain.JoinRule).IsEqualTo(JoinRule.KnockRestricted);
+        await Assert.That(plain.AllowedRoomIds.Single()).IsEqualTo(root.RoomId);
+
+        // Alice can add Bob's room to her space even without permission to set m.space.parent inside Bob's room.
+        await alice.JoinRoomAsync(bobsRoom.RoomId.Full, ct);
+        await root.AddChildAsync(sub.RoomId, cancellationToken: ct);
+        await root.AddChildAsync(bobsRoom.RoomId, cancellationToken: ct);
+        await sub.AddChildAsync(plain.RoomId, suggested: false, cancellationToken: ct);
+        await sub.AddChildAsync(suggested.RoomId, suggested: true, cancellationToken: ct);
+        await Assert.That(root.ChildRooms.Select(r => r.RoomId)).Contains(bobsRoom.RoomId);
+
+        // Walk the hierarchy one room per page and confirm child-link metadata survives across pages.
+        await bob.JoinRoomAsync(root.RoomId.Full, ct);
+        var all = new List<SpaceDirectoryEntry>();
+        var page = await bob.BrowseSpaceAsync(root.RoomId, maxDepth: 2, limit: 1, cancellationToken: ct);
+        all.AddRange(page.Rooms);
+        var pageCount = 1;
+        while (page.HasMore)
+        {
+            page = await page.GetNextAsync(ct);
+            all.AddRange(page.Rooms);
+            pageCount++;
+        }
+        await Assert.That(pageCount).IsGreaterThan(1);
+        var suggestedEntry = all.Single(e => e.Room.RoomId.Equals(suggested.RoomId));
+        await Assert.That(suggestedEntry.ParentSpaceId).IsEqualTo(sub.RoomId);
+        await Assert.That(suggestedEntry.IsSuggested).IsTrue();
+        await Assert.That(suggestedEntry.Via).IsNotEmpty();
+        var plainEntry = all.Single(e => e.Room.RoomId.Equals(plain.RoomId));
+        await Assert.That(plainEntry.ParentSpaceId).IsEqualTo(sub.RoomId);
+        await Assert.That(plainEntry.IsSuggested).IsFalse();
+
+        // suggestedOnly follows only suggested m.space.child links, so querying sub returns suggested and skips plain.
+        var suggestedPage = await bob.BrowseSpaceAsync(sub.RoomId, suggestedOnly: true, cancellationToken: ct);
+        await Assert.That(suggestedPage.Rooms.Single().Room.RoomId).IsEqualTo(suggested.RoomId);
     }
 }
