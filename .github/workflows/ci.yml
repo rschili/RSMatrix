@@ -26,8 +26,54 @@ jobs:
 
     - name: Build
       working-directory: ./src
-      run: dotnet build
-        
-    - name: Execute unit tests
+      run: dotnet build --no-restore
+
+    - name: Execute SDK unit tests
       working-directory: ./src/RSMatrix.Tests
-      run: dotnet run
+      run: dotnet run --no-build
+
+    - name: Execute desktop unit tests
+      working-directory: ./src/RSMatrix.Desktop.Tests
+      run: dotnet run --no-build
+
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      MATRIX_CONTAINER_RUNTIME: docker
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v7
+
+    - name: Install .NET
+      uses: actions/setup-dotnet@v6
+      with:
+        dotnet-version: 11.0.x
+
+    - name: Build integration tests
+      run: dotnet build --configuration Release src/RSMatrix.IntegrationTests/RSMatrix.IntegrationTests.csproj
+
+    - name: Cache rust-peer binary
+      id: rust-peer-cache
+      uses: actions/cache@v6
+      with:
+        path: src/RSMatrix.IntegrationTests/RustPeer/target/release/rust-peer
+        key: rust-peer-${{ runner.os }}-${{ hashFiles('src/RSMatrix.IntegrationTests/RustPeer/Cargo.lock', 'src/RSMatrix.IntegrationTests/RustPeer/Cargo.toml', 'src/RSMatrix.IntegrationTests/RustPeer/src/**') }}
+
+    - name: Build rust-peer
+      if: steps.rust-peer-cache.outputs.cache-hit != 'true'
+      run: cargo build --release --locked --manifest-path src/RSMatrix.IntegrationTests/RustPeer/Cargo.toml
+
+    - name: Start Synapse
+      id: synapse
+      run: bash src/RSMatrix.IntegrationTests/Homeserver/matrix-test-server.sh up
+
+    - name: Execute integration tests
+      env:
+        RSMATRIX_INTEGRATION_URL: http://127.0.0.1:8008
+        RSMATRIX_RUST_PEER: ${{ github.workspace }}/src/RSMatrix.IntegrationTests/RustPeer/target/release/rust-peer
+      run: dotnet run --no-build --configuration Release --project src/RSMatrix.IntegrationTests/RSMatrix.IntegrationTests.csproj
+
+    - name: Synapse logs on failure
+      if: failure() && steps.synapse.outcome == 'success'
+      run: bash src/RSMatrix.IntegrationTests/Homeserver/matrix-test-server.sh logs

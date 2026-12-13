@@ -1,10 +1,18 @@
 # End-to-end encryption
 
 > [!WARNING]
-> The encryption code was written by AI, from the Matrix specification. It has been tested locally against a Synapse server and against matrix-rust-sdk, the SDK behind Element X.
-> I personally do not use encrypted rooms, so my testing is limited.
+> The encryption code was written by AI from the Matrix specification and has not been independently audited. It is tested locally against Synapse and against matrix-rust-sdk, the SDK behind Element X.
+> I personally do not use encrypted rooms, so my real-world testing is limited. If you need audited end-to-end encryption for sensitive conversations, use a client built on matrix-rust-sdk/vodozemac.
 
-RSMatrix implements Olm and Megolm in C#, with no native libraries.
+RSMatrix implements the Olm and Megolm protocols in pure C#, with no native libraries.
+
+## Why pure C# instead of vodozemac
+
+[vodozemac](https://github.com/matrix-org/vodozemac) is Matrix's reference Olm/Megolm library, written in Rust and independently audited. Wrapping it for a .NET SDK means writing and maintaining FFI bindings (there are no maintained .NET bindings) and cross-compiling and shipping native binaries for every OS and architecture.
+
+Staying in pure .NET keeps RSMatrix a single managed NuGet package with zero native packaging overhead. The underlying cryptographic primitives (AES, SHA-256, HKDF, HMAC, Curve25519, Ed25519) come from .NET's `System.Security.Cryptography` and `BouncyCastle.Cryptography`; RSMatrix implements the Olm/Megolm protocol state machine and wire format on top of them.
+
+The trade-off are fine for my casual use, while high-stakes use is better served by an audited stack.
 
 ## Requirements
 
@@ -13,9 +21,17 @@ Encrypted rooms only work between devices verified with the account's encryption
 `client.EncryptionState` tells where the client currently stands:
 
 - `NoStore`: no store directory, no encryption (we have to store the keys somewhere).
-- `AccountNotSetUp`: the account has no encryption keys yet. `SetUpEncryptionAsync()` to create them (careful, this returns the generated recovery key!).
+- `AccountNotSetUp`: the account has no encryption keys yet. `SetUpEncryptionAsync()` creates them along with a server-side key backup and returns the generated recovery key.
 - `DeviceNotVerified`: the account has keys, but this device isn't verified with them.
 - `Operational`: encrypted rooms work.
+
+## Key backup and recovery keys
+
+`SetUpEncryptionAsync()` and `ResetEncryptionAsync(password)` set up a server-side key backup (`m.megolm_backup.v1.curve25519-aes-sha2`). Verified devices upload new room keys in batches, and a newly verified device restores older keys from the backup automatically after verification, so it can read messages from before it signed in.
+
+Some accounts created in other clients have cross-signing keys without a recovery key. `client.HasRecoveryKey` tells whether one exists, and `client.CreateRecoveryKeyAsync()` creates or replaces the recovery key on a verified device without resetting the account's keys or losing history.
+
+If the recovery key is lost and no verified device is left, `ResetEncryptionAsync(password)` replaces the account's keys and server backup, and returns a new recovery key. Other devices then need to be verified again, and other users see that the keys changed.
 
 ## Verifying a new device
 
@@ -51,14 +67,12 @@ case Request { Value: DeviceVerificationRequest request }:
     break;
 ```
 
-If the recovery key is lost and no verified device is left, `ResetEncryptionAsync(password)` replaces the account's keys and returns a new recovery key. Other devices then need to be verified again, and other users see that the keys changed.
-
 When another client sets up or resets the account's encryption, `client.Updates` reports `EncryptionChanged` with the new state.
 
 `ClientIssue` updates report what goes wrong while the client keeps running: messages it could not decrypt, devices that can't read our encrypted messages, and changed identities of other users.
 
 ## Not supported
 
-- A new device can't read messages from before it was verified (Key backup on the server is not supported).
 - Asking other devices for missing message keys.
+- Sharing room history with newly invited users (`m.room_key_bundle`).
 - Verifying other users. When someone's keys change, we report an issue through the Updates channel once.
