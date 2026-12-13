@@ -1,6 +1,6 @@
 # RSMatrix
 
-[![NuGet](https://img.shields.io/nuget/v/RSMatrix)](https://www.nuget.org/packages/RSMatrix) [![Build](https://github.com/rschili/RSMatrix/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/rschili/RSMatrix/actions/workflows/ci.yml)
+[![NuGet](https://img.shields.io/nuget/v/RSMatrix)](https://www.nuget.org/packages/RSMatrix) [![Build](https://github.com/rschili/RSMatrix/actions/workflows/ci.yml/badge.svg)](https://github.com/rschili/RSMatrix/actions/workflows/ci.yml)
 
 A .NET library for the [Matrix](https://matrix.org) chat protocol, and a desktop chat app built on it.
 
@@ -49,9 +49,9 @@ For now I'm keeping the SDK and desktop app versions in sync.
 
 ## Testing
 
-`make test` runs server-free unit tests used by CI.
+`make test` runs the server-free SDK unit tests and `make test-desktop` runs the desktop unit tests.
 
-I also have integration tests against a local Synapse homeserver (requires Podman):
+Integration tests run against a disposable Synapse homeserver (requires Podman or Docker):
 
 ```sh
 make matrix-up
@@ -61,8 +61,7 @@ make matrix-down               # removes the server and all its data
 
 See [local homeserver notes](src/RSMatrix.IntegrationTests/Homeserver/README.md) for details.
 
-Some optional encryption tests use a small peer app built on [matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk) (the SDK behind Element X).
-With Rust installed, the Make targets build it through cargo and run these tests too; without it they are skipped.
+Encryption interop tests use a small peer app built on [matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk) (the SDK behind Element X). With Rust installed, the Make targets build it through cargo and run these tests too; without it they are skipped. CI runs all unit, integration, and `matrix-rust-sdk` interop tests on pull requests.
 
 ## License
 
