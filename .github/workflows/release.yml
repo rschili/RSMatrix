@@ -1,0 +1,80 @@
+name: release
+
+on:
+  workflow_dispatch:
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment: release
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v7
+      with:
+        fetch-depth: 0
+
+    - name: Install .NET
+      uses: actions/setup-dotnet@v6
+      with:
+        dotnet-version: 11.0.x
+
+    - name: Check version and release notes
+      id: meta
+      run: |
+        set -euo pipefail
+        version=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' src/Directory.Build.props)
+        test -n "$version" || { echo "No <Version> in src/Directory.Build.props." >&2; exit 1; }
+        if git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
+          echo "Tag v$version already exists. Bump <Version> in src/Directory.Build.props first." >&2
+          exit 1
+        fi
+
+        make release-notes
+        if [[ ! -s artifacts/changelog-section.md ]]; then
+          echo "No ## [$version] section found in CHANGELOG.md." >&2
+          exit 1
+        fi
+
+        last_release=$(git describe --tags --abbrev=0 --match 'v*' --exclude "v$version" 2>/dev/null || true)
+        if [[ -z "$last_release" ]] || ! git diff --quiet "$last_release" HEAD -- src/RSMatrix docs/sdk.md; then
+          sdk_changed=true
+        else
+          sdk_changed=false
+        fi
+
+        echo "version=$version" >> "$GITHUB_OUTPUT"
+        echo "sdk_changed=$sdk_changed" >> "$GITHUB_OUTPUT"
+        echo "Releasing v$version (SDK changed: $sdk_changed)"
+
+    - name: Build desktop packages
+      run: make appimage windows-zip mac-zip
+
+    - name: NuGet login
+      id: nuget-login
+      if: steps.meta.outputs.sdk_changed == 'true'
+      uses: NuGet/login@v1
+      with:
+        user: rschili
+
+    - name: Push SDK to NuGet
+      if: steps.meta.outputs.sdk_changed == 'true'
+      env:
+        NUGET_KEY: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
+      run: make nuget-push
+
+    - name: Create GitHub release
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        VERSION: ${{ steps.meta.outputs.version }}
+      run: |
+        gh release create "v$VERSION" \
+          "artifacts/appimage/RSMatrix-$VERSION-x86_64.AppImage" \
+          "artifacts/windows/RSMatrix-$VERSION-win-x64.zip" \
+          "artifacts/macos/RSMatrix-$VERSION-osx-arm64.zip" \
+          --target "$GITHUB_SHA" \
+          --title "RSMatrix $VERSION" \
+          --notes-file artifacts/release-notes.md

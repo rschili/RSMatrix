@@ -146,7 +146,7 @@ nuget-key-check:
 nuget-push: clean-release release-notes
 	@# MSBuild reads environment variables as properties; on the command line, commas and semicolons would split the text.
 	PackageReleaseNotes="$$(cat $(CHANGELOG_SECTION))" dotnet pack src/RSMatrix --configuration Release
-	dotnet nuget push src/RSMatrix/bin/Release/*.nupkg --api-key $(NUGET_KEY) --source https://api.nuget.org/v3/index.json --skip-duplicate
+	dotnet nuget push src/RSMatrix/bin/Release/*.nupkg --api-key "$$NUGET_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
 
 # Publishes the desktop app as a GitHub release, tagged v<version> on the current commit, and the SDK to NuGet when it
 # changed since the last release. Safe to run again after a failure: NuGet skips a version it already has.
