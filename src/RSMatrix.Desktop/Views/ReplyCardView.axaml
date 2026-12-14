@@ -18,8 +18,8 @@
             <TextBlock Classes="caption tertiary" VerticalAlignment="Center"
                        Text="{Binding TimeText}" ToolTip.Tip="{Binding Message.FullTimeText}" />
           </StackPanel>
-          <Button Grid.Column="1" Classes="link" FontSize="{DynamicResource FontSizeCaption}" Content="Jump"
-                  VerticalAlignment="Center" Command="{Binding JumpCommand}" />
+          <Button Grid.Column="1" Classes="accent" FontSize="{DynamicResource FontSizeCaption}" Padding="10,3" MinHeight="0"
+                  Content="Jump" VerticalAlignment="Center" Command="{Binding JumpCommand}" />
         </Grid>
         <ScrollViewer MaxHeight="260" HorizontalScrollBarVisibility="Disabled">
           <StackPanel Spacing="2">

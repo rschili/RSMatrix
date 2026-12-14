@@ -9,7 +9,7 @@
     <DefaultItemExcludes>$(DefaultItemExcludes);RustPeer/**</DefaultItemExcludes>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="TUnit" Version="1.87.12" />
+    <PackageReference Include="TUnit" Version="1.93.0" />
     <ProjectReference Include="../RSMatrix/RSMatrix.csproj" />
   </ItemGroup>
 </Project>

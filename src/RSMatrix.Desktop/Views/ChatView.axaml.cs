@@ -408,18 +408,63 @@ public partial class ChatView : UserControl
             e.Cancel = true;
     }
 
+    internal void FocusOnWindowActivated(IInputElement? previousFocus)
+    {
+        if (FindTopDialog() is { } dialog)
+        {
+            if (MainWindow.CanRestoreFocus(previousFocus, dialog))
+                previousFocus!.Focus();
+            else
+                dialog.Focus();
+            return;
+        }
+        if (Viewer.IsVisible)
+        {
+            if (MainWindow.CanRestoreFocus(previousFocus, Viewer))
+                previousFocus!.Focus();
+            else
+                Viewer.Focus();
+            return;
+        }
+        if (_viewModel?.Threads.IsOpen == true || _viewModel?.PinnedMessages.IsOpen == true || PresenceButton.Flyout?.IsOpen == true)
+        {
+            if (MainWindow.CanRestoreFocus(previousFocus))
+                previousFocus!.Focus();
+            return;
+        }
+        if (Composer.IsEffectivelyVisible && Composer.IsEffectivelyEnabled)
+            Composer.Focus();
+    }
+
     /// <summary>While a dialog is open, the focus goes back there, so Esc still closes it.</summary>
     private void OnComposerFocusRequested()
     {
+        if (TopLevel.GetTopLevel(this) is Window { IsActive: false })
+            return;
+        if (TopLevel.GetTopLevel(this) is MainWindow { HasOverlay: true })
+            return;
+        if (FindTopDialog() is { } dialog)
+        {
+            dialog.Focus();
+            return;
+        }
+        if (Viewer.IsVisible)
+        {
+            Viewer.Focus();
+            return;
+        }
+        if (Composer.IsEffectivelyVisible && Composer.IsEffectivelyEnabled)
+            Composer.Focus();
+    }
+
+    private Control? FindTopDialog()
+    {
         for (var i = DialogHosts.Children.Count - 1; i >= 0; i--)
         {
-            if (DialogHosts.Children[i] is ContentControl { Presenter.Child: { } dialog })
-            {
-                dialog.Focus();
-                return;
-            }
+            if (DialogHosts.Children[i] is ContentControl { Content: not null, Presenter.Child: { } dialog })
+                return dialog;
         }
-        Composer.Focus();
+        return null;
     }
 
     /// <summary>The suggestions follow the caret, which also moves while typing.</summary>

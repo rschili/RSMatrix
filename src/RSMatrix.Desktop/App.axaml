@@ -101,12 +101,7 @@
   </Application.Resources>
 
   <Application.Styles>
-    <FluentTheme>
-      <FluentTheme.Palettes>
-        <ColorPaletteResources x:Key="Light" Accent="#3366CC" RegionColor="#FFFFFF" />
-        <ColorPaletteResources x:Key="Dark" Accent="#6F9BF2" RegionColor="#17191C" />
-      </FluentTheme.Palettes>
-    </FluentTheme>
+    <Fluent2Theme />
     <StyleInclude Source="/Styles/AppStyles.axaml" />
   </Application.Styles>
 </Application>
