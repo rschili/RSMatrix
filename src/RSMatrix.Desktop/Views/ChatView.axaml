@@ -781,13 +781,16 @@
     </Panel>
 
     <controls:HoverCard x:Name="Card">
-      <ContentControl Content="{Binding}">
+      <ContentControl x:Name="CardContent" Content="{Binding}">
         <ContentControl.DataTemplates>
           <DataTemplate DataType="vm:MemberViewModel">
             <views:UserCardView />
           </DataTemplate>
           <DataTemplate DataType="vm:RoomViewModel">
             <views:RoomCardView />
+          </DataTemplate>
+          <DataTemplate DataType="vm:ReplyCardViewModel">
+            <views:ReplyCardView />
           </DataTemplate>
         </ContentControl.DataTemplates>
       </ContentControl>

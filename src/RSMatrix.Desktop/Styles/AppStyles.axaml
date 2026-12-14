@@ -486,7 +486,7 @@
   <Style Selector="Border.message.pinned">
     <Setter Property="Background" Value="{DynamicResource MessageHoverBrush}" />
   </Style>
-  <Style Selector="Border.message.highlighted">
+  <Style Selector="Border.message.highlighted, Border.threadRoot.highlighted">
     <Setter Property="Background" Value="{DynamicResource MessageHighlightBrush}" />
   </Style>
 
@@ -535,6 +535,20 @@
     <Setter Property="Stroke" Value="{DynamicResource QuoteBarBrush}" />
     <Setter Property="StrokeThickness" Value="2" />
     <Setter Property="VerticalAlignment" Value="Bottom" />
+  </Style>
+  <Style Selector="Button.replyPreview">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="HorizontalAlignment" Value="Left" />
+    <Setter Property="HorizontalContentAlignment" Value="Left" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Button.replyPreview:pointerover /template/ ContentPresenter#PART_ContentPresenter, Button.replyPreview:pressed /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+  </Style>
+  <Style Selector="Button.replyPreview:pointerover TextBlock, Button.replyPreview.hoverCardOpen TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
   </Style>
   <Style Selector="Button.threadSummary">
     <Setter Property="Background" Value="Transparent" />

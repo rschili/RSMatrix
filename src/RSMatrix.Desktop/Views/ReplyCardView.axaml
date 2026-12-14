@@ -1,0 +1,35 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:RSMatrix.Desktop.ViewModels"
+             xmlns:controls="using:RSMatrix.Desktop.Controls"
+             x:Class="RSMatrix.Desktop.Views.ReplyCardView"
+             x:DataType="vm:ReplyCardViewModel">
+  <Border Classes="hoverCard" MinWidth="260" MaxWidth="420">
+    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+      <controls:AvatarView Width="28" Height="28" VerticalAlignment="Top" Margin="0,2,0,0"
+                           DisplayName="{Binding Message.Sender.DisplayName}" ColorSeed="{Binding Message.Sender.UserId}"
+                           AvatarUrl="{Binding Message.Sender.AvatarUrl}" />
+      <StackPanel Grid.Column="1" Spacing="4">
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+          <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+            <TextBlock FontWeight="SemiBold" Text="{Binding Message.Sender.DisplayName}" MaxWidth="200"
+                       TextTrimming="CharacterEllipsis"
+                       Foreground="{Binding Message.Sender.UserId, Converter={x:Static controls:AvatarView.ColorBrushConverter}}" />
+            <TextBlock Classes="caption tertiary" VerticalAlignment="Center"
+                       Text="{Binding TimeText}" ToolTip.Tip="{Binding Message.FullTimeText}" />
+          </StackPanel>
+          <Button Grid.Column="1" Classes="link" FontSize="{DynamicResource FontSizeCaption}" Content="Jump"
+                  VerticalAlignment="Center" Command="{Binding JumpCommand}" />
+        </Grid>
+        <ScrollViewer MaxHeight="260" HorizontalScrollBarVisibility="Disabled">
+          <StackPanel Spacing="2">
+            <controls:MessageDocumentView Document="{Binding Message.Content}"
+                                          Classes.notice="{Binding Message.IsNotice}"
+                                          Classes.deleted="{Binding Message.IsDeleted}" />
+            <TextBlock Classes="caption tertiary" Text="(edited)" IsVisible="{Binding Message.IsEdited}" />
+          </StackPanel>
+        </ScrollViewer>
+      </StackPanel>
+    </Grid>
+  </Border>
+</UserControl>

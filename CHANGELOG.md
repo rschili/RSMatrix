@@ -4,6 +4,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+- Desktop app: hovering a reply preview shows the full referenced message in a card, and clicking it jumps to and highlights the message (including in threads and older history).
+
 ### Fixed
 - Newly created spaces now set `events_default` to 100 as intended, keeping regular members from posting timeline events in them.
 - Desktop app: being removed or banned from a space now shows a banner naming the space and who removed you, matching regular rooms.

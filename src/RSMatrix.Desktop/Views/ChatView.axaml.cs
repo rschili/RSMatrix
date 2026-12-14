@@ -36,6 +36,8 @@ public partial class ChatView : UserControl
         AddHandler(RichTextBlock.LinkClickedEvent, OnLinkClicked);
         PinnedPopupBorder.AddHandler(MediaImageView.ViewRequestedEvent, OnPinnedImageViewRequested);
         PinnedPopupBorder.AddHandler(RichTextBlock.LinkClickedEvent, OnPinnedLinkClicked);
+        CardContent.AddHandler(MediaImageView.ViewRequestedEvent, OnCardImageViewRequested);
+        CardContent.AddHandler(RichTextBlock.LinkClickedEvent, OnCardLinkClicked);
         Composer.AddHandler(TextBox.PastingFromClipboardEvent, OnComposerPasting);
         Composer.PropertyChanged += OnComposerPropertyChanged;
         Composer.LostFocus += (_, _) => _viewModel?.SelectedConversation?.CloseMentionSuggestions();
@@ -46,6 +48,7 @@ public partial class ChatView : UserControl
             ChatUser user => _viewModel?.GetUserCard(user),
             ChatViewModel chat => chat.GetOwnCard(),
             RoomViewModel room => room,
+            MessageViewModel message => _viewModel?.GetReplyCard(message),
             _ => null,
         };
         AddHandler(DoubleTappedEvent, OnUserDoubleTapped);
@@ -277,6 +280,21 @@ public partial class ChatView : UserControl
     {
         if (_viewModel != null)
             _viewModel.PinnedMessages.IsOpen = false;
+        OnImageViewRequested(sender, e);
+    }
+
+    private void OnCardLinkClicked(object? sender, LinkClickedEventArgs e)
+    {
+        if (_viewModel?.OpenRoomLink(e.Link) == true)
+        {
+            Card.CloseCard();
+            e.Handled = true;
+        }
+    }
+
+    private void OnCardImageViewRequested(object? sender, RoutedEventArgs e)
+    {
+        Card.CloseCard();
         OnImageViewRequested(sender, e);
     }
 

@@ -586,13 +586,11 @@ public sealed partial class RoomViewModel : ConversationViewModel
             thread.RefreshTimes();
     }
 
-    private static readonly TimeSpan HighlightDuration = TimeSpan.FromSeconds(2);
-
     /// <summary>
     /// Shows a message of the main timeline, like a search result: scrolls to it when it's loaded, otherwise replaces
     /// the loaded messages with the ones around it. Newer messages then load as the reader scrolls down.
     /// </summary>
-    internal async Task JumpToMessageAsync(string eventId)
+    internal override async Task JumpToMessageAsync(string eventId)
     {
         var request = ++_jumpRequest;
         if (Timeline.Messages.Find(eventId) is { } loaded && Timeline.Items.Contains(loaded))
@@ -634,20 +632,6 @@ public sealed partial class RoomViewModel : ConversationViewModel
         _threadRepliesWhileAway.AddRange(messages.Where(m => m.ThreadRootId != null));
         if (Timeline.Messages.Find(eventId) is { } target)
             ScrollTo(target);
-    }
-
-    private void ScrollTo(MessageViewModel message)
-    {
-        IsAtNewest = false;
-        ScrollTarget = message;
-        _ = HighlightAsync(message);
-    }
-
-    private static async Task HighlightAsync(MessageViewModel message)
-    {
-        message.IsHighlighted = true;
-        await Task.Delay(HighlightDuration);
-        message.IsHighlighted = false;
     }
 
     internal override void ShowNewest()

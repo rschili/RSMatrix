@@ -2269,6 +2269,14 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     internal MemberViewModel GetOwnCard()
         => new(new ChatMember(CurrentUser, IsInvited: false, _session.CurrentUserPresence), _getNow, this);
 
+    /// <summary>The preview card for a referenced message. Null when hidden by a filter or there's no open conversation.</summary>
+    internal ReplyCardViewModel? GetReplyCard(MessageViewModel target)
+    {
+        if (SelectedConversation is not { } conversation || target.IsCollapsedByFilter || target.IsHiddenCompletely)
+            return null;
+        return new ReplyCardViewModel(target, GetToday(), () => _ = conversation.JumpToMessageAsync(target.EventId));
+    }
+
     private async Task LoadUserCardAsync(MemberViewModel card, RoomViewModel room)
     {
         try
