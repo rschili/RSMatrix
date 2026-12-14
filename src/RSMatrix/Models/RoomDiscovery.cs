@@ -202,6 +202,8 @@ public sealed class RoomDirectoryPage
     internal static Task<RoomDirectoryPage> LoadAsync(MatrixClient client, string? searchTerm, string? server, RoomDirectoryKind kind,
         int limit, string? since, CancellationToken cancellationToken)
     {
+        if (!Enum.IsDefined(kind))
+            throw new ArgumentOutOfRangeException(nameof(kind));
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit);
         return FetchAsync(client, searchTerm, server, kind, limit, since, cancellationToken);
     }
@@ -344,7 +346,7 @@ public sealed class SpaceDirectoryPage
     internal static Task<SpaceDirectoryPage> LoadAsync(MatrixClient client, MatrixId spaceId, int? maxDepth,
         bool suggestedOnly, int limit, CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(spaceId);
+        MatrixId.RequireKind(spaceId, IdKind.Room);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit);
         if (maxDepth < 0)
             throw new ArgumentOutOfRangeException(nameof(maxDepth), "Depth cannot be negative.");

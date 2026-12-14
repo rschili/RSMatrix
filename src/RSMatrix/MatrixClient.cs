@@ -599,7 +599,7 @@ public sealed class MatrixClient : IAsyncDisposable
     /// </summary>
     public Task IgnoreUserAsync(MatrixId userId, CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(userId);
+        MatrixId.RequireKind(userId, IdKind.User);
         if (userId.Equals(CurrentUser.UserId))
             throw new ArgumentException("Users can't ignore themselves.", nameof(userId));
         return ChangeIgnoredUsersAsync(userId, ignore: true, cancellationToken);
@@ -611,7 +611,7 @@ public sealed class MatrixClient : IAsyncDisposable
     /// </summary>
     public Task UnignoreUserAsync(MatrixId userId, CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(userId);
+        MatrixId.RequireKind(userId, IdKind.User);
         return ChangeIgnoredUsersAsync(userId, ignore: false, cancellationToken);
     }
 
@@ -1364,7 +1364,7 @@ public sealed class MatrixClient : IAsyncDisposable
     /// </summary>
     public async Task<Room> GetOrCreateDirectRoomAsync(MatrixId userId, CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(userId);
+        MatrixId.RequireKind(userId, IdKind.User);
         if (FindDirectRoom(userId) is { } existing)
             return existing;
 
@@ -1417,6 +1417,7 @@ public sealed class MatrixClient : IAsyncDisposable
         IReadOnlyList<MatrixId>? allowedRoomIds = null, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        MatrixId.RequireKind(invite, IdKind.User);
         if (alias != null && (alias.Length == 0 || alias.IndexOfAny(['#', ':']) >= 0))
             throw new ArgumentException("Pass the address without # and server, like \"rsmatrix\".", nameof(alias));
         if (encrypted && Encryption == null)
@@ -1480,6 +1481,7 @@ public sealed class MatrixClient : IAsyncDisposable
         IReadOnlyList<MatrixId>? allowedRoomIds = null, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        MatrixId.RequireKind(invite, IdKind.User);
         if (alias != null && (alias.Length == 0 || alias.IndexOfAny(['#', ':']) >= 0))
             throw new ArgumentException("Pass the address without # and server, like \"rsmatrix\".", nameof(alias));
 

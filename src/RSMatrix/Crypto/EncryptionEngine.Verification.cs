@@ -105,9 +105,10 @@ internal sealed partial class EncryptionEngine
         }
     }
 
-    internal Task SendToDeviceAsync(string type, IEnumerable<DeviceKeys> devices, JsonObject content)
+    internal Task SendToDeviceAsync(string type, IEnumerable<DeviceKeys> devices, JsonObject content,
+        CancellationToken cancellationToken = default)
         => RequestAsync($"Sending {type}", SendToDevicePath(type),
-            HttpMethod.Put, CreateToDeviceBody(devices.Select(d => (d, content))), retry: true);
+            HttpMethod.Put, CreateToDeviceBody(devices.Select(d => (d, content))), retry: true, cancellationToken);
 
     /// <summary>
     /// Verification messages between the account's own devices: requests to verify another device, and the messages of
@@ -203,14 +204,15 @@ internal sealed partial class EncryptionEngine
     internal async Task<DeviceVerification> AcceptVerificationRequestAsync(DeviceVerificationRequest request, CancellationToken cancellationToken)
     {
         DeviceVerification verification;
-        await _lock.WaitAsync(_http.CancellationToken).ConfigureAwait(false);
+        using var linked = HttpClientHelper.Link(_http, cancellationToken);
+        await _lock.WaitAsync(linked?.Token ?? _http.CancellationToken).ConfigureAwait(false);
         try
         {
             if (request.Expired.IsCancellationRequested || _verificationRequest != request)
                 throw new InvalidOperationException("The verification request expired.");
             if (_verification != null)
                 throw new InvalidOperationException("Another verification runs.");
-            var (identity, _, _) = await QueryOwnIdentityAsync().ConfigureAwait(false);
+            var (identity, _, _) = await QueryOwnIdentityAsync(cancellationToken).ConfigureAwait(false);
             if (identity == null || !_store.Data.Secrets.TryGetValue(SelfSigningSecretName, out var selfSigningKey) ||
                 !CrossSigning.MatchesIdentity(identity, SelfSigningSecretName, selfSigningKey))
                 throw new InvalidOperationException("This device can no longer verify other devices: the account's keys changed.");
@@ -245,7 +247,7 @@ internal sealed partial class EncryptionEngine
             ["transaction_id"] = request.TransactionId,
             ["code"] = "m.user",
             ["reason"] = reason ?? "The user declined the verification."
-        }).WaitAsync(cancellationToken).ConfigureAwait(false);
+        }, cancellationToken).ConfigureAwait(false);
         Logger.LogInformation("Declined the verification request of device {DeviceId}.", request.DeviceId);
     }
 

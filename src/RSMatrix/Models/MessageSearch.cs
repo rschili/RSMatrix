@@ -58,6 +58,8 @@ public sealed class MessageSearchPage
         int limit, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(searchTerm);
+        if (!Enum.IsDefined(order))
+            throw new ArgumentOutOfRangeException(nameof(order));
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit);
         var request = new SearchRequest
         {

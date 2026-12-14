@@ -81,7 +81,7 @@ public sealed class NotificationSettings
     /// </summary>
     public async Task MuteUserAsync(MatrixId userId, CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(userId);
+        MatrixId.RequireKind(userId, IdKind.User);
         if (_client.CurrentUser?.UserId.Equals(userId) == true)
             throw new ArgumentException("Users can't mute themselves.", nameof(userId));
         var oldRules = _client.PushRules.GetSenderMuteRules(userId.Full).ToList();
@@ -104,7 +104,7 @@ public sealed class NotificationSettings
     /// <summary>Lets messages from <paramref name="userId"/> notify again. Returns once the sync has the change.</summary>
     public async Task UnmuteUserAsync(MatrixId userId, CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(userId);
+        MatrixId.RequireKind(userId, IdKind.User);
         var oldRules = _client.PushRules.GetSenderMuteRules(userId.Full).ToList();
         if (oldRules.Count == 0)
             return;

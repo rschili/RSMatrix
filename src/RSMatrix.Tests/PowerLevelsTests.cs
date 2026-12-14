@@ -138,19 +138,25 @@ public class PowerLevelsTests
     }
 
     [Test]
-    public async Task SetPowerLevels_SendsTheEditedCopy_AndKeepsUnknownFields()
+    public async Task SetPowerLevels_SendsTheEditedCopy_KeepsUnknownFields_AndWaitsForSync()
     {
         using var context = await SyncedAsync(Create("10"),
             PowerLevels("""{"users":{"@bot:example.org":100},"kick":"50","notifications":{"room":50,"org.example.custom":10},"org.example.extra":true}"""));
         var room = context.Room();
 
-        await room.SetPowerLevelsAsync(room.PowerLevels with
+        var setting = room.SetPowerLevelsAsync(room.PowerLevels with
         {
             Invite = 50,
             Users = room.PowerLevels.Users.SetItem(UserId.Parse("@alice:example.org"), 50),
         });
+        for (var i = 0; i < 100 && context.Requests.Count == 0; i++)
+            await Task.Delay(20);
+        await Assert.That(setting.IsCompleted).IsFalse();
 
         var (path, body) = context.Requests.Single();
+        await context.Process(RoomSync(timeline: [PowerLevels(body, "$sent")]));
+        await setting;
+
         await Assert.That(path).IsEqualTo("/_matrix/client/v3/rooms/%21room%3Aexample.org/state/m.room.power_levels/");
         using var sent = JsonDocument.Parse(body);
         var content = sent.RootElement;
@@ -160,5 +166,25 @@ public class PowerLevelsTests
         await Assert.That(content.GetProperty("users").GetProperty("@bot:example.org").GetInt64()).IsEqualTo(100);
         await Assert.That(content.GetProperty("notifications").GetProperty("org.example.custom").GetInt64()).IsEqualTo(10);
         await Assert.That(content.GetProperty("org.example.extra").GetBoolean()).IsTrue();
+        await Assert.That(room.PowerLevels.Invite).IsEqualTo(50);
+    }
+
+    [Test]
+    public async Task PowerLevels_AndPermissions_CompareByValue()
+    {
+        using var first = await SyncedAsync(Create("12", "@alice:example.org"),
+            PowerLevels("""{"users":{"@bot:example.org":50},"events":{"m.room.name":60},"org.example.a":1}""", "$p1"));
+        using var second = await SyncedAsync(Create("12", "@alice:example.org"),
+            PowerLevels("""{"users":{"@bot:example.org":50},"events":{"m.room.name":60},"org.example.b":2}""", "$p2"));
+        using var different = await SyncedAsync(Create("12", "@alice:example.org"),
+            PowerLevels("""{"users":{"@bot:example.org":50,"@bob:example.org":25},"events":{"m.room.name":60}}""", "$p3"));
+
+        await Assert.That(first.Room().PowerLevels).IsEqualTo(second.Room().PowerLevels);
+        await Assert.That(first.Room().PowerLevels.GetHashCode()).IsEqualTo(second.Room().PowerLevels.GetHashCode());
+        await Assert.That(first.Room().Permissions).IsEqualTo(second.Room().Permissions);
+        await Assert.That(first.Room().Permissions.GetHashCode()).IsEqualTo(second.Room().Permissions.GetHashCode());
+
+        await Assert.That(first.Room().PowerLevels).IsNotEqualTo(different.Room().PowerLevels);
+        await Assert.That(first.Room().Permissions).IsNotEqualTo(different.Room().Permissions);
     }
 }
