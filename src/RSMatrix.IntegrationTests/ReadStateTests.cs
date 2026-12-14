@@ -117,7 +117,7 @@ public class ReadStateTests
         var alice = await server.LoginClientAsync(await server.RegisterUserAsync("alice"));
         var bob = await server.LoginClientAsync(await server.RegisterUserAsync("bob"));
 
-        var aliceRoom = await alice.CreateRoomAsync("Thread Room", isPublic: true, cancellationToken: ct);
+        var aliceRoom = await alice.CreateRoomAsync("Thread Room", joinRule: JoinRule.Public, cancellationToken: ct);
         var bobRoom = await bob.JoinRoomAsync(aliceRoom.RoomId.Full, ct);
 
         var rootId = await aliceRoom.SendMessageAsync("Thread root", cancellationToken: ct);
@@ -152,7 +152,7 @@ public class ReadStateTests
         var bobUser = await server.RegisterUserAsync("bob");
         var bob = await server.LoginClientAsync(bobUser, bobStore);
 
-        var aliceRoom = await alice.CreateRoomAsync("Multi Thread Room", isPublic: true, cancellationToken: ct);
+        var aliceRoom = await alice.CreateRoomAsync("Multi Thread Room", joinRule: JoinRule.Public, cancellationToken: ct);
         var bobRoom = await bob.JoinRoomAsync(aliceRoom.RoomId.Full, ct);
 
         var root1 = await aliceRoom.SendMessageAsync("Root one", cancellationToken: ct);
@@ -224,7 +224,7 @@ public class ReadStateTests
         await AcceptInviteAsync(bob, aliceRoom.RoomId.Full, ct);
         var bobRoom = (await ReceiveUpdateAsync<RoomChanged>(bob, c => c.Room.RoomId.Equals(aliceRoom.RoomId) && c.Room.IsJoined, ct)).Room;
         await ReceiveUpdateAsync<RoomChanged>(alice,
-            c => c.Room.RoomId.Equals(aliceRoom.RoomId) && aliceRoom.Users.TryGetValue(bob.CurrentUser.UserId.Full, out var u) && u.Membership == Membership.Join, ct);
+            c => c.Room.RoomId.Equals(aliceRoom.RoomId) && aliceRoom.Users.TryGetValue(bob.CurrentUser.UserId, out var u) && u.Membership == Membership.Join, ct);
 
         var rootId = await aliceRoom.SendMessageAsync("Encrypted root", cancellationToken: ct);
         var replyId = await aliceRoom.SendMessageAsync("Encrypted reply", threadRootId: rootId, cancellationToken: ct);

@@ -44,7 +44,7 @@ public class HistoryTests
         await Assert.That(context.Requests.Single().Path).Contains("filter=%7B%22lazy_load_members%22%3Atrue%7D");
         await Assert.That(history.Single().Sender.DisplayName).IsEqualTo("Bob");
         await Assert.That(history.Single().Sender.AvatarUrl).IsEqualTo("mxc://example.org/bob");
-        await Assert.That(context.Room().Users["@bob:example.org"].Membership).IsNull();
+        await Assert.That(context.Room().Users[UserId.Parse("@bob:example.org")].Membership).IsNull();
     }
 
     [Test]
@@ -180,7 +180,7 @@ public class HistoryTests
         Serve(context,
             ("/event/%24target", Text("$target", "target")),
             ("/event/%24reaction", Reaction("$reaction", "$target", "👍")));
-        var target = await reply.GetReplyToAsync();
+        var target = await reply.ReplyTo!.GetAsync();
         await Assert.That(target!.Body).IsEqualTo("target");
         await Assert.That(target.HasAllReactions).IsFalse();
         await Assert.That(room.Cache.Find("$target")).IsNull();

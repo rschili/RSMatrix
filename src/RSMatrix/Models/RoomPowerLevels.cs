@@ -13,7 +13,7 @@ namespace RSMatrix.Models;
 public sealed record RoomPowerLevels
 {
     /// <summary>Levels of the users listed by ID. Everyone else has <see cref="UsersDefault"/>.</summary>
-    public ImmutableDictionary<string, long> Users { get; init; } = ImmutableDictionary<string, long>.Empty.WithComparers(StringComparer.Ordinal);
+    public ImmutableDictionary<MatrixId, long> Users { get; init; } = ImmutableDictionary<MatrixId, long>.Empty;
     public long UsersDefault { get; init; }
     /// <summary>The level to send messages, reactions and other events that aren't state.</summary>
     public long EventsDefault { get; init; }
@@ -33,13 +33,13 @@ public sealed record RoomPowerLevels
     /// The room's creators in room version 12 and later. They aren't listed in <see cref="Users"/>, rank above every
     /// level, and nobody can change that. Empty in older rooms, where creators are ordinary users.
     /// </summary>
-    public ImmutableHashSet<string> Creators { get; internal init; } = ImmutableHashSet<string>.Empty.WithComparer(StringComparer.Ordinal);
+    public ImmutableHashSet<MatrixId> Creators { get; internal init; } = ImmutableHashSet<MatrixId>.Empty;
 
     /// <summary>The event's content, so saving keeps fields this type doesn't hold.</summary>
     internal JsonElement? Content { get; init; }
 
     /// <summary>The user's level. Creators get <see cref="long.MaxValue"/>, above any level a room can set.</summary>
-    public long GetLevel(string userId)
+    public long GetLevel(MatrixId userId)
     {
         ArgumentNullException.ThrowIfNull(userId);
         if (Creators.Contains(userId))
@@ -51,8 +51,9 @@ public sealed record RoomPowerLevels
     /// The user's role, named as the spec suggests: admins may change power levels, moderators may change room
     /// settings (<see cref="StateDefault"/>).
     /// </summary>
-    public RoomRole GetRole(string userId)
+    public RoomRole GetRole(MatrixId userId)
     {
+        ArgumentNullException.ThrowIfNull(userId);
         if (Creators.Contains(userId))
             return RoomRole.Creator;
         var level = GetLevel(userId);
@@ -64,31 +65,31 @@ public sealed record RoomPowerLevels
     internal long GetRequiredLevel(string eventType, bool isState)
         => Events.TryGetValue(eventType, out var level) ? level : isState ? StateDefault : EventsDefault;
 
-    internal bool CanSendState(string userId, string eventType)
+    internal bool CanSendState(MatrixId userId, string eventType)
         => GetLevel(userId) >= GetRequiredLevel(eventType, isState: true);
 
     /// <param name="isEncrypted">Messages and reactions in encrypted rooms are sent as m.room.encrypted, so that type's level counts.</param>
-    internal RoomPermissions GetPermissions(string userId, bool isEncrypted)
+    internal RoomPermissions GetPermissions(MatrixId userId, bool isEncrypted)
     {
         var level = GetLevel(userId);
         bool May(string eventType, bool isState = false) => level >= GetRequiredLevel(eventType, isState);
-        return new RoomPermissions(
-            SendMessages: May(isEncrypted ? "m.room.encrypted" : "m.room.message"),
-            SendReactions: May(isEncrypted ? "m.room.encrypted" : "m.reaction"),
-            Invite: level >= Invite,
-            DeleteOthersMessages: level >= Redact && May("m.room.redaction"),
-            EnableEncryption: May("m.room.encryption", isState: true),
-            ChangePowerLevels: May("m.room.power_levels", isState: true),
-            ChangeHistoryVisibility: May("m.room.history_visibility", isState: true),
-            ChangeJoinRules: May("m.room.join_rules", isState: true),
-            PinMessages: May("m.room.pinned_events", isState: true),
-            ChangeName: May("m.room.name", isState: true),
-            ChangeTopic: May("m.room.topic", isState: true),
-            ChangeAvatar: May("m.room.avatar", isState: true),
-            ChangeCanonicalAlias: May("m.room.canonical_alias", isState: true),
-            Upgrade: May("m.room.tombstone", isState: true),
-            ManageSpaceChildren: May("m.space.child", isState: true))
+        return new RoomPermissions
         {
+            SendMessages = May(isEncrypted ? "m.room.encrypted" : "m.room.message"),
+            SendReactions = May(isEncrypted ? "m.room.encrypted" : "m.reaction"),
+            Invite = level >= Invite,
+            DeleteOthersMessages = level >= Redact && May("m.room.redaction"),
+            EnableEncryption = May("m.room.encryption", isState: true),
+            ChangePowerLevels = May("m.room.power_levels", isState: true),
+            ChangeHistoryVisibility = May("m.room.history_visibility", isState: true),
+            ChangeJoinRules = May("m.room.join_rules", isState: true),
+            PinMessages = May("m.room.pinned_events", isState: true),
+            ChangeName = May("m.room.name", isState: true),
+            ChangeTopic = May("m.room.topic", isState: true),
+            ChangeAvatar = May("m.room.avatar", isState: true),
+            ChangeCanonicalAlias = May("m.room.canonical_alias", isState: true),
+            Upgrade = May("m.room.tombstone", isState: true),
+            ManageSpaceChildren = May("m.space.child", isState: true),
             PowerLevels = this,
             OwnLevel = level,
         };
@@ -103,8 +104,8 @@ public sealed record RoomPowerLevels
         var creators = ReadCreators(create);
         if (powerLevels == null)
         {
-            if (creators.IsEmpty && create != null)
-                return new RoomPowerLevels { Users = ImmutableDictionary<string, long>.Empty.WithComparers(StringComparer.Ordinal).Add(LegacyCreator(create), 100) };
+            if (creators.IsEmpty && create != null && UserId.TryParse(LegacyCreator(create), out var creatorId) && creatorId != null)
+                return new RoomPowerLevels { Users = ImmutableDictionary<MatrixId, long>.Empty.Add(creatorId, 100) };
             return new RoomPowerLevels { Creators = creators };
         }
 
@@ -114,7 +115,7 @@ public sealed record RoomPowerLevels
         var notifications = content.TryGetProperty("notifications", out var n) && n.ValueKind == JsonValueKind.Object ? n : (JsonElement?)null;
         return new RoomPowerLevels
         {
-            Users = ReadLevels(content, "users").RemoveRange(creators),
+            Users = ReadUserLevels(content, "users").RemoveRange(creators),
             UsersDefault = Level("users_default", defaults.UsersDefault),
             EventsDefault = Level("events_default", defaults.EventsDefault),
             StateDefault = Level("state_default", defaults.StateDefault),
@@ -134,11 +135,13 @@ public sealed record RoomPowerLevels
     internal JsonObject ToContent()
     {
         var content = Content is { ValueKind: JsonValueKind.Object } existing ? JsonObject.Create(existing)! : [];
-        content["users"] = ToJson(Users);
+        content["users"] = new JsonObject(Users.OrderBy(pair => pair.Key.Full, StringComparer.Ordinal)
+            .Select(pair => KeyValuePair.Create(pair.Key.Full, (JsonNode?)pair.Value)));
         content["users_default"] = UsersDefault;
         content["events_default"] = EventsDefault;
         content["state_default"] = StateDefault;
-        content["events"] = ToJson(Events);
+        content["events"] = new JsonObject(Events.OrderBy(pair => pair.Key, StringComparer.Ordinal)
+            .Select(pair => KeyValuePair.Create(pair.Key, (JsonNode?)pair.Value)));
         content["invite"] = Invite;
         content["kick"] = Kick;
         content["ban"] = Ban;
@@ -148,9 +151,20 @@ public sealed record RoomPowerLevels
         else
             content["notifications"] = new JsonObject { ["room"] = RoomNotification };
         return content;
+    }
 
-        static JsonObject ToJson(ImmutableDictionary<string, long> levels)
-            => new(levels.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair => KeyValuePair.Create(pair.Key, (JsonNode?)pair.Value)));
+    private static ImmutableDictionary<MatrixId, long> ReadUserLevels(JsonElement content, string name)
+    {
+        var levels = ImmutableDictionary.CreateBuilder<MatrixId, long>();
+        if (content.TryGetProperty(name, out var map) && map.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var entry in map.EnumerateObject())
+            {
+                if (UserId.TryParse(entry.Name, out var userId) && userId != null && ReadLevel(entry.Value) is { } level)
+                    levels[userId] = level;
+            }
+        }
+        return levels.ToImmutable();
     }
 
     private static ImmutableDictionary<string, long> ReadLevels(JsonElement content, string name)
@@ -175,18 +189,19 @@ public sealed record RoomPowerLevels
     };
 
     /// <summary>The sender of the create event and its additional_creators, in room version 12 and later.</summary>
-    private static ImmutableHashSet<string> ReadCreators(RoomStateEvent? create)
+    private static ImmutableHashSet<MatrixId> ReadCreators(RoomStateEvent? create)
     {
-        var creators = ImmutableHashSet.CreateBuilder<string>(StringComparer.Ordinal);
+        var creators = ImmutableHashSet.CreateBuilder<MatrixId>();
         if (create == null || !HasCreatorsAboveLevels(create.Content))
             return creators.ToImmutable();
-        creators.Add(create.Sender);
+        if (UserId.TryParse(create.Sender, out var sender) && sender != null)
+            creators.Add(sender);
         if (create.Content.TryGetProperty("additional_creators", out var additional) && additional.ValueKind == JsonValueKind.Array)
         {
             foreach (var userId in additional.EnumerateArray())
             {
-                if (userId.ValueKind == JsonValueKind.String)
-                    creators.Add(userId.GetString()!);
+                if (userId.ValueKind == JsonValueKind.String && UserId.TryParse(userId.GetString(), out var parsed) && parsed != null)
+                    creators.Add(parsed);
             }
         }
         return creators.ToImmutable();
@@ -217,23 +232,26 @@ public enum RoomRole
 /// What a user may do in a room under its power levels. Apps use it to hide what the user may not do. Actions on
 /// other members also depend on their level: only people with a lower level can be kicked or banned.
 /// </summary>
-public sealed record RoomPermissions(
-    bool SendMessages,
-    bool SendReactions,
-    bool Invite,
-    bool DeleteOthersMessages,
-    bool EnableEncryption,
-    bool ChangePowerLevels,
-    bool ChangeHistoryVisibility,
-    bool ChangeJoinRules,
-    bool PinMessages,
-    bool ChangeName = false,
-    bool ChangeTopic = false,
-    bool ChangeAvatar = false,
-    bool ChangeCanonicalAlias = false,
-    bool Upgrade = false,
-    bool ManageSpaceChildren = false)
+public sealed record RoomPermissions
 {
+    internal RoomPermissions() { }
+
+    public bool SendMessages { get; init; }
+    public bool SendReactions { get; init; }
+    public bool Invite { get; init; }
+    public bool DeleteOthersMessages { get; init; }
+    public bool EnableEncryption { get; init; }
+    public bool ChangePowerLevels { get; init; }
+    public bool ChangeHistoryVisibility { get; init; }
+    public bool ChangeJoinRules { get; init; }
+    public bool PinMessages { get; init; }
+    public bool ChangeName { get; init; }
+    public bool ChangeTopic { get; init; }
+    public bool ChangeAvatar { get; init; }
+    public bool ChangeCanonicalAlias { get; init; }
+    public bool Upgrade { get; init; }
+    public bool ManageSpaceChildren { get; init; }
+
     internal RoomPowerLevels PowerLevels { get; init; } = new();
     internal long OwnLevel { get; init; }
 
@@ -249,6 +267,6 @@ public sealed record RoomPermissions(
     private bool Outranks(MatrixId userId)
     {
         ArgumentNullException.ThrowIfNull(userId);
-        return PowerLevels.GetLevel(userId.Full) < OwnLevel;
+        return PowerLevels.GetLevel(userId) < OwnLevel;
     }
 }

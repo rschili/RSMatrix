@@ -264,7 +264,7 @@ public class RoomManagementTests
         await Assert.That(context.Requests[1]).IsEqualTo(
             ("/_matrix/client/v3/directory/list/room/%21room%3Aexample.org", """{"visibility":"private"}"""));
 
-        var creating = context.Client.CreateRoomAsync("Public Lounge", isPublic: true, listInDirectory: true);
+        var creating = context.Client.CreateRoomAsync("Public Lounge", joinRule: JoinRule.Public, listInDirectory: true);
         await WaitForRequestsAsync(context, 3);
         await context.Process(RoomSync(state: [State("$cn", "m.room.name", """{"name":"Public Lounge"}""")], roomId: "!created:example.org"));
         var created = await creating;

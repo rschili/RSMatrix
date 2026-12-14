@@ -296,7 +296,7 @@ public sealed class MatrixChatSession : IChatSession
     public IReadOnlyList<ChatUser> IgnoredUsers => ResolveUsers(_client.IgnoredUsers);
 
     private IReadOnlyList<ChatUser> ResolveUsers(IEnumerable<MatrixId> userIds) => userIds
-        .Select(id => _client.Rooms.Select(room => room.Users.GetValueOrDefault(id.Full)).OfType<RoomUser>().FirstOrDefault() is { } known
+        .Select(id => _client.Rooms.Select(room => room.Users.GetValueOrDefault(id)).OfType<RoomUser>().FirstOrDefault() is { } known
             ? new ChatUser(id.Full, known.User.DisplayName, known.User.AvatarUrl ?? known.AvatarUrl)
             : new ChatUser(id.Full, id.Full))
         .ToList();
@@ -641,7 +641,9 @@ public sealed class MatrixChatSession : IChatSession
         IReadOnlyList<MatrixId>? allowedRoomIds = request.AllowedRoomIds is { Count: > 0 }
             ? request.AllowedRoomIds.Select(ToRoomId).ToList()
             : null;
-        JoinRule? joinRule = request.JoinRule is { } rule ? ToSdkJoinRule(rule) : null;
+        var joinRule = request.JoinRule is { } rule
+            ? ToSdkJoinRule(rule)
+            : request.IsPublic ? JoinRule.Public : JoinRule.Invite;
         try
         {
             var room = await _client.CreateRoomAsync(
@@ -649,10 +651,9 @@ public sealed class MatrixChatSession : IChatSession
                 topic: string.IsNullOrWhiteSpace(request.Topic) ? null : request.Topic.Trim(),
                 invite: invites,
                 alias: string.IsNullOrWhiteSpace(request.AliasLocalpart) ? null : request.AliasLocalpart.Trim(),
-                isPublic: request.IsPublic,
+                joinRule: joinRule,
                 encrypted: request.IsEncrypted,
                 listInDirectory: request.IsPublic && request.ListInDirectory,
-                joinRule: joinRule,
                 allowedRoomIds: allowedRoomIds,
                 cancellationToken: cancellationToken).ConfigureAwait(false);
             if (!string.IsNullOrEmpty(request.ParentSpaceId))
@@ -680,7 +681,7 @@ public sealed class MatrixChatSession : IChatSession
                 topic: string.IsNullOrWhiteSpace(request.Topic) ? null : request.Topic.Trim(),
                 invite: invites,
                 alias: string.IsNullOrWhiteSpace(request.AliasLocalpart) ? null : request.AliasLocalpart.Trim(),
-                isPublic: request.IsPublic,
+                joinRule: request.IsPublic ? JoinRule.Public : JoinRule.Invite,
                 listInDirectory: request.IsPublic && request.ListInDirectory,
                 cancellationToken: cancellationToken).ConfigureAwait(false);
             if (!string.IsNullOrEmpty(request.ParentSpaceId))
@@ -840,7 +841,7 @@ public sealed class MatrixChatSession : IChatSession
         var pl = GetRoom(roomId).PowerLevels;
         return new ChatPowerLevels
         {
-            Users = pl.Users,
+            Users = pl.Users.ToImmutableDictionary(pair => pair.Key.Full, pair => pair.Value, StringComparer.Ordinal),
             UsersDefault = pl.UsersDefault,
             EventsDefault = pl.EventsDefault,
             StateDefault = pl.StateDefault,
@@ -850,7 +851,7 @@ public sealed class MatrixChatSession : IChatSession
             Ban = pl.Ban,
             Redact = pl.Redact,
             RoomNotification = pl.RoomNotification,
-            Creators = pl.Creators,
+            Creators = pl.Creators.Select(id => id.Full).ToImmutableHashSet(StringComparer.Ordinal),
         };
     }
 
@@ -859,7 +860,7 @@ public sealed class MatrixChatSession : IChatSession
         var room = GetRoom(roomId);
         var updated = room.PowerLevels with
         {
-            Users = powerLevels.Users.ToImmutableDictionary(StringComparer.Ordinal),
+            Users = powerLevels.Users.ToImmutableDictionary(pair => ToUserId(pair.Key), pair => pair.Value),
             UsersDefault = powerLevels.UsersDefault,
             EventsDefault = powerLevels.EventsDefault,
             StateDefault = powerLevels.StateDefault,
@@ -1242,18 +1243,17 @@ public sealed class MatrixChatSession : IChatSession
 
     private IdentityChanged ToIdentityChanged(MatrixId userId)
     {
-        var id = userId.Full;
         ChatUser? user = null;
         var roomIds = new List<string>();
         foreach (var room in _rooms.Values)
         {
-            if (!room.Users.TryGetValue(id, out var member))
+            if (!room.Users.TryGetValue(userId, out var member))
                 continue;
             user ??= ToChatUser(member);
             if (room.IsEncrypted && member.Membership is Membership.Join or Membership.Invite)
                 roomIds.Add(room.RoomId.Full);
         }
-        return new IdentityChanged(user ?? new ChatUser(id, id), roomIds);
+        return new IdentityChanged(user ?? new ChatUser(userId.Full, userId.Full), roomIds);
     }
 
     private void AddRoom(Room room, bool includeLatestMessage = true)
@@ -1393,7 +1393,7 @@ public sealed class MatrixChatSession : IChatSession
                 thread.CurrentUserParticipated)
             : null;
         var chatMessage = new ChatMessage(message.Room.RoomId.Full, message.Id, sender, message.Timestamp, kind,
-            message.Body, content, message.IsEncrypted, message.ThreadRootId, message.ReplyToId,
+            message.Body, content, message.IsEncrypted, message.ThreadRoot?.Id, message.ReplyTo?.Id,
             Reactions: ToChatReactions(message.Reactions), IsEdited: message.EditedAt != null, IsDeleted: message.IsDeleted,
             TransactionId: message.TransactionId,
             MentionsCurrentUser: message.Mentions.Any(user => user.User.UserId.Equals(_client.CurrentUser.UserId)),

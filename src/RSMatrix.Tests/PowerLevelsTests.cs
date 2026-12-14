@@ -31,15 +31,16 @@ public class PowerLevelsTests
     }
 
     [Test]
-    public async Task Levels_FillInDefaults_AndReadStringValues()
+    public async Task Levels_FillInDefaults_ReadStringValues_AndDropInvalidUserKeys()
     {
         using var context = await SyncedAsync(Create("9"),
-            PowerLevels("""{"users":{"@alice:example.org":"100","@bob:example.org":50.5},"kick":"25","events":{"m.room.name":75}}"""));
+            PowerLevels("""{"users":{"@alice:example.org":"100","@bob:example.org":50.5,"not-a-user":99},"kick":"25","events":{"m.room.name":75}}"""));
 
         var levels = context.Room().PowerLevels;
 
-        await Assert.That(levels.GetLevel("@alice:example.org")).IsEqualTo(100);
-        await Assert.That(levels.GetLevel("@bob:example.org")).IsEqualTo(0);
+        await Assert.That(levels.Users.Keys).IsEquivalentTo([UserId.Parse("@alice:example.org")]);
+        await Assert.That(levels.GetLevel(UserId.Parse("@alice:example.org"))).IsEqualTo(100);
+        await Assert.That(levels.GetLevel(UserId.Parse("@bob:example.org"))).IsEqualTo(0);
         await Assert.That(levels.Kick).IsEqualTo(25);
         await Assert.That(levels.Ban).IsEqualTo(50);
         await Assert.That(levels.StateDefault).IsEqualTo(50);
@@ -57,10 +58,10 @@ public class PowerLevelsTests
 
         var users = context.Room().Users;
 
-        await Assert.That(users["@alice:example.org"].Role).IsEqualTo(RoomRole.Admin);
-        await Assert.That(users["@bob:example.org"].Role).IsEqualTo(RoomRole.Admin);
-        await Assert.That(users["@carol:example.org"].Role).IsEqualTo(RoomRole.Moderator);
-        await Assert.That(users["@dave:example.org"].Role).IsEqualTo(RoomRole.User);
+        await Assert.That(users[UserId.Parse("@alice:example.org")].Role).IsEqualTo(RoomRole.Admin);
+        await Assert.That(users[UserId.Parse("@bob:example.org")].Role).IsEqualTo(RoomRole.Admin);
+        await Assert.That(users[UserId.Parse("@carol:example.org")].Role).IsEqualTo(RoomRole.Moderator);
+        await Assert.That(users[UserId.Parse("@dave:example.org")].Role).IsEqualTo(RoomRole.User);
     }
 
     [Test]
@@ -71,11 +72,11 @@ public class PowerLevelsTests
 
         var levels = context.Room().PowerLevels;
 
-        await Assert.That(levels.Creators).IsEquivalentTo(["@alice:example.org", "@bob:example.org"]);
-        await Assert.That(levels.Users.Keys).IsEquivalentTo(["@carol:example.org"]);
-        await Assert.That(levels.GetLevel("@bob:example.org")).IsEqualTo(long.MaxValue);
-        await Assert.That(levels.GetRole("@bob:example.org")).IsEqualTo(RoomRole.Creator);
-        await Assert.That(levels.GetRole("@carol:example.org")).IsEqualTo(RoomRole.Admin);
+        await Assert.That(levels.Creators).IsEquivalentTo([UserId.Parse("@alice:example.org"), UserId.Parse("@bob:example.org")]);
+        await Assert.That(levels.Users.Keys).IsEquivalentTo([UserId.Parse("@carol:example.org")]);
+        await Assert.That(levels.GetLevel(UserId.Parse("@bob:example.org"))).IsEqualTo(long.MaxValue);
+        await Assert.That(levels.GetRole(UserId.Parse("@bob:example.org"))).IsEqualTo(RoomRole.Creator);
+        await Assert.That(levels.GetRole(UserId.Parse("@carol:example.org"))).IsEqualTo(RoomRole.Admin);
     }
 
     [Test]
@@ -88,8 +89,8 @@ public class PowerLevelsTests
 
         var room = context.Room();
 
-        await Assert.That(room.PowerLevels.GetLevel("@bot:example.org")).IsEqualTo(botLevel);
-        await Assert.That(room.PowerLevels.GetRole("@bot:example.org")).IsEqualTo(botRole);
+        await Assert.That(room.PowerLevels.GetLevel(UserId.Parse("@bot:example.org"))).IsEqualTo(botLevel);
+        await Assert.That(room.PowerLevels.GetRole(UserId.Parse("@bot:example.org"))).IsEqualTo(botRole);
         await Assert.That(room.Permissions.SendMessages).IsTrue();
         await Assert.That(room.Permissions.ChangePowerLevels).IsEqualTo(botLevel >= 50);
     }
@@ -146,7 +147,7 @@ public class PowerLevelsTests
         await room.SetPowerLevelsAsync(room.PowerLevels with
         {
             Invite = 50,
-            Users = room.PowerLevels.Users.SetItem("@alice:example.org", 50),
+            Users = room.PowerLevels.Users.SetItem(UserId.Parse("@alice:example.org"), 50),
         });
 
         var (path, body) = context.Requests.Single();

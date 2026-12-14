@@ -225,7 +225,7 @@ public class SpaceTests
         await context.Process("""{"next_batch":"s1"}""");
         context.Send = (_, _) => Task.FromResult(MatrixTestContext.Json("""{"room_id":"!newspace:example.org"}"""));
 
-        var creating = context.Client.CreateSpaceAsync("Nein", topic: "HQ", isPublic: false);
+        var creating = context.Client.CreateSpaceAsync("Nein", topic: "HQ", joinRule: JoinRule.Invite);
         for (var i = 0; i < 100 && context.Requests.Count == 0; i++)
             await Task.Delay(20);
         await Assert.That(creating.IsCompleted).IsFalse();

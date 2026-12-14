@@ -285,14 +285,34 @@ public class IdTests
         await Assert.That(MatrixId.TryParse(first, out var left)).IsTrue();
         await Assert.That(MatrixId.TryParse(second, out var right)).IsTrue();
         await Assert.That(left!.Equals(right)).IsEqualTo(expectedResult);
+        await Assert.That(left == right).IsEqualTo(expectedResult);
+        await Assert.That(left != right).IsEqualTo(!expectedResult);
         await Assert.That(left.Equals((object?)right)).IsEqualTo(expectedResult);
         await Assert.That(((IEquatable<MatrixId>)left).Equals(right)).IsEqualTo(expectedResult);
         await Assert.That(left.Equals((MatrixId?)null)).IsFalse();
+        await Assert.That(left == null).IsFalse();
+        await Assert.That(left != null).IsTrue();
+        await Assert.That((MatrixId?)null == null).IsTrue();
         await Assert.That(left!.Equals((object?)null)).IsFalse();
         await Assert.That(left!.Equals(first)).IsFalse();
         await Assert.That(left.ToString()).IsEqualTo(first);
         await Assert.That(new HashSet<MatrixId> { left }.Contains(right!)).IsEqualTo(expectedResult);
         if (expectedResult)
             await Assert.That(left.GetHashCode()).IsEqualTo(right!.GetHashCode());
+    }
+
+    [Test]
+    public async Task Parse_ReturnsTypedIds_AndThrowsOnInvalidOrWrongKind()
+    {
+        await Assert.That(MatrixId.Parse("@alice:example.org").Kind).IsEqualTo(IdKind.User);
+        await Assert.That(UserId.Parse("@alice:example.org").Full).IsEqualTo("@alice:example.org");
+        await Assert.That(RoomId.Parse("!room:example.org").Full).IsEqualTo("!room:example.org");
+        await Assert.That(RoomAlias.Parse("#room:example.org").Full).IsEqualTo("#room:example.org");
+
+        await Assert.ThrowsAsync<FormatException>(() => Task.Run(() => MatrixId.Parse("not-an-id")));
+        await Assert.ThrowsAsync<FormatException>(() => Task.Run(() => UserId.Parse("!room:example.org")));
+        await Assert.ThrowsAsync<FormatException>(() => Task.Run(() => RoomId.Parse("#room:example.org")));
+        await Assert.ThrowsAsync<FormatException>(() => Task.Run(() => RoomAlias.Parse("@alice:example.org")));
+        await Assert.ThrowsAsync<ArgumentNullException>(() => Task.Run(() => UserId.Parse(null!)));
     }
 }

@@ -200,7 +200,7 @@ public class EncryptionTests
 
         // Once Bob has seen Carol leave, his next message uses a new key.
         await LocalHomeserver.RequestAsync(alice, $"{roomPath}/kick", HttpMethod.Post, new { user_id = $"@{carolUser}:localhost" });
-        await WaitUntilAsync(() => bobRoom.Users.TryGetValue($"@{carolUser}:localhost", out var member) && member.Membership == Membership.Leave,
+        await WaitUntilAsync(() => bobRoom.Users.TryGetValue(UserId.Parse($"@{carolUser}:localhost"), out var member) && member.Membership == Membership.Leave,
             server.CancellationToken);
         var afterLeaveId = await bobRoom.SendMessageAsync("after carol left");
         await Assert.That(await GetSessionIdAsync(alice, roomPath, afterLeaveId)).IsNotEqualTo(firstSession);

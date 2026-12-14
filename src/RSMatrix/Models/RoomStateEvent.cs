@@ -12,7 +12,7 @@ public sealed class RoomStateEvent
     public string StateKey { get; }
     public string EventId { get; }
     public string Sender { get; }
-    public long OriginServerTs { get; }
+    public DateTimeOffset Timestamp { get; }
     public JsonElement Content { get; }
 
     internal RoomStateEvent(RoomEvent source)
@@ -21,7 +21,7 @@ public sealed class RoomStateEvent
         StateKey = source.StateKey!;
         EventId = source.EventId;
         Sender = source.Sender;
-        OriginServerTs = source.OriginServerTs;
+        Timestamp = DateTimeOffset.FromUnixTimeMilliseconds(source.OriginServerTs);
         // Retain the content independently of the response's JSON document lifetime.
         Content = source.Content!.Value.Clone();
     }
@@ -32,7 +32,7 @@ public sealed class RoomStateEvent
         StateKey = source.StateKey;
         EventId = source.EventId;
         Sender = source.Sender;
-        OriginServerTs = source.OriginServerTs;
+        Timestamp = source.Timestamp;
         Content = redactedContent;
     }
 }

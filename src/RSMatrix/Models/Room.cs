@@ -27,6 +27,9 @@ public sealed class Room
 
     public MatrixId RoomId { get; }
 
+    internal ImmutableDictionary<(string Type, string StateKey), RoomStateEvent> StateEventsMap { get; set; }
+        = ImmutableDictionary<(string Type, string StateKey), RoomStateEvent>.Empty;
+
     /// <summary>
     /// Latest observed state events, keyed by (type, state_key), including custom
     /// events such as uk.half-shot.matrix-hookshot.feed and m.space.parent.
@@ -34,14 +37,15 @@ public sealed class Room
     /// or an event history. Empty content replaces previous content, it is not merged.
     /// Space parent declarations are not verified hierarchy/permission relationships.
     /// </summary>
-    public ImmutableDictionary<(string Type, string StateKey), RoomStateEvent> StateEvents { get; internal set; }
-        = ImmutableDictionary<(string Type, string StateKey), RoomStateEvent>.Empty;
+    public IReadOnlyDictionary<(string Type, string StateKey), RoomStateEvent> StateEvents => StateEventsMap;
+
+    internal ImmutableDictionary<MatrixId, RoomUser> UsersMap { get; set; } = ImmutableDictionary<MatrixId, RoomUser>.Empty;
 
     /// <summary>
     /// The room members the client knows. The sync only delivers members who show up in the timeline, so this is
     /// incomplete until <see cref="GetMembersAsync"/> loaded the full list.
     /// </summary>
-    public ImmutableDictionary<string, RoomUser> Users { get; internal set; } = ImmutableDictionary<string, RoomUser>.Empty.WithComparers(StringComparer.Ordinal);
+    public IReadOnlyDictionary<MatrixId, RoomUser> Users => UsersMap;
 
     /// <summary>The name set for the room, or null. <see cref="DisplayName"/> also covers rooms without one.</summary>
     public string? Name { get; internal set; }
@@ -350,7 +354,7 @@ public sealed class Room
     }
 
     /// <summary>What the current user may do in the room under its <see cref="PowerLevels"/>.</summary>
-    public RoomPermissions Permissions => PowerLevels.GetPermissions(Client.CurrentUser.UserId.Full, IsEncrypted);
+    public RoomPermissions Permissions => PowerLevels.GetPermissions(Client.CurrentUser.UserId, IsEncrypted);
 
     /// <summary>Other members who are typing right now, as the server reported last. Empty without <see cref="OptionalUpdates.Typing"/>.</summary>
     public IReadOnlyList<RoomUser> TypingUsers { get; internal set; } = [];
@@ -1073,7 +1077,7 @@ public sealed class Room
             .ConfigureAwait(false);
 
         if (Client.KnownRooms.TryGetValue(childRoomId.Full, out var childRoom) && childRoom.IsJoined
-            && childRoom.PowerLevels.CanSendState(Client.CurrentUser.UserId.Full, "m.space.parent"))
+            && childRoom.PowerLevels.CanSendState(Client.CurrentUser.UserId, "m.space.parent"))
         {
             var parentContent = new JsonObject
             {
@@ -1110,7 +1114,7 @@ public sealed class Room
         if (Client.KnownRooms.TryGetValue(childRoomId.Full, out var childRoom) && childRoom.IsJoined
             && childRoom.StateEvents.TryGetValue(("m.space.parent", RoomId.Full), out var parentEvent)
             && SpaceDirectoryPage.ReadVia(parentEvent.Content).Count > 0
-            && childRoom.PowerLevels.CanSendState(Client.CurrentUser.UserId.Full, "m.space.parent"))
+            && childRoom.PowerLevels.CanSendState(Client.CurrentUser.UserId, "m.space.parent"))
         {
             try
             {
@@ -1253,7 +1257,7 @@ public sealed class Room
     /// <summary>
     /// Returns messages of the room, oldest first. Without <paramref name="before"/>, the newest ones; to continue,
     /// pass the first message of the previous result. Fewer than <paramref name="limit"/> messages means the start
-    /// of the visible history. Thread replies are included, each with <see cref="Message.ThreadRootId"/>.
+    /// of the visible history. Thread replies are included, each with <see cref="Message.ThreadRoot"/>.
     /// Recent messages come from memory; the client asks the server for the rest and keeps them for a while.
     /// </summary>
     public Task<IReadOnlyList<Message>> GetMessagesAsync(int limit, Message? before = null, CancellationToken cancellationToken = default)
@@ -1393,7 +1397,7 @@ public sealed class Room
     /// <summary>
     /// Returns messages after this one, oldest first. Fewer than <paramref name="limit"/> messages means the newest
     /// message is among them; later ones come through <see cref="MatrixClient.Updates"/>. Thread replies are included, each
-    /// with <see cref="Message.ThreadRootId"/>. Once the messages reach the room's recent history, they come from memory.
+    /// with <see cref="Message.ThreadRoot"/>. Once the messages reach the room's recent history, they come from memory.
     /// </summary>
     public Task<IReadOnlyList<Message>> GetNewerMessagesAsync(int limit, Message after, CancellationToken cancellationToken = default)
     {
@@ -1817,7 +1821,7 @@ public sealed class Room
     internal Task MarkAsReadUpToAsync(Message message, CancellationToken cancellationToken)
     {
         EnsureNotSpace();
-        if (message.ThreadRootId is { } threadRootId)
+        if (message.ThreadRoot?.Id is { } threadRootId)
         {
             string? threadTarget;
             lock (TimelineLock)
@@ -1972,7 +1976,8 @@ public sealed class Room
             return CanonicalAlias.Full;
 
         var users = Users;
-        var names = Heroes.Select(id => users.TryGetValue(id, out var user) ? user.DisplayName : id).ToList();
+        var names = Heroes.Select(id => UserId.TryParse(id, out var userId) && userId != null && users.TryGetValue(userId, out var user)
+            ? user.DisplayName : id).ToList();
         var memberCount = JoinedMemberCount + InvitedMemberCount;
         if (memberCount <= 1)
             return names.Count == 0 ? "Empty room" : $"Empty room (was {JoinNames(names, 0)})";
@@ -2076,7 +2081,7 @@ public sealed class RoomUser
     public string? AvatarUrl { get; internal set; }
 
     /// <summary>The user's role under the room's <see cref="Room.PowerLevels"/>.</summary>
-    public RoomRole Role => _room?.PowerLevels.GetRole(User.UserId.Full) ?? RoomRole.User;
+    public RoomRole Role => _room?.PowerLevels.GetRole(User.UserId) ?? RoomRole.User;
 
     public Membership? Membership
     {

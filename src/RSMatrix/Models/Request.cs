@@ -12,8 +12,6 @@ public union Request(RoomInvite, DeviceVerificationRequest, JoinRequest)
 {
     public RoomUser From => Case.From;
 
-    public Task AcceptAsync(CancellationToken cancellationToken = default) => Case.AcceptAsync(cancellationToken);
-
     public Task DeclineAsync(string? reason = null, CancellationToken cancellationToken = default)
         => Case.DeclineAsync(reason, cancellationToken);
 
@@ -23,7 +21,6 @@ public union Request(RoomInvite, DeviceVerificationRequest, JoinRequest)
 internal interface IRequest
 {
     RoomUser From { get; }
-    Task AcceptAsync(CancellationToken cancellationToken);
     Task DeclineAsync(string? reason, CancellationToken cancellationToken);
 }
 
@@ -35,19 +32,20 @@ public sealed class RoomInvite : IRequest
 {
     private readonly MatrixClient _client;
 
-    internal RoomInvite(MatrixClient client, MatrixId roomId, RoomUser from, string? roomName, string? topic, string? avatarUrl,
+    internal RoomInvite(MatrixClient client, MatrixId roomId, RoomUser from, string? name, string? topic, string? avatarUrl,
         MatrixId? canonicalAlias, bool isDirect, bool isEncrypted, bool isSpace = false)
     {
         _client = client;
         RoomId = roomId;
         From = from;
-        RoomName = roomName;
+        Name = name;
         Topic = topic;
         AvatarUrl = avatarUrl;
+        CanonicalAlias = canonicalAlias;
         IsDirect = isDirect;
         IsEncrypted = isEncrypted;
         IsSpace = isSpace;
-        DisplayName = roomName ?? canonicalAlias?.Full ?? from.DisplayName;
+        DisplayName = name ?? canonicalAlias?.Full ?? from.DisplayName;
     }
 
     /// <summary>The user who sent the invite, with the name and avatar they have in the room.</summary>
@@ -56,10 +54,11 @@ public sealed class RoomInvite : IRequest
 
     /// <summary>The name to show: the room's name, else its alias, else the inviter's name, since direct chats have no name.</summary>
     public string DisplayName { get; }
-    public string? RoomName { get; }
+    public string? Name { get; }
     public string? Topic { get; }
     /// <summary>The room's avatar as an mxc:// URI.</summary>
     public string? AvatarUrl { get; }
+    public MatrixId? CanonicalAlias { get; }
     /// <summary>Whether the inviter marked this as a direct chat.</summary>
     public bool IsDirect { get; }
     public bool IsEncrypted { get; }
@@ -127,8 +126,6 @@ public sealed class DeviceVerificationRequest : IRequest
     /// <summary>Tells the other device that the user declined.</summary>
     public Task DeclineAsync(string? reason = null, CancellationToken cancellationToken = default)
         => _engine.DeclineVerificationRequestAsync(this, reason, cancellationToken);
-
-    Task IRequest.AcceptAsync(CancellationToken cancellationToken) => AcceptAsync(cancellationToken);
 
     internal void Expire() => _expiry.Cancel();
 

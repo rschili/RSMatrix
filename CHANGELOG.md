@@ -13,6 +13,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - SDK: `CancellationToken cancellationToken = default` is now the last parameter on `MatrixClient.LoginAsync` and `MatrixClient.ResumeAsync`, matching the rest of the API.
 - SDK: `mentions` parameters on `Room.SendMessageAsync`, `Room.EditMessageAsync`, `Message.ReplyAsync` and `Message.EditAsync` now take `IReadOnlyList<MatrixId>?` instead of `IList<MatrixId>?`.
 - SDK: `Room.RedactEventAsync` validates non-empty event IDs, `MatrixClient.SetStatusMessageAsync` checks disposal before updating state, and `Room` send/redact methods throw `InvalidOperationException` if the server returns an empty `event_id`.
+- SDK: `MatrixClient.CreateRoomAsync` and `CreateSpaceAsync` take `JoinRule` (and `allowedRoomIds`) instead of `isPublic`.
+- SDK: `Request.AcceptAsync` was removed from the `Request` union; accept requests on their concrete types.
+- SDK: `Message.ReplyTo` and `Message.ThreadRoot` now use `MessageReference?`, replacing `ReplyToId`, `ThreadRootId` and `GetReplyToAsync()`.
+- SDK: consistent types and names across models: `RoomPowerLevels` (`Users`, `Creators`, `GetLevel`, `GetRole`), `Room.Users` and `StoredSession.UserId` use `MatrixId`
+- SDK: `MediaFile.MimeType` replaces `ContentType`; `RoomStateEvent.Timestamp` (`DateTimeOffset`) replaces `OriginServerTs`.
 
 ## [2.3.0] - 2026-12-13
 

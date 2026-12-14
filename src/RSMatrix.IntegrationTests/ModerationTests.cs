@@ -36,7 +36,7 @@ public class ModerationTests
 
         await room.UnbanAsync(bobId!, cancellationToken: server.CancellationToken);
         await ReceiveUpdateAsync<RoomChanged>(alice, c => c.Room == room && c.Change == RoomChange.Members
-            && room.Users[bobId!.Full].Membership != Membership.Ban, server.CancellationToken);
+            && room.Users[bobId!].Membership != Membership.Ban, server.CancellationToken);
         await Assert.That(await room.GetBannedUsersAsync(server.CancellationToken)).IsEmpty();
     }
 
@@ -57,7 +57,7 @@ public class ModerationTests
         await room.KickAsync(bobId!, cancellationToken: server.CancellationToken);
 
         await ReceiveUpdateAsync<RoomChanged>(bob, c => c.Room == bobsRoom && !c.Room.IsJoined, server.CancellationToken);
-        await Assert.That(bobsRoom.Removal).IsEqualTo(new RoomRemoval(bobsRoom.Users[alice.CurrentUser.UserId.Full], null, IsBanned: false));
+        await Assert.That(bobsRoom.Removal).IsEqualTo(new RoomRemoval(bobsRoom.Users[alice.CurrentUser.UserId], null, IsBanned: false));
     }
 
     [Test]
