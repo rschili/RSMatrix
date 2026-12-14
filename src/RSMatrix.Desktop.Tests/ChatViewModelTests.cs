@@ -417,6 +417,110 @@ public class ChatViewModelTests
         await Assert.That(chat.IdentityChangeNotices.Count).IsEqualTo(0);
     }
 
+    [Test]
+    public async Task StaleAsyncReloads_DoNotOverwriteNewerMembersMessageOrReactions()
+    {
+        var members1 = new TaskCompletionSource<IReadOnlyList<ChatMember>>();
+        var members2 = new TaskCompletionSource<IReadOnlyList<ChatMember>>();
+        var msg1 = new TaskCompletionSource<ChatMessage?>();
+        var msg2 = new TaskCompletionSource<ChatMessage?>();
+        var react1 = new TaskCompletionSource<IReadOnlyList<ChatReaction>?>();
+        var react2 = new TaskCompletionSource<IReadOnlyList<ChatReaction>?>();
+        var session = new OverlappingReloadSession(
+            [members1.Task, members2.Task],
+            [msg1.Task, msg2.Task],
+            [react1.Task, react2.Task]);
+
+        await using var chat = new ChatViewModel(session, _ => { }, getNow: () => Noon);
+        chat.Apply(new MessageReceived(Room, Message("$m1", Noon, "Original")));
+        var room = chat.Rooms.Single();
+        chat.SelectedConversation = room;
+
+        // Trigger two member loads for the same room: second finishes first, then stale first finishes.
+        chat.ToggleMemberListCommand.Execute(null);
+        chat.Apply(new PowerLevelsChanged(Room.RoomId));
+        members2.SetResult([Joined("Carol")]);
+        members1.SetResult([Joined("Bob")]);
+        await Assert.That(chat.Members.Select(m => m.User.DisplayName).ToList()).IsEquivalentTo(["Carol"]);
+
+        // Trigger two message reloads for the same event: second finishes first, then stale first finishes.
+        chat.Apply(new MessageUpdated(Room.RoomId, "$m1", null));
+        chat.Apply(new MessageUpdated(Room.RoomId, "$m1", null));
+        msg2.SetResult(Message("$m1", Noon, "Second edit") with { IsEdited = true });
+        msg1.SetResult(Message("$m1", Noon, "First edit") with { IsEdited = true });
+        await Assert.That(room.Timeline.Messages.Find("$m1")!.Body).IsEqualTo("Second edit");
+
+        // Trigger two reaction reloads for the same event: second finishes first, then stale first finishes.
+        chat.Apply(new ReactionsChanged(Room.RoomId, "$m1", null));
+        chat.Apply(new ReactionsChanged(Room.RoomId, "$m1", null));
+        react2.SetResult([new ChatReaction("🔥", [Alice])]);
+        react1.SetResult([new ChatReaction("👍", [Alice])]);
+        await Assert.That(room.Timeline.Messages.Find("$m1")!.Reactions.Select(r => r.Key).ToList()).IsEquivalentTo(["🔥"]);
+    }
+
+    [Test]
+    public async Task RoomSettings_UnsubscribesWhenReplacedOrRoomRemoved_AndDisposeAsyncIsIdempotent()
+    {
+        var session = new TestChatSession();
+        var chat = new ChatViewModel(session, _ => { }, getNow: () => Noon);
+        var room2 = Room with { RoomId = "!room2:example.org", Name = "Room 2" };
+        chat.Apply(new RoomJoined(Room, null));
+        chat.Apply(new RoomJoined(room2, null));
+        var firstRoom = chat.Rooms[0];
+        var secondRoom = chat.Rooms[1];
+
+        chat.OpenRoomSettings(firstRoom);
+        var oldSettings = chat.RoomSettings!;
+        chat.OpenRoomSettings(secondRoom);
+
+        // Changing the first room no longer notifies the replaced RoomSettingsViewModel.
+        var oldChanged = false;
+        oldSettings.PropertyChanged += (_, _) => oldChanged = true;
+        chat.Apply(new RoomUpdated(Room with { ExplicitName = "Renamed 1", Name = "Renamed 1" }));
+        await Assert.That(oldChanged).IsFalse();
+
+        // Removing the second room clears and unsubscribes its open RoomSettingsViewModel.
+        var secondSettings = chat.RoomSettings!;
+        var secondChanged = false;
+        secondSettings.PropertyChanged += (_, _) => secondChanged = true;
+        chat.Apply(new RoomLeft(room2.RoomId));
+        await Assert.That(chat.RoomSettings).IsNull();
+        secondRoom.Update(room2 with { ExplicitName = "After leave", Name = "After leave" });
+        await Assert.That(secondChanged).IsFalse();
+
+        // Open directory and preview dialogs, then dispose twice without throwing.
+        chat.OpenRoomDirectoryCommand.Execute(null);
+        chat.OpenRoomPreview("#test:example.org");
+        await chat.DisposeAsync();
+        await chat.DisposeAsync();
+        await Assert.That(chat.Lifetime.IsCancellationRequested).IsTrue();
+    }
+
+    private sealed class OverlappingReloadSession(
+        Queue<Task<IReadOnlyList<ChatMember>>> members,
+        Queue<Task<ChatMessage?>> messages,
+        Queue<Task<IReadOnlyList<ChatReaction>?>> reactions) : TestChatSession
+    {
+        public OverlappingReloadSession(
+            IEnumerable<Task<IReadOnlyList<ChatMember>>> members,
+            IEnumerable<Task<ChatMessage?>> messages,
+            IEnumerable<Task<IReadOnlyList<ChatReaction>?>> reactions)
+            : this(new Queue<Task<IReadOnlyList<ChatMember>>>(members),
+                new Queue<Task<ChatMessage?>>(messages),
+                new Queue<Task<IReadOnlyList<ChatReaction>?>>(reactions))
+        {
+        }
+
+        public override Task<IReadOnlyList<ChatMember>> GetMembersAsync(string roomId, CancellationToken cancellationToken)
+            => members.Count > 0 ? members.Dequeue() : Task.FromResult<IReadOnlyList<ChatMember>>([]);
+
+        public override Task<ChatMessage?> GetMessageAsync(string roomId, string eventId, CancellationToken cancellationToken)
+            => messages.Count > 0 ? messages.Dequeue() : Task.FromResult<ChatMessage?>(null);
+
+        public override Task<IReadOnlyList<ChatReaction>?> GetReactionsAsync(string roomId, string eventId, CancellationToken cancellationToken)
+            => reactions.Count > 0 ? reactions.Dequeue() : Task.FromResult<IReadOnlyList<ChatReaction>?>(null);
+    }
+
     private static ChatViewModel CreateChat(string? roomIdToOpenAtStart = null)
         => new(new TestChatSession(), _ => { }, getNow: () => Noon) { RoomIdToOpenAtStart = roomIdToOpenAtStart };
 

@@ -1002,6 +1002,7 @@ public sealed class MatrixClient : IAsyncDisposable
         if (_syncTask != null)
             await _syncTask.ConfigureAwait(false);
         HttpClientParameters.HttpClient.Dispose();
+        _lifetime?.Dispose();
     }
 
     /// <summary>

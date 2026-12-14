@@ -125,6 +125,14 @@ public class LoginTests
 
         await Assert.That(client.Homeserver).IsEqualTo(new Uri(expectedHomeserver));
         await Assert.That(handler.Requests.Last(r => r.Contains("/sync"))).StartsWith(expectedHomeserver + "/");
+        // Probing a well_known host in UseLoginWellKnownAsync must not send the bearer token.
+        var confirmedHost = new Uri(expectedHomeserver).Host;
+        await Assert.That(handler.VersionsRequests.Where(r => r.Host != confirmedHost).All(r => r.Token == null)).IsTrue();
+        if (loginWellKnown.Contains("https://matrix.example.org"))
+        {
+            var probe = handler.VersionsRequests.First(r => r.Host == "matrix.example.org");
+            await Assert.That(probe.Token).IsNull();
+        }
     }
 
     [Test]
@@ -175,6 +183,7 @@ public class LoginTests
         public int PresenceCount { get; private set; }
         public string? LoginBody { get; private set; }
         public List<string?> AuthenticatedTokens { get; } = [];
+        public List<(string Host, string? Token)> VersionsRequests { get; } = [];
         public List<string> SyncQueries { get; } = [];
         public string? FilterBody { get; private set; }
 
@@ -186,6 +195,7 @@ public class LoginTests
                 return Json(wellKnown, wellKnownStatus);
             if (path == "/_matrix/client/versions")
             {
+                VersionsRequests.Add((request.RequestUri.Host, request.Headers.Authorization?.Parameter));
                 if (versionsHost != null && request.RequestUri.Host != versionsHost)
                     return new HttpResponseMessage(HttpStatusCode.NotFound) { Content = new StringContent("<html>Not found</html>") };
                 return Json($$"""{"versions":{{versions}}}""");

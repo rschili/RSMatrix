@@ -9,7 +9,7 @@ namespace RSMatrix.Desktop.ViewModels;
 /// Room settings: general details and upgrade, access and public directory listing, room addresses, history visibility,
 /// invited users and bans.
 /// </summary>
-public sealed partial class RoomSettingsViewModel : ObservableObject
+public sealed partial class RoomSettingsViewModel : ObservableObject, IDisposable
 {
     internal const int PictureSize = 512;
 
@@ -951,9 +951,11 @@ public sealed partial class RoomSettingsViewModel : ObservableObject
     [RelayCommand]
     private void Close()
     {
-        Room.PropertyChanged -= OnRoomChanged;
+        Dispose();
         _close();
     }
+
+    public void Dispose() => Room.PropertyChanged -= OnRoomChanged;
 }
 
 /// <summary>A child room or subspace row in Space settings → Rooms.</summary>

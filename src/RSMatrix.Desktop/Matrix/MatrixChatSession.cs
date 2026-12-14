@@ -36,9 +36,13 @@ public sealed class MatrixChatSession : IChatSession
     private readonly Channel<ChatEvent> _events = Channel.CreateUnbounded<ChatEvent>(new() { SingleReader = true });
     private readonly Task _pumps;
 
+    internal const int MaxCachedAttachments = 2000;
+
     private readonly ConcurrentDictionary<string, Room> _rooms = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _joinedSpaceIds = new(StringComparer.Ordinal);
     // The UI refers to media by mxc:// URI. Files of messages download through their attachment, which can decrypt them.
-    private readonly ConcurrentDictionary<string, Attachment> _attachmentsByUri = new(StringComparer.Ordinal);
+    private readonly Lock _attachmentsLock = new();
+    private readonly OrderedDictionary<string, Attachment> _attachmentsByUri = new(StringComparer.Ordinal);
 
     private readonly string? _recoveryKeyFile;
     private readonly ConcurrentDictionary<string, RoomInvite> _invitesByRoomId = new(StringComparer.Ordinal);
@@ -1073,13 +1077,13 @@ public sealed class MatrixChatSession : IChatSession
     };
 
     public async Task<byte[]?> DownloadMediaAsync(string mxcUri, CancellationToken cancellationToken)
-        => _attachmentsByUri.TryGetValue(mxcUri, out var attachment)
+        => TryGetAttachment(mxcUri, out var attachment)
             ? await attachment.DownloadAsync(cancellationToken).ConfigureAwait(false)
             : (await _client.DownloadAsync(mxcUri, cancellationToken).ConfigureAwait(false))?.Content;
 
     public async Task DownloadMediaAsync(string mxcUri, Stream destination, CancellationToken cancellationToken)
     {
-        if (_attachmentsByUri.TryGetValue(mxcUri, out var attachment))
+        if (TryGetAttachment(mxcUri, out var attachment))
         {
             await attachment.DownloadAsync(destination, cancellationToken).ConfigureAwait(false);
             return;
@@ -1090,9 +1094,31 @@ public sealed class MatrixChatSession : IChatSession
     }
 
     public Task<byte[]?> DownloadThumbnailAsync(string mxcUri, int width, int height, bool crop, CancellationToken cancellationToken)
-        => _attachmentsByUri.TryGetValue(mxcUri, out var attachment)
+        => TryGetAttachment(mxcUri, out var attachment)
             ? attachment.DownloadThumbnailAsync(width, height, cancellationToken)
             : _client.DownloadThumbnailAsync(mxcUri, width, height, crop, cancellationToken);
+
+    private void RememberAttachment(Attachment attachment)
+    {
+        lock (_attachmentsLock)
+        {
+            _attachmentsByUri.Remove(attachment.MxcUri);
+            _attachmentsByUri.Add(attachment.MxcUri, attachment);
+            if (_attachmentsByUri.Count > MaxCachedAttachments)
+                _attachmentsByUri.RemoveAt(0);
+        }
+    }
+
+    private bool TryGetAttachment(string mxcUri, out Attachment attachment)
+    {
+        lock (_attachmentsLock)
+        {
+            if (!_attachmentsByUri.Remove(mxcUri, out attachment!))
+                return false;
+            _attachmentsByUri.Add(mxcUri, attachment);
+            return true;
+        }
+    }
 
     public async ValueTask DisposeAsync()
     {
@@ -1201,15 +1227,17 @@ public sealed class MatrixChatSession : IChatSession
             case Models.PresenceChanged { User: var user } when ToChatPresence(user) is { } presence:
                 _events.Writer.TryWrite(new PresenceChanged(user.UserId.Full, presence));
                 break;
-            case RoomChanged { Room: { IsSpace: true } } changed:
-                WriteSpaces();
-                if (changed.Change == RoomChange.PowerLevels)
-                    _events.Writer.TryWrite(new PowerLevelsChanged(changed.Room.RoomId.Full));
-                break;
-            case RoomChanged { Change: RoomChange.Spaces or RoomChange.Children or RoomChange.Order }:
-                WriteSpaces();
-                break;
             case RoomChanged { Room: var room } when !room.IsJoined || room.IsReplaced:
+                if (room.IsSpace)
+                {
+                    if (_joinedSpaceIds.Remove(room.RoomId.Full))
+                    {
+                        _events.Writer.TryWrite(new RoomLeft(room.RoomId.Full, room.Removal is { } spaceRemoval
+                            ? new ChatRemoval(ToChatUser(spaceRemoval.RemovedBy), spaceRemoval.Reason, spaceRemoval.IsBanned) : null));
+                    }
+                    WriteSpaces();
+                    break;
+                }
                 _forwardedReceipts.Remove(room.RoomId.Full);
                 foreach (var key in _forwardedThreadReceipts.Keys.Where(k => k.RoomId == room.RoomId.Full).ToList())
                     _forwardedThreadReceipts.Remove(key);
@@ -1218,6 +1246,14 @@ public sealed class MatrixChatSession : IChatSession
                     _events.Writer.TryWrite(new RoomLeft(room.RoomId.Full, room.Removal is { } removal
                         ? new ChatRemoval(ToChatUser(removal.RemovedBy), removal.Reason, removal.IsBanned) : null));
                 }
+                break;
+            case RoomChanged { Room: { IsSpace: true } } changed:
+                WriteSpaces();
+                if (changed.Change == RoomChange.PowerLevels)
+                    _events.Writer.TryWrite(new PowerLevelsChanged(changed.Room.RoomId.Full));
+                break;
+            case RoomChanged { Change: RoomChange.Spaces or RoomChange.Children or RoomChange.Order }:
+                WriteSpaces();
                 break;
             case RoomChanged { Room: var room } when !_rooms.ContainsKey(room.RoomId.Full):
                 AddRoom(room);
@@ -1288,7 +1324,12 @@ public sealed class MatrixChatSession : IChatSession
     }
 
     private void WriteSpaces()
-        => _events.Writer.TryWrite(new SpacesChanged(_client.Spaces
+    {
+        var spaces = _client.Spaces;
+        _joinedSpaceIds.Clear();
+        foreach (var space in spaces)
+            _joinedSpaceIds.Add(space.RoomId.Full);
+        _events.Writer.TryWrite(new SpacesChanged(spaces
             .Select(space =>
             {
                 var permissions = space.Permissions;
@@ -1314,6 +1355,7 @@ public sealed class MatrixChatSession : IChatSession
                 };
             })
             .ToList()));
+    }
 
     private static ChatRoomPermissions ToChatPermissions(RoomPermissions permissions)
         => new(permissions.SendMessages, permissions.SendReactions, permissions.Invite,
@@ -1406,7 +1448,7 @@ public sealed class MatrixChatSession : IChatSession
             ServerNotice: serverNotice, Thread: threadSummary);
         if (message.Attachment is not { } attachment)
             return chatMessage;
-        _attachmentsByUri[attachment.MxcUri] = attachment;
+        RememberAttachment(attachment);
         if (message.Kind == MessageKind.Sticker)
         {
             var sticker = new ImageBlock(new MediaReference(attachment.MxcUri, message.Body, attachment.Width, attachment.Height), IsSticker: true);

@@ -288,6 +288,27 @@ public class SpaceAndThreadTests
         await Assert.That(replyVm.ReadBy.Select(u => u.UserId)).Contains(Alice.UserId);
     }
 
+    [Test]
+    public async Task SpaceRemoval_ShowsRemovalNotice_AndClosesOpenSpaceSettings()
+    {
+        var session = new SpaceThreadSession();
+        await using var chat = new ChatViewModel(session, _ => { });
+        var space = new ChatSpaceInfo("!team:example.org", "Team", null, [], [], []);
+        chat.Apply(new SpacesChanged([space]));
+        chat.OpenSpaceSettings(space.SpaceId);
+        var spaceSettings = chat.RoomSettings!;
+        var spaceSettingsChanged = false;
+        spaceSettings.PropertyChanged += (_, _) => spaceSettingsChanged = true;
+
+        chat.Apply(new RoomLeft(space.SpaceId, new ChatRemoval(Bob, "cleaning up", IsBanned: true)));
+        chat.Apply(new SpacesChanged([]));
+
+        await Assert.That(chat.Issue).IsEqualTo("Bob banned you from Team: cleaning up");
+        await Assert.That(chat.RoomSettings).IsNull();
+        spaceSettings.Room.Update(new ChatRoomInfo(space.SpaceId, "After", false, false) { ExplicitName = "After" });
+        await Assert.That(spaceSettingsChanged).IsFalse();
+    }
+
     private sealed class SpaceThreadSession : TestChatSession
     {
         public List<string> Log { get; } = [];

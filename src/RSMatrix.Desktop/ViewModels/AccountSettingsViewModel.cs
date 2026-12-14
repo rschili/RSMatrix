@@ -48,18 +48,29 @@ public sealed partial class AccountSettingsViewModel : ObservableObject
 
     private async Task SaveInvitesBlockedAsync(bool blocked)
     {
+        if (IsSavingInvitesBlocked)
+        {
+            RefreshInvitesBlocked();
+            return;
+        }
         IsSavingInvitesBlocked = true;
         InvitesBlockedError = null;
         try
         {
             await _chat.Session.SetInvitesBlockedAsync(blocked, _chat.Lifetime);
         }
+        catch (OperationCanceledException) when (_chat.Lifetime.IsCancellationRequested)
+        {
+        }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             InvitesBlockedError = $"Saving failed: {ex.Message}";
         }
-        RefreshInvitesBlocked();
-        IsSavingInvitesBlocked = false;
+        finally
+        {
+            RefreshInvitesBlocked();
+            IsSavingInvitesBlocked = false;
+        }
     }
 
     /// <summary>Reads the invite blocking flag again, after a change here or in another app.</summary>
@@ -98,19 +109,30 @@ public sealed partial class AccountSettingsViewModel : ObservableObject
 
     private async Task SaveNotificationSettingAsync(Func<CancellationToken, Task> save)
     {
+        if (IsSavingNotifications)
+        {
+            RefreshNotifications();
+            return;
+        }
         IsSavingNotifications = true;
         NotificationsError = null;
         try
         {
             await save(_chat.Lifetime);
         }
+        catch (OperationCanceledException) when (_chat.Lifetime.IsCancellationRequested)
+        {
+        }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             NotificationsError = $"Saving failed: {ex.Message}";
         }
-        // Shows what the server has, which is the old value after a failure.
-        RefreshNotifications();
-        IsSavingNotifications = false;
+        finally
+        {
+            // Shows what the server has, which is the old value after a failure.
+            RefreshNotifications();
+            IsSavingNotifications = false;
+        }
     }
 
     /// <summary>Reads the notification switches and muted users again, after a change here or in another app.</summary>

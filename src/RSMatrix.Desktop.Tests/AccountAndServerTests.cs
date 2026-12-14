@@ -218,6 +218,69 @@ public class AccountAndServerTests
         await Assert.That(MatrixChatSession.TryDescribePasswordError(new MatrixResponseException("M_UNAUTHORIZED", "Denied"))).IsNull();
     }
 
+    [Test]
+    public async Task AccountSettings_IgnoresOverlappingNotificationAndInviteBlockingSaves()
+    {
+        var holdNotifications = new TaskCompletionSource();
+        var holdInvites = new TaskCompletionSource();
+        var session = new BlockingSettingsSession(holdNotifications, holdInvites);
+        await using var chat = new ChatViewModel(session, _ => { });
+        chat.OpenAccountSettingsCommand.Execute(null);
+        var account = chat.AccountSettings!;
+
+        account.NotificationsEnabled = false;
+        await Assert.That(account.IsSavingNotifications).IsTrue();
+        account.BotMessagesNotify = true;
+        await Assert.That(session.NotificationSaveCount).IsEqualTo(1);
+        await Assert.That(account.BotMessagesNotify).IsFalse();
+
+        holdNotifications.SetResult();
+        await Assert.That(account.IsSavingNotifications).IsFalse();
+        await Assert.That(account.NotificationsEnabled).IsFalse();
+
+        account.InvitesBlocked = true;
+        await Assert.That(account.IsSavingInvitesBlocked).IsTrue();
+        account.InvitesBlocked = false;
+        await Assert.That(session.InviteSaveCount).IsEqualTo(1);
+
+        holdInvites.SetResult();
+        await Assert.That(account.IsSavingInvitesBlocked).IsFalse();
+        await Assert.That(account.InvitesBlocked).IsTrue();
+    }
+
+    private sealed class BlockingSettingsSession(TaskCompletionSource holdNotifications, TaskCompletionSource holdInvites) : TestChatSession
+    {
+        private bool _notificationsEnabled = true;
+        private bool _botMessagesNotify;
+        private bool _invitesBlocked;
+        public int NotificationSaveCount { get; private set; }
+        public int InviteSaveCount { get; private set; }
+
+        public override ChatNotificationSettings NotificationSettings => new(_notificationsEnabled, _botMessagesNotify);
+        public override bool InvitesBlocked => _invitesBlocked;
+
+        public override async Task SetNotificationsEnabledAsync(bool enabled, CancellationToken cancellationToken)
+        {
+            NotificationSaveCount++;
+            await holdNotifications.Task;
+            _notificationsEnabled = enabled;
+        }
+
+        public override async Task SetBotMessagesNotifyAsync(bool notify, CancellationToken cancellationToken)
+        {
+            NotificationSaveCount++;
+            await holdNotifications.Task;
+            _botMessagesNotify = notify;
+        }
+
+        public override async Task SetInvitesBlockedAsync(bool blocked, CancellationToken cancellationToken)
+        {
+            InviteSaveCount++;
+            await holdInvites.Task;
+            _invitesBlocked = blocked;
+        }
+    }
+
     private sealed class AccountManagementSession : TestChatSession
     {
         public bool AllowContactChanges { get; init; } = true;

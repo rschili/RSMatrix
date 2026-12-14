@@ -611,6 +611,22 @@ public class EncryptionEngineTests
         await Assert.That(fixture.Context.Requests.Count(r => r.Path.Contains("/sendToDevice/m.room.encrypted/"))).IsEqualTo(2);
     }
 
+    [Test]
+    public async Task RecordDecryptedEvent_BoundsHistory_WhileCatchingRecentReplays()
+    {
+        using var fixture = await EncryptedRoomFixture.StartAsync();
+        var engine = fixture.Context.Client.Encryption!;
+
+        for (uint i = 0; i <= EncryptionEngine.MaxDecryptedEventIds; i++)
+            await Assert.That(engine.RecordDecryptedEvent("sess", i, $"$ev{i}")).IsEqualTo($"$ev{i}");
+
+        // Recent index is still tracked and flags a different event ID as a replay.
+        await Assert.That(engine.RecordDecryptedEvent("sess", (uint)EncryptionEngine.MaxDecryptedEventIds, "$replay"))
+            .IsEqualTo($"$ev{EncryptionEngine.MaxDecryptedEventIds}");
+        // Oldest index (0) was evicted when the cap was exceeded.
+        await Assert.That(engine.RecordDecryptedEvent("sess", 0, "$new-ev0")).IsEqualTo("$new-ev0");
+    }
+
     private const string BotUser = "@bot:example.org";
 
     private static string SingleKey(JsonNode key) => key["keys"]!.AsObject().Single().Value!.GetValue<string>();

@@ -32,9 +32,14 @@ internal static class SessionLogin
             // Without a session that worked before, a failure here is more likely a wrong configuration
             // than an outage, so it is reported right away instead of retried.
             http.BaseUri = homeserver != null ? ToBaseUri(homeserver) : await DiscoverHomeserverAsync(http, requestedUserId).ConfigureAwait(false);
-            // Logged out first, so a login with the same device ID creates the device anew instead of taking over its keys.
-            if (store?.Session is { } previous)
+            var previous = store?.Session;
+            var loggedOutPrevious = false;
+            // Logged out first only when reusing the same device ID, so the server creates the device anew instead of taking over its keys.
+            if (previous != null && deviceId == previous.DeviceId)
+            {
                 await TryLogOutAsync(http with { BaseUri = previous.Homeserver, BearerToken = previous.AccessToken }, previous.DeviceId).ConfigureAwait(false);
+                loggedOutPrevious = true;
+            }
 
             var login = await PasswordLoginAsync(http, requestedUserId, password, deviceId, deviceDisplayName ?? "RSMatrix", retry: false).ConfigureAwait(false);
             if (!UserId.TryParse(login.UserId, out var confirmedUserId) || confirmedUserId == null)
@@ -54,10 +59,12 @@ internal static class SessionLogin
                     await TryLogOutAsync(http, login.DeviceId).ConfigureAwait(false);
                     throw;
                 }
-                if (store.Session is { } previousOfConfirmed && previousOfConfirmed.DeviceId != login.DeviceId)
-                    await TryLogOutAsync(http with { BaseUri = previousOfConfirmed.Homeserver, BearerToken = previousOfConfirmed.AccessToken },
-                        previousOfConfirmed.DeviceId).ConfigureAwait(false);
+                previous = store.Session;
+                loggedOutPrevious = false;
             }
+
+            if (previous != null && !loggedOutPrevious && previous.DeviceId != login.DeviceId)
+                await TryLogOutAsync(http with { BaseUri = previous.Homeserver, BearerToken = previous.AccessToken }, previous.DeviceId).ConfigureAwait(false);
 
             EncryptionStore? encryptionStore = null;
             if (store != null)
@@ -281,7 +288,7 @@ internal static class SessionLogin
         }
         try
         {
-            var versions = await MatrixHelper.FetchSupportedSpecVersionsAsync(http with { BaseUri = baseUri }).ConfigureAwait(false);
+            var versions = await MatrixHelper.FetchSupportedSpecVersionsAsync(http with { BaseUri = baseUri, BearerToken = null }).ConfigureAwait(false);
             if (versions.Versions is not { Count: > 0 })
                 throw new InvalidOperationException($"{baseUri} lists no Matrix versions.");
         }

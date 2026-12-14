@@ -25,18 +25,42 @@ internal static partial class Linkifier
 
     private static string TrimTrailingPunctuation(string url)
     {
-        while (url.Length > 0)
+        var end = url.Length;
+        int? unmatchedClosingParens = null;
+        while (end > 0)
         {
-            var last = url[^1];
+            var last = url[end - 1];
             if (last is '.' or ',' or ';' or ':' or '!' or '?' or '\'' or '"')
-                url = url[..^1];
+                end--;
             // Keep closing parentheses that belong to the URL, like Wikipedia links.
-            else if (last == ')' && url.Count(c => c == '(') < url.Count(c => c == ')'))
-                url = url[..^1];
+            else if (last == ')')
+            {
+                unmatchedClosingParens ??= CountUnmatchedClosingParens(url.AsSpan(0, end));
+                if (unmatchedClosingParens > 0)
+                {
+                    end--;
+                    unmatchedClosingParens--;
+                }
+                else
+                    break;
+            }
             else
                 break;
         }
-        return url;
+        return end == url.Length ? url : url[..end];
+    }
+
+    private static int CountUnmatchedClosingParens(ReadOnlySpan<char> text)
+    {
+        var balance = 0;
+        foreach (var c in text)
+        {
+            if (c == ')')
+                balance++;
+            else if (c == '(')
+                balance--;
+        }
+        return balance;
     }
 
     [GeneratedRegex(@"\bhttps?://[^\s<>""]+", RegexOptions.IgnoreCase)]

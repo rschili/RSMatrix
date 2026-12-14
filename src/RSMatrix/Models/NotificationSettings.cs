@@ -94,6 +94,8 @@ public sealed class NotificationSettings
             ["actions"] = new JsonArray(),
         };
         await MatrixHelper.PutPushRuleAsync(parameters, "override", userId.Full, rule, cancellationToken).ConfigureAwait(false);
+        if (_client.PushRules.Find("override", userId.Full) is { IsEnabled: false })
+            await MatrixHelper.PutPushRuleEnabledAsync(parameters, "override", userId.Full, true, cancellationToken).ConfigureAwait(false);
         foreach (var (kind, ruleId) in oldRules.Where(old => old != ("override", userId.Full)))
             await MatrixHelper.DeletePushRuleAsync(parameters, kind, ruleId, cancellationToken).ConfigureAwait(false);
         await _client.WaitForSyncAsync(() => _client.PushRules.HasOverrideSenderMute(userId.Full), cancellationToken).ConfigureAwait(false);
@@ -113,9 +115,9 @@ public sealed class NotificationSettings
     }
 }
 
-/// <param name="RoomIds">The patterns of the rule's event_match conditions on room_id.</param>
+/// <param name="RoomId">The room matched by a rule whose only condition is on room_id, or null.</param>
 /// <param name="SenderId">The sender matched by a rule whose only condition is on sender, or null.</param>
-internal sealed record PushRule(string Id, bool IsEnabled, bool Notifies, ImmutableArray<string> RoomIds, string? SenderId = null);
+internal sealed record PushRule(string Id, bool IsEnabled, bool Notifies, string? RoomId = null, string? SenderId = null, int ConditionCount = 0);
 
 /// <summary>
 /// The user's push rules from the m.push_rules account data, as far as the notification settings need them. A rule the
@@ -161,29 +163,27 @@ internal sealed class PushRules
         var isEnabled = !rule.TryGetProperty("enabled", out var enabled) || enabled.ValueKind != JsonValueKind.False;
         var notifies = rule.TryGetProperty("actions", out var actions) && actions.ValueKind == JsonValueKind.Array &&
             actions.EnumerateArray().Any(action => action.ValueKind == JsonValueKind.String && action.GetString() == "notify");
-        ImmutableArray<string> roomIds = [];
+        string? roomId = null;
         string? senderId = null;
+        var conditionCount = 0;
         if (rule.TryGetProperty("conditions", out var conditions) && conditions.ValueKind == JsonValueKind.Array)
         {
             var list = conditions.EnumerateArray().ToList();
-            roomIds = [.. list.Where(IsRoomIdMatch).Select(condition => condition.GetProperty("pattern").GetString()!)];
+            conditionCount = list.Count;
             if (list.Count == 1)
-                senderId = ReadSenderCondition(list[0]);
+            {
+                roomId = ReadPropertyCondition(list[0], "room_id");
+                senderId = ReadPropertyCondition(list[0], "sender");
+            }
         }
-        return new PushRule(id.GetString()!, isEnabled, notifies, roomIds, senderId);
+        return new PushRule(id.GetString()!, isEnabled, notifies, roomId, senderId, conditionCount);
     }
 
-    private static bool IsRoomIdMatch(JsonElement condition)
-        => condition.ValueKind == JsonValueKind.Object &&
-           condition.TryGetProperty("kind", out var kind) && kind.ValueKind == JsonValueKind.String && kind.GetString() == "event_match" &&
-           condition.TryGetProperty("key", out var key) && key.ValueKind == JsonValueKind.String && key.GetString() == "room_id" &&
-           condition.TryGetProperty("pattern", out var pattern) && pattern.ValueKind == JsonValueKind.String;
-
-    private static string? ReadSenderCondition(JsonElement condition)
+    private static string? ReadPropertyCondition(JsonElement condition, string propertyKey)
     {
         if (condition.ValueKind != JsonValueKind.Object ||
             !condition.TryGetProperty("kind", out var kind) || kind.ValueKind != JsonValueKind.String ||
-            !condition.TryGetProperty("key", out var key) || key.ValueKind != JsonValueKind.String || key.GetString() != "sender")
+            !condition.TryGetProperty("key", out var key) || key.ValueKind != JsonValueKind.String || key.GetString() != propertyKey)
             return null;
         return kind.GetString() switch
         {
@@ -236,9 +236,9 @@ internal sealed class PushRules
     /// <summary>Read like matrix-rust-sdk does, so the result matches Element X.</summary>
     public RoomNotificationMode GetRoomMode(string roomId)
     {
-        if (Rules("override").Any(rule => rule.IsEnabled && !rule.Notifies && rule.RoomIds.Contains(roomId)))
+        if (Rules("override").Any(rule => rule.IsEnabled && !rule.Notifies && rule.RoomId == roomId))
             return RoomNotificationMode.Mute;
-        if (Find("room", roomId) is { } roomRule)
+        if (Find("room", roomId) is { IsEnabled: true } roomRule)
             return roomRule.Notifies ? RoomNotificationMode.AllMessages : RoomNotificationMode.MentionsOnly;
         return RoomNotificationMode.Default;
     }
@@ -260,12 +260,12 @@ internal sealed class PushRules
         return notifies ? RoomNotificationMode.AllMessages : RoomNotificationMode.MentionsOnly;
     }
 
-    /// <summary>The rules that set a room's mode: overrides and underrides naming the room, and its room rule.</summary>
+    /// <summary>The rules that set a room's mode: single-condition overrides and underrides for the room, and its room rule.</summary>
     public IEnumerable<(string Kind, string RuleId)> GetRoomRules(string roomId)
     {
         foreach (var kind in new[] { "override", "underride" })
         {
-            foreach (var rule in Rules(kind).Where(rule => rule.Id == roomId || rule.RoomIds.Contains(roomId)))
+            foreach (var rule in Rules(kind).Where(rule => rule.RoomId == roomId || (rule.Id == roomId && rule.ConditionCount <= 1)))
                 yield return (kind, rule.Id);
         }
         if (Find("room", roomId) != null)
@@ -292,7 +292,11 @@ internal sealed class PushRules
             _ => ((string?)null, (JsonObject?)null),
         };
         if (newKind != null && newRule != null)
+        {
             await MatrixHelper.PutPushRuleAsync(parameters, newKind, roomId, newRule, cancellationToken).ConfigureAwait(false);
+            if (client.PushRules.Find(newKind, roomId) is { IsEnabled: false })
+                await MatrixHelper.PutPushRuleEnabledAsync(parameters, newKind, roomId, true, cancellationToken).ConfigureAwait(false);
+        }
         foreach (var (kind, ruleId) in oldRules.Where(old => old != (newKind, roomId)))
             await MatrixHelper.DeletePushRuleAsync(parameters, kind, ruleId, cancellationToken).ConfigureAwait(false);
     }

@@ -329,11 +329,52 @@ public class PowerLevelsTests
         await Assert.That(session.PowerLevels.Events["m.room.encrypted"]).IsEqualTo(0);
     }
 
+    [Test]
+    public async Task PermissionsPage_IgnoresOverlappingSaveWhileSaving()
+    {
+        var firstSave = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var session = new PowerLevelsSession
+        {
+            Members =
+            [
+                new(Me, IsInvited: false, Role: ChatRole.Admin),
+                new(Bob, IsInvited: false, Role: ChatRole.User),
+            ],
+            PowerLevels = new ChatPowerLevels
+            {
+                Users = new Dictionary<string, long>(StringComparer.Ordinal) { [Me.UserId] = 100 },
+            },
+            HoldSave = firstSave,
+        };
+        await using var chat = new ChatViewModel(session, _ => { });
+        chat.Apply(new RoomJoined(General, null));
+
+        using var settings = new RoomSettingsViewModel(chat, chat.Rooms.Single(), () => { });
+        await settings.LoadAsync();
+        var page = settings.PermissionsPage;
+        var bobRow = page.Members.Single(m => m.User.UserId == Bob.UserId);
+        var inviteRow = page.MemberPermissions.Single(r => r.Title == "Invite people");
+
+        var firstTask = page.ApplyMemberRoleAsync(bobRow, 50);
+        await Assert.That(page.IsSaving).IsTrue();
+
+        // A second overlapping save is ignored and reverts rather than sending a conflicting PUT.
+        inviteRow.SelectedOption = inviteRow.Options.Single(o => o.Level == 100);
+        await Assert.That(session.SaveCount).IsEqualTo(1);
+        await Assert.That(inviteRow.SelectedOption.Level).IsEqualTo(inviteRow.SavedLevel);
+
+        firstSave.SetResult();
+        await firstTask;
+        await Assert.That(page.IsSaving).IsFalse();
+        await Assert.That(session.PowerLevels.Users[Bob.UserId]).IsEqualTo(50);
+    }
+
     private sealed class PowerLevelsSession : TestChatSession
     {
         public ChatPowerLevels PowerLevels { get; set; } = new();
         public List<ChatMember> Members { get; set; } = [];
         public Exception? FailSave { get; set; }
+        public TaskCompletionSource? HoldSave { get; set; }
         public int SaveCount { get; private set; }
         public int GetMembersCount { get; private set; }
 
@@ -345,13 +386,14 @@ public class PowerLevelsTests
 
         public override ChatPowerLevels GetPowerLevels(string roomId) => PowerLevels;
 
-        public override Task SetPowerLevelsAsync(string roomId, ChatPowerLevels powerLevels, CancellationToken cancellationToken)
+        public override async Task SetPowerLevelsAsync(string roomId, ChatPowerLevels powerLevels, CancellationToken cancellationToken)
         {
             if (FailSave != null)
-                return Task.FromException(FailSave);
+                throw FailSave;
             SaveCount++;
+            if (HoldSave != null)
+                await HoldSave.Task;
             PowerLevels = powerLevels;
-            return Task.CompletedTask;
         }
     }
 }

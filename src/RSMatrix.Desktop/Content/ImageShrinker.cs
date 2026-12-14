@@ -14,6 +14,9 @@ public static class ImageShrinker
 {
     private const int JpegQuality = 85;
 
+    /// <summary>100 megapixels, up to 400 MB while decoding. Enough for photos of high-resolution cameras.</summary>
+    internal const long MaxPixels = 100_000_000;
+
     /// <summary>Null if the content isn't an image that chat clients show inline: JPEG, PNG, GIF or WebP.</summary>
     public static ImageFileInfo? Inspect(Stream content)
     {
@@ -42,6 +45,7 @@ public static class ImageShrinker
     public static EncodedImage Shrink(byte[] content, int maxWidth, int maxHeight)
     {
         using var codec = SKCodec.Create(new SKMemoryStream(content)) ?? throw new InvalidDataException("The file isn't an image.");
+        CheckPixelLimit(codec);
         using var decoded = SKBitmap.Decode(codec) ?? throw new InvalidDataException("The image can't be read.");
         var origin = codec.EncodedOrigin;
         var sideways = IsSideways(origin);
@@ -54,8 +58,17 @@ public static class ImageShrinker
         using var upright = Orient(scaled, origin);
         var transparent = HasTransparency(upright);
         var format = transparent ? SKEncodedImageFormat.Png : SKEncodedImageFormat.Jpeg;
-        using var data = upright.Encode(format, JpegQuality);
+        using var data = upright.Encode(format, JpegQuality) ?? throw new InvalidDataException("The image can't be encoded.");
         return new EncodedImage(data.ToArray(), transparent ? "image/png" : "image/jpeg", upright.Width, upright.Height);
+    }
+
+    private static void CheckPixelLimit(SKCodec codec)
+    {
+        var (width, height) = (codec.Info.Width, codec.Info.Height);
+        if (width <= 0 || height <= 0)
+            throw new InvalidDataException("The image can't be read.");
+        if ((long)width * height > MaxPixels)
+            throw new InvalidDataException($"The image has {width} × {height} pixels, more than this app handles.");
     }
 
     /// <summary>
@@ -88,7 +101,7 @@ public static class ImageShrinker
             SKEncodedImageFormat.Webp => 90,
             _ => -1,
         };
-        if (quality < 0)
+        if (quality < 0 || codec.Info.Width <= 0 || codec.Info.Height <= 0 || (long)codec.Info.Width * codec.Info.Height > MaxPixels)
             return null;
         using var decoded = SKBitmap.Decode(codec);
         if (decoded == null)

@@ -26,6 +26,16 @@ public class PlainTextParserTests
     }
 
     [Test]
+    public async Task Links_With_Many_Trailing_Parentheses_Are_Trimmed_Linearly()
+    {
+        var text = "(https://en.wikipedia.org/wiki/Matrix_(protocol)" + new string(')', 50_000) + ".";
+        var document = PlainTextParser.Parse(text);
+
+        var link = ((ParagraphBlock)document.Blocks.Single()).Inlines.Cast<TextInline>().Single(i => i.Link != null);
+        await Assert.That(link.Link).IsEqualTo("https://en.wikipedia.org/wiki/Matrix_(protocol)");
+    }
+
+    [Test]
     public async Task Preview_Is_A_Single_Short_Line()
     {
         await Assert.That(PlainTextParser.ToPreview("  first\n\n second  line ", 12)).IsEqualTo("first second");
