@@ -37,6 +37,33 @@ I separated several documents from the base README when it grew too large.
 
 For now I'm keeping the SDK and desktop app versions in sync.
 
+## Features
+
+Coverage against [Matrix Client-Server API v1.19](https://spec.matrix.org/v1.19/client-server-api/):
+
+| Area | Supported | Not supported |
+| --- | --- | --- |
+| Authentication & account | Password login, session resume (with soft-logout handling), logout, password change/reset, email contact addresses, account deactivation | OAuth 2.0, SSO, account registration, refresh tokens, guest access |
+| Sync & discovery | `/sync` with filters, lazy-loaded members, automatic reconnect and rate-limit retries, `.well-known` and server capabilities discovery | Generic custom account data |
+| Messaging | Text, HTML, notices, emotes, replies, edits, reactions, deletions, threads, mentions, pinned messages, server notices, server-side search, receiving stickers | Sending stickers (image packs), location details, reference relations |
+| Media | Authenticated downloads, thumbnails, image and file uploads, encrypted attachments, upload limits | URL previews |
+| Rooms & spaces | Create, join, invite, leave, knock, kick/ban, power levels, aliases, upgrades, history visibility, public directory, room summaries, spaces, DMs, favourite/low-priority tags | Peeking into unjoined rooms, custom room tags, mutual rooms, server ACLs, moderation policy lists |
+| Read state & presence | Presence and status text, typing notifications, room and thread read receipts, read markers, unread counts | Private read receipts, manual mark-unread |
+| Notifications & moderation | Account and per-room notification modes (push rules), bot message toggle, muting/ignoring users, blocking invites | Keyword rules, mobile push gateways, reporting content |
+| Profiles & devices | Own profile (display name, avatar), listing, renaming and deleting devices | Per-room profiles, other users' profiles, user directory search |
+| End-to-end encryption | Pure C# Olm/Megolm (interop-tested against `matrix-rust-sdk`), cross-signing, recovery key, server-side key backup, emoji verification between own devices ([details](docs/encryption.md)) | Verifying other users, sharing room history on invite, key requests/forwarding, key export files |
+| Voice & video | — | Legacy VoIP (`m.call.*`), MatrixRTC |
+
+### Spec feature profiles
+
+The [Matrix v1.19 feature profiles](https://spec.matrix.org/v1.19/client-server-api/#feature-profiles) define required modules per client kind:
+
+| Profile | Coverage | Notes |
+| --- | --- | --- |
+| CLI, Embedded | Complete | All required modules supported (7/7 for CLI). |
+| Desktop, Web | 10 / 11 required | Omits legacy VoIP (`m.call.*`) |
+| Mobile | 10 / 13 required | Omits legacy VoIP, mobile push gateways (pushers), and third-party invites (identity servers). |
+
 ## Repository layout
 
 | Folder | Content |

@@ -1,18 +1,16 @@
 # End-to-end encryption
 
-> [!WARNING]
-> The encryption code was written by AI from the Matrix specification and has not been independently audited. It is tested locally against Synapse and against matrix-rust-sdk, the SDK behind Element X.
-> I personally do not use encrypted rooms, so my real-world testing is limited. If you need audited end-to-end encryption for sensitive conversations, use a client built on matrix-rust-sdk/vodozemac.
+RSMatrix implements the Olm and Megolm protocols in pure C# with no native dependencies. Cryptographic primitives (AES, SHA-256, HKDF, HMAC, Curve25519, Ed25519) come from .NET's `System.Security.Cryptography` and `BouncyCastle.Cryptography`.
 
-RSMatrix implements the Olm and Megolm protocols in pure C#, with no native libraries.
+
+> [!NOTE]
+> This implementation has not undergone an independent third-party security audit. It is verified by unit tests, integration tests against Synapse, and live interop tests against `matrix-rust-sdk` (the SDK behind Element X) on every pull request. If you require an independently audited cryptographic stack, prefer a client built on [vodozemac](https://github.com/matrix-org/vodozemac).
 
 ## Why pure C# instead of vodozemac
 
-[vodozemac](https://github.com/matrix-org/vodozemac) is Matrix's reference Olm/Megolm library, written in Rust and independently audited. Wrapping it for a .NET SDK means writing and maintaining FFI bindings (there are no maintained .NET bindings) and cross-compiling and shipping native binaries for every OS and architecture.
+[vodozemac](https://github.com/matrix-org/vodozemac) is Matrix's reference Olm/Megolm library, written in Rust and independently audited. Wrapping it for .NET would require maintaining FFI bindings (no maintained .NET bindings exist today) and cross-compiling native binaries for every OS and architecture.
 
-Staying in pure .NET keeps RSMatrix a single managed NuGet package with zero native packaging overhead. The underlying cryptographic primitives (AES, SHA-256, HKDF, HMAC, Curve25519, Ed25519) come from .NET's `System.Security.Cryptography` and `BouncyCastle.Cryptography`; RSMatrix implements the Olm/Megolm protocol state machine and wire format on top of them.
-
-The trade-off are fine for my casual use, while high-stakes use is better served by an audited stack.
+Implementing the protocol layer in pure C# keeps RSMatrix a single managed NuGet package with zero native packaging overhead. I chose that approach.
 
 ## Requirements
 
