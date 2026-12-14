@@ -195,14 +195,8 @@ internal static class MediaHelper
         return (new MediaSource(uri, encryption), size);
     }
 
-    public static bool IsNotFound(MatrixResponseException ex) => ex.ErrorCode == "M_NOT_FOUND" || ex.StatusCode == HttpStatusCode.NotFound;
-
-    /// <summary>
-    /// Servers answer like this when they can't make a thumbnail: the file is missing or too large, or its type
-    /// can't be thumbnailed.
-    /// </summary>
     private static bool IsThumbnailUnavailable(MatrixResponseException ex)
-        => IsNotFound(ex) || ex.ErrorCode == "M_TOO_LARGE"
+        => ex.IsNotFound || ex.ErrorCode == "M_TOO_LARGE"
             || ex.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.RequestEntityTooLarge or HttpStatusCode.UnsupportedMediaType;
 
     private static async Task<MediaResponseInfo> CopyAsync(HttpClientParameters parameters, string path, FileEncryption? encryption,

@@ -90,7 +90,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
 
     private async Task SignOutAsync()
     {
-        await _session.SignOutAsync();
+        await _session.SignOutAsync(_lifetime.Token);
         await DisposeAsync();
         _onSessionEnded(null);
     }
@@ -986,6 +986,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
 
     internal void Ask(QuestionViewModel question)
     {
+        question.OnAnswer = AnswerAsync;
         if (Question == null)
             Question = question;
         else
@@ -1314,6 +1315,32 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         => Ask(new QuestionViewModel($"Leave {room.Name}?", "You can come back if the room is public or someone invites you again.",
             [QuestionChoice.Cancel(), new("Leave", () => LeaveRoomAsync(room), IsAccent: true)]));
 
+    internal void AskToEnableEncryption(RoomViewModel room, Func<Task>? onConfirm = null)
+    {
+        if (!room.CanEnableEncryption)
+            return;
+        var warning = room.JoinRule == ChatJoinRule.Public
+            ? "Anyone can join this room, so encryption isn't recommended here."
+            : null;
+        Ask(new QuestionViewModel(
+            "Enable encryption?",
+            "Once enabled, encryption can never be turned off. Earlier messages stay unencrypted, message search stops working in this room, and bots or members without a verified device won't be able to read new messages.",
+            [QuestionChoice.Cancel(), new("Enable encryption", onConfirm ?? (() => EnableEncryptionAsync(room)), IsAccent: true)],
+            warning: warning));
+    }
+
+    private async Task EnableEncryptionAsync(RoomViewModel room)
+    {
+        try
+        {
+            await _session.EnableEncryptionAsync(room.RoomId, _lifetime.Token);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            ReportIssue($"Enabling encryption failed: {ex.Message}", room);
+        }
+    }
+
     private async Task LeaveRoomAsync(RoomViewModel room)
     {
         try
@@ -1604,12 +1631,14 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
                 AskAboutDeviceVerification(requested.Request);
                 break;
             case RoomUpdated updated when _roomsById.TryGetValue(updated.Room.RoomId, out var room):
-                var (wasDirect, hadUnread, wasFavourite, wasMuted) = (room.IsDirect, room.HasUnread, room.IsFavourite, room.IsMuted);
+                var (wasDirect, hadUnread, wasFavourite, wasMuted, wasEncrypted) = (room.IsDirect, room.HasUnread, room.IsFavourite, room.IsMuted, room.IsEncrypted);
                 var memberCounts = (room.JoinedMemberCount, room.InvitedMemberCount);
                 var wasPinned = room.PinnedMessageIds;
                 var wasPinPermission = room.Permissions.PinMessages;
                 var wasServerNotice = room.IsServerNoticeRoom;
                 GetOrAddRoom(updated.Room);
+                if (room == SelectedConversation?.Room && !wasEncrypted && room.IsEncrypted)
+                    Search.Close();
                 if (room.IsDirect != wasDirect || room.HasUnread != hadUnread || room.IsFavourite != wasFavourite || room.IsMuted != wasMuted)
                     RefreshSidebar();
                 if (room == _membersRoom && memberCounts != (room.JoinedMemberCount, room.InvitedMemberCount))
@@ -1637,6 +1666,12 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
                 break;
             case SpacesChanged changed:
                 ApplySpaces(changed.Spaces);
+                break;
+            case PowerLevelsChanged changed:
+                if (RoomSettings?.Room.RoomId == changed.RoomId)
+                    RoomSettings.RefreshPowerLevels();
+                if (_membersRoom?.RoomId == changed.RoomId)
+                    _ = LoadMembersAsync();
                 break;
             case MessageReceived received:
                 AddMessage(received.Room, received.Message);

@@ -38,8 +38,9 @@ If the recovery key is lost and no verified device is left, `ResetEncryptionAsyn
 With the recovery key, when logging in or later:
 
 ```cs
-await using MatrixClient client = await MatrixClient.LoginAsync(userId, password, cancellationToken,
-    storeDirectory: store, recoveryKey: Environment.GetEnvironmentVariable("MATRIX_RECOVERY_KEY"));
+await using MatrixClient client = await MatrixClient.LoginAsync(userId, password,
+    storeDirectory: store, recoveryKey: Environment.GetEnvironmentVariable("MATRIX_RECOVERY_KEY"),
+    cancellationToken: cancellationToken);
 
 await client.VerifyWithRecoveryKeyAsync(recoveryKey);
 ```

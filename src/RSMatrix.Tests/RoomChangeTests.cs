@@ -101,7 +101,7 @@ public class RoomChangeTests
 
         await context.Process(RoomSync(timeline: [Member("$m2", "@dave:example.org", "join", "Dave")]));
         await Assert.That(Changes(context.ReadUpdates())).IsEquivalentTo([RoomChange.Members]);
-        await Assert.That(context.Room().Users["@dave:example.org"].Membership).IsEqualTo(Membership.Join);
+        await Assert.That(context.Room().Users[UserId.Parse("@dave:example.org")].Membership).IsEqualTo(Membership.Join);
     }
 
     [Test]
@@ -111,7 +111,7 @@ public class RoomChangeTests
         await context.Process(RoomSync(state: [Member("$m2", "@carol:example.org", "join", "Caroline")]));
 
         await Assert.That(Changes(context.ReadUpdates())).IsEquivalentTo([RoomChange.Members]);
-        await Assert.That(context.Room().Users["@carol:example.org"].RoomName).IsEqualTo("Caroline");
+        await Assert.That(context.Room().Users[UserId.Parse("@carol:example.org")].RoomName).IsEqualTo("Caroline");
     }
 
     [Test]
@@ -177,14 +177,14 @@ public class RoomChangeTests
     public async Task SharedMemberNames_GetTheUserId()
     {
         using var context = await SyncedAsync(Member("$b1", "@bob:example.org", "join", "Bob"), Member("$c", "@carol:example.org", "join", "Carol"));
-        var bob = context.Room().Users["@bob:example.org"];
+        var bob = context.Room().Users[UserId.Parse("@bob:example.org")];
         await Assert.That(bob.DisplayName).IsEqualTo("Bob");
 
         await context.Process(RoomSync(timeline: [Member("$b2", "@mallory:example.org", "join", "bob\u200B ")]));
-        var mallory = context.Room().Users["@mallory:example.org"];
+        var mallory = context.Room().Users[UserId.Parse("@mallory:example.org")];
         await Assert.That(bob.DisplayName).IsEqualTo("Bob (@bob:example.org)");
         await Assert.That(mallory.DisplayName).IsEqualTo("bob\u200B  (@mallory:example.org)");
-        await Assert.That(context.Room().Users["@carol:example.org"].DisplayName).IsEqualTo("Carol");
+        await Assert.That(context.Room().Users[UserId.Parse("@carol:example.org")].DisplayName).IsEqualTo("Carol");
 
         await context.Process(RoomSync(timeline: [Member("$b3", "@mallory:example.org", "leave", "bob")]));
         await Assert.That(bob.DisplayName).IsEqualTo("Bob");
@@ -196,8 +196,8 @@ public class RoomChangeTests
     {
         using var context = await SyncedAsync(Member("$b1", "@bob:example.org", "join"), Member("$m", "@mallory:example.org", "join", "bob"));
 
-        await Assert.That(context.Room().Users["@bob:example.org"].DisplayName).IsEqualTo("bob (@bob:example.org)");
-        await Assert.That(context.Room().Users["@mallory:example.org"].DisplayName).IsEqualTo("bob (@mallory:example.org)");
+        await Assert.That(context.Room().Users[UserId.Parse("@bob:example.org")].DisplayName).IsEqualTo("bob (@bob:example.org)");
+        await Assert.That(context.Room().Users[UserId.Parse("@mallory:example.org")].DisplayName).IsEqualTo("bob (@mallory:example.org)");
     }
 
     [Test]
@@ -225,6 +225,6 @@ public class RoomChangeTests
         await Assert.That(context.Requests.Count(r => r.Path.Contains("/members"))).IsEqualTo(1);
         await Assert.That(context.Requests.Single().Path).IsEqualTo("/_matrix/client/v3/rooms/%21room%3Aexample.org/members?not_membership=leave");
         await Assert.That(members.Select(m => m.DisplayName)).IsEquivalentTo(["Carol", "Dave"]);
-        await Assert.That(context.Room().Users["@erin:example.org"].Membership).IsEqualTo(Membership.Ban);
+        await Assert.That(context.Room().Users[UserId.Parse("@erin:example.org")].Membership).IsEqualTo(Membership.Ban);
     }
 }

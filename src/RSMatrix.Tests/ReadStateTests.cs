@@ -239,7 +239,7 @@ public class ReadStateTests
         context.Send = (_, _) => Task.FromResult(MatrixTestContext.Json("""{"errcode":"M_FORBIDDEN"}""", System.Net.HttpStatusCode.Forbidden));
         var room = context.Room();
 
-        await Assert.ThrowsAsync<RSMatrix.Http.MatrixResponseException>(() => room.MarkAsReadAsync());
+        await Assert.ThrowsAsync<MatrixResponseException>(() => room.MarkAsReadAsync());
 
         await Assert.That(room.NotificationCount).IsEqualTo(1);
         await Assert.That(room.HasUnread).IsTrue();

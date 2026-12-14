@@ -1,9 +1,10 @@
-using RSMatrix.Models;
-using Microsoft.Extensions.Logging;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Mime;
 using System.Text.Json;
+using System.Text.Json.Serialization;
+using Microsoft.Extensions.Logging;
+using RSMatrix.Models;
 
 namespace RSMatrix.Http;
 internal record HttpClientParameters
@@ -44,6 +45,11 @@ internal record HttpClientParameters
 
 internal static class HttpClientHelper
 {
+    internal static readonly JsonSerializerOptions IgnoreNullsJsonOptions = new()
+    {
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
+    };
+
     /// <param name="cancellationToken">Cancels this request in addition to the client's own token.</param>
     /// <param name="isExpectedError">Errors the caller handles itself, logged as information instead of as errors.</param>
     public static async Task<TResponse> SendAsync<TResponse>(HttpClientParameters parameters, string path, HttpMethod? method = null, HttpContent? content = null,
@@ -198,7 +204,7 @@ internal static class HttpClientHelper
             }
 
             // Callers often expect "not found", for example for account data that isn't set.
-            var isExpected = error.ErrorCode == "M_NOT_FOUND" || isExpectedError?.Invoke(error) == true;
+            var isExpected = error.IsNotFound || isExpectedError?.Invoke(error) == true;
             parameters.Logger.Log(isExpected ? LogLevel.Information : LogLevel.Error,
                 "{Path} failed (HTTP {Status}): {ErrorCode}, {ErrorMessage}",
                 debugPath, (int?)error.StatusCode, error.ErrorCode, error.ErrorMessage);
@@ -244,39 +250,6 @@ internal static class HttpClientHelper
         {
             ResponseBody = text
         };
-    }
-}
-
-/// <summary>
-/// Represents an error response from the Matrix Server
-/// </summary>
-public class MatrixResponseException : Exception
-{
-    public string ErrorCode { get; }
-    public string ErrorMessage { get; }
-    public HttpStatusCode? StatusCode { get; }
-    /// <summary>Server-requested minimum wait. Retry-After takes precedence over retry_after_ms.</summary>
-    public TimeSpan? RetryAfter { get; }
-    public bool SoftLogout { get; }
-    /// <summary>The JSON error body, for answers that carry more than the error code, like authentication challenges.</summary>
-    internal string? ResponseBody { get; init; }
-    public bool IsRateLimited => StatusCode == HttpStatusCode.TooManyRequests || ErrorCode == "M_LIMIT_EXCEEDED";
-    public bool IsTransient => IsRateLimited || MatrixRetry.IsTransientStatus(StatusCode);
-
-    public MatrixResponseException(string errorCode, string errorMessage)
-        : this(errorCode, errorMessage, null, null, false)
-    {
-    }
-
-    public MatrixResponseException(string errorCode, string errorMessage, HttpStatusCode? statusCode,
-        TimeSpan? retryAfter = null, bool softLogout = false)
-        : base($"{errorCode}: {errorMessage} (HTTP {(int?)statusCode}, Retry-After: {retryAfter})")
-    {
-        ErrorCode = errorCode;
-        ErrorMessage = errorMessage;
-        StatusCode = statusCode;
-        RetryAfter = retryAfter;
-        SoftLogout = softLogout;
     }
 }
 

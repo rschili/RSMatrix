@@ -53,9 +53,9 @@ public class SyncHandlerTests
         await Assert.That(room.CanonicalAlias!.Full).IsEqualTo("#test:example.org");
         await Assert.That(room.AltAliases!.Single().Full).IsEqualTo("#test2:example.org");
         await Assert.That(room.Users.Count).IsEqualTo(2);
-        await Assert.That(room.Users["@alice:example.org"].RoomName).IsEqualTo("Alice Wonderland");
-        await Assert.That(room.Users["@alice:example.org"].Membership).IsEqualTo(Membership.Join);
-        await Assert.That(room.Users["@bob:example.org"].RoomName).IsEqualTo("Bob Builder");
+        await Assert.That(room.Users[ParseUserId("@alice:example.org")].RoomName).IsEqualTo("Alice Wonderland");
+        await Assert.That(room.Users[ParseUserId("@alice:example.org")].Membership).IsEqualTo(Membership.Join);
+        await Assert.That(room.Users[ParseUserId("@bob:example.org")].RoomName).IsEqualTo("Bob Builder");
     }
 
     [Test]

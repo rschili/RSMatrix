@@ -107,10 +107,10 @@ public sealed class Message
     public bool IsEncrypted { get; }
 
     /// <summary>The message this one replies to.</summary>
-    public string? ReplyToId { get; }
+    public MessageReference? ReplyTo { get; }
 
     /// <summary>The first message of the thread this message belongs to. Null for messages in the main timeline and thread roots.</summary>
-    public string? ThreadRootId { get; }
+    public MessageReference? ThreadRoot { get; }
 
     public MessageKind Kind => _content.Kind;
 
@@ -153,7 +153,7 @@ public sealed class Message
 
     /// <summary>
     /// Set on messages that start a thread. A new reply comes out as <see cref="NewMessage"/> with
-    /// <see cref="ThreadRootId"/> pointing here.
+    /// <see cref="ThreadRoot"/> pointing here.
     /// </summary>
     public ThreadSummary? Thread { get; }
 
@@ -186,8 +186,8 @@ public sealed class Message
         Timestamp = timestamp;
         IsOwn = isOwn;
         IsEncrypted = isEncrypted;
-        ReplyToId = replyToId;
-        ThreadRootId = threadRootId;
+        ReplyTo = replyToId == null ? null : new MessageReference(room, replyToId);
+        ThreadRoot = threadRootId == null ? null : new MessageReference(room, threadRootId);
         _content = currentEdit?.Content ?? content;
         _currentEdit = currentEdit;
         ReactionEvents = reactionEvents ?? [];
@@ -215,14 +215,10 @@ public sealed class Message
     /// <param name="quote">Shows this message as a quote above the answer. Without it, the answer just continues the thread or the room.</param>
     /// <param name="mentions">Users to notify.</param>
     /// <returns>The event ID of the sent message</returns>
-    public Task<string> ReplyAsync(string body, string? html = null, bool notice = false, bool quote = true, IList<MatrixId>? mentions = null,
+    public Task<string> ReplyAsync(string body, string? html = null, bool notice = false, bool quote = true, IReadOnlyList<MatrixId>? mentions = null,
         CancellationToken cancellationToken = default)
-        => Room.SendMessageInternalAsync(notice ? "m.notice" : "m.text", body, html, quote ? Id : null, mentions, ThreadRootId, Id,
+        => Room.SendMessageInternalAsync(notice ? "m.notice" : "m.text", body, html, quote ? Id : null, mentions, ThreadRoot?.Id, Id,
             cancellationToken);
-
-    /// <summary>The message this one replies to, see <see cref="Room.GetMessageAsync"/>. Null if this isn't a reply.</summary>
-    public Task<Message?> GetReplyToAsync(CancellationToken cancellationToken = default)
-        => ReplyToId == null ? Task.FromResult<Message?>(null) : Room.GetMessageAsync(ReplyToId, cancellationToken);
 
     /// <summary>
     /// Fetches this message's event from the server as indented JSON, for inspecting it. An encrypted message shows its
@@ -273,7 +269,7 @@ public sealed class Message
     /// Edits this message, which only works for our own messages. Clients without edit support show the new text with a "* " in front.
     /// </summary>
     /// <returns>The event ID of the edit event</returns>
-    public Task<string> EditAsync(string newBody, string? newHtml = null, IList<MatrixId>? mentions = null,
+    public Task<string> EditAsync(string newBody, string? newHtml = null, IReadOnlyList<MatrixId>? mentions = null,
         CancellationToken cancellationToken = default)
         => Room.EditMessageInternalAsync(Id, Kind, newBody, newHtml, mentions, Mentions, cancellationToken);
 

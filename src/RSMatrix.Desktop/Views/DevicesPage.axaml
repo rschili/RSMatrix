@@ -56,7 +56,7 @@
       </ItemsControl>
     </StackPanel>
 
-    <TextBlock Text="{Binding ErrorText}" Foreground="{DynamicResource ErrorBrush}" TextWrapping="Wrap"
+    <TextBlock Classes="error" Text="{Binding ErrorText}" TextWrapping="Wrap"
                IsVisible="{Binding ErrorText, Converter={x:Static ObjectConverters.IsNotNull}}" />
 
     <StackPanel Spacing="8" Margin="0,8,0,0">

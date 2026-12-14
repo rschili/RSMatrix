@@ -107,20 +107,20 @@ public class MessageUpdateTests
     {
         using var context = new MatrixTestContext();
         var reply = await ReceiveAsync(context, Text("$reply", "re", relatesTo: ""","m.relates_to":{"m.in_reply_to":{"event_id":"$target"}}"""));
-        await Assert.That(reply.ReplyToId).IsEqualTo("$target");
-        await Assert.That(reply.ThreadRootId).IsNull();
+        await Assert.That(reply.ReplyTo?.Id).IsEqualTo("$target");
+        await Assert.That(reply.ThreadRoot).IsNull();
 
         var inThread = await ReceiveAsync(context, Text("$t1", "in thread", relatesTo: """
             ,"m.relates_to":{"rel_type":"m.thread","event_id":"$root","is_falling_back":true,"m.in_reply_to":{"event_id":"$previous"}}
             """));
-        await Assert.That(inThread.ThreadRootId).IsEqualTo("$root");
-        await Assert.That(inThread.ReplyToId).IsNull();
+        await Assert.That(inThread.ThreadRoot?.Id).IsEqualTo("$root");
+        await Assert.That(inThread.ReplyTo).IsNull();
 
         var replyInThread = await ReceiveAsync(context, Text("$t2", "reply in thread", relatesTo: """
             ,"m.relates_to":{"rel_type":"m.thread","event_id":"$root","is_falling_back":false,"m.in_reply_to":{"event_id":"$t1"}}
             """));
-        await Assert.That(replyInThread.ThreadRootId).IsEqualTo("$root");
-        await Assert.That(replyInThread.ReplyToId).IsEqualTo("$t1");
+        await Assert.That(replyInThread.ThreadRoot?.Id).IsEqualTo("$root");
+        await Assert.That(replyInThread.ReplyTo?.Id).IsEqualTo("$t1");
     }
 
     [Test]

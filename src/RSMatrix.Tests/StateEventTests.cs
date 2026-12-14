@@ -164,7 +164,7 @@ public class StateEventTests
                 "$member")
         ]));
         var room = RoomFor(client);
-        var alice = room.Users["@alice:example.org"];
+        var alice = room.Users[UserId.Parse("@alice:example.org")];
         await Assert.That(alice.RoomName).IsEqualTo("Alice");
         await Assert.That(alice.AvatarUrl).IsEqualTo("mxc://example.org/a");
         await Assert.That(alice.Membership).IsEqualTo(Membership.Join);

@@ -110,7 +110,7 @@ public class ModerationTests
             + "}}}");
 
         await Assert.That(room.IsJoined).IsFalse();
-        await Assert.That(room.Removal).IsEqualTo(new RoomRemoval(room.Users["@alice:example.org"], "Spam", IsBanned: true));
+        await Assert.That(room.Removal).IsEqualTo(new RoomRemoval(room.Users[UserId.Parse("@alice:example.org")], "Spam", IsBanned: true));
         await Assert.That(other.IsJoined).IsFalse();
         await Assert.That(other.Removal).IsNull();
     }

@@ -38,8 +38,8 @@
       <TextBlock Text="{Binding NoticeMessage}" IsVisible="{Binding NoticeMessage, Converter={x:Static ObjectConverters.IsNotNull}}"
                  Classes="secondary" TextWrapping="Wrap" />
 
-      <TextBlock Text="{Binding ErrorMessage}" IsVisible="{Binding ErrorMessage, Converter={x:Static ObjectConverters.IsNotNull}}"
-                 Foreground="{DynamicResource ErrorBrush}" TextWrapping="Wrap" />
+      <TextBlock Classes="error" Text="{Binding ErrorText}" IsVisible="{Binding ErrorText, Converter={x:Static ObjectConverters.IsNotNull}}"
+                 TextWrapping="Wrap" />
 
       <Grid ColumnDefinitions="*,Auto" Margin="0,6,0,0">
         <StackPanel Orientation="Horizontal" Spacing="16" VerticalAlignment="Center">

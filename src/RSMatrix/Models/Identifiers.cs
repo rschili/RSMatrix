@@ -1,4 +1,4 @@
-﻿using System.Buffers;
+using System.Buffers;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
@@ -13,22 +13,18 @@ public enum IdKind
 }
 
 /// <summary>A Matrix identifier, compared by its complete, case-sensitive value including the sigil.</summary>
-/// <remarks>
-/// The existing init-only properties are retained for source compatibility. Equality and hashing
-/// use <see cref="Full"/> without normalization or a cached hash code.
-/// </remarks>
 public sealed class MatrixId : IEquatable<MatrixId>
 {
+    private readonly Range _localpartRange;
+    private readonly Range _domainRange;
+
     public string Full { get; }
 
-    public Range LocalpartRange { get; }
-    public Range DomainRange { get; }
-
     /// <summary>Gets the localpart without the sigil, for both domain-qualified and domainless identifiers.</summary>
-    public ReadOnlySpan<char> Localpart => Full.AsSpan(LocalpartRange);
+    public ReadOnlySpan<char> Localpart => Full.AsSpan(_localpartRange);
 
     /// <summary>Gets the server name, or an empty span for a domainless room ID.</summary>
-    public ReadOnlySpan<char> Domain => Full.AsSpan(DomainRange);
+    public ReadOnlySpan<char> Domain => Full.AsSpan(_domainRange);
 
     public IdKind Kind { get; }
 
@@ -38,9 +34,17 @@ public sealed class MatrixId : IEquatable<MatrixId>
     private MatrixId(string full, Range localpartRange, Range domainRange, IdKind kind)
     {
         Full = full;
-        LocalpartRange = localpartRange;
-        DomainRange = domainRange;
+        _localpartRange = localpartRange;
+        _domainRange = domainRange;
         Kind = kind;
+    }
+
+    public static MatrixId Parse(string input)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        return TryParse(input, out var id) && id != null
+            ? id
+            : throw new FormatException($"\"{input}\" is not a valid Matrix identifier.");
     }
 
     /// <summary>Parses incoming identifiers, including historical user localparts and domainless room IDs.</summary>
@@ -161,11 +165,23 @@ public sealed class MatrixId : IEquatable<MatrixId>
 
     public override int GetHashCode() => StringComparer.Ordinal.GetHashCode(Full);
 
+    public static bool operator ==(MatrixId? left, MatrixId? right) => Equals(left, right);
+
+    public static bool operator !=(MatrixId? left, MatrixId? right) => !Equals(left, right);
+
     public override string ToString() => Full;
 }
 
 public static class UserId
 {
+    public static MatrixId Parse(string input)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        return TryParse(input, out var id) && id != null
+            ? id
+            : throw new FormatException($"\"{input}\" is not a valid Matrix user ID.");
+    }
+
     public static bool TryParse(string? input, out MatrixId? userId)
     {
         if (MatrixId.TryParse(input, out var id) && id != null && id.Kind == IdKind.User)
@@ -181,6 +197,14 @@ public static class UserId
 
 public static class RoomId
 {
+    public static MatrixId Parse(string input)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        return TryParse(input, out var id) && id != null
+            ? id
+            : throw new FormatException($"\"{input}\" is not a valid Matrix room ID.");
+    }
+
     public static bool TryParse(string? input, out MatrixId? roomId)
     {
         if (MatrixId.TryParse(input, out var id) && id != null && id.Kind == IdKind.Room)
@@ -196,6 +220,14 @@ public static class RoomId
 
 public static class RoomAlias
 {
+    public static MatrixId Parse(string input)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        return TryParse(input, out var id) && id != null
+            ? id
+            : throw new FormatException($"\"{input}\" is not a valid Matrix room alias.");
+    }
+
     public static bool TryParse(string? input, out MatrixId? roomAlias)
     {
         if (MatrixId.TryParse(input, out var id) && id != null && id.Kind == IdKind.RoomAlias)

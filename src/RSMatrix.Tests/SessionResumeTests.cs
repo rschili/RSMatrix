@@ -60,7 +60,8 @@ public class SessionResumeTests
             await Assert.That(first.LoginCount).IsEqualTo(1);
 
             var session = MatrixClient.GetStoredSession(directory, User);
-            await Assert.That(session!.DeviceId).IsEqualTo(Device);
+            await Assert.That(session!.UserId).IsEqualTo(UserId.Parse(User));
+            await Assert.That(session.DeviceId).IsEqualTo(Device);
             await Assert.That(session.Homeserver).IsEqualTo(new Uri("https://matrix.example.org"));
             await Assert.That(session.StoreDirectory).IsEqualTo(directory);
             await Assert.That(session.ToString()).DoesNotContain("token");

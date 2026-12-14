@@ -50,9 +50,19 @@ public sealed class LocalData
     {
         System.IO.Directory.CreateDirectory(Directory);
         // Written next to the file and moved over it, so a crash leaves either the old or the new settings.
-        var temporaryPath = _settingsPath + ".tmp";
-        File.WriteAllText(temporaryPath, JsonSerializer.Serialize(settings, JsonOptions));
-        File.Move(temporaryPath, _settingsPath, overwrite: true);
+        var temporaryPath = $"{_settingsPath}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            File.WriteAllText(temporaryPath, JsonSerializer.Serialize(settings, JsonOptions));
+            File.Move(temporaryPath, _settingsPath, overwrite: true);
+        }
+        catch
+        {
+            try { File.Delete(temporaryPath); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            throw;
+        }
     }
 
     /// <summary>RSMatrix's store directory, with one session per account.</summary>

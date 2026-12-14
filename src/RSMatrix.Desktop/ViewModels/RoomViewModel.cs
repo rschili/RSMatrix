@@ -52,7 +52,7 @@ public sealed partial class RoomViewModel : ConversationViewModel
     public partial string Name { get; private set; } = "";
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(CardDetailText))]
+    [NotifyPropertyChangedFor(nameof(CardDetailText), nameof(CanEnableEncryption))]
     public partial bool IsEncrypted { get; private set; }
 
     [ObservableProperty]
@@ -208,7 +208,7 @@ public sealed partial class RoomViewModel : ConversationViewModel
 
     /// <summary>What the current user may do here. Actions they may not take are hidden.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(CanSendMessages), nameof(IsReadOnly))]
+    [NotifyPropertyChangedFor(nameof(CanSendMessages), nameof(IsReadOnly), nameof(CanEnableEncryption))]
     public partial ChatRoomPermissions Permissions { get; private set; } = ChatRoomPermissions.All;
 
     /// <summary>Which messages new members can read.</summary>
@@ -243,13 +243,15 @@ public sealed partial class RoomViewModel : ConversationViewModel
 
     /// <summary>The room was upgraded; the conversation continues in a new room the user can join.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(CanSendMessages), nameof(IsReadOnly))]
+    [NotifyPropertyChangedFor(nameof(CanSendMessages), nameof(IsReadOnly), nameof(CanEnableEncryption))]
     public partial bool IsUpgraded { get; private set; }
 
     /// <summary>Whether the composer shows. Upgraded rooms point to the new room instead.</summary>
     public bool CanSendMessages => Permissions.SendMessages && !IsUpgraded;
 
     public bool IsReadOnly => !Permissions.SendMessages && !IsUpgraded;
+
+    public bool CanEnableEncryption => !IsEncrypted && !IsUpgraded && Permissions.EnableEncryption;
 
     public string MemberCountToolTip
     {
@@ -271,6 +273,9 @@ public sealed partial class RoomViewModel : ConversationViewModel
 
     [RelayCommand]
     private void OpenRoomSettings() => Chat.OpenRoomSettings(this);
+
+    [RelayCommand]
+    private void AskToEnableEncryption() => Chat.AskToEnableEncryption(this);
 
     public bool CanMarkAsRead => HasUnread || _threadsByRootId.Values.Any(thread => thread.HasUnread);
 

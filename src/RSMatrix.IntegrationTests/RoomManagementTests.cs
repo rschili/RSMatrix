@@ -72,7 +72,7 @@ public class RoomManagementTests
 
         UserId.TryParse($"@{bobName}:localhost", out var bobId);
         var unique = Guid.NewGuid().ToString("N")[..10];
-        var room = await alice.CreateRoomAsync($"DirRoom-{unique}", invite: [bobId!], isPublic: true, listInDirectory: true, cancellationToken: ct);
+        var room = await alice.CreateRoomAsync($"DirRoom-{unique}", invite: [bobId!], joinRule: JoinRule.Public, listInDirectory: true, cancellationToken: ct);
         await AcceptInviteAsync(bob, room.RoomId.Full, ct);
         var bobsRoom = (await ReceiveUpdateAsync<RoomChanged>(bob, c => c.Room.RoomId.Equals(room.RoomId) && c.Room.IsJoined, ct)).Room;
 

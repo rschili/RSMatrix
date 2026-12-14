@@ -33,7 +33,7 @@ public class SessionTests
         var restarted = await server.ResumeClientAsync("alice", store, crossSign: false);
         var received = await ReceiveAsync(restarted, offline, server.CancellationToken);
         await Assert.That(received.Body).IsEqualTo("while offline");
-        await Assert.That(received.Room.Users.ContainsKey("@bob:localhost")).IsTrue();
+        await Assert.That(received.Room.Users.ContainsKey(UserId.Parse("@bob:localhost"))).IsTrue();
         await Assert.That(restarted.HttpClientParameters.BearerToken).IsEqualTo(tokenBefore);
     }
 

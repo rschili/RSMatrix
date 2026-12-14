@@ -28,12 +28,12 @@ public class DeviceSecurityTests
 
         var screen = chat.SecurityScreen!;
         await Assert.That(screen.Page).IsEqualTo(DeviceSecurityPage.SettingUp);
-        await Assert.That(screen.ErrorMessage).IsEqualTo("Encryption couldn't be set up: offline");
+        await Assert.That(screen.ErrorText).IsEqualTo("Encryption couldn't be set up: offline");
 
         session.SetUpFailure = null;
         await screen.SetUpCommand.ExecuteAsync(null);
         await Assert.That(screen.Page).IsEqualTo(DeviceSecurityPage.RecoveryKey);
-        await Assert.That(screen.ErrorMessage).IsNull();
+        await Assert.That(screen.ErrorText).IsNull();
     }
 
     [Test]
@@ -48,7 +48,7 @@ public class DeviceSecurityTests
 
         screen.EnteredRecoveryKey = "WRONG";
         await screen.VerifyCommand.ExecuteAsync(null);
-        await Assert.That(screen.ErrorMessage).IsEqualTo("That recovery key doesn't match your account.");
+        await Assert.That(screen.ErrorText).IsEqualTo("That recovery key doesn't match your account.");
         await Assert.That(chat.SecurityScreen).IsSameReferenceAs(screen);
 
         screen.EnteredRecoveryKey = "  RIGHT KEY \n";
@@ -92,7 +92,7 @@ public class DeviceSecurityTests
         await Assert.That(session.Verification.Disposed).IsTrue();
         await Assert.That(session.Verification.Confirmed).IsFalse();
         await Assert.That(screen.Page).IsEqualTo(DeviceSecurityPage.Verify);
-        await Assert.That(screen.ErrorMessage).IsEqualTo("This device wasn't verified, because the emojis didn't match.");
+        await Assert.That(screen.ErrorText).IsEqualTo("This device wasn't verified, because the emojis didn't match.");
     }
 
     [Test]
@@ -107,7 +107,7 @@ public class DeviceSecurityTests
         await asking;
 
         await Assert.That(screen.Page).IsEqualTo(DeviceSecurityPage.Verify);
-        await Assert.That(screen.ErrorMessage).IsEqualTo("The other device cancelled.");
+        await Assert.That(screen.ErrorText).IsEqualTo("The other device cancelled.");
         await Assert.That(session.Verification.Disposed).IsTrue();
     }
 
@@ -125,7 +125,7 @@ public class DeviceSecurityTests
 
         await Assert.That(session.Verification.Disposed).IsTrue();
         await Assert.That(screen.Page).IsEqualTo(DeviceSecurityPage.Verify);
-        await Assert.That(screen.ErrorMessage).IsNull();
+        await Assert.That(screen.ErrorText).IsNull();
     }
 
     [Test]
@@ -278,13 +278,13 @@ public class DeviceSecurityTests
         public override Task<IReadOnlyList<ChatDevice>> GetDevicesAsync(CancellationToken cancellationToken)
             => Task.FromResult(Devices);
 
-        public override Task<string> SetUpEncryptionAsync(CancellationToken cancellationToken = default)
+        public override Task<string> SetUpEncryptionAsync(CancellationToken cancellationToken)
         {
             SetUpCount++;
             return SetUpFailure != null ? Task.FromException<string>(SetUpFailure) : Task.FromResult("NEW KEY");
         }
 
-        public override Task VerifyWithRecoveryKeyAsync(string recoveryKey, CancellationToken cancellationToken = default)
+        public override Task VerifyWithRecoveryKeyAsync(string recoveryKey, CancellationToken cancellationToken)
         {
             if (recoveryKey != "RIGHT KEY")
                 return Task.FromException(new ArgumentException("The recovery key does not belong to the account."));
@@ -292,13 +292,13 @@ public class DeviceSecurityTests
             return Task.CompletedTask;
         }
 
-        public override Task<string> ResetEncryptionAsync(string password, CancellationToken cancellationToken = default)
+        public override Task<string> ResetEncryptionAsync(string password, CancellationToken cancellationToken)
         {
             ResetWith = password;
             return Task.FromResult("RESET KEY");
         }
 
-        public override Task<string> CreateRecoveryKeyAsync(CancellationToken cancellationToken = default)
+        public override Task<string> CreateRecoveryKeyAsync(CancellationToken cancellationToken)
         {
             CreatedRecoveryKeyCount++;
             AccountHasRecoveryKey = true;
@@ -308,7 +308,7 @@ public class DeviceSecurityTests
         public override Task<IEmojiVerification> VerifyFromOtherDeviceAsync(CancellationToken cancellationToken)
             => Task.FromResult<IEmojiVerification>(Verification);
 
-        public override Task SignOutAsync()
+        public override Task SignOutAsync(CancellationToken cancellationToken)
         {
             SignedOut = true;
             return Task.CompletedTask;

@@ -91,7 +91,7 @@ public class MembershipTests
         context.Send = (_, _) => Task.FromResult(MatrixTestContext.Json("""{"room_id":"!new:example.org"}"""));
         UserId.TryParse("@carol:example.org", out var carol);
 
-        var creating = context.Client.CreateRoomAsync("RSMatrix", topic: "The SDK", invite: [carol!], alias: "rsmatrix", isPublic: true);
+        var creating = context.Client.CreateRoomAsync("RSMatrix", topic: "The SDK", invite: [carol!], alias: "rsmatrix", joinRule: JoinRule.Public);
         await WaitUntil(() => context.Requests.Count == 1);
         await Assert.That(creating.IsCompleted).IsFalse();
         await context.Process(JoinedSync("!new:example.org"));

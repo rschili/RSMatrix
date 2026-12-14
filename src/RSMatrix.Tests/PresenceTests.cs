@@ -82,4 +82,12 @@ public class PresenceTests
 
         await Assert.That(context.Requests[^1].Body).IsEqualTo("""{"presence":"unavailable","status_msg":"from phone"}""");
     }
+
+    [Test]
+    public async Task SetStatusMessage_AfterDispose_ThrowsObjectDisposedException()
+    {
+        using var context = new MatrixTestContext();
+        await context.Client.DisposeAsync();
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => context.Client.SetStatusMessageAsync("lunch"));
+    }
 }

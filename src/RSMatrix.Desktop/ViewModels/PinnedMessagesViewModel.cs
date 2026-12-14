@@ -26,13 +26,13 @@ public sealed partial class PinnedMessagesViewModel(ChatViewModel chat) : Observ
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsEmpty))]
-    public partial string? Error { get; private set; }
+    public partial string? ErrorText { get; private set; }
 
     public ObservableCollection<PinnedMessageItemViewModel> Items { get; } = [];
 
     public bool HasItems => Items.Count > 0;
 
-    public bool IsEmpty => !IsLoading && Error == null && Items.Count == 0;
+    public bool IsEmpty => !IsLoading && ErrorText == null && Items.Count == 0;
 
     partial void OnIsOpenChanged(bool value)
     {
@@ -82,7 +82,7 @@ public sealed partial class PinnedMessagesViewModel(ChatViewModel chat) : Observ
         catch (Exception ex)
         {
             if (_room == room && IsOpen)
-                Error = $"Could not unpin the message: {ex.Message}";
+                ErrorText = $"Could not unpin the message: {ex.Message}";
         }
     }
 
@@ -111,7 +111,7 @@ public sealed partial class PinnedMessagesViewModel(ChatViewModel chat) : Observ
         _load = null;
         _room = null;
         IsLoading = false;
-        Error = null;
+        ErrorText = null;
     }
 
     private async Task LoadAsync(RoomViewModel room)
@@ -120,7 +120,7 @@ public sealed partial class PinnedMessagesViewModel(ChatViewModel chat) : Observ
         _room = room;
         var load = CancellationTokenSource.CreateLinkedTokenSource(chat.Lifetime);
         _load = load;
-        Error = null;
+        ErrorText = null;
 
         var ids = room.PinnedMessageIds;
         if (ids.Count == 0)
@@ -162,7 +162,7 @@ public sealed partial class PinnedMessagesViewModel(ChatViewModel chat) : Observ
             if (load == _load)
             {
                 ReplaceItems([]);
-                Error = $"Could not load pinned messages: {ex.Message}";
+                ErrorText = $"Could not load pinned messages: {ex.Message}";
             }
         }
         finally

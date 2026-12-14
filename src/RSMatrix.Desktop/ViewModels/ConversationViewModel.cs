@@ -312,7 +312,7 @@ public abstract partial class ConversationViewModel : ObservableObject
         Timeline.Append(pending);
         OnMessageAdded(message);
         await DeliverAsync(pending, () => Chat.Session.SendTextAsync(Room.RoomId, text, mentions, replyTo, ThreadRootId,
-            message.TransactionId!, CancellationToken.None));
+            message.TransactionId!, Chat.Lifetime), Chat.Lifetime);
     }
 
     private bool CanSend() => !string.IsNullOrWhiteSpace(Draft);
@@ -446,7 +446,11 @@ public abstract partial class ConversationViewModel : ObservableObject
         });
         try
         {
-            await Chat.Session.EditMessageAsync(Room.RoomId, message.EventId, text, mentions, CancellationToken.None);
+            await Chat.Session.EditMessageAsync(Room.RoomId, message.EventId, text, mentions, Chat.Lifetime);
+        }
+        catch (OperationCanceledException) when (Chat.Lifetime.IsCancellationRequested)
+        {
+            Room.ApplyMessageUpdate(original with { EventId = message.EventId });
         }
         catch (Exception ex)
         {
@@ -486,7 +490,11 @@ public abstract partial class ConversationViewModel : ObservableObject
         });
         try
         {
-            await Chat.Session.DeleteMessageAsync(Room.RoomId, message.EventId, CancellationToken.None);
+            await Chat.Session.DeleteMessageAsync(Room.RoomId, message.EventId, Chat.Lifetime);
+        }
+        catch (OperationCanceledException) when (Chat.Lifetime.IsCancellationRequested)
+        {
+            Room.ApplyMessageUpdate(original with { EventId = message.EventId });
         }
         catch (Exception ex)
         {
@@ -574,13 +582,16 @@ public abstract partial class ConversationViewModel : ObservableObject
         {
             if (message.HasReacted(key))
             {
-                await Chat.Session.RemoveReactionAsync(Room.RoomId, message.EventId, key, CancellationToken.None);
+                await Chat.Session.RemoveReactionAsync(Room.RoomId, message.EventId, key, Chat.Lifetime);
                 return;
             }
             if (!Room.Permissions.SendReactions)
                 return;
             Chat.RecentReactions.Use(key);
-            await Chat.Session.SendReactionAsync(Room.RoomId, message.EventId, key, CancellationToken.None);
+            await Chat.Session.SendReactionAsync(Room.RoomId, message.EventId, key, Chat.Lifetime);
+        }
+        catch (OperationCanceledException) when (Chat.Lifetime.IsCancellationRequested)
+        {
         }
         catch (Exception ex)
         {

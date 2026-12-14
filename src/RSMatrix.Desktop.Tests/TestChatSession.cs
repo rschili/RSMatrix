@@ -108,10 +108,10 @@ internal class TestChatSession : IChatSession
         => Task.FromResult<ChatServerSupport?>(null);
 
     public virtual bool HasRecoveryKey => true;
-    public virtual Task<string> SetUpEncryptionAsync(CancellationToken cancellationToken = default) => throw new NotSupportedException();
-    public virtual Task VerifyWithRecoveryKeyAsync(string recoveryKey, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-    public virtual Task<string> ResetEncryptionAsync(string password, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-    public virtual Task<string> CreateRecoveryKeyAsync(CancellationToken cancellationToken = default) => throw new NotSupportedException();
+    public virtual Task<string> SetUpEncryptionAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
+    public virtual Task VerifyWithRecoveryKeyAsync(string recoveryKey, CancellationToken cancellationToken) => throw new NotSupportedException();
+    public virtual Task<string> ResetEncryptionAsync(string password, CancellationToken cancellationToken) => throw new NotSupportedException();
+    public virtual Task<string> CreateRecoveryKeyAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
     public virtual Task<IEmojiVerification> VerifyFromOtherDeviceAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
 
     public virtual ChatRoomLink? ReadRoomLink(string link) => null;
@@ -150,6 +150,7 @@ internal class TestChatSession : IChatSession
     public virtual Task SetRoomListedInDirectoryAsync(string roomId, bool listed, CancellationToken cancellationToken) => Task.CompletedTask;
     public virtual Task<string> UpgradeRoomAsync(string roomId, string newVersion, CancellationToken cancellationToken)
         => throw new NotSupportedException();
+    public virtual Task EnableEncryptionAsync(string roomId, CancellationToken cancellationToken) => Task.CompletedTask;
     public virtual Task<string> OpenDirectChatAsync(string userId, CancellationToken cancellationToken) => throw new NotSupportedException();
     public virtual Task LeaveRoomAsync(string roomId, CancellationToken cancellationToken) => Task.CompletedTask;
     public virtual Task SetFavouriteAsync(string roomId, bool isFavourite, CancellationToken cancellationToken) => Task.CompletedTask;
@@ -176,12 +177,15 @@ internal class TestChatSession : IChatSession
         => SetJoinRuleAsync(roomId, joinRule, cancellationToken);
     public virtual Task SetJoinRuleAsync(string roomId, ChatJoinRule joinRule, CancellationToken cancellationToken)
         => Task.CompletedTask;
+    public virtual ChatPowerLevels GetPowerLevels(string roomId) => new();
+    public virtual Task SetPowerLevelsAsync(string roomId, ChatPowerLevels powerLevels, CancellationToken cancellationToken)
+        => Task.CompletedTask;
     public virtual Task InviteAsync(string roomId, string userId, CancellationToken cancellationToken) => Task.CompletedTask;
     public virtual Task AcceptInviteAsync(string roomId, CancellationToken cancellationToken) => Task.CompletedTask;
     public virtual Task DeclineInviteAsync(string roomId, CancellationToken cancellationToken) => Task.CompletedTask;
     public virtual Task AcceptJoinRequestAsync(string roomId, string userId, CancellationToken cancellationToken) => Task.CompletedTask;
     public virtual Task DeclineJoinRequestAsync(string roomId, string userId, string? reason, CancellationToken cancellationToken) => Task.CompletedTask;
-    public virtual Task SignOutAsync() => Task.CompletedTask;
+    public virtual Task SignOutAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
     public virtual ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }

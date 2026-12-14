@@ -593,6 +593,74 @@ public class EncryptionEngineTests
 
     private static string SingleKey(JsonNode key) => key["keys"]!.AsObject().Single().Value!.GetValue<string>();
 
+    [Test]
+    public async Task EnableEncryption_SendsStateEvent_WaitsForSync_AndIsNoOpWhenAlreadyEncrypted()
+    {
+        using var fixture = await EncryptedRoomFixture.StartAsync();
+        await fixture.Context.Process("""
+            {"next_batch":"plain","rooms":{"join":{"!plain:example.org":{"state":{"events":[]},"timeline":{"events":[]}}}}}
+            """);
+        fixture.Context.ReadUpdates();
+        var room = fixture.Context.Room("!plain:example.org");
+        await Assert.That(room.IsEncrypted).IsFalse();
+
+        var enabling = room.EnableEncryptionAsync();
+        for (var i = 0; i < 100 && !fixture.Context.Requests.Any(r => r.Path.Contains("/state/m.room.encryption/")); i++)
+            await Task.Delay(20);
+        await Assert.That(enabling.IsCompleted).IsFalse();
+
+        var request = fixture.Context.Requests.Single(r => r.Path.Contains("/state/m.room.encryption/"));
+        await Assert.That(request.Path).IsEqualTo("/_matrix/client/v3/rooms/%21plain%3Aexample.org/state/m.room.encryption/");
+        await Assert.That(request.Body).IsEqualTo("""{"algorithm":"m.megolm.v1.aes-sha2"}""");
+
+        await fixture.Context.Process("""
+            {"next_batch":"enc","rooms":{"join":{"!plain:example.org":{"timeline":{"events":[
+              {"type":"m.room.encryption","state_key":"","sender":"@bot:example.org","event_id":"$enc",
+               "origin_server_ts":1700000001000,"content":{"algorithm":"m.megolm.v1.aes-sha2"}}]}}}}}
+            """);
+        await enabling;
+
+        await Assert.That(room.IsEncrypted).IsTrue();
+        var changes = fixture.Context.ReadUpdates().Select(u => u.Value).OfType<RoomChanged>().ToList();
+        await Assert.That(changes.Any(c => c.Room == room && c.Change == RoomChange.Encryption)).IsTrue();
+
+        // Calling again is a no-op.
+        var countBefore = fixture.Context.Requests.Count;
+        await room.EnableEncryptionAsync();
+        await Assert.That(fixture.Context.Requests.Count).IsEqualTo(countBefore);
+    }
+
+    [Test]
+    public async Task EnableEncryption_RejectsSpaces_UnverifiedDevices_AndClientsWithoutEncryption()
+    {
+        // Client without a store.
+        using (var plain = new MatrixTestContext())
+        {
+            await Assert.ThrowsAsync<NotSupportedException>(() => plain.Room().EnableEncryptionAsync());
+            await Assert.That(plain.Requests.Count).IsEqualTo(0);
+        }
+
+        // Unverified device (account not set up yet).
+        using (var unverified = await EncryptedRoomFixture.StartAsync(f => f.SetUpEncryption = false))
+        {
+            await unverified.Context.Process("""
+                {"next_batch":"plain","rooms":{"join":{"!plain:example.org":{"state":{"events":[]},"timeline":{"events":[]}}}}}
+                """);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => unverified.Context.Room("!plain:example.org").EnableEncryptionAsync());
+        }
+
+        // Space on an operational client.
+        using (var fixture = await EncryptedRoomFixture.StartAsync())
+        {
+            await fixture.Context.Process("""
+                {"next_batch":"space","rooms":{"join":{"!space:example.org":{"state":{"events":[
+                  {"type":"m.room.create","state_key":"","sender":"@bot:example.org","event_id":"$c",
+                   "origin_server_ts":1700000000000,"content":{"type":"m.space"}}]}}}}}
+                """);
+            await Assert.ThrowsAsync<NotSupportedException>(() => fixture.Context.Room("!space:example.org").EnableEncryptionAsync());
+        }
+    }
+
     private static bool Verify(JsonNode value, string publicKey)
         => CrossSigning.IsSignedBy(JsonSerializer.SerializeToElement(value), BotUser, publicKey);
 
@@ -820,7 +888,7 @@ public class EncryptionEngineTests
                 }
                 return MatrixTestContext.Json("""{"one_time_keys":{}}""");
             }
-            if (path.Contains("/send/"))
+            if (path.Contains("/send/") || path.Contains("/state/"))
                 return MatrixTestContext.Json($$"""{"event_id":"$sent{{++_sentCount}}"}""");
             return MatrixTestContext.Json("{}");
         }

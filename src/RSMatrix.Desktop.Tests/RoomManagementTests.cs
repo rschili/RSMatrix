@@ -60,7 +60,41 @@ public class RoomManagementTests
         await Assert.That(session.CreatedRequest.IsPublic).IsTrue();
         await Assert.That(session.CreatedRequest.AliasLocalpart).IsEqualTo("design");
         await Assert.That(session.CreatedRequest.ListInDirectory).IsTrue();
+        await Assert.That(session.CreatedRequest.IsEncrypted).IsFalse();
         await Assert.That(session.CreatedRequest.InviteUserIds).IsEquivalentTo(["@alice:example.org", "@bob:example.org"]);
+    }
+
+    [Test]
+    public async Task CreateRoomDialog_EncryptionDefaultsOnForPrivateRooms_AndHidesForPublicAndSpaces()
+    {
+        var session = new RoomManagementSession();
+        await using var chat = new ChatViewModel(session, _ => { });
+
+        chat.AskToCreateRoomCommand.Execute(null);
+        var dialog = chat.CreateRoom!;
+        await Assert.That(dialog.ShowEncryptionOption).IsTrue();
+        await Assert.That(dialog.IsEncrypted).IsTrue();
+
+        dialog.IsPublic = true;
+        await Assert.That(dialog.ShowEncryptionOption).IsFalse();
+        dialog.IsPrivate = true;
+        await Assert.That(dialog.ShowEncryptionOption).IsTrue();
+
+        dialog.Name = "Secret";
+        await dialog.CreateCommand.ExecuteAsync(null);
+        await Assert.That(session.CreatedRequest!.IsEncrypted).IsTrue();
+
+        // Can opt out for a private room.
+        chat.AskToCreateRoomCommand.Execute(null);
+        dialog = chat.CreateRoom!;
+        dialog.Name = "Plain";
+        dialog.IsEncrypted = false;
+        await dialog.CreateCommand.ExecuteAsync(null);
+        await Assert.That(session.CreatedRequest!.IsEncrypted).IsFalse();
+
+        // Spaces never show encryption.
+        chat.AskToCreateSpace();
+        await Assert.That(chat.CreateRoom!.ShowEncryptionOption).IsFalse();
     }
 
     [Test]
@@ -211,6 +245,68 @@ public class RoomManagementTests
         await Assert.That(settings.LocalAliases.Select(a => a.Address)).DoesNotContain("#team:example.org");
     }
 
+    [Test]
+    public async Task EnableEncryption_WorksForDmAndRegularRoom_WarnsOnPublic_AndClosesSearch()
+    {
+        var session = new RoomManagementSession();
+        await using var chat = new ChatViewModel(session, _ => { });
+        var dmInfo = new ChatRoomInfo("!dm:example.org", "Alice", IsEncrypted: false, IsDirect: true);
+        var publicInfo = General with { JoinRule = ChatJoinRule.Public };
+        chat.Apply(new RoomJoined(dmInfo, null));
+        chat.Apply(new RoomJoined(publicInfo, null));
+
+        var dm = chat.Rooms.Single(r => r.RoomId == dmInfo.RoomId);
+        var publicRoom = chat.Rooms.Single(r => r.RoomId == publicInfo.RoomId);
+
+        // DM via right-click menu: confirms without public-room warning.
+        await Assert.That(dm.CanEnableEncryption).IsTrue();
+        dm.AskToEnableEncryptionCommand.Execute(null);
+        await Assert.That(chat.Question).IsNotNull();
+        await Assert.That(chat.Question!.Warning).IsNull();
+        var confirmDm = chat.Question.Choices.Single(c => c.Text == "Enable encryption");
+        await chat.AnswerCommand.ExecuteAsync(confirmDm);
+        await Assert.That(session.EncryptedRoomIds).Contains(dmInfo.RoomId);
+
+        // Once encrypted, the option hides and active search on the selected room closes.
+        chat.SelectedSidebarEntry = dm;
+        chat.Search.Query = "hello";
+        await chat.Search.SearchCommand.ExecuteAsync(null);
+        await Assert.That(chat.Search.IsOpen).IsTrue();
+        chat.Apply(new RoomUpdated(dmInfo with { IsEncrypted = true }));
+        await Assert.That(dm.CanEnableEncryption).IsFalse();
+        await Assert.That(chat.Search.IsOpen).IsFalse();
+
+        // Public regular room via Room settings -> General: shows public warning and surfaces errors.
+        chat.OpenRoomSettings(publicRoom);
+        var settings = chat.RoomSettings!;
+        await Assert.That(settings.CanEnableEncryption).IsTrue();
+        settings.AskToEnableEncryptionCommand.Execute(null);
+        await Assert.That(chat.Question).IsNotNull();
+        await Assert.That(chat.Question!.Warning).Contains("Anyone can join");
+        session.FailEnableEncryption = new InvalidOperationException("Not allowed");
+        var confirmPublic = chat.Question.Choices.Single(c => c.Text == "Enable encryption");
+        await chat.AnswerCommand.ExecuteAsync(confirmPublic);
+        await Assert.That(settings.GeneralError).Contains("Not allowed");
+
+        // Succeeds on retry and hides once the room updates.
+        session.FailEnableEncryption = null;
+        settings.AskToEnableEncryptionCommand.Execute(null);
+        await chat.AnswerCommand.ExecuteAsync(chat.Question!.Choices.Single(c => c.Text == "Enable encryption"));
+        await Assert.That(session.EncryptedRoomIds).Contains(publicInfo.RoomId);
+        chat.Apply(new RoomUpdated(publicInfo with { IsEncrypted = true }));
+        await Assert.That(settings.CanEnableEncryption).IsFalse();
+
+        // Hidden without permission or on upgraded rooms.
+        var noPerm = new ChatRoomInfo("!noperm:example.org", "Locked", IsEncrypted: false, IsDirect: false)
+        {
+            Permissions = ChatRoomPermissions.All with { EnableEncryption = false },
+        };
+        chat.Apply(new RoomJoined(noPerm, null));
+        await Assert.That(chat.Rooms.Single(r => r.RoomId == noPerm.RoomId).CanEnableEncryption).IsFalse();
+        chat.Apply(new RoomUpdated(noPerm with { Permissions = ChatRoomPermissions.All, IsUpgraded = true }));
+        await Assert.That(chat.Rooms.Single(r => r.RoomId == noPerm.RoomId).CanEnableEncryption).IsFalse();
+    }
+
     private sealed class RoomManagementSession : TestChatSession
     {
         public string? ServerDefaultVersion { get; set; }
@@ -226,6 +322,8 @@ public class RoomManagementTests
         public List<string> RemovedAliases { get; } = [];
         public string? CanonicalAliasSet { get; private set; }
         public string? UpgradedToVersion { get; private set; }
+        public List<string> EncryptedRoomIds { get; } = [];
+        public Exception? FailEnableEncryption { get; set; }
 
         public override string? DefaultRoomVersion => ServerDefaultVersion;
 
@@ -299,6 +397,14 @@ public class RoomManagementTests
         {
             UpgradedToVersion = newVersion;
             return Task.FromResult(UpgradedRoom.RoomId);
+        }
+
+        public override Task EnableEncryptionAsync(string roomId, CancellationToken cancellationToken)
+        {
+            if (FailEnableEncryption != null)
+                return Task.FromException(FailEnableEncryption);
+            EncryptedRoomIds.Add(roomId);
+            return Task.CompletedTask;
         }
     }
 }

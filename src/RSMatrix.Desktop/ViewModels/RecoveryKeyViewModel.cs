@@ -9,9 +9,9 @@ public sealed partial class RecoveryKeyViewModel(string recoveryKey, Action clos
     public string RecoveryKey { get; } = recoveryKey;
 
     [ObservableProperty]
-    public partial string? ErrorMessage { get; private set; }
+    public partial string? ErrorText { get; private set; }
 
-    public void ShowError(string message) => ErrorMessage = message;
+    public void ShowError(string message) => ErrorText = message;
 
     [RelayCommand]
     private void Close() => close();
