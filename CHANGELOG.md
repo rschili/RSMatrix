@@ -2,6 +2,14 @@
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
+## [Unreleased]
+
+### Fixed
+- Newly created spaces now set `events_default` to 100 as intended, keeping regular members from posting timeline events in them.
+- SDK: unverified devices can no longer send to or create encrypted rooms after losing verification.
+- SDK: malformed state event timestamps and empty event IDs are skipped instead of stopping the sync.
+- SDK: expired tokens during password-confirmed operations now throw `MatrixResponseException` instead of reporting an unsupported auth flow.
+
 ## [3.0.0] - 2026-12-14
 
 ### Added

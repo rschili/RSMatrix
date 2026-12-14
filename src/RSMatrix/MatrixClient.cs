@@ -1420,6 +1420,8 @@ public sealed class MatrixClient : IAsyncDisposable
             throw new ArgumentException("Pass the address without # and server, like \"rsmatrix\".", nameof(alias));
         if (encrypted && Encryption == null)
             throw new NotSupportedException("This client has encryption off, so it can't create encrypted rooms.");
+        if (encrypted && EncryptionState != EncryptionState.Operational)
+            throw new InvalidOperationException("This device isn't verified yet, so it can't create encrypted rooms.");
 
         var allowed = Room.ValidateJoinRule(joinRule, allowedRoomIds);
         var publicPreset = joinRule == JoinRule.Public;
@@ -1489,7 +1491,7 @@ public sealed class MatrixClient : IAsyncDisposable
             ["visibility"] = listInDirectory ? "public" : "private",
             ["name"] = name,
             ["creation_content"] = new JsonObject { ["type"] = "m.space" },
-            ["power_levels_content_override"] = new JsonObject { ["events_default"] = 100 },
+            ["power_level_content_override"] = new JsonObject { ["events_default"] = 100 },
         };
         if (!string.IsNullOrWhiteSpace(topic))
             content["topic"] = topic;

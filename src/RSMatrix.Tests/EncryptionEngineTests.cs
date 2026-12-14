@@ -92,11 +92,33 @@ public class EncryptionEngineTests
             // This device keeps them too, to verify new devices.
             await Assert.That(fixture.Store.Data.Secrets[name]).IsEqualTo(CryptoPrimitives.ToBase64(privateKey.Seed));
         }
-        // Secrets change only after the server accepted the keys, so a refused password leaves secret storage as it was.
-        var secretIndex = fixture.Context.Requests.FindIndex(r => r.Path.EndsWith("/account_data/m.cross_signing.master"));
+        // Secrets change only after the server accepted the keys, and default_key is written last so other devices never see a half-written key.
         var uploadIndex = fixture.Context.Requests.FindIndex(r => r.Path.EndsWith("/keys/device_signing/upload"));
-        await Assert.That(secretIndex).IsGreaterThan(uploadIndex);
+        var defaultKeyIndex = fixture.Context.Requests.FindIndex(r => r.Path.EndsWith($"/account_data/{SecretStorage.DefaultKeyType}"));
+        foreach (var secretName in new[] { "m.cross_signing.master", "m.cross_signing.self_signing", "m.cross_signing.user_signing", KeyBackup.SecretName })
+        {
+            var secretIndex = fixture.Context.Requests.FindIndex(r => r.Path.EndsWith($"/account_data/{secretName}"));
+            await Assert.That(secretIndex).IsGreaterThan(uploadIndex);
+            await Assert.That(defaultKeyIndex).IsGreaterThan(secretIndex);
+        }
         await Assert.That(ClientIssueTests.ReadAll(fixture.Context.Client).Count).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task ResetInAnotherClient_BlocksSendingAndCreatingEncryptedRooms_EvenThoughDeviceKeysWerePublished()
+    {
+        using var fixture = await EncryptedRoomFixture.StartAsync();
+        await Assert.That(fixture.Context.Client.EncryptionState).IsEqualTo(EncryptionState.Operational);
+
+        // Another client replaces the account's cross-signing identity, making this device unverified while its keys stay published.
+        fixture.OwnIdentity = new TestIdentity();
+        await fixture.Context.Process("""{"next_batch":"reset","device_lists":{"changed":["@bot:example.org"]}}""");
+        await Assert.That(fixture.Context.Client.EncryptionState).IsEqualTo(EncryptionState.DeviceNotVerified);
+
+        await Assert.That(async () => await fixture.Context.Room().SendMessageAsync("still unverified"))
+            .Throws<InvalidOperationException>().WithMessageContaining("not verified").Or.WithMessageContaining("isn't verified");
+        await Assert.That(async () => await fixture.Context.Client.CreateRoomAsync("Secrets", encrypted: true))
+            .Throws<InvalidOperationException>().WithMessageContaining("isn't verified");
     }
 
     [Test]

@@ -436,7 +436,7 @@ public sealed class MatrixChatSession : IChatSession
         {
             await _client.ChangePasswordAsync(currentPassword, newPassword, signOutOtherDevices, cancellationToken).ConfigureAwait(false);
         }
-        catch (MatrixResponseException ex) when (TryDescribeAccountError(ex, requiresCode: false) is { } message)
+        catch (MatrixResponseException ex) when (TryDescribePasswordError(ex) is { } message)
         {
             throw new InvalidOperationException(message, ex);
         }
@@ -588,6 +588,12 @@ public sealed class MatrixChatSession : IChatSession
 
         public void Dispose() => inner.Dispose();
     }
+
+    internal static string? TryDescribePasswordError(MatrixResponseException ex) => ex.ErrorCode switch
+    {
+        "M_WEAK_PASSWORD" => "That password is too weak. Choose a stronger password.",
+        _ => null,
+    };
 
     internal static string? TryDescribeAccountError(MatrixResponseException ex, bool requiresCode) => ex.ErrorCode switch
     {

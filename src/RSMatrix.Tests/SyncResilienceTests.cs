@@ -211,6 +211,36 @@ public class SyncResilienceTests
         await Assert.That(alice.LastActiveAt).IsNull();
     }
 
+    [Test]
+    public async Task MalformedStateTimestampsAndEmptyEventIds_AreSkippedWithoutStoppingSync()
+    {
+        using var context = new MatrixTestContext();
+        await context.Process("""
+            {"next_batch":"next","rooms":{"join":{"!room:example.org":{
+              "state":{"events":[
+                {"type":"m.room.topic","state_key":"","sender":"@alice:example.org","event_id":"$badts",
+                 "origin_server_ts":9223372036854775807,"content":{"topic":"ignored"}},
+                {"type":"m.room.name","state_key":"","sender":"@alice:example.org","event_id":"",
+                 "origin_server_ts":1700000000000,"content":{"name":"ignored"}},
+                {"type":"m.room.name","state_key":"","sender":"@alice:example.org","event_id":"$goodname",
+                 "origin_server_ts":1700000000000,"content":{"name":"Valid"}}
+              ]},
+              "timeline":{"events":[
+                {"type":"m.room.message","sender":"@alice:example.org","event_id":"",
+                 "origin_server_ts":1700000000001,"content":{"msgtype":"m.text","body":"no id"}},
+                {{Message}}
+              ]}
+            }}}}
+            """.Replace("{{Message}}", Message));
+
+        var room = context.Room();
+        await Assert.That(room.Name).IsEqualTo("Valid");
+        await Assert.That(room.Topic).IsNull();
+        await Assert.That(room.StateEvents.ContainsKey(("m.room.topic", ""))).IsFalse();
+        var messages = context.ReadMessages();
+        await Assert.That(messages.Select(m => m.Id)).IsEquivalentTo(["$message"]);
+    }
+
     private sealed class ThrowOnPresenceLogger : ILogger
     {
         public bool IsEnabled(LogLevel level) => true;

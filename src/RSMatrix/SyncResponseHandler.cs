@@ -624,21 +624,21 @@ internal sealed class SyncResponseHandler(MatrixClient client)
                 lock (room)
                     room.HasEncryptionState = true;
             }
-            if (e == null || e.StateKey == null || string.IsNullOrEmpty(e.Type) ||
+            if (e == null || e.StateKey == null || string.IsNullOrEmpty(e.Type) || string.IsNullOrEmpty(e.EventId) ||
                 e.Content is not { ValueKind: JsonValueKind.Object })
             {
                 client.Logger.LogWarning("Received malformed state event in room {RoomId}. Type {Type}", roomId.Full, e?.Type);
                 continue;
             }
 
-            var stateEvent = new RoomStateEvent(e);
-            lock (room)
-            {
-                room.StateEventsMap = room.StateEventsMap.SetItem((e.Type, e.StateKey), stateEvent);
-            }
-
             try
             {
+                var stateEvent = new RoomStateEvent(e);
+                lock (room)
+                {
+                    room.StateEventsMap = room.StateEventsMap.SetItem((e.Type, e.StateKey), stateEvent);
+                }
+
                 membersChanged |= ApplyStateEvent(room, e, fromTimeline, knockCandidates);
             }
             catch (Exception ex) when (MatrixClient.IsEventError(ex))
@@ -943,13 +943,21 @@ internal sealed class SyncResponseHandler(MatrixClient client)
                 if (isCurrentState)
                     roomUser.Membership = member.Membership;
             }
-            if (isCurrentState)
+            if (isCurrentState && !string.IsNullOrEmpty(e.EventId))
             {
                 // Keeps who changed the membership and why, for the list of banned users.
-                lock (room)
+                try
                 {
-                    if (!room.StateEventsMap.ContainsKey((e.Type, e.StateKey)))
-                        room.StateEventsMap = room.StateEventsMap.SetItem((e.Type, e.StateKey), new RoomStateEvent(e));
+                    var stateEvent = new RoomStateEvent(e);
+                    lock (room)
+                    {
+                        if (!room.StateEventsMap.ContainsKey((e.Type, e.StateKey)))
+                            room.StateEventsMap = room.StateEventsMap.SetItem((e.Type, e.StateKey), stateEvent);
+                    }
+                }
+                catch (Exception ex) when (MatrixClient.IsEventError(ex))
+                {
+                    client.Logger.LogWarning(ex, "Could not store loaded member state for {UserId} in room {RoomId}.", userId.Full, room.RoomId.Full);
                 }
             }
         }
@@ -1208,7 +1216,7 @@ internal sealed class SyncResponseHandler(MatrixClient client)
                     // a hardcoded list of event types. State precedes message dispatch.
                     if (e.StateKey != null)
                         membersChanged |= HandleStateReceived(roomId, [e], fromTimeline: true, knockCandidates);
-                    else if (!cache.Contains(e.EventId) && client.EventReader.ReadEntry(room, e, live: true) is { } entry)
+                    else if (!string.IsNullOrEmpty(e.EventId) && !cache.Contains(e.EventId) && client.EventReader.ReadEntry(room, e, live: true) is { } entry)
                     {
                         if (entry is RedactionEntry redaction && RedactStateEvent(room, redaction.TargetId, out var stateMembersChanged))
                             membersChanged |= stateMembersChanged;
@@ -1224,7 +1232,8 @@ internal sealed class SyncResponseHandler(MatrixClient client)
                 {
                     client.Logger.LogWarning(ex, "Could not interpret timeline event {Type} in room {RoomId}.", e.Type, roomId.Full);
                 }
-                room.ReadState.Add(e.EventId, isOwn, isMessage, isThreadReply);
+                if (!string.IsNullOrEmpty(e.EventId))
+                    room.ReadState.Add(e.EventId, isOwn, isMessage, isThreadReply);
             }
             // History walks continue from the first events the sync delivers for a room.
             if (wasEmpty)

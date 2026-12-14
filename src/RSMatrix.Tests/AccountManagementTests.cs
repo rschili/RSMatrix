@@ -355,6 +355,25 @@ public class AccountManagementTests
         await Assert.That(await context.Client.GetServerSupportAsync()).IsNull();
     }
 
+    [Test]
+    public async Task UserInteractiveAuth_PropagatesExpiredTokenAndNonJsonUnauthorized()
+    {
+        using var context = new MatrixTestContext();
+        context.Send = (_, _) => Task.FromResult(MatrixTestContext.Json(
+            """{"errcode":"M_UNKNOWN_TOKEN","error":"Access token expired"}""", HttpStatusCode.Unauthorized));
+
+        var tokenError = await Assert.ThrowsAsync<MatrixResponseException>(() => context.Client.ChangePasswordAsync("old", "new"));
+        await Assert.That(tokenError!.ErrorCode).IsEqualTo("M_UNKNOWN_TOKEN");
+
+        context.Send = (_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.Unauthorized)
+        {
+            Content = new StringContent("<html>401 Unauthorized</html>", System.Text.Encoding.UTF8, "text/html"),
+        });
+
+        var proxyError = await Assert.ThrowsAsync<MatrixResponseException>(() => context.Client.ChangePasswordAsync("old", "new"));
+        await Assert.That(proxyError!.StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
+    }
+
     private sealed class DelegateHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)

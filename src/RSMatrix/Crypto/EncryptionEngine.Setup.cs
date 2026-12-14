@@ -416,12 +416,13 @@ internal sealed partial class EncryptionEngine
     {
         var keyId = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
         await PutAccountDataAsync(SecretStorage.KeyType(keyId), SecretStorage.CreateKeyDescription(recoveryKey), cancellationToken).ConfigureAwait(false);
-        await PutAccountDataAsync(SecretStorage.DefaultKeyType, new JsonObject { ["key"] = keyId }, cancellationToken).ConfigureAwait(false);
         foreach (var (name, value) in secrets)
         {
             var encrypted = SecretStorage.Encrypt(recoveryKey, name, value);
             await PutAccountDataAsync(name, new JsonObject { ["encrypted"] = new JsonObject { [keyId] = encrypted } }, cancellationToken).ConfigureAwait(false);
         }
+        // Write default_key last so an interrupted upload doesn't point other devices at missing secrets.
+        await PutAccountDataAsync(SecretStorage.DefaultKeyType, new JsonObject { ["key"] = keyId }, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>

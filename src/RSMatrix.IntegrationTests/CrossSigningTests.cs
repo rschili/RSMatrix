@@ -1,4 +1,6 @@
+using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using RSMatrix.Crypto;
 using RSMatrix.Http;
 using RSMatrix.Models;
@@ -129,12 +131,107 @@ public class CrossSigningTests
         await Assert.That(unreadable.Kind).IsEqualTo(ClientIssueKind.DecryptionFailed);
         await Assert.That(unreadable.Message.Contains("m.unverified")).IsTrue();
 
-        var fromUnsignedId = await ping.Room.SendMessageAsync("from an unsigned device");
+        // An unverified RSMatrix device refuses to send encrypted messages itself.
+        await Assert.ThrowsAsync<InvalidOperationException>(() => ping.Room.SendMessageAsync("from an unsigned device"));
+
+        // If another client still sends from an unsigned device, Bob refuses to decrypt its messages.
+        var fromUnsignedId = await SendFromUnsignedDeviceAsync(server, carolUser, bobRoom.RoomId.Full, $"@{bobUser}:localhost",
+            server.CancellationToken);
         var secondPingId = await SendPlaintextAsync(alice, roomPath, "second ping");
         await ReceiveAsync(bob, secondPingId, server.CancellationToken);
         var refused = ReadIssues(bob).Single(i => i.EventId == fromUnsignedId);
         await Assert.That(refused.Kind).IsEqualTo(ClientIssueKind.DecryptionFailed);
         await Assert.That(refused.Message.Contains("not cross-signed")).IsTrue();
+    }
+
+    private static async Task<string> SendFromUnsignedDeviceAsync(LocalHomeserver server, string senderUsername, string roomId,
+        string recipientUserId, CancellationToken cancellationToken)
+    {
+        var sender = await server.LoginAsync(senderUsername);
+        var whoAmI = await MatrixHelper.GetWhoAmIAsync(sender);
+        var senderUserId = whoAmI.UserId;
+        var senderDeviceId = whoAmI.DeviceId!;
+        var account = OlmAccount.Create();
+        var curve = CryptoPrimitives.ToBase64(account.IdentityKey);
+        var ed = CryptoPrimitives.ToBase64(account.SigningKey);
+        var deviceKeys = new JsonObject
+        {
+            ["user_id"] = senderUserId,
+            ["device_id"] = senderDeviceId,
+            ["algorithms"] = new JsonArray(EncryptionEngine.OlmAlgorithm, EncryptionEngine.MegolmAlgorithm),
+            ["keys"] = new JsonObject { [$"curve25519:{senderDeviceId}"] = curve, [$"ed25519:{senderDeviceId}"] = ed },
+        };
+        CanonicalJson.Sign(deviceKeys, senderUserId, $"ed25519:{senderDeviceId}", data => account.Sign(data));
+        await LocalHomeserver.RequestAsync(sender, "/_matrix/client/v3/keys/upload", HttpMethod.Post,
+            new JsonObject { ["device_keys"] = deviceKeys });
+
+        var query = await QueryKeysAsync(sender, recipientUserId);
+        var bobDevice = query.GetProperty("device_keys").GetProperty(recipientUserId).EnumerateObject().First();
+        var bobDeviceId = bobDevice.Name;
+        var bobKeys = bobDevice.Value.GetProperty("keys");
+        var bobCurve = bobKeys.GetProperty($"curve25519:{bobDeviceId}").GetString()!;
+        var bobEd = bobKeys.GetProperty($"ed25519:{bobDeviceId}").GetString()!;
+
+        var claim = await LocalHomeserver.RequestAsync(sender, "/_matrix/client/v3/keys/claim", HttpMethod.Post,
+            new JsonObject { ["one_time_keys"] = new JsonObject { [recipientUserId] = new JsonObject { [bobDeviceId] = "signed_curve25519" } } });
+        var otk = claim.GetProperty("one_time_keys").GetProperty(recipientUserId).GetProperty(bobDeviceId)
+            .EnumerateObject().First().Value.GetProperty("key").GetString()!;
+
+        var olm = account.CreateOutboundSession(CryptoPrimitives.FromBase64(bobCurve), CryptoPrimitives.FromBase64(otk));
+        var megolm = new MegolmOutboundSession();
+        var roomKeyPayload = new JsonObject
+        {
+            ["type"] = "m.room_key",
+            ["content"] = new JsonObject
+            {
+                ["algorithm"] = EncryptionEngine.MegolmAlgorithm,
+                ["room_id"] = roomId,
+                ["session_id"] = megolm.SessionId,
+                ["session_key"] = megolm.ExportSessionKey(),
+            },
+            ["sender"] = senderUserId,
+            ["sender_device"] = senderDeviceId,
+            ["keys"] = new JsonObject { ["ed25519"] = ed },
+            ["recipient"] = recipientUserId,
+            ["recipient_keys"] = new JsonObject { ["ed25519"] = bobEd },
+        };
+        var (msgType, body) = olm.Encrypt(Encoding.UTF8.GetBytes(roomKeyPayload.ToJsonString()));
+        var toDevice = new JsonObject
+        {
+            ["messages"] = new JsonObject
+            {
+                [recipientUserId] = new JsonObject
+                {
+                    [bobDeviceId] = new JsonObject
+                    {
+                        ["algorithm"] = EncryptionEngine.OlmAlgorithm,
+                        ["sender_key"] = curve,
+                        ["ciphertext"] = new JsonObject { [bobCurve] = new JsonObject { ["type"] = msgType, ["body"] = body } },
+                    },
+                },
+            },
+        };
+        await LocalHomeserver.RequestAsync(sender, $"/_matrix/client/v3/sendToDevice/m.room.encrypted/{Guid.NewGuid():N}",
+            HttpMethod.Put, toDevice);
+
+        var plaintext = new JsonObject
+        {
+            ["type"] = "m.room.message",
+            ["room_id"] = roomId,
+            ["content"] = new JsonObject { ["msgtype"] = "m.text", ["body"] = "from an unsigned device" },
+        };
+        var encrypted = new JsonObject
+        {
+            ["algorithm"] = EncryptionEngine.MegolmAlgorithm,
+            ["sender_key"] = curve,
+            ["device_id"] = senderDeviceId,
+            ["session_id"] = megolm.SessionId,
+            ["ciphertext"] = megolm.Encrypt(Encoding.UTF8.GetBytes(plaintext.ToJsonString())),
+        };
+        var sent = await LocalHomeserver.RequestAsync(sender,
+            $"/_matrix/client/v3/rooms/{Uri.EscapeDataString(roomId)}/send/m.room.encrypted/{Guid.NewGuid():N}",
+            HttpMethod.Put, encrypted);
+        return sent.GetProperty("event_id").GetString()!;
     }
 
     private static async Task<JsonElement> QueryKeysAsync(HttpClientParameters observer, string userId)

@@ -211,6 +211,11 @@ public class AccountAndServerTests
 
         var other = new MatrixResponseException("M_UNKNOWN", "Something else");
         await Assert.That(MatrixChatSession.TryDescribeAccountError(other, requiresCode: false)).IsNull();
+
+        var weakPassword = new MatrixResponseException("M_WEAK_PASSWORD", "Too short");
+        await Assert.That(MatrixChatSession.TryDescribePasswordError(weakPassword)).Contains("too weak");
+        await Assert.That(MatrixChatSession.TryDescribePasswordError(new MatrixResponseException("M_INVALID_PARAM", "Bad param"))).IsNull();
+        await Assert.That(MatrixChatSession.TryDescribePasswordError(new MatrixResponseException("M_UNAUTHORIZED", "Denied"))).IsNull();
     }
 
     private sealed class AccountManagementSession : TestChatSession

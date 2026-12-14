@@ -37,6 +37,11 @@ internal sealed class TimelineEventReader(MatrixClient client)
     /// </summary>
     internal TimelineEntry? ReadEntry(Room room, RoomEvent e, bool live)
     {
+        if (string.IsNullOrEmpty(e.EventId))
+        {
+            client.Logger.LogWarning("Skipping event {Type} without an event ID in room {RoomId}.", e.Type, room.RoomId.Full);
+            return null;
+        }
         // The server stops sending events of ignored users, but a sync or page may have started before.
         if (client.IsIgnored(e.Sender))
             return null;

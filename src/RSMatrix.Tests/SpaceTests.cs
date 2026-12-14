@@ -237,7 +237,7 @@ public class SpaceTests
         await Assert.That(created.DisplayName).IsEqualTo("Nein");
         using var body = JsonDocument.Parse(context.Requests.Single().Body!);
         await Assert.That(body.RootElement.GetProperty("creation_content").GetProperty("type").GetString()).IsEqualTo("m.space");
-        await Assert.That(body.RootElement.GetProperty("power_levels_content_override").GetProperty("events_default").GetInt32()).IsEqualTo(100);
+        await Assert.That(body.RootElement.GetProperty("power_level_content_override").GetProperty("events_default").GetInt32()).IsEqualTo(100);
     }
 
     [Test]

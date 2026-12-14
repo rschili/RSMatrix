@@ -760,9 +760,9 @@ internal sealed partial class EncryptionEngine
         if (room.Encryption?.Algorithm != MegolmAlgorithm)
             throw new NotSupportedException(
                 $"Cannot send to room {room.RoomId.Full}: its encryption algorithm '{room.Encryption?.Algorithm}' is not supported.");
-        if (!DeviceKeysPublished)
-            throw new InvalidOperationException($"Cannot send to encrypted room {room.RoomId.Full}: encryption isn't set up on " +
-                "this device. MatrixClient.SetUpEncryptionAsync, VerifyWithRecoveryKeyAsync or RequestDeviceVerificationAsync set it up.");
+        if (State != EncryptionState.Operational)
+            throw new InvalidOperationException($"Cannot send to encrypted room {room.RoomId.Full}: this device isn't verified yet. " +
+                "MatrixClient.SetUpEncryptionAsync, VerifyWithRecoveryKeyAsync or RequestDeviceVerificationAsync set it up.");
 
         await _lock.WaitAsync(_http.CancellationToken).ConfigureAwait(false);
         try
