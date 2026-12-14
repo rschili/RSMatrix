@@ -10,16 +10,6 @@ namespace RSMatrix.Models;
 /// <summary>One of the seven emojis both devices show during a verification, with its English name from the spec.</summary>
 public sealed record VerificationEmoji(string Symbol, string Name);
 
-/// <summary>A verification ended before it was complete.</summary>
-/// <param name="code">
-/// The spec's cancel code, e.g. <c>m.user</c> (the user cancelled on the other device), <c>m.timeout</c>,
-/// <c>m.mismatched_sas</c> (the emojis didn't match) or <c>m.key_mismatch</c>.
-/// </param>
-public sealed class VerificationCancelledException(string code, string message) : Exception(message)
-{
-    public string Code { get; } = code;
-}
-
 /// <summary>
 /// An emoji verification between two devices of the account. Either this device asked a verified device to verify it
 /// (<see cref="MatrixClient.RequestDeviceVerificationAsync"/>): once both users confirmed that the emojis match, the other

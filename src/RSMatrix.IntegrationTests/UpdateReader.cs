@@ -31,7 +31,7 @@ internal static class UpdateReader
     {
         var request = await ReceiveUpdateAsync<Request>(client, r => r.Value is RoomInvite invite && invite.RoomId.Full == roomId,
             cancellationToken);
-        await request.AcceptAsync(cancellationToken);
+        await ((RoomInvite)request.Value!).AcceptAsync(cancellationToken);
     }
 
     /// <summary>Returns the issues reported so far and not read before.</summary>

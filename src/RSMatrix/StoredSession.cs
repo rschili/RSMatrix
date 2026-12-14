@@ -1,3 +1,5 @@
+using RSMatrix.Models;
+
 namespace RSMatrix;
 
 /// <summary>
@@ -6,7 +8,7 @@ namespace RSMatrix;
 /// </summary>
 public sealed class StoredSession
 {
-    internal StoredSession(string userId, string deviceId, Uri homeserver, string storeDirectory)
+    internal StoredSession(MatrixId userId, string deviceId, Uri homeserver, string storeDirectory)
     {
         UserId = userId;
         DeviceId = deviceId;
@@ -14,7 +16,7 @@ public sealed class StoredSession
         StoreDirectory = storeDirectory;
     }
 
-    public string UserId { get; }
+    public MatrixId UserId { get; }
 
     public string DeviceId { get; }
 

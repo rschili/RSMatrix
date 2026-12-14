@@ -34,7 +34,7 @@ public sealed partial class ThreadsPopupViewModel(ChatViewModel chat) : Observab
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsEmpty))]
-    public partial string? Error { get; private set; }
+    public partial string? ErrorText { get; private set; }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsAllFilter))]
@@ -54,7 +54,7 @@ public sealed partial class ThreadsPopupViewModel(ChatViewModel chat) : Observab
 
     public bool CanLoadMore => HasMore && !IsLoading && !IsLoadingMore;
 
-    public bool IsEmpty => !IsLoading && Error == null && Items.Count == 0;
+    public bool IsEmpty => !IsLoading && ErrorText == null && Items.Count == 0;
 
     partial void OnIsOpenChanged(bool value)
     {
@@ -102,7 +102,7 @@ public sealed partial class ThreadsPopupViewModel(ChatViewModel chat) : Observab
         if (!CanLoadMore || _nextPage is not { } nextPage || _load is not { } load || _room is not { } room)
             return;
         IsLoadingMore = true;
-        Error = null;
+        ErrorText = null;
         try
         {
             var page = await nextPage(load.Token);
@@ -116,7 +116,7 @@ public sealed partial class ThreadsPopupViewModel(ChatViewModel chat) : Observab
         catch (Exception ex)
         {
             if (load == _load)
-                Error = $"Could not load more threads: {ex.Message}";
+                ErrorText = $"Could not load more threads: {ex.Message}";
         }
         finally
         {
@@ -155,7 +155,7 @@ public sealed partial class ThreadsPopupViewModel(ChatViewModel chat) : Observab
         HasMore = false;
         IsLoading = false;
         IsLoadingMore = false;
-        Error = null;
+        ErrorText = null;
     }
 
     private async Task LoadAsync(RoomViewModel room)
@@ -180,7 +180,7 @@ public sealed partial class ThreadsPopupViewModel(ChatViewModel chat) : Observab
         catch (Exception ex)
         {
             if (load == _load)
-                Error = $"Could not load threads: {ex.Message}";
+                ErrorText = $"Could not load threads: {ex.Message}";
         }
         finally
         {

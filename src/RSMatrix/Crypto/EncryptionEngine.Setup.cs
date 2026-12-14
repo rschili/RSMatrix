@@ -508,7 +508,7 @@ internal sealed partial class EncryptionEngine
         {
             return await RequestAsync($"Reading account data {type}", AccountDataPath(type), HttpMethod.Get, null, retry: true, cancellationToken).ConfigureAwait(false);
         }
-        catch (MatrixResponseException ex) when (ex.ErrorCode == "M_NOT_FOUND")
+        catch (MatrixResponseException ex) when (ex.IsNotFound)
         {
             return null;
         }

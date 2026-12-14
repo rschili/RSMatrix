@@ -3,10 +3,10 @@
              xmlns:controls="using:RSMatrix.Desktop.Controls"
              xmlns:vm="using:RSMatrix.Desktop.ViewModels"
              x:Class="RSMatrix.Desktop.Views.QuestionDialog"
-             x:DataType="vm:ChatViewModel" Focusable="True">
+             x:DataType="vm:QuestionViewModel" Focusable="True">
   <Panel Classes="dialogBackdrop">
     <Border Classes="dialog" Width="420">
-      <DockPanel DataContext="{Binding Question}" x:DataType="vm:QuestionViewModel">
+      <DockPanel>
         <Border DockPanel.Dock="Bottom" Classes="dialogButtons">
           <ItemsControl ItemsSource="{Binding Choices}" HorizontalAlignment="Right">
             <ItemsControl.ItemsPanel>
@@ -17,7 +17,7 @@
             <ItemsControl.ItemTemplate>
               <DataTemplate x:DataType="vm:QuestionChoice">
                 <Button MinWidth="88" HorizontalContentAlignment="Center" Classes.accent="{Binding IsAccent}" Content="{Binding Text}"
-                        Command="{Binding $parent[UserControl].((vm:ChatViewModel)DataContext).AnswerCommand}" CommandParameter="{Binding}" />
+                        Command="{Binding $parent[UserControl].((vm:QuestionViewModel)DataContext).AnswerCommand}" CommandParameter="{Binding}" />
               </DataTemplate>
             </ItemsControl.ItemTemplate>
           </ItemsControl>

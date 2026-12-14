@@ -96,7 +96,7 @@ public sealed class Attachment
         {
             return (await MediaHelper.DownloadAsync(http, _thumbnail, cancellationToken).ConfigureAwait(false)).Content;
         }
-        catch (MatrixResponseException ex) when (MediaHelper.IsNotFound(ex))
+        catch (MatrixResponseException ex) when (ex.IsNotFound)
         {
             return null;
         }
@@ -124,9 +124,9 @@ public sealed class Attachment
 }
 
 /// <summary>A file downloaded by its mxc:// URI, with what the server said about it.</summary>
-/// <param name="ContentType">The MIME type the server gave.</param>
+/// <param name="MimeType">The MIME type the server gave.</param>
 /// <param name="FileName">The name the uploader gave, if any. It comes from another user: strip directories before using it as a path.</param>
-public sealed record MediaFile(byte[] Content, string? ContentType, string? FileName);
+public sealed record MediaFile(byte[] Content, string? MimeType, string? FileName);
 
 /// <summary>A smaller version of an image to send along with it, made by the caller.</summary>
 /// <param name="MimeType">The thumbnail's type, like image/jpeg.</param>

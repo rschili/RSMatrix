@@ -115,7 +115,7 @@ public class SearchTests
 
         await chat.Search.SearchCommand.ExecuteAsync(null);
 
-        await Assert.That(chat.Search.Error).IsEqualTo("Search failed: Server unavailable");
+        await Assert.That(chat.Search.ErrorText).IsEqualTo("Search failed: Server unavailable");
         await Assert.That(chat.Search.IsOpen).IsTrue();
     }
 
@@ -206,6 +206,24 @@ public class SearchTests
             .IsEquivalentTo(["$root"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
     }
 
+    [Test]
+    public async Task SearchThatCompletesAfterSwitchingRoomsDoesNotShowStaleResults()
+    {
+        var pending = new TaskCompletionSource<ChatSearchPage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var session = new SearchSession { PendingSearch = pending.Task };
+        await using var chat = CreateChat(session, Room, OtherRoom);
+        chat.SelectedConversation = chat.Rooms.Single(r => r.RoomId == Room.RoomId);
+        chat.Search.Query = "stale";
+
+        var searching = chat.Search.SearchCommand.ExecuteAsync(null);
+        chat.SelectedConversation = chat.Rooms.Single(r => r.RoomId == OtherRoom.RoomId);
+        pending.SetResult(new ChatSearchPage([Message("$old", "stale")], [], TotalEstimate: 1, LoadMoreAsync: null));
+        await searching;
+
+        await Assert.That(chat.Search.Results).IsEmpty();
+        await Assert.That(chat.Search.SummaryText).IsNull();
+    }
+
     private static ChatViewModel CreateChat(SearchSession session, params ChatRoomInfo[] rooms)
     {
         var chat = new ChatViewModel(session, _ => { }, getNow: () => Noon);
@@ -227,6 +245,7 @@ public class SearchTests
     private sealed class SearchSession : TestChatSession
     {
         public ChatSearchPage? InitialPage { get; init; }
+        public Task<ChatSearchPage>? PendingSearch { get; init; }
         public Queue<ChatSearchPage> Pages { get; } = [];
         public Exception? Failure { get; init; }
         public IReadOnlyList<ChatMessage> AroundMessages { get; init; } = [];
@@ -237,6 +256,8 @@ public class SearchTests
             CancellationToken cancellationToken)
         {
             SearchCalls++;
+            if (PendingSearch is { } pending)
+                return pending;
             if (Failure is { } failure)
                 return Task.FromException<ChatSearchPage>(failure);
             if (InitialPage is { } initial)

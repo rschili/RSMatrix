@@ -72,7 +72,7 @@ public class RoomEncryptionTests
                 {"type":"m.room.encryption","state_key":"","sender":"@admin:example.org","content":CONTENT}]}}}}}
                 """.Replace("CONTENT", content));
             if (accept)
-                await ((Request)context.ReadUpdates().Single().Value!).AcceptAsync();
+                await ((RoomInvite)((Request)context.ReadUpdates().Single().Value!).Value!).AcceptAsync();
             var room = context.Room("!invite:example.org");
             await Assert.That(room.IsEncrypted).IsTrue();
             await Assert.ThrowsAsync<NotSupportedException>(() => room.SendMessageAsync("secret"));

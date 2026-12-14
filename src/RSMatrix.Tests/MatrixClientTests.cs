@@ -10,7 +10,7 @@ public class MatrixClientTests
     [Arguments("user:server")]
     public async Task LoginAsync_InvalidUserId_ThrowsArgumentException(string? userId)
     {
-        var ex = await Assert.ThrowsAsync<ArgumentException>(() => MatrixClient.LoginAsync(userId!, "password", CancellationToken.None, deviceId: "deviceId"));
+        var ex = await Assert.ThrowsAsync<ArgumentException>(() => MatrixClient.LoginAsync(userId!, "password", deviceId: "deviceId"));
         await Assert.That(ex?.ParamName).IsEqualTo("userId");
     }
 
@@ -19,21 +19,21 @@ public class MatrixClientTests
     [Arguments("   ")]
     public async Task LoginAsync_InvalidDeviceId_ThrowsArgumentException(string deviceId)
     {
-        var ex = await Assert.ThrowsAsync<ArgumentException>(() => MatrixClient.LoginAsync("@bot:example.org", "password", CancellationToken.None, deviceId: deviceId));
+        var ex = await Assert.ThrowsAsync<ArgumentException>(() => MatrixClient.LoginAsync("@bot:example.org", "password", deviceId: deviceId));
         await Assert.That(ex?.ParamName).IsEqualTo("deviceId");
     }
 
     [Test]
     public async Task LoginAsync_WithoutDeviceIdOrStore_ThrowsArgumentException()
     {
-        var ex = await Assert.ThrowsAsync<ArgumentException>(() => MatrixClient.LoginAsync("@bot:example.org", "password", CancellationToken.None));
+        var ex = await Assert.ThrowsAsync<ArgumentException>(() => MatrixClient.LoginAsync("@bot:example.org", "password"));
         await Assert.That(ex?.ParamName).IsEqualTo("deviceId");
     }
 
     [Test]
     public async Task LoginAsync_EmptyPassword_ThrowsArgumentException()
     {
-        var ex = await Assert.ThrowsAsync<ArgumentException>(() => MatrixClient.LoginAsync("@bot:example.org", "", CancellationToken.None, deviceId: "deviceId"));
+        var ex = await Assert.ThrowsAsync<ArgumentException>(() => MatrixClient.LoginAsync("@bot:example.org", "", deviceId: "deviceId"));
         await Assert.That(ex?.ParamName).IsEqualTo("password");
     }
 
@@ -42,7 +42,7 @@ public class MatrixClientTests
     [Arguments("ftp://matrix.example.org")]
     public async Task LoginAsync_InvalidHomeserver_ThrowsArgumentException(string homeserver)
     {
-        var ex = await Assert.ThrowsAsync<ArgumentException>(() => MatrixClient.LoginAsync("@bot:example.org", "password", CancellationToken.None,
+        var ex = await Assert.ThrowsAsync<ArgumentException>(() => MatrixClient.LoginAsync("@bot:example.org", "password",
             deviceId: "deviceId", homeserver: new Uri(homeserver, UriKind.RelativeOrAbsolute)));
         await Assert.That(ex?.ParamName).IsEqualTo("homeserver");
     }

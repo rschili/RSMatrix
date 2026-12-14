@@ -70,6 +70,28 @@ public class SendOrderTests
         await Assert.That(context.Requests.Any(r => r.Body.Contains("cancelled"))).IsFalse();
     }
 
+    [Test]
+    public async Task RedactEvent_WithEmptyEventId_ThrowsArgumentException()
+    {
+        using var context = new MatrixTestContext();
+        await context.Process(Joined);
+        var room = context.Room();
+
+        await Assert.ThrowsAsync<ArgumentException>(() => room.RedactEventAsync(""));
+    }
+
+    [Test]
+    public async Task SendAndRedact_WithEmptyServerEventId_ThrowInvalidOperationException()
+    {
+        using var context = new MatrixTestContext();
+        context.Send = (_, _) => Task.FromResult(MatrixTestContext.Json("""{"event_id":""}"""));
+        await context.Process(Joined);
+        var room = context.Room();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => room.SendMessageAsync("hello"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => room.RedactEventAsync("$target"));
+    }
+
     private static async Task WaitUntil(Func<bool> condition)
     {
         for (var i = 0; i < 200 && !condition(); i++)

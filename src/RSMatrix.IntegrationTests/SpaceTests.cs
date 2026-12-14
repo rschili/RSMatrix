@@ -25,8 +25,9 @@ public class SpaceTests
             new { preset = "private_chat", name = "Brigade", invite, creation_content = new { type = "m.space" } });
         var spaceId = spaceCreated.GetProperty("room_id").GetString()!;
         var spaceInvite = await ReceiveUpdateAsync<Request>(bob, r => r.Value is RoomInvite i && i.RoomId.Full == spaceId, server.CancellationToken);
-        await Assert.That(((RoomInvite)spaceInvite.Value!).IsSpace).IsTrue();
-        await spaceInvite.AcceptAsync(server.CancellationToken);
+        var inviteValue = (RoomInvite)spaceInvite.Value!;
+        await Assert.That(inviteValue.IsSpace).IsTrue();
+        await inviteValue.AcceptAsync(server.CancellationToken);
 
         var joined = await ReceiveUpdateAsync<RoomChanged>(bob, c => c.Room.RoomId.Full == spaceId, server.CancellationToken);
         var space = joined.Room;
@@ -70,8 +71,8 @@ public class SpaceTests
         var alice = await server.LoginClientAsync(await server.RegisterUserAsync("alice"));
         var bob = await server.LoginClientAsync(await server.RegisterUserAsync("bob"));
 
-        var root = await alice.CreateSpaceAsync("Nein", isPublic: true, cancellationToken: ct);
-        var sub = await alice.CreateSpaceAsync("Piratenbucht", isPublic: true, cancellationToken: ct);
+        var root = await alice.CreateSpaceAsync("Nein", joinRule: JoinRule.Public, cancellationToken: ct);
+        var sub = await alice.CreateSpaceAsync("Piratenbucht", joinRule: JoinRule.Public, cancellationToken: ct);
         var restricted = await alice.CreateRoomAsync("bruecke", joinRule: JoinRule.Restricted,
             allowedRoomIds: [root.RoomId], cancellationToken: ct);
         await root.AddChildAsync(sub.RoomId, cancellationToken: ct);
@@ -107,11 +108,11 @@ public class SpaceTests
         var alice = await server.LoginClientAsync(await server.RegisterUserAsync("alice"));
         var bob = await server.LoginClientAsync(await server.RegisterUserAsync("bob"));
 
-        var root = await alice.CreateSpaceAsync("Root", isPublic: true, cancellationToken: ct);
-        var sub = await alice.CreateSpaceAsync("Sub", isPublic: true, cancellationToken: ct);
-        var plain = await alice.CreateRoomAsync("Plain", isPublic: true, cancellationToken: ct);
-        var suggested = await alice.CreateRoomAsync("Suggested", isPublic: true, cancellationToken: ct);
-        var bobsRoom = await bob.CreateRoomAsync("BobsRoom", isPublic: true, cancellationToken: ct);
+        var root = await alice.CreateSpaceAsync("Root", joinRule: JoinRule.Public, cancellationToken: ct);
+        var sub = await alice.CreateSpaceAsync("Sub", joinRule: JoinRule.Public, cancellationToken: ct);
+        var plain = await alice.CreateRoomAsync("Plain", joinRule: JoinRule.Public, cancellationToken: ct);
+        var suggested = await alice.CreateRoomAsync("Suggested", joinRule: JoinRule.Public, cancellationToken: ct);
+        var bobsRoom = await bob.CreateRoomAsync("BobsRoom", joinRule: JoinRule.Public, cancellationToken: ct);
 
         // Changing join rules to Restricted and KnockRestricted updates JoinRule and AllowedRoomIds.
         await plain.SetJoinRuleAsync(JoinRule.Restricted, [root.RoomId], ct);

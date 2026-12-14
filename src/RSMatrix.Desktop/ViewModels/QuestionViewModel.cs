@@ -1,4 +1,5 @@
 using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
 
 namespace RSMatrix.Desktop.ViewModels;
 
@@ -33,6 +34,12 @@ public sealed partial class QuestionViewModel(string title, string text, IReadOn
 
     [ObservableProperty]
     public partial string InputText { get; set; } = "";
+
+    internal Func<QuestionChoice, Task>? OnAnswer { get; set; }
+
+    [RelayCommand]
+    private Task AnswerAsync(QuestionChoice? choice)
+        => choice != null && OnAnswer != null ? OnAnswer(choice) : Task.CompletedTask;
 }
 
 /// <param name="Pick">Runs once the question is closed.</param>

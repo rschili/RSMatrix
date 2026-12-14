@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:RSMatrix.Desktop.ViewModels"
+             xmlns:controls="using:RSMatrix.Desktop.Controls"
              xmlns:storage="using:RSMatrix.Desktop.Storage"
              x:Class="RSMatrix.Desktop.Views.SettingsDialog"
              x:DataType="vm:SettingsViewModel" Focusable="True">
@@ -168,8 +169,11 @@
                       <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" Margin="0,4">
                         <StackPanel VerticalAlignment="Center" Spacing="1">
                           <TextBlock Text="{Binding Term}" TextWrapping="Wrap" />
-                          <TextBlock Classes="caption secondary" IsVisible="{Binding HasUserId}"
-                                     Text="{Binding UserId, StringFormat='Only from {0}'}" TextTrimming="CharacterEllipsis" />
+                          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="2" HorizontalAlignment="Left" IsVisible="{Binding HasUserId}">
+                            <TextBlock Classes="caption secondary" Text="{Binding UserId, StringFormat='Only from {0}'}"
+                                       TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                            <controls:CopyButton Grid.Column="1" Text="{Binding UserId}" ToolTip.Tip="Copy Matrix ID" />
+                          </Grid>
                         </StackPanel>
                         <Button Grid.Column="1" Content="Remove" VerticalAlignment="Center"
                                 Command="{Binding $parent[ItemsControl].((vm:SettingsViewModel)DataContext).RemoveFilterRuleCommand}"

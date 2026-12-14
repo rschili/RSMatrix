@@ -299,7 +299,7 @@ public class AttachmentTests
         var file = (await context.Client.DownloadAsync("mxc://example.org:8448/cat"))!;
 
         await Assert.That(file.Content).IsEquivalentTo(new byte[] { 1 });
-        await Assert.That(file.ContentType).IsEqualTo("image/png");
+        await Assert.That(file.MimeType).IsEqualTo("image/png");
         await Assert.That(file.FileName).IsEqualTo("cat.png");
         await Assert.That(context.Requests.Single().Path).IsEqualTo(Download + "example.org%3A8448/cat");
     }

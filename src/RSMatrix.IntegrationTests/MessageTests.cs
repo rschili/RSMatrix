@@ -27,7 +27,7 @@ public class MessageTests
             u => u.Reference.Id == rootId && u.Change == MessageChange.Thread, token);
         await Assert.That(threadChanged.Message!.Thread!.ReplyCount).IsEqualTo(1);
         await Assert.That(threadChanged.Message.Thread.LatestReply!.Id).IsEqualTo(threadReplyId);
-        await Assert.That(threadChanged.Message.Thread.LatestReply.ThreadRootId).IsEqualTo(rootId);
+        await Assert.That(threadChanged.Message.Thread.LatestReply.ThreadRoot?.Id).IsEqualTo(rootId);
 
         await threadChanged.Message.EditAsync("Chapter one and two");
         var edited = await ReceiveUpdateAsync<MessageChanged>(bob, u => u.Reference.Id == rootId && u.Change == MessageChange.Edited, token);
@@ -78,7 +78,7 @@ public class MessageTests
         await Assert.That(root.HasAllReactions).IsTrue();
         await Assert.That(root.Reactions.Select(r => r.Key)).IsEquivalentTo(["👍"]);
         await Assert.That(root.Thread!.ReplyCount).IsEqualTo(1);
-        await Assert.That(history[1].ThreadRootId).IsEqualTo(rootId);
+        await Assert.That(history[1].ThreadRoot?.Id).IsEqualTo(rootId);
         await Assert.That(history[2].IsDeleted).IsTrue();
         await Assert.That(history[2].Body).IsEmpty();
     }

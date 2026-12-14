@@ -1,9 +1,8 @@
-using System.Text.Json.Nodes;
-﻿using Microsoft.Extensions.Logging;
-using RSMatrix.Models;
 using System.Net.Http.Json;
 using System.Text.Json;
-using System.Text.Json.Serialization;
+using System.Text.Json.Nodes;
+using Microsoft.Extensions.Logging;
+using RSMatrix.Models;
 
 namespace RSMatrix.Http;
 /// <summary>
@@ -68,7 +67,7 @@ internal static class MatrixHelper
             InitialDeviceDisplayName = deviceDisplayName,
             Type = "m.login.password"
         };
-        var content = JsonContent.Create(request, options: new JsonSerializerOptions { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull });
+        var content = JsonContent.Create(request, options: HttpClientHelper.IgnoreNullsJsonOptions);
         return await HttpClientHelper.SendAsync<LoginResponse>(parameters, "/_matrix/client/v3/login", HttpMethod.Post, content).ConfigureAwait(false);
     }
 
@@ -207,7 +206,7 @@ internal static class MatrixHelper
         if (user.Kind != IdKind.User)
             throw new ArgumentException("User must be a user ID", nameof(user));
         ArgumentNullException.ThrowIfNull(filter);
-        var content = JsonContent.Create(filter, options: new JsonSerializerOptions { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull });
+        var content = JsonContent.Create(filter, options: HttpClientHelper.IgnoreNullsJsonOptions);
         string path = $"/_matrix/client/v3/user/{Uri.EscapeDataString(user.Full)}/filter";
         return await HttpClientHelper.SendAsync<FilterResponse>(parameters, path, HttpMethod.Post, content).ConfigureAwait(false);
     }
@@ -256,8 +255,7 @@ internal static class MatrixHelper
         ArgumentNullException.ThrowIfNull(userId);
         ArgumentNullException.ThrowIfNull(presence);
 
-        var content = JsonContent.Create(
-            presence, options: new JsonSerializerOptions { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull });
+        var content = JsonContent.Create(presence, options: HttpClientHelper.IgnoreNullsJsonOptions);
         string path = $"/_matrix/client/v3/presence/{Uri.EscapeDataString(userId.Full)}/status";
         await HttpClientHelper.SendAsync(parameters, path, HttpMethod.Put, content, cancellationToken).ConfigureAwait(false);
     }
@@ -269,8 +267,7 @@ internal static class MatrixHelper
         ArgumentNullException.ThrowIfNull(room);
         ArgumentNullException.ThrowIfNull(eventId);
         var receipt = new ReceiptRequest { ThreadId = threadId };
-        var content = JsonContent.Create(
-            receipt, options: new JsonSerializerOptions { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull });
+        var content = JsonContent.Create(receipt, options: HttpClientHelper.IgnoreNullsJsonOptions);
         string path = $"/_matrix/client/v3/rooms/{Uri.EscapeDataString(room.Full)}/receipt/m.read/{Uri.EscapeDataString(eventId)}";
         await HttpClientHelper.SendAsync(parameters, path, HttpMethod.Post, content, cancellationToken).ConfigureAwait(false);
     }
@@ -282,8 +279,7 @@ internal static class MatrixHelper
         ArgumentNullException.ThrowIfNull(room);
         ArgumentNullException.ThrowIfNull(eventId);
         var request = new ReadMarkerRequest { FullyRead = eventId, Read = includeRead ? eventId : null };
-        var content = JsonContent.Create(
-            request, options: new JsonSerializerOptions { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull });
+        var content = JsonContent.Create(request, options: HttpClientHelper.IgnoreNullsJsonOptions);
         string path = $"/_matrix/client/v3/rooms/{Uri.EscapeDataString(room.Full)}/read_markers";
         await HttpClientHelper.SendAsync(parameters, path, HttpMethod.Post, content, cancellationToken).ConfigureAwait(false);
     }
@@ -307,8 +303,7 @@ internal static class MatrixHelper
         ArgumentNullException.ThrowIfNull(userId, nameof(userId)); // UserId is provided here, but it only makes sense to provide the current user
 
         var typingRequest = new TypingRequest { Typing = isTyping, Timeout = isTyping ? (uint)timeout.TotalMilliseconds : null };
-        var content = JsonContent.Create(
-            typingRequest, options: new JsonSerializerOptions { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull });
+        var content = JsonContent.Create(typingRequest, options: HttpClientHelper.IgnoreNullsJsonOptions);
 
         var path = $"/_matrix/client/v3/rooms/{Uri.EscapeDataString(roomId.Full)}/typing/{Uri.EscapeDataString(userId.Full)}";
         await HttpClientHelper.SendAsync(httpClientParameters, path, HttpMethod.Put, content, cancellationToken).ConfigureAwait(false);
@@ -347,10 +342,9 @@ internal static class MatrixHelper
         var txnId = httpClientParameters.NextTransactionId();
 
         var request = new RedactionRequest { Reason = reason };
-        var content = JsonContent.Create(
-            request, options: new JsonSerializerOptions { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull });
+        var content = JsonContent.Create(request, options: HttpClientHelper.IgnoreNullsJsonOptions);
 
-        var path = $"/_matrix/client/v3/rooms/{Uri.EscapeDataString(roomId.Full)}/redact/{Uri.EscapeDataString(eventId)}/{txnId}";
+        var path = $"/_matrix/client/v3/rooms/{Uri.EscapeDataString(roomId.Full)}/redact/{Uri.EscapeDataString(eventId)}/{Uri.EscapeDataString(txnId)}";
         return await HttpClientHelper.SendAsync<EventIdResponse>(httpClientParameters, path, HttpMethod.Put, content, cancellationToken)
             .ConfigureAwait(false);
     }
@@ -432,7 +426,7 @@ internal static class MatrixHelper
             return await HttpClientHelper.SendAsync<JsonElement>(httpClientParameters, AccountDataPath(userId, type), HttpMethod.Get,
                 cancellationToken: cancellationToken).ConfigureAwait(false);
         }
-        catch (MatrixResponseException ex) when (ex.ErrorCode == "M_NOT_FOUND")
+        catch (MatrixResponseException ex) when (ex.IsNotFound)
         {
             return null;
         }
@@ -471,7 +465,7 @@ internal static class MatrixHelper
             await HttpClientHelper.SendAsync(httpClientParameters, PushRulePath(kind, ruleId), HttpMethod.Delete,
                 cancellationToken: cancellationToken).ConfigureAwait(false);
         }
-        catch (MatrixResponseException ex) when (ex.ErrorCode == "M_NOT_FOUND")
+        catch (MatrixResponseException ex) when (ex.IsNotFound)
         {
         }
     }
@@ -612,7 +606,7 @@ internal static class MatrixHelper
 
     private static JsonContent MembershipChangeContent(string? reason) => JsonContent.Create(
         new MembershipChangeRequest { Reason = reason },
-        options: new JsonSerializerOptions { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull });
+        options: HttpClientHelper.IgnoreNullsJsonOptions);
 
     internal static async Task<RoomMessagesResponse> GetMessagesAsync(HttpClientParameters httpClientParameters, MatrixId roomId, MessagesParameters parameters,
         CancellationToken cancellationToken = default)
@@ -672,7 +666,7 @@ internal static class MatrixHelper
         var path = "/_matrix/client/v3/search";
         if (nextBatch != null)
             path += $"?next_batch={Uri.EscapeDataString(nextBatch)}";
-        var content = JsonContent.Create(request, options: new JsonSerializerOptions { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull });
+        var content = JsonContent.Create(request, options: HttpClientHelper.IgnoreNullsJsonOptions);
         return await HttpClientHelper.SendAsync<SearchResponse>(httpClientParameters, path, HttpMethod.Post, content, cancellationToken)
             .ConfigureAwait(false);
     }

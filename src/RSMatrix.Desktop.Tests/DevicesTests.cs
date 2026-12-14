@@ -167,10 +167,10 @@ public class DevicesTests
             return Task.CompletedTask;
         }
 
-        public override Task<string> CreateRecoveryKeyAsync(CancellationToken cancellationToken = default)
+        public override Task<string> CreateRecoveryKeyAsync(CancellationToken cancellationToken)
             => Task.FromResult("FRESH KEY");
 
-        public override Task<string> ResetEncryptionAsync(string password, CancellationToken cancellationToken = default)
+        public override Task<string> ResetEncryptionAsync(string password, CancellationToken cancellationToken)
         {
             if (password != Password)
                 throw new ArgumentException("The password is wrong.");

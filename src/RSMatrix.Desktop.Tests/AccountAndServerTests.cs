@@ -1,7 +1,6 @@
 using RSMatrix.Desktop.Chat;
 using RSMatrix.Desktop.Matrix;
 using RSMatrix.Desktop.ViewModels;
-using RSMatrix.Http;
 using RSMatrix.Models;
 
 namespace RSMatrix.Desktop.Tests;

@@ -82,8 +82,8 @@ internal static class SessionLogin
         ArgumentNullException.ThrowIfNull(session);
         if (string.IsNullOrEmpty(password))
             password = null;
-        var userId = ParseUserId(session.UserId);
-        var store = SessionStore.Open(session.StoreDirectory, session.UserId);
+        var userId = session.UserId;
+        var store = SessionStore.Open(session.StoreDirectory, userId.Full);
         try
         {
             var stored = store.Session;

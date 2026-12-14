@@ -1,4 +1,4 @@
-﻿using System.Text.Json;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace RSMatrix.Models;
@@ -54,7 +54,7 @@ internal class SyncParameters
 
     public IEnumerable<KeyValuePair<string, string>> GetAsParameters()
     {
-        /*if (SetPresence != Presence.Online) */yield return KeyValuePair.Create("set_presence", SetPresence.ToString().ToLower());
+        yield return KeyValuePair.Create("set_presence", SetPresence.ToString().ToLowerInvariant());
         if (Timeout > 0) yield return KeyValuePair.Create("timeout", Timeout.ToString());
         if (!string.IsNullOrWhiteSpace(Filter)) yield return KeyValuePair.Create("filter", Filter);
         if (!string.IsNullOrWhiteSpace(Since)) yield return KeyValuePair.Create("since", Since);

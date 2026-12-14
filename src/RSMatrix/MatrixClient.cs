@@ -208,7 +208,7 @@ public sealed class MatrixClient : IAsyncDisposable
                 auth => MatrixHelper.DeleteDeviceAsync(HttpClientParameters, deviceId, auth, cancellationToken),
                 CurrentUser.UserId.Full, password, "delete a device").ConfigureAwait(false);
         }
-        catch (MatrixResponseException ex) when (ex.ErrorCode == "M_NOT_FOUND")
+        catch (MatrixResponseException ex) when (ex.IsNotFound)
         {
             Logger.LogInformation("Device {DeviceId} was deleted already.", deviceId);
             return;
@@ -490,6 +490,7 @@ public sealed class MatrixClient : IAsyncDisposable
     /// <summary>Sets a text others see with the current user's presence, like "lunch". Null clears it.</summary>
     public Task SetStatusMessageAsync(string? statusMessage, CancellationToken cancellationToken = default)
     {
+        ObjectDisposedException.ThrowIf(_disposed != 0, this);
         _requestedStatusMessage = string.IsNullOrEmpty(statusMessage) ? null : statusMessage;
         return PutPresenceAsync(cancellationToken);
     }
@@ -725,12 +726,14 @@ public sealed class MatrixClient : IAsyncDisposable
         ServerCapabilities = capabilities ?? throw new ArgumentNullException(nameof(capabilities));
         var blockInvites = SupportedSpecVersions.Any(v => v.CompareTo(InviteBlockingVersion) >= 0)
             || (unstableFeatures?.TryGetValue("org.matrix.msc4380.stable", out var supported) == true && supported);
-        Capabilities = new ServerCapabilities(
-            ChangePassword: ServerCapabilities.ChangePassword?.Enabled ?? true,
-            SetDisplayName: ServerCapabilities.SetDisplayName?.Enabled ?? true,
-            BlockInvites: blockInvites,
-            DefaultRoomVersion: ServerCapabilities.RoomVersions?.Default,
-            ChangeContactAddresses: ServerCapabilities.ThreePidChanges?.Enabled ?? true);
+        Capabilities = new ServerCapabilities
+        {
+            ChangePassword = ServerCapabilities.ChangePassword?.Enabled ?? true,
+            SetDisplayName = ServerCapabilities.SetDisplayName?.Enabled ?? true,
+            BlockInvites = blockInvites,
+            DefaultRoomVersion = ServerCapabilities.RoomVersions?.Default,
+            ChangeContactAddresses = ServerCapabilities.ThreePidChanges?.Enabled ?? true,
+        };
         EventReader = new TimelineEventReader(this);
         SyncHandler = new SyncResponseHandler(this);
     }
@@ -765,7 +768,11 @@ public sealed class MatrixClient : IAsyncDisposable
         ArgumentException.ThrowIfNullOrWhiteSpace(storeDirectory);
         ArgumentException.ThrowIfNullOrWhiteSpace(userId);
         var session = SessionStore.Read(storeDirectory, userId);
-        return session == null ? null : new StoredSession(session.UserId, session.DeviceId, new Uri(session.Homeserver), storeDirectory);
+        if (session == null)
+            return null;
+        if (!UserId.TryParse(session.UserId, out var parsedUserId) || parsedUserId == null)
+            throw new InvalidDataException($"The stored session contains an invalid user ID: {session.UserId}");
+        return new StoredSession(parsedUserId, session.DeviceId, new Uri(session.Homeserver), storeDirectory);
     }
 
     /// <summary>
@@ -818,9 +825,10 @@ public sealed class MatrixClient : IAsyncDisposable
     /// </param>
     /// <exception cref="ArgumentException">Provided arguments not valid</exception>
     /// <exception cref="InvalidOperationException">Mostly if connection fails</exception>
-    public static Task<MatrixClient> LoginAsync(string userId, string password, CancellationToken cancellationToken,
+    public static Task<MatrixClient> LoginAsync(string userId, string password,
         string? deviceId = null, string? deviceDisplayName = null, string? storeDirectory = null, Uri? homeserver = null,
-        ILogger? logger = null, string? recoveryKey = null, OptionalUpdates optionalUpdates = OptionalUpdates.All)
+        ILogger? logger = null, string? recoveryKey = null, OptionalUpdates optionalUpdates = OptionalUpdates.All,
+        CancellationToken cancellationToken = default)
         => LoginWithHttpClientAsync(userId, password, cancellationToken, deviceId, deviceDisplayName, storeDirectory, homeserver, logger,
             recoveryKey, CreateHttpClient(), (delay, token) => Task.Delay(delay, token), optionalUpdates);
 
@@ -867,8 +875,9 @@ public sealed class MatrixClient : IAsyncDisposable
     /// <exception cref="SessionEndedException">The server deleted the device.</exception>
     /// <exception cref="AccountLockedException">The server's administrator locked the account.</exception>
     /// <exception cref="InvalidOperationException">Mostly if connection fails</exception>
-    public static Task<MatrixClient> ResumeAsync(StoredSession session, CancellationToken cancellationToken,
-        string? password = null, ILogger? logger = null, string? recoveryKey = null, OptionalUpdates optionalUpdates = OptionalUpdates.All)
+    public static Task<MatrixClient> ResumeAsync(StoredSession session,
+        string? password = null, ILogger? logger = null, string? recoveryKey = null, OptionalUpdates optionalUpdates = OptionalUpdates.All,
+        CancellationToken cancellationToken = default)
         => ResumeWithHttpClientAsync(session, cancellationToken, password, logger, recoveryKey, CreateHttpClient(),
             (delay, token) => Task.Delay(delay, token), optionalUpdates);
 
@@ -1057,7 +1066,7 @@ public sealed class MatrixClient : IAsyncDisposable
             var (content, info) = await MediaHelper.DownloadAsync(HttpClientParameters, new MediaSource(uri, null), cancellationToken).ConfigureAwait(false);
             return new MediaFile(content, info.ContentType, info.FileName);
         }
-        catch (MatrixResponseException ex) when (MediaHelper.IsNotFound(ex))
+        catch (MatrixResponseException ex) when (ex.IsNotFound)
         {
             return null;
         }
@@ -1132,8 +1141,7 @@ public sealed class MatrixClient : IAsyncDisposable
             }
         };
 
-        var currentStateFilter = JsonSerializer.SerializeToNode(filter,
-            new JsonSerializerOptions { DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull })!;
+        var currentStateFilter = JsonSerializer.SerializeToNode(filter, HttpClientHelper.IgnoreNullsJsonOptions)!;
         currentStateFilter["room"]!["timeline"] = new JsonObject { ["limit"] = 0, ["unread_thread_notifications"] = true };
         _currentStateFilter = currentStateFilter.ToJsonString();
 
@@ -1330,19 +1338,19 @@ public sealed class MatrixClient : IAsyncDisposable
 
     internal RoomUser GetOrAddUser(User user, Room room)
     {
-        if(room.Users.TryGetValue(user.UserId.Full, out var roomUser) && roomUser != null)
-            {
-                return roomUser;
-            }
-
-        lock(room)
+        if (room.UsersMap.TryGetValue(user.UserId, out var roomUser) && roomUser != null)
         {
-            if(room.Users.TryGetValue(user.UserId.Full, out roomUser) && roomUser != null)
+            return roomUser;
+        }
+
+        lock (room)
+        {
+            if (room.UsersMap.TryGetValue(user.UserId, out roomUser) && roomUser != null)
             {
                 return roomUser;
             }
             roomUser = new RoomUser(user, room);
-            room.Users = room.Users.Add(user.UserId.Full, roomUser);
+            room.UsersMap = room.UsersMap.Add(user.UserId, roomUser);
             return roomUser;
         }
     }
@@ -1395,13 +1403,17 @@ public sealed class MatrixClient : IAsyncDisposable
     /// The address without # and server, like "rsmatrix" for #rsmatrix:example.org. A taken address throws
     /// <see cref="MatrixResponseException"/> with M_ROOM_IN_USE, and no room is created.
     /// </param>
+    /// <param name="joinRule">Who can join the room. Defaults to <see cref="JoinRule.Invite"/>.</param>
     /// <param name="encrypted">Encrypts the room from the start. Encryption can't be turned off later.</param>
     /// <param name="listInDirectory">Whether to publish the room in the server's public room directory.</param>
+    /// <param name="allowedRoomIds">
+    /// Rooms or spaces whose members may join directly for <see cref="JoinRule.Restricted"/> and
+    /// <see cref="JoinRule.KnockRestricted"/>.
+    /// </param>
     /// <exception cref="NotSupportedException"><paramref name="encrypted"/> is set and this client has encryption off.</exception>
     public async Task<Room> CreateRoomAsync(string name, string? topic = null, IReadOnlyList<MatrixId>? invite = null,
-        string? alias = null, bool isPublic = false, bool encrypted = false, bool listInDirectory = false,
-        JoinRule? joinRule = null, IReadOnlyList<MatrixId>? allowedRoomIds = null,
-        CancellationToken cancellationToken = default)
+        string? alias = null, JoinRule joinRule = JoinRule.Invite, bool encrypted = false, bool listInDirectory = false,
+        IReadOnlyList<MatrixId>? allowedRoomIds = null, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         if (alias != null && (alias.Length == 0 || alias.IndexOfAny(['#', ':']) >= 0))
@@ -1409,9 +1421,8 @@ public sealed class MatrixClient : IAsyncDisposable
         if (encrypted && Encryption == null)
             throw new NotSupportedException("This client has encryption off, so it can't create encrypted rooms.");
 
-        var effectiveJoinRule = joinRule ?? (isPublic ? JoinRule.Public : JoinRule.Invite);
-        var allowed = Room.ValidateJoinRule(effectiveJoinRule, allowedRoomIds);
-        var publicPreset = effectiveJoinRule == JoinRule.Public;
+        var allowed = Room.ValidateJoinRule(joinRule, allowedRoomIds);
+        var publicPreset = joinRule == JoinRule.Public;
 
         var content = new JsonObject
         {
@@ -1428,13 +1439,13 @@ public sealed class MatrixClient : IAsyncDisposable
         var initialState = new JsonArray();
         if (!publicPreset)
             initialState.Add(InvitedHistoryState());
-        if (joinRule != null)
+        if (joinRule is not (JoinRule.Invite or JoinRule.Public))
         {
             initialState.Add(new JsonObject
             {
                 ["type"] = "m.room.join_rules",
                 ["state_key"] = "",
-                ["content"] = Room.BuildJoinRuleContent(effectiveJoinRule, allowed),
+                ["content"] = Room.BuildJoinRuleContent(joinRule, allowed),
             });
         }
         if (encrypted)
@@ -1462,16 +1473,19 @@ public sealed class MatrixClient : IAsyncDisposable
     /// To make it a subspace, add it to its parent space with <see cref="Room.AddChildAsync"/>.
     /// </summary>
     public async Task<Room> CreateSpaceAsync(string name, string? topic = null, IReadOnlyList<MatrixId>? invite = null,
-        string? alias = null, bool isPublic = false, bool listInDirectory = false,
-        CancellationToken cancellationToken = default)
+        string? alias = null, JoinRule joinRule = JoinRule.Invite, bool listInDirectory = false,
+        IReadOnlyList<MatrixId>? allowedRoomIds = null, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         if (alias != null && (alias.Length == 0 || alias.IndexOfAny(['#', ':']) >= 0))
             throw new ArgumentException("Pass the address without # and server, like \"rsmatrix\".", nameof(alias));
 
+        var allowed = Room.ValidateJoinRule(joinRule, allowedRoomIds);
+        var publicPreset = joinRule == JoinRule.Public;
+
         var content = new JsonObject
         {
-            ["preset"] = isPublic ? "public_chat" : "private_chat",
+            ["preset"] = publicPreset ? "public_chat" : "private_chat",
             ["visibility"] = listInDirectory ? "public" : "private",
             ["name"] = name,
             ["creation_content"] = new JsonObject { ["type"] = "m.space" },
@@ -1483,6 +1497,15 @@ public sealed class MatrixClient : IAsyncDisposable
             content["room_alias_name"] = alias;
         if (invite is { Count: > 0 })
             content["invite"] = new JsonArray([.. invite.Select(userId => (JsonNode)userId.Full)]);
+        if (joinRule is not (JoinRule.Invite or JoinRule.Public))
+        {
+            content["initial_state"] = new JsonArray(new JsonObject
+            {
+                ["type"] = "m.room.join_rules",
+                ["state_key"] = "",
+                ["content"] = Room.BuildJoinRuleContent(joinRule, allowed),
+            });
+        }
         var roomId = await PostCreateRoomAsync(content, cancellationToken).ConfigureAwait(false);
         Logger.LogInformation("Created space {RoomId}.", roomId.Full);
         await WaitForSyncAsync(() => KnownRooms.TryGetValue(roomId.Full, out var room) && room.IsJoined && room.IsSpace && room.Name == name,
@@ -1597,7 +1620,7 @@ public sealed class MatrixClient : IAsyncDisposable
             .FirstOrDefault();
 
         static bool HasLeft(Room room, MatrixId userId)
-            => room.Users.TryGetValue(userId.Full, out var member) && member.Membership is Membership.Leave or Membership.Ban;
+            => room.Users.TryGetValue(userId, out var member) && member.Membership is Membership.Leave or Membership.Ban;
     }
 
     /// <summary>

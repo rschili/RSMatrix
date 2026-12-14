@@ -393,11 +393,15 @@ public partial class ChatView : UserControl
     /// <summary>While a dialog is open, the focus goes back there, so Esc still closes it.</summary>
     private void OnComposerFocusRequested()
     {
-        if ((DeviceVerificationRequestHost.Presenter?.Child ?? RoomSettingsHost.Presenter?.Child ?? AccountSettingsHost.Presenter?.Child
-                ?? ServerInfoHost.Presenter?.Child ?? MessageSourceHost.Presenter?.Child) is { } dialog)
-            dialog.Focus();
-        else
-            Composer.Focus();
+        for (var i = DialogHosts.Children.Count - 1; i >= 0; i--)
+        {
+            if (DialogHosts.Children[i] is ContentControl { Presenter.Child: { } dialog })
+            {
+                dialog.Focus();
+                return;
+            }
+        }
+        Composer.Focus();
     }
 
     /// <summary>The suggestions follow the caret, which also moves while typing.</summary>

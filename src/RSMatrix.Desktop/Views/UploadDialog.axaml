@@ -30,7 +30,7 @@
           </DockPanel>
           <CheckBox IsVisible="{Binding CanShrink}" IsChecked="{Binding Shrink}" Content="Shrink to at most 2048 pixels" />
           <controls:NoteView Text="{Binding LimitText}" IsWarning="True" IsVisible="{Binding IsOverLimit}" />
-          <TextBlock Text="{Binding ErrorText}" Foreground="{DynamicResource ErrorBrush}" TextWrapping="Wrap"
+          <TextBlock Classes="error" Text="{Binding ErrorText}" TextWrapping="Wrap"
                      IsVisible="{Binding ErrorText, Converter={x:Static ObjectConverters.IsNotNull}}" />
         </StackPanel>
       </DockPanel>

@@ -31,7 +31,7 @@ internal sealed partial class EncryptionEngine
             ["auth_data"] = KeyBackup.CreateAuthData(backupKey, _userId, master)
         };
         var response = await RequestAsync("Creating server key backup", "/_matrix/client/v3/room_keys/version",
-            HttpMethod.Post, body, retry: true, cancellationToken).ConfigureAwait(false);
+            HttpMethod.Post, body, retry: false, cancellationToken).ConfigureAwait(false);
         var version = GetString(response, "version");
 
         _store.Data.Secrets[KeyBackup.SecretName] = CryptoPrimitives.ToBase64(backupKey.PrivateKey);
@@ -201,7 +201,7 @@ internal sealed partial class EncryptionEngine
             response = await RequestAsync("Reading server key backup version", "/_matrix/client/v3/room_keys/version",
                 HttpMethod.Get, null, retry: false, cancellationToken).ConfigureAwait(false);
         }
-        catch (MatrixResponseException ex) when (ex.ErrorCode == "M_NOT_FOUND")
+        catch (MatrixResponseException ex) when (ex.IsNotFound)
         {
             _activeBackup = null;
             return null;

@@ -1,4 +1,4 @@
-using System.ComponentModel;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Threading;
@@ -6,42 +6,40 @@ using RSMatrix.Desktop.ViewModels;
 
 namespace RSMatrix.Desktop.Views;
 
-/// <summary>Shows <see cref="ChatViewModel.Question"/>. Enter picks the accent choice, Esc the first one.</summary>
+/// <summary>Shows a <see cref="QuestionViewModel"/>. Enter picks the accent choice, Esc the first one.</summary>
 public partial class QuestionDialog : UserControl
 {
-    private ChatViewModel? _viewModel;
-
     public QuestionDialog()
     {
         InitializeComponent();
     }
 
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        FocusDialog();
+    }
+
     protected override void OnDataContextChanged(EventArgs e)
     {
         base.OnDataContextChanged(e);
-        if (_viewModel != null)
-            _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
-        _viewModel = DataContext as ChatViewModel;
-        if (_viewModel != null)
-            _viewModel.PropertyChanged += OnViewModelPropertyChanged;
+        if (DataContext is QuestionViewModel)
+            FocusDialog();
     }
 
-    private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
-    {
-        if (e.PropertyName == nameof(ChatViewModel.Question) && _viewModel?.Question != null)
-            Dispatcher.UIThread.Post(() =>
-            {
-                if (_viewModel?.Question?.HasInput == true)
-                    Input.Focus();
-                else
-                    Focus();
-            });
-    }
+    private void FocusDialog()
+        => Dispatcher.UIThread.Post(() =>
+        {
+            if (DataContext is QuestionViewModel { HasInput: true })
+                Input.Focus();
+            else
+                Focus();
+        });
 
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
-        if (_viewModel?.Question is not { } question)
+        if (DataContext is not QuestionViewModel question)
             return;
         var choice = e.Key switch
         {
@@ -51,7 +49,7 @@ public partial class QuestionDialog : UserControl
         };
         if (choice == null)
             return;
-        _viewModel.AnswerCommand.Execute(choice);
+        question.AnswerCommand.Execute(choice);
         e.Handled = true;
     }
 }

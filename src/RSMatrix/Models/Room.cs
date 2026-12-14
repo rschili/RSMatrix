@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.Logging;
+using RSMatrix.Crypto;
 using RSMatrix.Http;
 
 namespace RSMatrix.Models;
@@ -26,6 +27,9 @@ public sealed class Room
 
     public MatrixId RoomId { get; }
 
+    internal ImmutableDictionary<(string Type, string StateKey), RoomStateEvent> StateEventsMap { get; set; }
+        = ImmutableDictionary<(string Type, string StateKey), RoomStateEvent>.Empty;
+
     /// <summary>
     /// Latest observed state events, keyed by (type, state_key), including custom
     /// events such as uk.half-shot.matrix-hookshot.feed and m.space.parent.
@@ -33,14 +37,15 @@ public sealed class Room
     /// or an event history. Empty content replaces previous content, it is not merged.
     /// Space parent declarations are not verified hierarchy/permission relationships.
     /// </summary>
-    public ImmutableDictionary<(string Type, string StateKey), RoomStateEvent> StateEvents { get; internal set; }
-        = ImmutableDictionary<(string Type, string StateKey), RoomStateEvent>.Empty;
+    public IReadOnlyDictionary<(string Type, string StateKey), RoomStateEvent> StateEvents => StateEventsMap;
+
+    internal ImmutableDictionary<MatrixId, RoomUser> UsersMap { get; set; } = ImmutableDictionary<MatrixId, RoomUser>.Empty;
 
     /// <summary>
     /// The room members the client knows. The sync only delivers members who show up in the timeline, so this is
     /// incomplete until <see cref="GetMembersAsync"/> loaded the full list.
     /// </summary>
-    public ImmutableDictionary<string, RoomUser> Users { get; internal set; } = ImmutableDictionary<string, RoomUser>.Empty.WithComparers(StringComparer.Ordinal);
+    public IReadOnlyDictionary<MatrixId, RoomUser> Users => UsersMap;
 
     /// <summary>The name set for the room, or null. <see cref="DisplayName"/> also covers rooms without one.</summary>
     public string? Name { get; internal set; }
@@ -349,7 +354,7 @@ public sealed class Room
     }
 
     /// <summary>What the current user may do in the room under its <see cref="PowerLevels"/>.</summary>
-    public RoomPermissions Permissions => PowerLevels.GetPermissions(Client.CurrentUser.UserId.Full, IsEncrypted);
+    public RoomPermissions Permissions => PowerLevels.GetPermissions(Client.CurrentUser.UserId, IsEncrypted);
 
     /// <summary>Other members who are typing right now, as the server reported last. Empty without <see cref="OptionalUpdates.Typing"/>.</summary>
     public IReadOnlyList<RoomUser> TypingUsers { get; internal set; } = [];
@@ -443,13 +448,13 @@ public sealed class Room
     /// A failed send throws and doesn't hold back the ones after it.
     /// </remarks>
     public Task<string> SendMessageAsync(string body, string? html = null, bool notice = false, string? replyToId = null,
-        string? threadRootId = null, IList<MatrixId>? mentions = null, string? transactionId = null,
+        string? threadRootId = null, IReadOnlyList<MatrixId>? mentions = null, string? transactionId = null,
         CancellationToken cancellationToken = default)
         => SendMessageInternalAsync(notice ? "m.notice" : "m.text", body, html, replyToId, mentions, threadRootId,
             FindThreadFallbackId(threadRootId), cancellationToken, transactionId);
 
     internal async Task<string> SendMessageInternalAsync(string msgType, string body, string? html,
-        string? replyToId, IList<MatrixId>? mentions, string? threadRootId, string? threadFallbackId, CancellationToken cancellationToken,
+        string? replyToId, IReadOnlyList<MatrixId>? mentions, string? threadRootId, string? threadFallbackId, CancellationToken cancellationToken,
         string? transactionId = null)
     {
         EnsureNotSpace();
@@ -591,7 +596,7 @@ public sealed class Room
     /// A notice or emote stays one when the client has the message in memory.
     /// </summary>
     /// <returns>The event ID of the edit event</returns>
-    public Task<string> EditMessageAsync(string originalEventId, string newBody, string? newHtml = null, IList<MatrixId>? mentions = null,
+    public Task<string> EditMessageAsync(string originalEventId, string newBody, string? newHtml = null, IReadOnlyList<MatrixId>? mentions = null,
         CancellationToken cancellationToken = default)
     {
         Message? original;
@@ -605,7 +610,7 @@ public sealed class Room
     /// The mentions of the current version, or null when unknown. Only users mentioned for the first time are notified again.
     /// </param>
     internal async Task<string> EditMessageInternalAsync(string originalEventId, MessageKind kind, string newBody, string? newHtml,
-        IList<MatrixId>? mentions, IReadOnlyList<RoomUser>? previousMentions, CancellationToken cancellationToken)
+        IReadOnlyList<MatrixId>? mentions, IReadOnlyList<RoomUser>? previousMentions, CancellationToken cancellationToken)
     {
         EnsureNotSpace();
         ArgumentException.ThrowIfNullOrEmpty(originalEventId);
@@ -640,7 +645,7 @@ public sealed class Room
     /// The spec recommends m.mentions on every message, empty without mentions, so servers don't fall back to finding
     /// names in the body. Our own ID is left out, since a message can't notify its sender.
     /// </summary>
-    private Mentions ToMentions(IList<MatrixId>? mentions)
+    private Mentions ToMentions(IReadOnlyList<MatrixId>? mentions)
     {
         var userIds = mentions?.Select(id => id.Full).Where(id => id != Client.CurrentUser.UserId.Full).Distinct(StringComparer.Ordinal).ToList();
         return new Mentions { UserIds = userIds is { Count: > 0 } ? userIds : null };
@@ -937,6 +942,28 @@ public sealed class Room
     }
 
     /// <summary>
+    /// Turns on end-to-end encryption for this room by sending <c>m.room.encryption</c>. Encryption can never be turned
+    /// off afterwards. Needs <see cref="RoomPermissions.EnableEncryption"/>. Returns once the sync has the change; does
+    /// nothing when the room is already encrypted.
+    /// </summary>
+    /// <exception cref="NotSupportedException">This room is a space, or this client has encryption off.</exception>
+    /// <exception cref="InvalidOperationException">This device isn't verified yet.</exception>
+    public async Task EnableEncryptionAsync(CancellationToken cancellationToken = default)
+    {
+        if (IsSpace)
+            throw new NotSupportedException("Spaces can't be encrypted.");
+        if (Client.Encryption == null)
+            throw new NotSupportedException("This client has encryption off, so it can't enable encryption.");
+        if (Client.EncryptionState != EncryptionState.Operational)
+            throw new InvalidOperationException("This device isn't verified yet, so it can't enable encryption.");
+        if (IsEncrypted)
+            return;
+        await MatrixHelper.PutStateEventAsync(Client.HttpClientParameters, RoomId, "m.room.encryption", "",
+            new JsonObject { ["algorithm"] = EncryptionEngine.MegolmAlgorithm }, cancellationToken).ConfigureAwait(false);
+        await Client.WaitForSyncAsync(() => IsEncrypted, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
     /// Sets which messages new members can read; older messages keep the setting they were sent with. Needs
     /// <see cref="RoomPermissions.ChangeHistoryVisibility"/>. Returns once the sync has the change.
     /// </summary>
@@ -1050,7 +1077,7 @@ public sealed class Room
             .ConfigureAwait(false);
 
         if (Client.KnownRooms.TryGetValue(childRoomId.Full, out var childRoom) && childRoom.IsJoined
-            && childRoom.PowerLevels.CanSendState(Client.CurrentUser.UserId.Full, "m.space.parent"))
+            && childRoom.PowerLevels.CanSendState(Client.CurrentUser.UserId, "m.space.parent"))
         {
             var parentContent = new JsonObject
             {
@@ -1087,7 +1114,7 @@ public sealed class Room
         if (Client.KnownRooms.TryGetValue(childRoomId.Full, out var childRoom) && childRoom.IsJoined
             && childRoom.StateEvents.TryGetValue(("m.space.parent", RoomId.Full), out var parentEvent)
             && SpaceDirectoryPage.ReadVia(parentEvent.Content).Count > 0
-            && childRoom.PowerLevels.CanSendState(Client.CurrentUser.UserId.Full, "m.space.parent"))
+            && childRoom.PowerLevels.CanSendState(Client.CurrentUser.UserId, "m.space.parent"))
         {
             try
             {
@@ -1216,9 +1243,12 @@ public sealed class Room
     /// <returns>The event ID of the redaction event</returns>
     public async Task<string> RedactEventAsync(string eventId, string? reason = null, CancellationToken cancellationToken = default)
     {
+        ArgumentException.ThrowIfNullOrEmpty(eventId);
         var response = await MatrixHelper.PutRedactionAsync(Client.HttpClientParameters, RoomId, eventId, reason, cancellationToken)
             .ConfigureAwait(false);
-        return response.EventId ?? "";
+        return string.IsNullOrEmpty(response.EventId)
+            ? throw new InvalidOperationException("The server didn't return an event ID.")
+            : response.EventId;
     }
 
     // Brings the member events of the page's senders, so their names and pictures are known.
@@ -1227,7 +1257,7 @@ public sealed class Room
     /// <summary>
     /// Returns messages of the room, oldest first. Without <paramref name="before"/>, the newest ones; to continue,
     /// pass the first message of the previous result. Fewer than <paramref name="limit"/> messages means the start
-    /// of the visible history. Thread replies are included, each with <see cref="Message.ThreadRootId"/>.
+    /// of the visible history. Thread replies are included, each with <see cref="Message.ThreadRoot"/>.
     /// Recent messages come from memory; the client asks the server for the rest and keeps them for a while.
     /// </summary>
     public Task<IReadOnlyList<Message>> GetMessagesAsync(int limit, Message? before = null, CancellationToken cancellationToken = default)
@@ -1367,7 +1397,7 @@ public sealed class Room
     /// <summary>
     /// Returns messages after this one, oldest first. Fewer than <paramref name="limit"/> messages means the newest
     /// message is among them; later ones come through <see cref="MatrixClient.Updates"/>. Thread replies are included, each
-    /// with <see cref="Message.ThreadRootId"/>. Once the messages reach the room's recent history, they come from memory.
+    /// with <see cref="Message.ThreadRoot"/>. Once the messages reach the room's recent history, they come from memory.
     /// </summary>
     public Task<IReadOnlyList<Message>> GetNewerMessagesAsync(int limit, Message after, CancellationToken cancellationToken = default)
     {
@@ -1471,7 +1501,7 @@ public sealed class Room
         {
             e = await MatrixHelper.GetRoomEventAsync(Client.HttpClientParameters, RoomId, eventId, cancellationToken).ConfigureAwait(false);
         }
-        catch (MatrixResponseException ex) when (ex.ErrorCode is "M_NOT_FOUND" or "M_FORBIDDEN")
+        catch (MatrixResponseException ex) when (ex.IsNotFound || ex.ErrorCode == "M_FORBIDDEN")
         {
             return null;
         }
@@ -1791,7 +1821,7 @@ public sealed class Room
     internal Task MarkAsReadUpToAsync(Message message, CancellationToken cancellationToken)
     {
         EnsureNotSpace();
-        if (message.ThreadRootId is { } threadRootId)
+        if (message.ThreadRoot?.Id is { } threadRootId)
         {
             string? threadTarget;
             lock (TimelineLock)
@@ -1860,14 +1890,12 @@ public sealed class Room
         }
     }
 
-    private static readonly JsonSerializerOptions SendOptions = new() { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
-
     private readonly SendQueue _sendQueue = new();
 
     private async Task<string> SendRoomEventAsync(string eventType, object content, CancellationToken cancellationToken,
         string? transactionId = null)
     {
-        var json = JsonSerializer.SerializeToNode(content, SendOptions)!.AsObject();
+        var json = JsonSerializer.SerializeToNode(content, HttpClientHelper.IgnoreNullsJsonOptions)!.AsObject();
         if (FindRoomForEncryption() is { } room)
         {
             json = await Client.Encryption!.EncryptRoomEventAsync(room, eventType, json).ConfigureAwait(false);
@@ -1875,7 +1903,9 @@ public sealed class Room
         }
         var response = await MatrixHelper.PutRoomEventAsync(Client.HttpClientParameters, RoomId, eventType, json, transactionId, cancellationToken)
             .ConfigureAwait(false);
-        return response.EventId ?? "";
+        return string.IsNullOrEmpty(response.EventId)
+            ? throw new InvalidOperationException("The server didn't return an event ID.")
+            : response.EventId;
     }
 
     /// <summary>The room to encrypt for, or null if this room isn't encrypted.</summary>
@@ -1946,7 +1976,8 @@ public sealed class Room
             return CanonicalAlias.Full;
 
         var users = Users;
-        var names = Heroes.Select(id => users.TryGetValue(id, out var user) ? user.DisplayName : id).ToList();
+        var names = Heroes.Select(id => UserId.TryParse(id, out var userId) && userId != null && users.TryGetValue(userId, out var user)
+            ? user.DisplayName : id).ToList();
         var memberCount = JoinedMemberCount + InvitedMemberCount;
         if (memberCount <= 1)
             return names.Count == 0 ? "Empty room" : $"Empty room (was {JoinNames(names, 0)})";
@@ -2050,7 +2081,7 @@ public sealed class RoomUser
     public string? AvatarUrl { get; internal set; }
 
     /// <summary>The user's role under the room's <see cref="Room.PowerLevels"/>.</summary>
-    public RoomRole Role => _room?.PowerLevels.GetRole(User.UserId.Full) ?? RoomRole.User;
+    public RoomRole Role => _room?.PowerLevels.GetRole(User.UserId) ?? RoomRole.User;
 
     public Membership? Membership
     {

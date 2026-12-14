@@ -42,7 +42,7 @@ public class RequestTests
         var invite = (RoomInvite)request.Value!;
         await Assert.That(invite.RoomId.Full).IsEqualTo(InviteRoom);
         await Assert.That(invite.DisplayName).IsEqualTo("Workshop");
-        await Assert.That(invite.RoomName).IsEqualTo("Workshop");
+        await Assert.That(invite.Name).IsEqualTo("Workshop");
         await Assert.That(invite.Topic).IsEqualTo("Tools");
         await Assert.That(invite.AvatarUrl).IsEqualTo("mxc://example.org/room");
         await Assert.That(invite.IsDirect).IsTrue();
@@ -55,12 +55,14 @@ public class RequestTests
     {
         using var context = new MatrixTestContext();
         await context.Process(InviteSync(OwnInvite(), Stripped("m.room.canonical_alias", "", """{"alias":"#tools:example.org"}""")));
-        await Assert.That(ReadInvites(context).Single().DisplayName).IsEqualTo("#tools:example.org");
+        var byAlias = ReadInvites(context).Single();
+        await Assert.That(byAlias.DisplayName).IsEqualTo("#tools:example.org");
+        await Assert.That(byAlias.CanonicalAlias).IsEqualTo(RoomAlias.Parse("#tools:example.org"));
 
         await context.Process(InviteSync(OwnInvite(),
             Stripped("m.room.member", "@alice:example.org", """{"membership":"join","displayname":"Alice"}""")));
         var direct = ReadInvites(context).Single();
-        await Assert.That(direct.RoomName).IsNull();
+        await Assert.That(direct.Name).IsNull();
         await Assert.That(direct.DisplayName).IsEqualTo("Alice");
 
         await context.Process(InviteSync(OwnInvite()));
@@ -81,8 +83,9 @@ public class RequestTests
         using var context = new MatrixTestContext();
         await context.Process(InviteSync(OwnInvite()));
         var request = (Request)context.ReadUpdates().Single().Value!;
+        var invite = (RoomInvite)request.Value!;
 
-        await request.AcceptAsync();
+        await invite.AcceptAsync();
         await request.DeclineAsync("Not today");
         await request.DeclineAsync();
 
@@ -104,9 +107,9 @@ public class RequestTests
             ? MatrixTestContext.Json("""{"@alice:example.org":["!old:example.org"],"@carol:example.org":["!carol:example.org"]}""")
             : MatrixTestContext.Json("""{"room_id":"!invite:example.org"}"""));
         await context.Process(InviteSync(OwnInvite(isDirect: true)));
-        var request = (Request)context.ReadUpdates().Single().Value!;
+        var invite = ReadInvites(context).Single();
 
-        await request.AcceptAsync();
+        await invite.AcceptAsync();
 
         await Assert.That(context.Requests.Select(r => Uri.UnescapeDataString(r.Path)).ToList()).IsEquivalentTo([
             "/_matrix/client/v3/join/!invite:example.org",
@@ -128,9 +131,9 @@ public class RequestTests
             ? MatrixTestContext.Json("""{"errcode":"M_NOT_FOUND","error":"Not found"}""", HttpStatusCode.NotFound)
             : MatrixTestContext.Json("""{"room_id":"!invite:example.org"}"""));
         await context.Process(InviteSync(OwnInvite(isDirect: true)));
-        var request = (Request)context.ReadUpdates().Single().Value!;
+        var invite = ReadInvites(context).Single();
 
-        await request.AcceptAsync();
+        await invite.AcceptAsync();
 
         await Assert.That(context.Requests[^1].Body).IsEqualTo("""{"@alice:example.org":["!invite:example.org"]}""");
     }
@@ -141,9 +144,9 @@ public class RequestTests
         using var context = new MatrixTestContext();
         context.Send = (_, _) => Task.FromResult(MatrixTestContext.Json("""{"errcode":"M_FORBIDDEN","error":"Not invited"}""", HttpStatusCode.Forbidden));
         await context.Process(InviteSync(OwnInvite()));
-        var request = (Request)context.ReadUpdates().Single().Value!;
+        var invite = ReadInvites(context).Single();
 
-        var error = await Assert.ThrowsAsync<MatrixResponseException>(() => request.AcceptAsync());
+        var error = await Assert.ThrowsAsync<MatrixResponseException>(() => invite.AcceptAsync());
         await Assert.That(error!.ErrorCode).IsEqualTo("M_FORBIDDEN");
     }
 }

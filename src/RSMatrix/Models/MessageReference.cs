@@ -18,4 +18,6 @@ public sealed class MessageReference
     /// </summary>
     public Task<Message?> GetAsync(CancellationToken cancellationToken = default)
         => Room.GetMessageAsync(Id, cancellationToken);
+
+    public override string ToString() => Id;
 }

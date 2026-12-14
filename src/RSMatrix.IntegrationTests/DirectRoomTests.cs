@@ -55,4 +55,36 @@ public class DirectRoomTests
 
         await Assert.That(await alice.GetOrCreateDirectRoomAsync(bobId!, server.CancellationToken)).IsEqualTo(room);
     }
+
+    [Test]
+    public async Task EnableEncryption_TurnsPlainDirectChatEncrypted_AndExchangesEncryptedMessages()
+    {
+        await using var server = new LocalHomeserver();
+        var aliceName = await server.RegisterUserAsync("alice");
+        var bobName = await server.RegisterUserAsync("bob");
+        var alice = await server.LoginClientAsync(aliceName, Path.Combine(server.StoreRoot, "alice"));
+        var bob = await server.LoginClientAsync(bobName, Path.Combine(server.StoreRoot, "bob"));
+        UserId.TryParse($"@{bobName}:localhost", out var bobId);
+
+        var aliceRoom = await alice.GetOrCreateDirectRoomAsync(bobId!, server.CancellationToken);
+        await Assert.That(aliceRoom.IsEncrypted).IsFalse();
+        await Assert.That(aliceRoom.Permissions.EnableEncryption).IsTrue();
+
+        await AcceptInviteAsync(bob, aliceRoom.RoomId.Full, server.CancellationToken);
+        var bobRoom = (await ReceiveUpdateAsync<RoomChanged>(bob, c => c.Room.RoomId.Full == aliceRoom.RoomId.Full,
+            server.CancellationToken)).Room;
+        await Assert.That(bobRoom.IsEncrypted).IsFalse();
+
+        await aliceRoom.EnableEncryptionAsync(server.CancellationToken);
+        await Assert.That(aliceRoom.IsEncrypted).IsTrue();
+
+        if (!bobRoom.IsEncrypted)
+            await ReceiveUpdateAsync<RoomChanged>(bob, c => c.Room == bobRoom && c.Change == RoomChange.Encryption, server.CancellationToken);
+        await Assert.That(bobRoom.IsEncrypted).IsTrue();
+
+        await aliceRoom.SendMessageAsync("now encrypted", cancellationToken: server.CancellationToken);
+        var received = await ReceiveUpdateAsync<NewMessage>(bob, m => m.Message.Room == bobRoom, server.CancellationToken);
+        await Assert.That(received.Message.IsEncrypted).IsTrue();
+        await Assert.That(received.Message.Body).IsEqualTo("now encrypted");
+    }
 }

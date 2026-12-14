@@ -48,7 +48,7 @@ public class MediaTests
         // The same file by its URI, as for avatars.
         var file = await bob.DownloadAsync(imageUri, token);
         await Assert.That(file!.Content).IsEquivalentTo(Png);
-        await Assert.That(file.ContentType).IsEqualTo("image/png");
+        await Assert.That(file.MimeType).IsEqualTo("image/png");
         await Assert.That(file.FileName).IsEqualTo("dot.png");
         await Assert.That(await bob.DownloadThumbnailAsync(imageUri, 32, 32, crop: true, token)).IsNotNull();
         await Assert.That(await bob.DownloadAsync("mxc://localhost/doesnotexist", token)).IsNull();
