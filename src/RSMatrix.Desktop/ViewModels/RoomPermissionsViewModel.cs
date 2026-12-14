@@ -319,6 +319,11 @@ public sealed partial class RoomPermissionsViewModel : ObservableObject
 
     private async Task SaveAsync(ChatPowerLevels updated, Action revert)
     {
+        if (IsSaving)
+        {
+            revert();
+            return;
+        }
         IsSaving = true;
         ErrorText = null;
         try

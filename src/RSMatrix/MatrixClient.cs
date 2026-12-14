@@ -599,7 +599,7 @@ public sealed class MatrixClient : IAsyncDisposable
     /// </summary>
     public Task IgnoreUserAsync(MatrixId userId, CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(userId);
+        MatrixId.RequireKind(userId, IdKind.User);
         if (userId.Equals(CurrentUser.UserId))
             throw new ArgumentException("Users can't ignore themselves.", nameof(userId));
         return ChangeIgnoredUsersAsync(userId, ignore: true, cancellationToken);
@@ -611,7 +611,7 @@ public sealed class MatrixClient : IAsyncDisposable
     /// </summary>
     public Task UnignoreUserAsync(MatrixId userId, CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(userId);
+        MatrixId.RequireKind(userId, IdKind.User);
         return ChangeIgnoredUsersAsync(userId, ignore: false, cancellationToken);
     }
 
@@ -1002,6 +1002,7 @@ public sealed class MatrixClient : IAsyncDisposable
         if (_syncTask != null)
             await _syncTask.ConfigureAwait(false);
         HttpClientParameters.HttpClient.Dispose();
+        _lifetime?.Dispose();
     }
 
     /// <summary>
@@ -1363,7 +1364,7 @@ public sealed class MatrixClient : IAsyncDisposable
     /// </summary>
     public async Task<Room> GetOrCreateDirectRoomAsync(MatrixId userId, CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(userId);
+        MatrixId.RequireKind(userId, IdKind.User);
         if (FindDirectRoom(userId) is { } existing)
             return existing;
 
@@ -1416,10 +1417,13 @@ public sealed class MatrixClient : IAsyncDisposable
         IReadOnlyList<MatrixId>? allowedRoomIds = null, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        MatrixId.RequireKind(invite, IdKind.User);
         if (alias != null && (alias.Length == 0 || alias.IndexOfAny(['#', ':']) >= 0))
             throw new ArgumentException("Pass the address without # and server, like \"rsmatrix\".", nameof(alias));
         if (encrypted && Encryption == null)
             throw new NotSupportedException("This client has encryption off, so it can't create encrypted rooms.");
+        if (encrypted && EncryptionState != EncryptionState.Operational)
+            throw new InvalidOperationException("This device isn't verified yet, so it can't create encrypted rooms.");
 
         var allowed = Room.ValidateJoinRule(joinRule, allowedRoomIds);
         var publicPreset = joinRule == JoinRule.Public;
@@ -1477,6 +1481,7 @@ public sealed class MatrixClient : IAsyncDisposable
         IReadOnlyList<MatrixId>? allowedRoomIds = null, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        MatrixId.RequireKind(invite, IdKind.User);
         if (alias != null && (alias.Length == 0 || alias.IndexOfAny(['#', ':']) >= 0))
             throw new ArgumentException("Pass the address without # and server, like \"rsmatrix\".", nameof(alias));
 
@@ -1489,7 +1494,7 @@ public sealed class MatrixClient : IAsyncDisposable
             ["visibility"] = listInDirectory ? "public" : "private",
             ["name"] = name,
             ["creation_content"] = new JsonObject { ["type"] = "m.space" },
-            ["power_levels_content_override"] = new JsonObject { ["events_default"] = 100 },
+            ["power_level_content_override"] = new JsonObject { ["events_default"] = 100 },
         };
         if (!string.IsNullOrWhiteSpace(topic))
             content["topic"] = topic;

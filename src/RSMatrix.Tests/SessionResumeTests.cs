@@ -197,6 +197,48 @@ public class SessionResumeTests
     }
 
     [Test]
+    [Arguments(null)]
+    [Arguments("OTHER_DEVICE")]
+    public async Task Login_WithWrongPassword_AndDifferentOrNullDeviceId_KeepsPreviousStoredSession(string? newDeviceId)
+    {
+        var directory = NewDirectory();
+        try
+        {
+            StoreSession(directory);
+            var server = new FakeServer { FailLogin = true };
+
+            await Assert.ThrowsAsync<MatrixResponseException>(() => LoginAsync(server, directory, deviceId: newDeviceId));
+
+            await Assert.That(server.LoggedOutTokens).IsEmpty();
+            await Assert.That(MatrixClient.GetStoredSession(directory, User)?.DeviceId).IsEqualTo(Device);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Test]
+    public async Task Login_WithDifferentDeviceId_LogsOutPreviousSessionAfterLoginSucceeds()
+    {
+        var directory = NewDirectory();
+        try
+        {
+            StoreSession(directory);
+            var server = new FakeServer();
+            await RunUntilEndAsync(LoginAsync(server, directory, deviceId: "NEW_DEVICE"));
+
+            await Assert.That(server.LoggedOutTokens).IsEquivalentTo(["stored-token"]);
+            await Assert.That(server.LoginBeforeLogout).IsTrue();
+            await Assert.That(MatrixClient.GetStoredSession(directory, User)?.DeviceId).IsEqualTo("NEW_DEVICE");
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Test]
     public async Task Login_WithoutDeviceId_StoresServerGeneratedDevice()
     {
         var directory = NewDirectory();
@@ -658,6 +700,8 @@ public class SessionResumeTests
         public bool FailWellKnownOnce { get; init; }
         public bool FailWhoAmIOnce { get; init; }
         public bool FailLogout { get; init; }
+        public bool FailLogin { get; init; }
+        public bool LoginBeforeLogout { get; private set; }
         public string? RejectedSyncToken { get; init; }
         public int? HangOnSync { get; init; }
         public int? HardLogoutOnSync { get; init; }
@@ -696,6 +740,8 @@ public class SessionResumeTests
             if (path == "/_matrix/client/v3/login" && request.Method == HttpMethod.Post)
             {
                 LoginCount++;
+                if (FailLogin)
+                    return Json("""{"errcode":"M_FORBIDDEN","error":"Invalid password"}""", HttpStatusCode.Forbidden);
                 var body = await request.Content!.ReadAsStringAsync(cancellationToken);
                 LoginBodies.Add(body);
                 var deviceId = JsonNode.Parse(body)!["device_id"]?.GetValue<string>() ?? GeneratedDeviceId;
@@ -710,6 +756,8 @@ public class SessionResumeTests
             Tokens.Add(request.Headers.Authorization?.Parameter);
             if (path == "/_matrix/client/v3/logout")
             {
+                if (LoginCount > 0 && LoggedOutTokens.Count == 0)
+                    LoginBeforeLogout = true;
                 LoggedOutTokens.Add(request.Headers.Authorization?.Parameter ?? "");
                 return FailLogout ? Json("""{"errcode":"M_UNKNOWN"}""", HttpStatusCode.InternalServerError) : Json("{}");
             }

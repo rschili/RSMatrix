@@ -2,6 +2,23 @@
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
+## [3.0.1] - 2026-12-14
+
+### Added
+- Desktop app: hovering a reply preview shows the full referenced message in a card, and clicking it jumps to and highlights the message (including in threads and older history).
+
+### Changed
+- Desktop app: switched to Avalonia's Fluent 2 theme, with minor UI tweaks and consistency improvements.
+
+### Fixed
+- Newly created spaces now set `events_default` to 100 as intended, keeping regular members from posting timeline events in them.
+- Desktop app: being removed or banned from a space now shows a banner naming the space and who removed you, matching regular rooms.
+- SDK: unverified devices can no longer send to or create encrypted rooms after losing verification.
+- SDK: malformed state event timestamps and empty event IDs are skipped instead of stopping the sync.
+- SDK: expired tokens during password-confirmed operations now throw `MatrixResponseException` instead of reporting an unsupported auth flow.
+- SDK: signing in with a wrong password no longer logs out an already-stored session when creating a new device.
+- SDK: disabled room push rules are ignored, and custom multi-condition push rules (like muting one user in one room) are preserved when changing a room's notification mode and no longer make the room appear muted.
+
 ## [3.0.0] - 2026-12-14
 
 ### Added

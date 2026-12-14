@@ -214,6 +214,80 @@ public sealed record RoomPowerLevels
     /// <summary>The creator before room version 12: the content's creator field until version 10, the sender since 11.</summary>
     private static string LegacyCreator(RoomStateEvent create)
         => create.Content.TryGetProperty("creator", out var creator) && creator.ValueKind == JsonValueKind.String ? creator.GetString()! : create.Sender;
+
+    public bool Equals(RoomPowerLevels? other)
+    {
+        if (ReferenceEquals(this, other))
+            return true;
+        if (other is null)
+            return false;
+        return UsersDefault == other.UsersDefault
+            && EventsDefault == other.EventsDefault
+            && StateDefault == other.StateDefault
+            && Invite == other.Invite
+            && Kick == other.Kick
+            && Ban == other.Ban
+            && Redact == other.Redact
+            && RoomNotification == other.RoomNotification
+            && DictionariesEqual(Users, other.Users)
+            && DictionariesEqual(Events, other.Events)
+            && SetsEqual(Creators, other.Creators);
+    }
+
+    public override int GetHashCode()
+    {
+        var hash = new HashCode();
+        hash.Add(UsersDefault);
+        hash.Add(EventsDefault);
+        hash.Add(StateDefault);
+        hash.Add(Invite);
+        hash.Add(Kick);
+        hash.Add(Ban);
+        hash.Add(Redact);
+        hash.Add(RoomNotification);
+        hash.Add(HashDictionary(Users));
+        hash.Add(HashDictionary(Events));
+        hash.Add(HashSet(Creators));
+        return hash.ToHashCode();
+    }
+
+    private static bool DictionariesEqual<TKey, TValue>(ImmutableDictionary<TKey, TValue>? left, ImmutableDictionary<TKey, TValue>? right)
+        where TKey : notnull
+    {
+        if (ReferenceEquals(left, right))
+            return true;
+        if (left == null || right == null || left.Count != right.Count)
+            return false;
+        foreach (var (key, value) in left)
+        {
+            if (!right.TryGetValue(key, out var otherValue) || !EqualityComparer<TValue>.Default.Equals(value, otherValue))
+                return false;
+        }
+        return true;
+    }
+
+    private static bool SetsEqual(ImmutableHashSet<MatrixId>? left, ImmutableHashSet<MatrixId>? right)
+        => ReferenceEquals(left, right) || (left != null && right != null && left.Count == right.Count && left.SetEquals(right));
+
+    private static int HashDictionary<TKey, TValue>(ImmutableDictionary<TKey, TValue>? dictionary) where TKey : notnull
+    {
+        if (dictionary == null)
+            return 0;
+        var combined = dictionary.Count;
+        foreach (var (key, value) in dictionary)
+            combined ^= HashCode.Combine(key, value);
+        return combined;
+    }
+
+    private static int HashSet(ImmutableHashSet<MatrixId>? set)
+    {
+        if (set == null)
+            return 0;
+        var combined = set.Count;
+        foreach (var item in set)
+            combined ^= item.GetHashCode();
+        return combined;
+    }
 }
 
 /// <summary>Names for ranges of power levels, as the spec suggests. In order, so roles can be compared.</summary>

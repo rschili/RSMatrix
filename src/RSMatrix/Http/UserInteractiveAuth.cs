@@ -66,18 +66,38 @@ internal static class UserInteractiveAuth
             await send(null).ConfigureAwait(false);
             return null;
         }
-        catch (MatrixResponseException ex) when (ex.StatusCode == HttpStatusCode.Unauthorized && ex.ResponseBody != null)
+        catch (MatrixResponseException ex) when (ex.StatusCode == HttpStatusCode.Unauthorized
+            && TryParseUiaChallenge(ex.ResponseBody, out var flows, out var session))
         {
-            var challenge = JsonSerializer.Deserialize<JsonElement>(ex.ResponseBody);
-            var acceptsStage = challenge.TryGetProperty("flows", out var flows) && flows.ValueKind == JsonValueKind.Array &&
-                flows.EnumerateArray().Any(flow => flow.TryGetProperty("stages", out var stages) && stages.ValueKind == JsonValueKind.Array &&
-                    stages.GetArrayLength() == 1 && stages[0].GetString() == stage);
+            var acceptsStage = flows.EnumerateArray().Any(flow => flow.ValueKind == JsonValueKind.Object &&
+                flow.TryGetProperty("stages", out var stages) && stages.ValueKind == JsonValueKind.Array &&
+                stages.GetArrayLength() == 1 && stages[0].ValueKind == JsonValueKind.String && stages[0].GetString() == stage);
             if (!acceptsStage)
                 throw new InvalidOperationException(
                     $"The server wants a confirmation other than {stageDescription} to {purpose}, which RSMatrix doesn't support. " +
-                    $"Its options: {(flows.ValueKind == JsonValueKind.Array ? flows.GetRawText() : "none")}.", ex);
-            var session = challenge.TryGetProperty("session", out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+                    $"Its options: {flows.GetRawText()}.", ex);
             return new ChallengeSession(session);
+        }
+    }
+
+    private static bool TryParseUiaChallenge(string? responseBody, out JsonElement flows, out string? session)
+    {
+        flows = default;
+        session = null;
+        if (string.IsNullOrWhiteSpace(responseBody))
+            return false;
+        try
+        {
+            var challenge = JsonSerializer.Deserialize<JsonElement>(responseBody);
+            if (challenge.ValueKind != JsonValueKind.Object ||
+                !challenge.TryGetProperty("flows", out flows) || flows.ValueKind != JsonValueKind.Array)
+                return false;
+            session = challenge.TryGetProperty("session", out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+            return true;
+        }
+        catch (JsonException)
+        {
+            return false;
         }
     }
 

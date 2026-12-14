@@ -165,11 +165,30 @@ public partial class TimelineView : UserControl
         _wheelTarget = null;
         _isAtBottom = false;
         _conversation.IsAtNewest = false;
+        if (message == _conversation.ThreadRoot)
+        {
+            _anchor = null;
+            _isRestorePending = true;
+            Dispatcher.UIThread.Post(ScrollToTop, DispatcherPriority.Loaded);
+            return;
+        }
         _anchor = (message, Math.Max(Scroller.Viewport.Height * OpenAtViewportShare, OpenAtMinTop));
         if (_isRestorePending)
             return;
         _isRestorePending = true;
         Dispatcher.UIThread.Post(BringAnchorIntoView, DispatcherPriority.Loaded);
+    }
+
+    private void ScrollToTop()
+    {
+        _isRestorePending = false;
+        Scroller.Offset = new Vector(Scroller.Offset.X, 0);
+        if (Scroller.Offset.Y >= Scroller.Extent.Height - Scroller.Viewport.Height - BottomTolerance && _conversation?.HasNewerMessages != true)
+        {
+            _isAtBottom = true;
+            _conversation?.IsAtNewest = true;
+        }
+        _anchor = FindFirstVisibleMessage();
     }
 
     private void OnItemsChanged(object? sender, NotifyCollectionChangedEventArgs e)

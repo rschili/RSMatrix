@@ -156,12 +156,17 @@
           <Border Grid.Column="2" Grid.RowSpan="2" Classes="classicDivider" />
 
           <!-- The message this one replies to -->
-          <TextBlock Grid.Column="2" Classes="caption secondary" Margin="11,2,0,0" TextTrimming="CharacterEllipsis"
-                     IsVisible="{Binding IsReply}">
-            <Run Text="↳" />
-            <Run FontWeight="SemiBold" Text="{Binding ReplyToName}" />
-            <Run Text="{Binding ReplyToPreview}" />
-          </TextBlock>
+          <Button Grid.Column="2" Classes="replyPreview" Focusable="False" Margin="11,2,0,0"
+                  IsVisible="{Binding IsReply}" IsHitTestVisible="{Binding CanJumpToReply}"
+                  Command="{Binding $parent[views:TimelineView].((vm:ConversationViewModel)DataContext).JumpToReplyCommand}"
+                  CommandParameter="{Binding}"
+                  controls:HoverCard.Content="{Binding ReplyTo}" controls:HoverCard.OpensOnClick="False">
+            <TextBlock Classes="caption secondary" TextTrimming="CharacterEllipsis">
+              <Run Text="↳" />
+              <Run FontWeight="SemiBold" Text="{Binding ReplyToName}" />
+              <Run Text="{Binding ReplyToPreview}" />
+            </TextBlock>
+          </Button>
           <StackPanel Grid.Row="1" Grid.Column="2" Margin="11,2,0,2" Spacing="2">
             <ContentControl Content="{Binding}" ContentTemplate="{StaticResource MessageBody}" />
             <ContentControl Content="{Binding}" ContentTemplate="{StaticResource MessageFooter}" IsVisible="{Binding ShowContent}" />
@@ -180,7 +185,7 @@
     <ScrollViewer x:Name="Scroller" HorizontalScrollBarVisibility="Disabled" BringIntoViewOnFocusChange="False">
       <StackPanel>
         <!-- The message that started the thread -->
-        <Border Classes="threadRoot" IsVisible="{Binding IsThread}">
+        <Border Classes="threadRoot" Classes.highlighted="{Binding ThreadRoot.IsHighlighted, FallbackValue=False}" IsVisible="{Binding IsThread}">
           <StackPanel Spacing="12">
             <Grid ColumnDefinitions="52,*" DataContext="{Binding ThreadRoot}" x:DataType="vm:MessageViewModel"
                   IsVisible="{Binding $parent[views:TimelineView].((vm:ConversationViewModel)DataContext).ThreadRoot, Converter={x:Static ObjectConverters.IsNotNull}}">
@@ -239,11 +244,16 @@
                 <Grid ColumnDefinitions="52,*,72" RowDefinitions="Auto,*">
                   <!-- The message this one replies to -->
                   <Path Classes="replyCurve" IsVisible="{Binding IsReply}" />
-                  <TextBlock Grid.Column="1" Classes="caption secondary" Margin="0,0,0,2" TextTrimming="CharacterEllipsis"
-                             IsVisible="{Binding IsReply}">
-                    <Run FontWeight="SemiBold" Text="{Binding ReplyToName}" />
-                    <Run Text="{Binding ReplyToPreview}" />
-                  </TextBlock>
+                  <Button Grid.Column="1" Classes="replyPreview" Focusable="False" Margin="0,0,0,2"
+                          IsVisible="{Binding IsReply}" IsHitTestVisible="{Binding CanJumpToReply}"
+                          Command="{Binding $parent[views:TimelineView].((vm:ConversationViewModel)DataContext).JumpToReplyCommand}"
+                          CommandParameter="{Binding}"
+                          controls:HoverCard.Content="{Binding ReplyTo}" controls:HoverCard.OpensOnClick="False">
+                    <TextBlock Classes="caption secondary" TextTrimming="CharacterEllipsis">
+                      <Run FontWeight="SemiBold" Text="{Binding ReplyToName}" />
+                      <Run Text="{Binding ReplyToPreview}" />
+                    </TextBlock>
+                  </Button>
 
                   <controls:AvatarView Grid.Row="1" Width="36" Height="36" VerticalAlignment="Top" HorizontalAlignment="Left" Margin="0,2,0,0"
                                        IsVisible="{Binding IsGroupStart}"

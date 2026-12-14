@@ -7,7 +7,7 @@ Text only, no audio/video, other than that is it pretty complete, though the adm
 
 ![A thread opened next to the room](images/desktop-thread.png)
 
-![Dark theme with the member list](images/desktop-dark.png)
+![Images, file attachments and reply preview card](images/desktop-dark.png)
 
 ![Settings](images/desktop-settings.png)
 

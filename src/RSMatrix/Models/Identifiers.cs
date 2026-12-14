@@ -1,6 +1,7 @@
 using System.Buffers;
 using System.Net;
 using System.Net.Sockets;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -170,6 +171,32 @@ public sealed class MatrixId : IEquatable<MatrixId>
     public static bool operator !=(MatrixId? left, MatrixId? right) => !Equals(left, right);
 
     public override string ToString() => Full;
+
+    internal static void RequireKind(MatrixId id, IdKind kind, [CallerArgumentExpression(nameof(id))] string? paramName = null)
+    {
+        ArgumentNullException.ThrowIfNull(id, paramName);
+        if (id.Kind != kind)
+            throw new ArgumentException(KindMismatchMessage(kind), paramName);
+    }
+
+    internal static void RequireKind(IEnumerable<MatrixId>? ids, IdKind kind, [CallerArgumentExpression(nameof(ids))] string? paramName = null)
+    {
+        if (ids == null)
+            return;
+        foreach (var id in ids)
+        {
+            if (id == null || id.Kind != kind)
+                throw new ArgumentException(KindMismatchMessage(kind), paramName);
+        }
+    }
+
+    private static string KindMismatchMessage(IdKind kind) => kind switch
+    {
+        IdKind.User => "Expected a user ID (@user:server).",
+        IdKind.Room => "Expected a room ID (!room:server).",
+        IdKind.RoomAlias => "Expected a room alias (#room:server).",
+        _ => "Unexpected Matrix identifier kind.",
+    };
 }
 
 public static class UserId

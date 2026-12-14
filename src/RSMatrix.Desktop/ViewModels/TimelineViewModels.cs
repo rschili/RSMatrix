@@ -197,12 +197,14 @@ public sealed partial class MessageViewModel : TimelineItemViewModel
 
     /// <summary>The message this one replies to, once it is loaded.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ReplyToName), nameof(ReplyToPreview))]
+    [NotifyPropertyChangedFor(nameof(ReplyToName), nameof(ReplyToPreview), nameof(CanJumpToReply))]
     public partial MessageViewModel? ReplyTo { get; internal set; }
 
     public string ReplyToName => ReplyTo?.Sender.DisplayName ?? "";
 
     public string ReplyToPreview => ReplyTo?.PreviewText ?? "Original message isn't loaded";
+
+    public bool CanJumpToReply => ReplyTo is { IsHiddenCompletely: false };
 
     /// <summary>The thread started at this message, if any.</summary>
     [ObservableProperty]
@@ -247,8 +249,12 @@ public sealed partial class MessageViewModel : TimelineItemViewModel
             : message.Content;
     }
 
-    /// <summary>The message this one replies to changed its text.</summary>
-    internal void RefreshReplyPreview() => OnPropertyChanged(nameof(ReplyToPreview));
+    /// <summary>The message this one replies to changed its text or visibility.</summary>
+    internal void RefreshReplyPreview()
+    {
+        OnPropertyChanged(nameof(ReplyToPreview));
+        OnPropertyChanged(nameof(CanJumpToReply));
+    }
 
     internal void AddReaction(string key, ChatUser sender, string currentUserId)
     {
@@ -414,6 +420,8 @@ public sealed class RoomMessages(string currentUserId)
 
     public MessageViewModel? Find(string eventId) => _messagesByEventId.GetValueOrDefault(eventId);
 
+    internal MessageViewModel? FindLoadedTarget(string eventId) => _loadedTargetsByEventId.GetValueOrDefault(eventId);
+
     /// <summary>Shows an edit or deletion on the message and on replies to it. Returns true if timeline visibility changed.</summary>
     public bool ApplyUpdate(ChatMessage message, MessageFilterSettings? filters = null)
     {
@@ -513,11 +521,14 @@ public sealed class RoomMessages(string currentUserId)
             message.ReplyTo = loaded;
         if (!_waitingRepliesByEventId.TryGetValue(targetId, out var waiting))
         {
-            _waitingRepliesByEventId[targetId] = waiting = [];
+            _waitingRepliesByEventId[targetId] = [message];
             if (loaded == null)
                 ReplyTargetMissing?.Invoke(targetId);
         }
-        waiting.Add(message);
+        else
+        {
+            waiting.Add(message);
+        }
     }
 
     /// <summary>Returns false when a message with the same event ID is already there.</summary>
@@ -784,4 +795,27 @@ public sealed class RoomTimeline(RoomMessages messages, Func<DateOnly> getToday)
            message.Timestamp - previous.Timestamp > GroupingWindow ||
            previous.IsNotice != message.IsNotice ||
            message.IsReply;
+}
+
+/// <summary>A referenced message shown in a hover card when the pointer rests on a reply preview.</summary>
+public sealed partial class ReplyCardViewModel
+{
+    private readonly Action _jump;
+
+    public ReplyCardViewModel(MessageViewModel message, DateOnly today, Action jump)
+    {
+        Message = message;
+        _jump = jump;
+        var local = message.Timestamp.ToLocalTime();
+        var date = DateOnly.FromDateTime(local.DateTime);
+        var time = local.ToString("t", CultureInfo.CurrentCulture);
+        TimeText = date == today ? time : $"{date.ToString("d", CultureInfo.CurrentCulture)} {time}";
+    }
+
+    public MessageViewModel Message { get; }
+
+    public string TimeText { get; }
+
+    [RelayCommand]
+    private void Jump() => _jump();
 }

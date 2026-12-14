@@ -288,6 +288,41 @@ public class DeviceVerificationTests
         await Assert.That(server.NothingSent).IsTrue();
     }
 
+    [Test]
+    public async Task AcceptAndDecline_ForwardCallerCancellationToHttpCalls()
+    {
+        using var server = await OwnDevicesServer.StartVerifiedAsync();
+        server.Context.ReadUpdates();
+        await server.DeliverRequestAsync("txn-cancel-accept");
+        var acceptRequest = ReadVerificationRequest(server);
+
+        var originalSend = server.Context.Send!;
+        var httpCanceled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        server.Context.Send = async (request, token) =>
+        {
+            if (request.RequestUri!.AbsolutePath.EndsWith("/keys/query", StringComparison.Ordinal) ||
+                request.RequestUri.AbsolutePath.Contains("/sendToDevice/m.key.verification.cancel/", StringComparison.Ordinal))
+            {
+                using var _ = token.Register(() => httpCanceled.TrySetResult());
+                await Task.Delay(Timeout.InfiniteTimeSpan, token);
+            }
+            return await originalSend(request, token);
+        };
+
+        using (var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(50)))
+        {
+            await Assert.ThrowsAsync<OperationCanceledException>(() => acceptRequest.AcceptAsync(cts.Token));
+        }
+        await httpCanceled.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        httpCanceled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using (var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(50)))
+        {
+            await Assert.ThrowsAsync<OperationCanceledException>(() => acceptRequest.DeclineAsync(cancellationToken: cts.Token));
+        }
+        await httpCanceled.Task.WaitAsync(TimeSpan.FromSeconds(5));
+    }
+
     private static DeviceVerificationRequest ReadVerificationRequest(OwnDevicesServer server)
         => server.Context.ReadUpdates().Select(u => u.Value is Request { Value: DeviceVerificationRequest request } ? request : null)
             .OfType<DeviceVerificationRequest>().Single();

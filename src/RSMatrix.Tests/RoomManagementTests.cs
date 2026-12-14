@@ -340,4 +340,41 @@ public class RoomManagementTests
 
         await Assert.That(client.Capabilities.DefaultRoomVersion).IsEqualTo("11");
     }
+
+    [Test]
+    public async Task Methods_ValidateEnums_AndMatrixIdKinds()
+    {
+        using var context = new MatrixTestContext();
+        var client = context.Client;
+        var room = context.Room();
+        var roomId = MatrixId.Parse("!other:example.org");
+        var userId = UserId.Parse("@alice:example.org");
+
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => room.SetPriorityAsync((RoomPriority)99));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => client.BrowseRoomDirectoryAsync(kind: (RoomDirectoryKind)99));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => client.SearchMessagesAsync("hi", order: (SearchOrder)99));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => room.SearchMessagesAsync("hi", order: (SearchOrder)99));
+
+        await Assert.ThrowsAsync<ArgumentException>(() => client.GetOrCreateDirectRoomAsync(roomId));
+        await Assert.ThrowsAsync<ArgumentException>(() => client.IgnoreUserAsync(roomId));
+        await Assert.ThrowsAsync<ArgumentException>(() => client.UnignoreUserAsync(roomId));
+        await Assert.ThrowsAsync<ArgumentException>(() => client.NotificationSettings.MuteUserAsync(roomId));
+        await Assert.ThrowsAsync<ArgumentException>(() => client.NotificationSettings.UnmuteUserAsync(roomId));
+        await Assert.ThrowsAsync<ArgumentException>(() => room.InviteAsync(roomId));
+        await Assert.ThrowsAsync<ArgumentException>(() => room.KickAsync(roomId));
+        await Assert.ThrowsAsync<ArgumentException>(() => room.BanAsync(roomId));
+        await Assert.ThrowsAsync<ArgumentException>(() => room.UnbanAsync(roomId));
+        await Assert.ThrowsAsync<ArgumentException>(() => client.BrowseSpaceAsync(userId));
+
+        await Assert.ThrowsAsync<ArgumentException>(() => client.CreateRoomAsync("Test", invite: [roomId]));
+        await Assert.ThrowsAsync<ArgumentException>(() => client.CreateRoomAsync("Test", invite: [null!]));
+        await Assert.ThrowsAsync<ArgumentException>(() => client.CreateSpaceAsync("Test", invite: [roomId]));
+        await Assert.ThrowsAsync<ArgumentException>(() => client.CreateSpaceAsync("Test", invite: [null!]));
+        await Assert.ThrowsAsync<ArgumentException>(() => room.SendMessageAsync("hi", mentions: [roomId]));
+        await Assert.ThrowsAsync<ArgumentException>(() => room.SendMessageAsync("hi", mentions: [null!]));
+        await Assert.ThrowsAsync<ArgumentException>(() => room.EditMessageAsync("$m", "hi", mentions: [roomId]));
+        await Assert.ThrowsAsync<ArgumentException>(() => room.EditMessageAsync("$m", "hi", mentions: [null!]));
+
+        await Assert.That(context.Requests).IsEmpty();
+    }
 }

@@ -9,9 +9,9 @@
         MinWidth="720" MinHeight="460"
         WindowStartupLocation="CenterScreen">
   <!-- No chat yet: a screen fills the window. Over the chat or a screen: a dialog inside the window. -->
-  <Panel>
+  <Panel x:Name="Root">
     <!-- Until this device is verified, the security screen covers the chats. -->
-    <ContentControl Content="{Binding Chat}"
+    <ContentControl x:Name="ChatHost" Content="{Binding Chat}"
                     IsVisible="{Binding Chat.SecurityScreen, Converter={x:Static ObjectConverters.IsNull}, FallbackValue=True}" />
     <ContentControl Content="{Binding Chat.SecurityScreen, FallbackValue={x:Null}}" />
     <StackPanel IsVisible="{Binding ResumingLogin, Converter={x:Static ObjectConverters.IsNotNull}}" Spacing="14" Width="280"

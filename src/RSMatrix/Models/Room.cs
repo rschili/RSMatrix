@@ -459,6 +459,7 @@ public sealed class Room
     {
         EnsureNotSpace();
         ArgumentException.ThrowIfNullOrEmpty(body);
+        MatrixId.RequireKind(mentions, IdKind.User);
         var content = new RoomMessageContent
         {
             MsgType = msgType,
@@ -527,6 +528,21 @@ public sealed class Room
         ArgumentNullException.ThrowIfNull(content);
         ArgumentException.ThrowIfNullOrEmpty(mimeType);
         ArgumentException.ThrowIfNullOrEmpty(fileName);
+        if (width is <= 0)
+            throw new ArgumentOutOfRangeException(nameof(width), "Width must be positive.");
+        if (height is <= 0)
+            throw new ArgumentOutOfRangeException(nameof(height), "Height must be positive.");
+        if (thumbnail != null)
+        {
+            if (thumbnail.Content == null)
+                throw new ArgumentException("Thumbnail content is required.", nameof(thumbnail));
+            if (string.IsNullOrEmpty(thumbnail.MimeType))
+                throw new ArgumentException("Thumbnail MIME type is required.", nameof(thumbnail));
+            if (thumbnail.Width <= 0)
+                throw new ArgumentOutOfRangeException(nameof(thumbnail), "Thumbnail width must be positive.");
+            if (thumbnail.Height <= 0)
+                throw new ArgumentOutOfRangeException(nameof(thumbnail), "Thumbnail height must be positive.");
+        }
         var encrypt = FindRoomForEncryption() != null;
         // The upload starts right away; only the message waits for the earlier ones.
         using var turn = _sendQueue.Enter();
@@ -615,6 +631,7 @@ public sealed class Room
         EnsureNotSpace();
         ArgumentException.ThrowIfNullOrEmpty(originalEventId);
         ArgumentException.ThrowIfNullOrEmpty(newBody);
+        MatrixId.RequireKind(mentions, IdKind.User);
         if (kind == MessageKind.Sticker)
             throw new NotSupportedException("Stickers can't be edited.");
         if (kind is MessageKind.Image or MessageKind.File or MessageKind.Audio or MessageKind.Video)
@@ -676,7 +693,7 @@ public sealed class Room
     /// <param name="reason">Shown to the invited user.</param>
     public Task InviteAsync(MatrixId userId, string? reason = null, CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(userId);
+        MatrixId.RequireKind(userId, IdKind.User);
         return MatrixHelper.PostMembershipActionAsync(Client.HttpClientParameters, RoomId, "invite", userId, reason, cancellationToken);
     }
 
@@ -687,7 +704,7 @@ public sealed class Room
     /// <param name="reason">Shown to the removed user.</param>
     public Task KickAsync(MatrixId userId, string? reason = null, CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(userId);
+        MatrixId.RequireKind(userId, IdKind.User);
         return MatrixHelper.PostMembershipActionAsync(Client.HttpClientParameters, RoomId, "kick", userId, reason, cancellationToken);
     }
 
@@ -698,14 +715,14 @@ public sealed class Room
     /// <param name="reason">Shown to the banned user and in <see cref="RoomBan.Reason"/>.</param>
     public Task BanAsync(MatrixId userId, string? reason = null, CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(userId);
+        MatrixId.RequireKind(userId, IdKind.User);
         return MatrixHelper.PostMembershipActionAsync(Client.HttpClientParameters, RoomId, "ban", userId, reason, cancellationToken);
     }
 
     /// <summary>Lifts a ban, so the user can be invited or join again. See <see cref="RoomPermissions.CanUnban"/>.</summary>
     public Task UnbanAsync(MatrixId userId, string? reason = null, CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(userId);
+        MatrixId.RequireKind(userId, IdKind.User);
         return MatrixHelper.PostMembershipActionAsync(Client.HttpClientParameters, RoomId, "unban", userId, reason, cancellationToken);
     }
 
@@ -756,6 +773,8 @@ public sealed class Room
     /// </summary>
     public async Task SetPriorityAsync(RoomPriority priority, CancellationToken cancellationToken = default)
     {
+        if (!Enum.IsDefined(priority))
+            throw new ArgumentOutOfRangeException(nameof(priority));
         var (favourite, lowPriority) = (priority == RoomPriority.Favourite, priority == RoomPriority.Low);
         await SetTagAsync("m.favourite", favourite, HasFavouriteTag, cancellationToken).ConfigureAwait(false);
         await SetTagAsync("m.lowpriority", lowPriority, HasLowPriorityTag, cancellationToken).ConfigureAwait(false);
@@ -1183,14 +1202,20 @@ public sealed class Room
 
     /// <summary>
     /// Saves the room's power levels, usually an edited copy of <see cref="PowerLevels"/>. The server refuses changes the
-    /// user may not make with M_FORBIDDEN, see <see cref="RoomPermissions.ChangePowerLevels"/>. The new levels come as
-    /// <see cref="RoomChange.PowerLevels"/>.
+    /// user may not make with M_FORBIDDEN, see <see cref="RoomPermissions.ChangePowerLevels"/>. Returns once the sync
+    /// has the change.
     /// </summary>
-    public Task SetPowerLevelsAsync(RoomPowerLevels powerLevels, CancellationToken cancellationToken = default)
+    public async Task SetPowerLevelsAsync(RoomPowerLevels powerLevels, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(powerLevels);
-        return MatrixHelper.PutStateEventAsync(Client.HttpClientParameters, RoomId, "m.room.power_levels", "", powerLevels.ToContent(),
-            cancellationToken);
+        var sent = await MatrixHelper.PutStateEventAsync(Client.HttpClientParameters, RoomId, "m.room.power_levels", "",
+            powerLevels.ToContent(), cancellationToken).ConfigureAwait(false);
+        if (!string.IsNullOrEmpty(sent.EventId))
+        {
+            await Client.WaitForSyncAsync(() =>
+                    StateEvents.TryGetValue(("m.room.power_levels", ""), out var ev) && ev.EventId == sent.EventId,
+                cancellationToken).ConfigureAwait(false);
+        }
     }
 
     /// <summary>
@@ -1525,6 +1550,8 @@ public sealed class Room
         EnsureNotSpace();
         ArgumentException.ThrowIfNullOrEmpty(threadRootId);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit);
+        if (before != null && !before.Room.RoomId.Equals(RoomId))
+            throw new ArgumentException("The message is from another room.", nameof(before));
         // Replies are newer than their thread's first message, so the cache holds all of them if it holds that one.
         lock (TimelineLock)
         {
@@ -1641,7 +1668,9 @@ public sealed class Room
     internal async Task<string> GetEventSourceAsync(string eventId, CancellationToken cancellationToken)
     {
         var json = await MatrixHelper.GetRoomEventAsync<JsonElement>(Client.HttpClientParameters, RoomId, eventId, cancellationToken).ConfigureAwait(false);
-        var source = JsonNode.Parse(json.GetRawText())!.AsObject();
+        var raw = json.GetRawText();
+        if (JsonNode.Parse(raw) is not JsonObject source)
+            return raw;
         if (Client.Encryption is { } encryption && source["type"]?.GetValue<string>() == "m.room.encrypted" &&
             json.Deserialize<RoomEvent>() is { } encrypted && encryption.DecryptRoomEvent(RoomId.Full, encrypted, out _) is { } decrypted)
         {

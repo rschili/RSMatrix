@@ -36,6 +36,8 @@ public partial class ChatView : UserControl
         AddHandler(RichTextBlock.LinkClickedEvent, OnLinkClicked);
         PinnedPopupBorder.AddHandler(MediaImageView.ViewRequestedEvent, OnPinnedImageViewRequested);
         PinnedPopupBorder.AddHandler(RichTextBlock.LinkClickedEvent, OnPinnedLinkClicked);
+        CardContent.AddHandler(MediaImageView.ViewRequestedEvent, OnCardImageViewRequested);
+        CardContent.AddHandler(RichTextBlock.LinkClickedEvent, OnCardLinkClicked);
         Composer.AddHandler(TextBox.PastingFromClipboardEvent, OnComposerPasting);
         Composer.PropertyChanged += OnComposerPropertyChanged;
         Composer.LostFocus += (_, _) => _viewModel?.SelectedConversation?.CloseMentionSuggestions();
@@ -46,6 +48,7 @@ public partial class ChatView : UserControl
             ChatUser user => _viewModel?.GetUserCard(user),
             ChatViewModel chat => chat.GetOwnCard(),
             RoomViewModel room => room,
+            MessageViewModel message => _viewModel?.GetReplyCard(message),
             _ => null,
         };
         AddHandler(DoubleTappedEvent, OnUserDoubleTapped);
@@ -280,6 +283,21 @@ public partial class ChatView : UserControl
         OnImageViewRequested(sender, e);
     }
 
+    private void OnCardLinkClicked(object? sender, LinkClickedEventArgs e)
+    {
+        if (_viewModel?.OpenRoomLink(e.Link) == true)
+        {
+            Card.CloseCard();
+            e.Handled = true;
+        }
+    }
+
+    private void OnCardImageViewRequested(object? sender, RoutedEventArgs e)
+    {
+        Card.CloseCard();
+        OnImageViewRequested(sender, e);
+    }
+
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
@@ -390,18 +408,63 @@ public partial class ChatView : UserControl
             e.Cancel = true;
     }
 
+    internal void FocusOnWindowActivated(IInputElement? previousFocus)
+    {
+        if (FindTopDialog() is { } dialog)
+        {
+            if (MainWindow.CanRestoreFocus(previousFocus, dialog))
+                previousFocus!.Focus();
+            else
+                dialog.Focus();
+            return;
+        }
+        if (Viewer.IsVisible)
+        {
+            if (MainWindow.CanRestoreFocus(previousFocus, Viewer))
+                previousFocus!.Focus();
+            else
+                Viewer.Focus();
+            return;
+        }
+        if (_viewModel?.Threads.IsOpen == true || _viewModel?.PinnedMessages.IsOpen == true || PresenceButton.Flyout?.IsOpen == true)
+        {
+            if (MainWindow.CanRestoreFocus(previousFocus))
+                previousFocus!.Focus();
+            return;
+        }
+        if (Composer.IsEffectivelyVisible && Composer.IsEffectivelyEnabled)
+            Composer.Focus();
+    }
+
     /// <summary>While a dialog is open, the focus goes back there, so Esc still closes it.</summary>
     private void OnComposerFocusRequested()
     {
+        if (TopLevel.GetTopLevel(this) is Window { IsActive: false })
+            return;
+        if (TopLevel.GetTopLevel(this) is MainWindow { HasOverlay: true })
+            return;
+        if (FindTopDialog() is { } dialog)
+        {
+            dialog.Focus();
+            return;
+        }
+        if (Viewer.IsVisible)
+        {
+            Viewer.Focus();
+            return;
+        }
+        if (Composer.IsEffectivelyVisible && Composer.IsEffectivelyEnabled)
+            Composer.Focus();
+    }
+
+    private Control? FindTopDialog()
+    {
         for (var i = DialogHosts.Children.Count - 1; i >= 0; i--)
         {
-            if (DialogHosts.Children[i] is ContentControl { Presenter.Child: { } dialog })
-            {
-                dialog.Focus();
-                return;
-            }
+            if (DialogHosts.Children[i] is ContentControl { Content: not null, Presenter.Child: { } dialog })
+                return dialog;
         }
-        Composer.Focus();
+        return null;
     }
 
     /// <summary>The suggestions follow the caret, which also moves while typing.</summary>

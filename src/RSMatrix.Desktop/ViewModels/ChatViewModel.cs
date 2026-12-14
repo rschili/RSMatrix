@@ -18,8 +18,11 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     private DateTimeOffset _lastNotificationSound;
     private readonly Dictionary<string, RoomViewModel> _roomsById = new(StringComparer.Ordinal);
     private readonly CancellationTokenSource _lifetime = new();
+    private readonly CancellationToken _lifetimeToken;
+    private bool _disposed;
     private bool _isInitialSyncDone;
     private RoomViewModel? _membersRoom;
+    private int _membersLoadGeneration;
     // A room selected while the window wasn't active or was behind the security screen, opened once visible.
     private RoomViewModel? _roomToOpen;
     private readonly RoomGroupViewModel _directMessages = new(RoomGroupKind.DirectMessages, "direct-messages", "Direct messages");
@@ -43,8 +46,9 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         _onSettingsRequested = onSettingsRequested;
         _onAboutRequested = onAboutRequested;
         _getNow = getNow ?? (() => DateTimeOffset.Now);
+        _lifetimeToken = _lifetime.Token;
         Media = new MediaLoader(session, avatarCache);
-        Presence = new OwnPresenceViewModel(session, _getNow, message => ReportIssue(message), _lifetime.Token);
+        Presence = new OwnPresenceViewModel(session, _getNow, message => ReportIssue(message), _lifetimeToken);
         Search = new SearchViewModel(this);
         PinnedMessages = new PinnedMessagesViewModel(this);
         Threads = new ThreadsPopupViewModel(this);
@@ -90,7 +94,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
 
     private async Task SignOutAsync()
     {
-        await _session.SignOutAsync(_lifetime.Token);
+        await _session.SignOutAsync(_lifetimeToken);
         await DisposeAsync();
         _onSessionEnded(null);
     }
@@ -103,7 +107,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     internal IChatSession Session => _session;
 
     /// <summary>Canceled when the chat closes.</summary>
-    internal CancellationToken Lifetime => _lifetime.Token;
+    internal CancellationToken Lifetime => _lifetimeToken;
 
     internal DateOnly GetToday() => DateOnly.FromDateTime(_getNow().LocalDateTime);
 
@@ -294,7 +298,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     {
         try
         {
-            await _session.SetNotificationModeAsync(room.RoomId, mode, _lifetime.Token);
+            await _session.SetNotificationModeAsync(room.RoomId, mode, _lifetimeToken);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -351,7 +355,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     {
         try
         {
-            await _session.MarkAsReadAsync(room.RoomId, _lifetime.Token);
+            await _session.MarkAsReadAsync(room.RoomId, _lifetimeToken);
         }
         catch (Exception)
         {
@@ -363,7 +367,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     {
         try
         {
-            await _session.MarkThreadAsReadAsync(room.RoomId, threadRootId, _lifetime.Token);
+            await _session.MarkThreadAsReadAsync(room.RoomId, threadRootId, _lifetimeToken);
         }
         catch (Exception)
         {
@@ -398,7 +402,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     {
         try
         {
-            await _session.MarkAsReadUpToAsync(room.RoomId, eventId, _lifetime.Token);
+            await _session.MarkAsReadUpToAsync(room.RoomId, eventId, _lifetimeToken);
         }
         catch (Exception)
         {
@@ -410,7 +414,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     {
         try
         {
-            await _session.SetTypingAsync(room.RoomId, isTyping, _lifetime.Token);
+            await _session.SetTypingAsync(room.RoomId, isTyping, _lifetimeToken);
         }
         catch (Exception)
         {
@@ -521,9 +525,9 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         string json;
         try
         {
-            json = await _session.GetMessageSourceAsync(roomId, message.EventId, _lifetime.Token);
+            json = await _session.GetMessageSourceAsync(roomId, message.EventId, _lifetimeToken);
         }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        catch (OperationCanceledException) when (_lifetimeToken.IsCancellationRequested)
         {
             return;
         }
@@ -548,6 +552,8 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     [ObservableProperty]
     public partial RoomSettingsViewModel? RoomSettings { get; private set; }
 
+    partial void OnRoomSettingsChanged(RoomSettingsViewModel? oldValue, RoomSettingsViewModel? newValue) => oldValue?.Dispose();
+
     internal void OpenRoomSettings(RoomViewModel room)
     {
         RoomSettingsViewModel? settings = null;
@@ -564,6 +570,8 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     /// <summary>The open room preview dialog, if any.</summary>
     [ObservableProperty]
     public partial RoomPreviewViewModel? RoomPreview { get; private set; }
+
+    partial void OnRoomPreviewChanged(RoomPreviewViewModel? oldValue, RoomPreviewViewModel? newValue) => oldValue?.Dispose();
 
     internal void OpenRoomPreview(string target, ChatRoomPreview? initialPreview = null)
     {
@@ -586,6 +594,8 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     /// <summary>The open public room directory dialog, if any.</summary>
     [ObservableProperty]
     public partial RoomDirectoryViewModel? RoomDirectory { get; private set; }
+
+    partial void OnRoomDirectoryChanged(RoomDirectoryViewModel? oldValue, RoomDirectoryViewModel? newValue) => oldValue?.Dispose();
 
     [RelayCommand]
     private void OpenRoomDirectory()
@@ -813,7 +823,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             return;
         try
         {
-            await _session.InviteAsync(spaceId, userId.Trim(), _lifetime.Token);
+            await _session.InviteAsync(spaceId, userId.Trim(), _lifetimeToken);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -835,7 +845,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     {
         try
         {
-            await _session.RemoveSpaceChildAsync(spaceId, childId, _lifetime.Token);
+            await _session.RemoveSpaceChildAsync(spaceId, childId, _lifetimeToken);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -917,7 +927,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     internal void OpenChangePassword()
     {
         ChangePasswordViewModel? dialog = null;
-        dialog = new ChangePasswordViewModel(_session, _lifetime.Token, signedOutOthers =>
+        dialog = new ChangePasswordViewModel(_session, _lifetimeToken, signedOutOthers =>
         {
             if (signedOutOthers && AccountSettings != null)
                 _ = AccountSettings.Devices.LoadAsync();
@@ -939,7 +949,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     internal void OpenAddEmail()
     {
         AddEmailViewModel? dialog = null;
-        dialog = new AddEmailViewModel(_session, _lifetime.Token, () =>
+        dialog = new AddEmailViewModel(_session, _lifetimeToken, () =>
         {
             if (AccountSettings != null)
                 _ = AccountSettings.Profile.LoadContactAddressesAsync();
@@ -961,7 +971,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     internal void OpenDeactivateAccount()
     {
         DeactivateAccountViewModel? dialog = null;
-        dialog = new DeactivateAccountViewModel(_session, _lifetime.Token, () => _ = FinishDeactivationAsync(), () =>
+        dialog = new DeactivateAccountViewModel(_session, _lifetimeToken, () => _ = FinishDeactivationAsync(), () =>
         {
             if (DeactivateAccount != dialog)
                 return;
@@ -1063,10 +1073,10 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         {
             if (accept == false)
             {
-                await _session.DeclineInviteAsync(invite.RoomId, _lifetime.Token);
+                await _session.DeclineInviteAsync(invite.RoomId, _lifetimeToken);
                 return;
             }
-            await _session.AcceptInviteAsync(invite.RoomId, _lifetime.Token);
+            await _session.AcceptInviteAsync(invite.RoomId, _lifetimeToken);
             if (invite.IsSpace)
                 _spaceToBrowseOnJoin = invite.RoomId;
             else
@@ -1119,9 +1129,9 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         try
         {
             if (accept == true)
-                await _session.AcceptJoinRequestAsync(request.RoomId, request.From.UserId, _lifetime.Token);
+                await _session.AcceptJoinRequestAsync(request.RoomId, request.From.UserId, _lifetimeToken);
             else
-                await _session.DeclineJoinRequestAsync(request.RoomId, request.From.UserId, reason: null, _lifetime.Token);
+                await _session.DeclineJoinRequestAsync(request.RoomId, request.From.UserId, reason: null, _lifetimeToken);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -1139,7 +1149,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     {
         try
         {
-            await _session.WithdrawKnockAsync(knocked.RoomId, _lifetime.Token);
+            await _session.WithdrawKnockAsync(knocked.RoomId, _lifetimeToken);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -1233,7 +1243,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             }
         }
         CreateRoomViewModel? dialog = null;
-        dialog = new CreateRoomViewModel(_session, _lifetime.Token, createdId =>
+        dialog = new CreateRoomViewModel(_session, _lifetimeToken, createdId =>
         {
             if (isSpace)
             {
@@ -1277,7 +1287,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         }
         try
         {
-            OpenWhenJoined(await _session.OpenDirectChatAsync(userId, _lifetime.Token));
+            OpenWhenJoined(await _session.OpenDirectChatAsync(userId, _lifetimeToken));
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -1303,7 +1313,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     {
         try
         {
-            OpenWhenJoined(await _session.JoinReplacementRoomAsync(room.RoomId, _lifetime.Token));
+            OpenWhenJoined(await _session.JoinReplacementRoomAsync(room.RoomId, _lifetimeToken));
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -1333,7 +1343,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     {
         try
         {
-            await _session.EnableEncryptionAsync(room.RoomId, _lifetime.Token);
+            await _session.EnableEncryptionAsync(room.RoomId, _lifetimeToken);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -1345,7 +1355,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     {
         try
         {
-            await _session.LeaveRoomAsync(room.RoomId, _lifetime.Token);
+            await _session.LeaveRoomAsync(room.RoomId, _lifetimeToken);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -1357,7 +1367,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     {
         try
         {
-            await _session.SetFavouriteAsync(room.RoomId, isFavourite, _lifetime.Token);
+            await _session.SetFavouriteAsync(room.RoomId, isFavourite, _lifetimeToken);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -1382,7 +1392,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             return;
         try
         {
-            await _session.InviteAsync(room.RoomId, userId.Trim(), _lifetime.Token);
+            await _session.InviteAsync(room.RoomId, userId.Trim(), _lifetimeToken);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -1395,9 +1405,9 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         try
         {
             if (mute)
-                await _session.MuteUserAsync(user.UserId, _lifetime.Token);
+                await _session.MuteUserAsync(user.UserId, _lifetimeToken);
             else
-                await _session.UnmuteUserAsync(user.UserId, _lifetime.Token);
+                await _session.UnmuteUserAsync(user.UserId, _lifetimeToken);
             OnNotificationSettingsChanged();
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -1423,9 +1433,9 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         try
         {
             if (ignore)
-                await _session.IgnoreUserAsync(user.UserId, _lifetime.Token);
+                await _session.IgnoreUserAsync(user.UserId, _lifetimeToken);
             else
-                await _session.UnignoreUserAsync(user.UserId, _lifetime.Token);
+                await _session.UnignoreUserAsync(user.UserId, _lifetimeToken);
             OnIgnoredUsersChanged();
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -1477,7 +1487,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     {
         try
         {
-            await _session.KickAsync(room.RoomId, user.UserId, NullIfBlank(reason), _lifetime.Token);
+            await _session.KickAsync(room.RoomId, user.UserId, NullIfBlank(reason), _lifetimeToken);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -1489,7 +1499,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     {
         try
         {
-            await _session.BanAsync(room.RoomId, user.UserId, NullIfBlank(reason), _lifetime.Token);
+            await _session.BanAsync(room.RoomId, user.UserId, NullIfBlank(reason), _lifetimeToken);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -1521,7 +1531,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             return;
         try
         {
-            var devices = await _session.GetDevicesAsync(_lifetime.Token);
+            var devices = await _session.GetDevicesAsync(_lifetimeToken);
             if (Question == question && devices.Any(d => d.IsCurrent && d.IsVerified) && !devices.Any(d => !d.IsCurrent && d.IsVerified))
                 question.Warning = "You'll need your recovery key to read encrypted chats after signing in again.";
         }
@@ -1547,6 +1557,8 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     private readonly Dictionary<string, List<ServerNoticeBanner>> _serverNoticesByRoom = new(StringComparer.Ordinal);
     private readonly HashSet<string> _dismissedServerNoticeIds = new(StringComparer.Ordinal);
     private readonly Dictionary<string, int> _serverNoticeLoadGenerations = new(StringComparer.Ordinal);
+    private readonly Dictionary<(string RoomId, string EventId), int> _messageReloadGenerations = new();
+    private readonly Dictionary<(string RoomId, string EventId), int> _reactionReloadGenerations = new();
 
     /// <summary>The latest problem of the open room, or else the latest one that concerns no room, until dismissed.</summary>
     public string? Issue => SelectedConversation?.Room.Issue ?? _generalIssue;
@@ -1602,10 +1614,10 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         _ = RefreshTimesAsync(clock);
         try
         {
-            await foreach (var chatEvent in _session.ReadEventsAsync(_lifetime.Token))
+            await foreach (var chatEvent in _session.ReadEventsAsync(_lifetimeToken))
                 Apply(chatEvent);
         }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        catch (OperationCanceledException) when (_lifetimeToken.IsCancellationRequested)
         {
         }
     }
@@ -1653,7 +1665,11 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             case RoomLeft left when _roomsById.TryGetValue(left.RoomId, out var room):
                 RemoveRoom(room);
                 if (left.Removal is { } removal)
-                    ReportIssue(DescribeRemoval(room, removal));
+                    ReportIssue(DescribeRemoval(room.Name, removal));
+                break;
+            case RoomLeft left when _spacesById.TryGetValue(left.RoomId, out var space):
+                if (left.Removal is { } spaceRemoval)
+                    ReportIssue(DescribeRemoval(space.Name, spaceRemoval));
                 break;
             case IgnoredUsersChanged:
                 OnIgnoredUsersChanged();
@@ -1747,9 +1763,9 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         }
     }
 
-    private static string DescribeRemoval(RoomViewModel room, ChatRemoval removal)
+    private static string DescribeRemoval(string name, ChatRemoval removal)
     {
-        var text = $"{removal.By.DisplayName} {(removal.IsBanned ? "banned" : "removed")} you from {room.Name}";
+        var text = $"{removal.By.DisplayName} {(removal.IsBanned ? "banned" : "removed")} you from {name}";
         return removal.Reason is { } reason ? $"{text}: {reason}" : $"{text}.";
     }
 
@@ -2103,7 +2119,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             var noticeIds = new List<string>();
             foreach (var eventId in room.PinnedMessageIds.Reverse())
             {
-                var message = await _session.GetMessageAsync(room.RoomId, eventId, _lifetime.Token);
+                var message = await _session.GetMessageAsync(room.RoomId, eventId, _lifetimeToken);
                 if (_serverNoticeLoadGenerations.GetValueOrDefault(room.RoomId) != generation || !_roomsById.ContainsKey(room.RoomId))
                     return;
                 if (message is not { Kind: ChatMessageKind.ServerNotice, IsDeleted: false })
@@ -2123,7 +2139,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             OnPropertyChanged(nameof(ServerNotices));
             PinnedMessages.OnRoomUpdated(room);
         }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        catch (OperationCanceledException) when (_lifetimeToken.IsCancellationRequested)
         {
         }
         catch (Exception ex)
@@ -2146,38 +2162,65 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
 
     private async Task ReloadMessageAsync(RoomViewModel room, string eventId)
     {
+        var key = (room.RoomId, eventId);
+        var generation = _messageReloadGenerations.GetValueOrDefault(key) + 1;
+        _messageReloadGenerations[key] = generation;
         try
         {
-            if (await _session.GetMessageAsync(room.RoomId, eventId, _lifetime.Token) is { } message)
+            if (await _session.GetMessageAsync(room.RoomId, eventId, _lifetimeToken) is { } message &&
+                _messageReloadGenerations.GetValueOrDefault(key) == generation &&
+                _roomsById.ContainsKey(room.RoomId))
+            {
                 room.ApplyMessageUpdate(message);
+            }
         }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        catch (OperationCanceledException) when (_lifetimeToken.IsCancellationRequested)
         {
         }
         catch (Exception ex)
         {
-            ReportIssue($"An edited message could not be loaded: {ex.Message}", room);
+            if (_messageReloadGenerations.GetValueOrDefault(key) == generation && _roomsById.ContainsKey(room.RoomId))
+                ReportIssue($"An edited message could not be loaded: {ex.Message}", room);
+        }
+        finally
+        {
+            if (_messageReloadGenerations.GetValueOrDefault(key) == generation)
+                _messageReloadGenerations.Remove(key);
         }
     }
 
     private async Task ReloadReactionsAsync(RoomViewModel room, string eventId)
     {
+        var key = (room.RoomId, eventId);
+        var generation = _reactionReloadGenerations.GetValueOrDefault(key) + 1;
+        _reactionReloadGenerations[key] = generation;
         try
         {
-            if (await _session.GetReactionsAsync(room.RoomId, eventId, _lifetime.Token) is { } reactions)
+            if (await _session.GetReactionsAsync(room.RoomId, eventId, _lifetimeToken) is { } reactions &&
+                _reactionReloadGenerations.GetValueOrDefault(key) == generation &&
+                _roomsById.ContainsKey(room.RoomId))
+            {
                 room.Timeline.Messages.SetReactions(eventId, reactions);
+            }
         }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        catch (OperationCanceledException) when (_lifetimeToken.IsCancellationRequested)
         {
         }
         catch (Exception ex)
         {
-            ReportIssue($"The reactions of a message could not be loaded: {ex.Message}", room);
+            if (_reactionReloadGenerations.GetValueOrDefault(key) == generation && _roomsById.ContainsKey(room.RoomId))
+                ReportIssue($"The reactions of a message could not be loaded: {ex.Message}", room);
+        }
+        finally
+        {
+            if (_reactionReloadGenerations.GetValueOrDefault(key) == generation)
+                _reactionReloadGenerations.Remove(key);
         }
     }
 
     private async Task LoadMembersAsync()
     {
+        var generation = ++_membersLoadGeneration;
         var room = SelectedConversation?.Room;
         // A reload for the same room keeps the old list until the new one is there.
         if (room != _membersRoom)
@@ -2189,20 +2232,21 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             return;
         try
         {
-            var members = await _session.GetMembersAsync(room.RoomId, _lifetime.Token);
-            if (_membersRoom != room)
+            var members = await _session.GetMembersAsync(room.RoomId, _lifetimeToken);
+            if (generation != _membersLoadGeneration || _membersRoom != room)
                 return;
             Members = members.OrderBy(m => m.IsInvited)
                 .ThenBy(m => m.User.DisplayName, StringComparer.CurrentCultureIgnoreCase)
                 .Select(m => new MemberViewModel(m, _getNow, this, room))
                 .ToList();
         }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        catch (OperationCanceledException) when (_lifetimeToken.IsCancellationRequested)
         {
         }
         catch (Exception ex)
         {
-            ReportIssue($"The members of this room could not be loaded: {ex.Message}", room);
+            if (generation == _membersLoadGeneration && _membersRoom == room)
+                ReportIssue($"The members of this room could not be loaded: {ex.Message}", room);
         }
     }
 
@@ -2225,11 +2269,19 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     internal MemberViewModel GetOwnCard()
         => new(new ChatMember(CurrentUser, IsInvited: false, _session.CurrentUserPresence), _getNow, this);
 
+    /// <summary>The preview card for a referenced message. Null when hidden by a filter or there's no open conversation.</summary>
+    internal ReplyCardViewModel? GetReplyCard(MessageViewModel target)
+    {
+        if (SelectedConversation is not { } conversation || target.IsCollapsedByFilter || target.IsHiddenCompletely)
+            return null;
+        return new ReplyCardViewModel(target, GetToday(), () => _ = conversation.JumpToMessageAsync(target.EventId));
+    }
+
     private async Task LoadUserCardAsync(MemberViewModel card, RoomViewModel room)
     {
         try
         {
-            var members = await _session.GetMembersAsync(room.RoomId, _lifetime.Token);
+            var members = await _session.GetMembersAsync(room.RoomId, _lifetimeToken);
             if (members.FirstOrDefault(m => m.User.UserId == card.User.UserId) is { } member)
                 card.Update(member);
         }
@@ -2254,13 +2306,18 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        if (_lifetime.IsCancellationRequested)
+        if (_disposed)
             return;
+        _disposed = true;
+        RoomSettings?.Dispose();
+        RoomPreview?.Dispose();
+        RoomDirectory?.Dispose();
         SpaceDirectory?.Dispose();
         LeaveSpace?.Dispose();
         await _lifetime.CancelAsync();
         await _session.DisposeAsync();
         Media.Dispose();
+        _lifetime.Dispose();
     }
 
     private RoomViewModel GetOrAddRoom(ChatRoomInfo info)
@@ -2296,6 +2353,10 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         PinnedMessages.OnRoomRemoved(room);
         Threads.OnRoomRemoved(room);
         _serverNoticeLoadGenerations.Remove(room.RoomId);
+        foreach (var key in _messageReloadGenerations.Keys.Where(k => k.RoomId == room.RoomId).ToList())
+            _messageReloadGenerations.Remove(key);
+        foreach (var key in _reactionReloadGenerations.Keys.Where(k => k.RoomId == room.RoomId).ToList())
+            _reactionReloadGenerations.Remove(key);
         if (_serverNoticesByRoom.Remove(room.RoomId))
             OnPropertyChanged(nameof(ServerNotices));
         _roomsById.Remove(room.RoomId);
@@ -2343,7 +2404,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     {
         try
         {
-            while (await clock.WaitForNextTickAsync(_lifetime.Token))
+            while (await clock.WaitForNextTickAsync(_lifetimeToken))
             {
                 foreach (var room in Rooms)
                     room.RefreshTimes();

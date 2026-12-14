@@ -513,6 +513,31 @@ public abstract partial class ConversationViewModel : ObservableObject
     [RelayCommand]
     private void ShowRoom() => Chat.SelectedConversation = Room;
 
+    [RelayCommand]
+    private void JumpToReply(MessageViewModel? message)
+    {
+        if (message is { ReplyToEventId: { } targetId, CanJumpToReply: true })
+            _ = JumpToMessageAsync(targetId);
+    }
+
+    internal virtual Task JumpToMessageAsync(string eventId) => Task.CompletedTask;
+
+    private static readonly TimeSpan HighlightDuration = TimeSpan.FromSeconds(2);
+
+    protected void ScrollTo(MessageViewModel message)
+    {
+        IsAtNewest = false;
+        ScrollTarget = message;
+        _ = HighlightAsync(message);
+    }
+
+    private static async Task HighlightAsync(MessageViewModel message)
+    {
+        message.IsHighlighted = true;
+        await Task.Delay(HighlightDuration);
+        message.IsHighlighted = false;
+    }
+
     /// <summary>
     /// Adds a message from the live sync. Returns false for duplicates, including the echo of a message this client
     /// sent, which confirms it, also when it arrives before the send returned.

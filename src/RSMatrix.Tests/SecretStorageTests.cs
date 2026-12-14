@@ -72,6 +72,23 @@ public class SecretStorageTests
     }
 
     [Test]
+    public async Task InvalidIvLength_IsRejectedCleanly()
+    {
+        var key = RandomNumberGenerator.GetBytes(32);
+        var shortIv = CryptoPrimitives.ToBase64(new byte[12]);
+        var mac = CryptoPrimitives.ToBase64(new byte[32]);
+        var description = JsonSerializer.Deserialize<JsonElement>($$"""
+            {"algorithm":"m.secret_storage.v1.aes-hmac-sha2","iv":"{{shortIv}}","mac":"{{mac}}"}
+            """);
+        await Assert.That(SecretStorage.MatchesKeyDescription(key, description)).IsFalse();
+
+        var encrypted = JsonSerializer.Deserialize<JsonElement>($$"""
+            {"iv":"{{shortIv}}","ciphertext":"AAAA","mac":"{{mac}}"}
+            """);
+        await Assert.That(() => SecretStorage.Decrypt(key, "m.cross_signing.master", encrypted)).Throws<CryptographicException>();
+    }
+
+    [Test]
     public async Task AesCtr_CarriesTheCounterAcrossBytes()
     {
         // NIST SP 800-38A F.5.5, CTR-AES256.Encrypt: the counter's low byte goes from 0xFF to 0x00 in block 2.

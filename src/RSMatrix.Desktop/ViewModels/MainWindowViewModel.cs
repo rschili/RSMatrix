@@ -119,7 +119,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
             settings.OpenRoomsAtFirstUnread, Appearance.GetFontFamilies(), CloseSettings, settings.Filters);
     }
 
-    private void OpenAbout() => About ??= new AboutViewModel(() => About = null);
+    private void OpenAbout() => About ??= new AboutViewModel(() =>
+    {
+        About = null;
+        Chat?.RequestComposerFocus();
+    });
 
     private void OpenForgotPassword(string? initialServer)
     {
@@ -142,7 +146,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
     {
         Settings = null;
         if (result == null)
+        {
+            Chat?.RequestComposerFocus();
             return;
+        }
         var settings = _localData.LoadSettings();
         settings.Appearance = result.Appearance;
         settings.Presence = settings.Presence with { IdleMinutes = result.IdleMinutes };
@@ -159,6 +166,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             Chat.OpenRoomsAtFirstUnread = result.OpenRoomsAtFirstUnread;
             if (result.Filters != null)
                 Chat.ApplyMessageFilters(result.Filters);
+            Chat.RequestComposerFocus();
         }
     }
 

@@ -323,18 +323,20 @@
     <Grid x:Name="ConversationArea" Grid.Column="2" RowDefinitions="Auto,Auto,*,Auto" DragDrop.AllowDrop="True">
       <Border Height="56" Padding="24,0" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,0,1"
               IsVisible="{Binding SelectedConversation, Converter={x:Static ObjectConverters.IsNotNull}}">
-        <Grid ColumnDefinitions="Auto,Auto,Auto,*,Auto,Auto,Auto,Auto" VerticalAlignment="Center">
+        <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto,Auto" VerticalAlignment="Center">
           <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,0,8,0" IsVisible="{Binding SelectedConversation.IsThread}">
             <Button Classes="link headerRoom" Content="{Binding SelectedConversation.Room.Name}" controls:HoverCard.Content="{Binding SelectedConversation.Room}"
                     controls:HoverCard.OpensOnClick="False"
                     Command="{Binding SelectedConversation.ShowRoomCommand}" ToolTip.Tip="Back to the room" />
             <TextBlock Classes="title tertiary" Text="›" />
           </StackPanel>
-          <TextBlock Grid.Column="1" Classes="title" Text="{Binding SelectedConversation.Title}" TextTrimming="CharacterEllipsis" MaxWidth="560"
-                     Background="Transparent" controls:HoverCard.Content="{Binding SelectedConversation}" />
-          <Path Grid.Column="2" Classes="icon encrypted" Width="16" Height="16" Margin="8,0,0,0" Data="{StaticResource EncryptedIcon}"
-                IsVisible="{Binding SelectedConversation.Room.IsEncrypted}" ToolTip.Tip="End-to-end encrypted" VerticalAlignment="Center" />
-          <Button x:Name="ThreadsButton" Grid.Column="4" Classes="icon" Classes.active="{Binding Threads.IsOpen}" Margin="12,0,0,0"
+          <Grid Grid.Column="1" ColumnDefinitions="*,Auto" HorizontalAlignment="Left">
+            <TextBlock Classes="title" Text="{Binding SelectedConversation.Title}" TextTrimming="CharacterEllipsis"
+                       Background="Transparent" controls:HoverCard.Content="{Binding SelectedConversation}" />
+            <Path Grid.Column="1" Classes="icon encrypted" Width="16" Height="16" Margin="8,0,0,0" Data="{StaticResource EncryptedIcon}"
+                  IsVisible="{Binding SelectedConversation.Room.IsEncrypted}" ToolTip.Tip="End-to-end encrypted" VerticalAlignment="Center" />
+          </Grid>
+          <Button x:Name="ThreadsButton" Grid.Column="2" Classes="icon" Classes.active="{Binding Threads.IsOpen}" Margin="12,0,0,0"
                   Command="{Binding Threads.ToggleCommand}" ToolTip.Tip="{Binding SelectedConversation.Room.ThreadsButtonToolTip}">
             <StackPanel Orientation="Horizontal" Spacing="5">
               <Path Classes="icon" Data="{StaticResource ThreadIcon}" />
@@ -417,7 +419,7 @@
               </DockPanel>
             </Border>
           </Popup>
-          <Button x:Name="PinnedButton" Grid.Column="5" Classes="icon" Classes.active="{Binding PinnedMessages.IsOpen}" Margin="4,0,0,0"
+          <Button x:Name="PinnedButton" Grid.Column="3" Classes="icon" Classes.active="{Binding PinnedMessages.IsOpen}" Margin="4,0,0,0"
                   Command="{Binding PinnedMessages.ToggleCommand}" ToolTip.Tip="{Binding SelectedConversation.Room.PinnedCountToolTip}">
             <StackPanel Orientation="Horizontal" Spacing="5">
               <Path Classes="icon" Data="{StaticResource PinIcon}" />
@@ -492,7 +494,7 @@
               </DockPanel>
             </Border>
           </Popup>
-          <Button Grid.Column="6" Classes="icon memberListToggle" Classes.active="{Binding IsMemberListOpen}" Margin="4,0,-12,0"
+          <Button Grid.Column="4" Classes="icon memberListToggle" Classes.active="{Binding IsMemberListOpen}" Margin="4,0,-12,0"
                   Command="{Binding ToggleMemberListCommand}" ToolTip.Tip="{Binding SelectedConversation.Room.MemberCountToolTip}">
             <StackPanel Orientation="Horizontal" Spacing="5">
               <Path Classes="icon" Data="{StaticResource MembersIcon}" />
@@ -501,7 +503,7 @@
             </StackPanel>
           </Button>
           <!-- At the right edge, so its close button sits at the top right. Servers can't search encrypted rooms. -->
-          <TextBox x:Name="SearchBox" Grid.Column="7" Width="220" Margin="20,0,-8,0" VerticalAlignment="Center"
+          <TextBox x:Name="SearchBox" Grid.Column="5" Width="220" Margin="20,0,-8,0" VerticalAlignment="Center"
                    PlaceholderText="Search this room" Text="{Binding Search.Query}"
                    IsVisible="{Binding !SelectedConversation.Room.IsEncrypted, FallbackValue=False}"
                    ToolTip.Tip="Enter searches the messages of this room (Ctrl+F)">
@@ -781,13 +783,16 @@
     </Panel>
 
     <controls:HoverCard x:Name="Card">
-      <ContentControl Content="{Binding}">
+      <ContentControl x:Name="CardContent" Content="{Binding}">
         <ContentControl.DataTemplates>
           <DataTemplate DataType="vm:MemberViewModel">
             <views:UserCardView />
           </DataTemplate>
           <DataTemplate DataType="vm:RoomViewModel">
             <views:RoomCardView />
+          </DataTemplate>
+          <DataTemplate DataType="vm:ReplyCardViewModel">
+            <views:ReplyCardView />
           </DataTemplate>
         </ContentControl.DataTemplates>
       </ContentControl>

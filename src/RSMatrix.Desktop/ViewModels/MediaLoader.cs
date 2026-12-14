@@ -15,11 +15,15 @@ public sealed class MediaLoader : IDisposable
 {
     private readonly IChatSession _session;
     private readonly AvatarCache? _avatarCache;
+    private readonly CancellationTokenSource _lifetime = new();
+    private readonly CancellationToken _lifetimeToken;
+    private bool _disposed;
 
     public MediaLoader(IChatSession session, AvatarCache? avatarCache = null)
     {
         _session = session;
         _avatarCache = avatarCache;
+        _lifetimeToken = _lifetime.Token;
         if (avatarCache != null)
             _ = Task.Run(avatarCache.DeleteUnused);
     }
@@ -33,7 +37,7 @@ public sealed class MediaLoader : IDisposable
     private const int MaxFullDecodeWidth = 4096;
 
     /// <summary>100 megapixels, up to 400 MB while decoding. Enough for photos of high-resolution cameras.</summary>
-    internal const long MaxPixels = 100_000_000;
+    internal const long MaxPixels = ImageShrinker.MaxPixels;
 
     // The timeline shows images at up to 400×320; twice that stays sharp on high-DPI screens. Servers keep 800×600 ready.
     private const int ImageThumbnailWidth = 800;
@@ -45,9 +49,16 @@ public sealed class MediaLoader : IDisposable
     // The most recently used last. Images that drop out aren't disposed, since a view may still show them.
     private readonly OrderedDictionary<string, Task<Bitmap?>> _images = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Task<Bitmap?>> _avatars = new(StringComparer.Ordinal);
-    private readonly ConcurrentDictionary<string, Func<Stream>> _localFiles = new(StringComparer.Ordinal);
-    private readonly CancellationTokenSource _lifetime = new();
+    private readonly ConcurrentDictionary<string, LocalFile> _localFiles = new(StringComparer.Ordinal);
     private int _nextLocalFile;
+
+    private sealed class LocalFile(Func<Stream> openContent)
+    {
+        private volatile bool _isRemoved;
+        public Func<Stream> OpenContent { get; } = openContent;
+        public bool IsRemoved => _isRemoved;
+        public void MarkRemoved() => _isRemoved = true;
+    }
 
     /// <summary>
     /// Makes a file that is being sent available under a key that works like an mxc URI, so its message shows it
@@ -56,7 +67,7 @@ public sealed class MediaLoader : IDisposable
     public string AddLocalFile(Func<Stream> openContent)
     {
         var key = $"local:{Interlocked.Increment(ref _nextLocalFile)}";
-        _localFiles[key] = openContent;
+        _localFiles[key] = new LocalFile(openContent);
         return key;
     }
 
@@ -76,9 +87,10 @@ public sealed class MediaLoader : IDisposable
     /// <summary>Drops a local file whose upload was canceled.</summary>
     public void RemoveLocalFile(string localUri)
     {
-        _localFiles.TryRemove(localUri, out _);
-        if (_images.Remove(localUri, out var image) && image.IsCompletedSuccessfully)
-            image.Result?.Dispose();
+        if (_localFiles.TryRemove(localUri, out var local))
+            local.MarkRemoved();
+        if (_images.Remove(localUri, out var image))
+            DisposeWhenDone(image);
     }
 
     /// <summary>An image in a message. Call on the UI thread. Returns null when the image is not available.</summary>
@@ -132,10 +144,16 @@ public sealed class MediaLoader : IDisposable
     {
         try
         {
-            var content = await DownloadAsync(mxcUri, _lifetime.Token).ConfigureAwait(false);
+            var content = await DownloadAsync(mxcUri, _lifetimeToken).ConfigureAwait(false);
             if (content == null)
                 return null;
-            return (content, await Task.Run(() => Decode(content, MaxFullDecodeWidth)).ConfigureAwait(false));
+            var bitmap = await Task.Run(() => Decode(content, MaxFullDecodeWidth)).ConfigureAwait(false);
+            if (_lifetimeToken.IsCancellationRequested)
+            {
+                bitmap.Dispose();
+                return null;
+            }
+            return (content, bitmap);
         }
         catch (Exception)
         {
@@ -149,11 +167,11 @@ public sealed class MediaLoader : IDisposable
     /// </summary>
     public async Task SaveAsync(string mxcUri, Stream destination, IProgress<long> progress, CancellationToken cancellationToken)
     {
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, cancellationToken);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeToken, cancellationToken);
         var output = new ProgressStream(destination, progress);
-        if (_localFiles.TryGetValue(mxcUri, out var openContent))
+        if (_localFiles.TryGetValue(mxcUri, out var local))
         {
-            await using var content = openContent();
+            await using var content = local.OpenContent();
             await content.CopyToAsync(output, linked.Token).ConfigureAwait(false);
             return;
         }
@@ -171,35 +189,60 @@ public sealed class MediaLoader : IDisposable
     }
 
     // An image without a thumbnail, like an encrypted one whose sender didn't attach one, loads whole.
-    private Task<Bitmap?> LoadImageAsync(string mxcUri) => DecodeAsync(async token =>
-        _localFiles.ContainsKey(mxcUri) ? await DownloadAsync(mxcUri, token).ConfigureAwait(false)
-        : await _session.DownloadThumbnailAsync(mxcUri, ImageThumbnailWidth, ImageThumbnailHeight, crop: false, token).ConfigureAwait(false)
-          ?? await _session.DownloadMediaAsync(mxcUri, token).ConfigureAwait(false));
+    private Task<Bitmap?> LoadImageAsync(string mxcUri)
+    {
+        var local = _localFiles.GetValueOrDefault(mxcUri);
+        return DecodeAsync(async token =>
+            local != null ? await ReadLocalAsync(local, token).ConfigureAwait(false)
+            : await _session.DownloadThumbnailAsync(mxcUri, ImageThumbnailWidth, ImageThumbnailHeight, crop: false, token).ConfigureAwait(false)
+              ?? await _session.DownloadMediaAsync(mxcUri, token).ConfigureAwait(false), local);
+    }
 
     private async Task<byte[]?> DownloadAsync(string mxcUri, CancellationToken cancellationToken)
     {
-        if (!_localFiles.TryGetValue(mxcUri, out var openContent))
+        if (!_localFiles.TryGetValue(mxcUri, out var local))
             return await _session.DownloadMediaAsync(mxcUri, cancellationToken).ConfigureAwait(false);
-        await using var content = openContent();
-        using var memory = new MemoryStream();
-        await content.CopyToAsync(memory, cancellationToken).ConfigureAwait(false);
-        return memory.ToArray();
+        return await ReadLocalAsync(local, cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task<Bitmap?> DecodeAsync(Func<CancellationToken, Task<byte[]?>> download)
+    private static async Task<byte[]?> ReadLocalAsync(LocalFile local, CancellationToken cancellationToken)
+    {
+        if (local.IsRemoved)
+            return null;
+        await using var content = local.OpenContent();
+        using var memory = new MemoryStream();
+        await content.CopyToAsync(memory, cancellationToken).ConfigureAwait(false);
+        return local.IsRemoved ? null : memory.ToArray();
+    }
+
+    private async Task<Bitmap?> DecodeAsync(Func<CancellationToken, Task<byte[]?>> download, LocalFile? local = null)
     {
         try
         {
-            var bytes = await download(_lifetime.Token).ConfigureAwait(false);
-            if (bytes == null)
+            var bytes = await download(_lifetimeToken).ConfigureAwait(false);
+            if (bytes == null || local?.IsRemoved == true || _lifetimeToken.IsCancellationRequested)
                 return null;
-            return await Task.Run(() => Decode(bytes, MaxDecodeWidth)).ConfigureAwait(false);
+            var bitmap = await Task.Run(() => Decode(bytes, MaxDecodeWidth)).ConfigureAwait(false);
+            if (local?.IsRemoved == true || _lifetimeToken.IsCancellationRequested)
+            {
+                bitmap.Dispose();
+                return null;
+            }
+            return bitmap;
         }
         catch (Exception)
         {
             // Broken or unsupported images show as unavailable, and so does everything after the session closed.
             return null;
         }
+    }
+
+    private static void DisposeWhenDone(Task<Bitmap?> image)
+    {
+        if (image.IsCompletedSuccessfully)
+            image.Result?.Dispose();
+        else if (!image.IsCompleted)
+            _ = image.ContinueWith(static t => t.Result?.Dispose(), TaskContinuationOptions.OnlyOnRanToCompletion);
     }
 
     private static Bitmap Decode(byte[] bytes, int maxWidth)
@@ -224,13 +267,13 @@ public sealed class MediaLoader : IDisposable
 
     public void Dispose()
     {
+        if (_disposed)
+            return;
+        _disposed = true;
         _lifetime.Cancel();
         _lifetime.Dispose();
         foreach (var image in _images.Values.Concat(_avatars.Values))
-        {
-            if (image.IsCompletedSuccessfully)
-                image.Result?.Dispose();
-        }
+            DisposeWhenDone(image);
         _images.Clear();
         _avatars.Clear();
     }

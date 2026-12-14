@@ -7,12 +7,14 @@ namespace RSMatrix.Desktop.ViewModels;
 /// <summary>
 /// Shows a room's preview before joining or knocking, or lets the user cancel a pending join request.
 /// </summary>
-public sealed partial class RoomPreviewViewModel : ObservableObject
+public sealed partial class RoomPreviewViewModel : ObservableObject, IDisposable
 {
     private readonly ChatViewModel _chat;
     private readonly string _target;
     private readonly Action _close;
     private readonly CancellationTokenSource _lifetime;
+    private readonly CancellationToken _lifetimeToken;
+    private bool _disposed;
 
     public RoomPreviewViewModel(ChatViewModel chat, string target, Action close, ChatRoomPreview? initialPreview = null)
     {
@@ -20,6 +22,7 @@ public sealed partial class RoomPreviewViewModel : ObservableObject
         _target = target;
         _close = close;
         _lifetime = CancellationTokenSource.CreateLinkedTokenSource(chat.Lifetime);
+        _lifetimeToken = _lifetime.Token;
         Preview = initialPreview;
         IsLoading = initialPreview == null;
     }
@@ -111,9 +114,9 @@ public sealed partial class RoomPreviewViewModel : ObservableObject
         ErrorText = null;
         try
         {
-            Preview = await _chat.Session.GetRoomPreviewAsync(_target, _lifetime.Token);
+            Preview = await _chat.Session.GetRoomPreviewAsync(_target, _lifetimeToken);
         }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        catch (OperationCanceledException) when (_lifetimeToken.IsCancellationRequested)
         {
         }
         catch (Exception ex)
@@ -144,11 +147,11 @@ public sealed partial class RoomPreviewViewModel : ObservableObject
         ErrorText = null;
         try
         {
-            var joinedId = await _chat.Session.JoinRoomAsync(_target, _lifetime.Token);
+            var joinedId = await _chat.Session.JoinRoomAsync(_target, _lifetimeToken);
             _chat.OpenWhenJoined(joinedId);
             Close();
         }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        catch (OperationCanceledException) when (_lifetimeToken.IsCancellationRequested)
         {
         }
         catch (Exception ex)
@@ -171,11 +174,11 @@ public sealed partial class RoomPreviewViewModel : ObservableObject
         try
         {
             var reason = string.IsNullOrWhiteSpace(KnockReason) ? null : KnockReason.Trim();
-            await _chat.Session.KnockRoomAsync(_target, reason, _lifetime.Token);
+            await _chat.Session.KnockRoomAsync(_target, reason, _lifetimeToken);
             if (Preview != null)
                 Preview = Preview with { IsKnocked = true };
         }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        catch (OperationCanceledException) when (_lifetimeToken.IsCancellationRequested)
         {
         }
         catch (Exception ex)
@@ -197,10 +200,10 @@ public sealed partial class RoomPreviewViewModel : ObservableObject
         ErrorText = null;
         try
         {
-            await _chat.Session.WithdrawKnockAsync(preview.RoomId, _lifetime.Token);
+            await _chat.Session.WithdrawKnockAsync(preview.RoomId, _lifetimeToken);
             Preview = preview with { IsKnocked = false };
         }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        catch (OperationCanceledException) when (_lifetimeToken.IsCancellationRequested)
         {
         }
         catch (Exception ex)
@@ -216,8 +219,16 @@ public sealed partial class RoomPreviewViewModel : ObservableObject
     [RelayCommand]
     private void Close()
     {
+        Dispose();
+        _close();
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+            return;
+        _disposed = true;
         _lifetime.Cancel();
         _lifetime.Dispose();
-        _close();
     }
 }

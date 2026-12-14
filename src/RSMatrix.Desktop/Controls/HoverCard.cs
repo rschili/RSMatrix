@@ -110,6 +110,7 @@ public sealed class HoverCard : Popup
         {
             control.PointerEntered += OnControlEntered;
             control.PointerExited += OnControlExited;
+            control.AddHandler(PointerPressedEvent, OnControlPressed, RoutingStrategies.Bubble, handledEventsToo: true);
             control.Tapped += OnControlTapped;
             // A quick second click is a double tap; it closes the card like a second tap.
             control.DoubleTapped += OnControlTapped;
@@ -118,6 +119,7 @@ public sealed class HoverCard : Popup
         {
             control.PointerEntered -= OnControlEntered;
             control.PointerExited -= OnControlExited;
+            control.RemoveHandler(PointerPressedEvent, OnControlPressed);
             control.Tapped -= OnControlTapped;
             control.DoubleTapped -= OnControlTapped;
         }
@@ -136,6 +138,12 @@ public sealed class HoverCard : Popup
     {
         if (sender is Control control && FindCard(control) is { } card && card._target == control && !card._isPinned)
             card.StartTimer(card.CloseCard, CloseDelay);
+    }
+
+    private static void OnControlPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (sender is Control control && !GetOpensOnClick(control) && FindCard(control) is { } card && card._target == control)
+            card.CloseCard();
     }
 
     private static void OnControlTapped(object? sender, TappedEventArgs e)
@@ -191,7 +199,8 @@ public sealed class HoverCard : Popup
         }
     }
 
-    private void CloseCard()
+    /// <summary>Closes the card and cancels any pending open timer.</summary>
+    public void CloseCard()
     {
         StopTimer();
         _target = null;

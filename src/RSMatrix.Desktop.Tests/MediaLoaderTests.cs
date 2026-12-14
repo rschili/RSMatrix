@@ -150,6 +150,45 @@ public class MediaLoaderTests
         }
     }
 
+    [Test]
+    public async Task RemoveLocalFile_WhileLoadIsInFlight_CancelsResultWithoutLeaking()
+    {
+        var session = new MediaSession();
+        using var loader = new MediaLoader(session);
+        var readStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseRead = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var localUri = loader.AddLocalFile(() => new BlockingStream(AvatarSession.Png, readStarted, releaseRead));
+
+        var loadTask = loader.LoadImageAsync(new MediaReference(localUri));
+        await readStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        loader.RemoveLocalFile(localUri);
+        releaseRead.SetResult();
+
+        var bitmap = await loadTask.WaitAsync(TimeSpan.FromSeconds(5));
+        await Assert.That(bitmap).IsNull();
+    }
+
+    private sealed class BlockingStream(byte[] data, TaskCompletionSource started, TaskCompletionSource release) : Stream
+    {
+        private readonly MemoryStream _inner = new(data);
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => _inner.Length;
+        public override long Position { get => _inner.Position; set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) => _inner.Read(buffer, offset, count);
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            started.TrySetResult();
+            await release.Task.WaitAsync(cancellationToken);
+            return await _inner.ReadAsync(buffer, cancellationToken);
+        }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
     private const string AvatarUri = "mxc://example.org/avatar";
 
     private static string NewDirectory() => Path.Combine(Path.GetTempPath(), $"rsmatrix-avatars-{Guid.NewGuid():N}");

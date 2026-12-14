@@ -73,6 +73,8 @@ public class SpaceTests
 
         var root = await alice.CreateSpaceAsync("Nein", joinRule: JoinRule.Public, cancellationToken: ct);
         var sub = await alice.CreateSpaceAsync("Piratenbucht", joinRule: JoinRule.Public, cancellationToken: ct);
+        await Assert.That(root.PowerLevels.EventsDefault).IsEqualTo(100);
+        await Assert.That(sub.PowerLevels.EventsDefault).IsEqualTo(100);
         var restricted = await alice.CreateRoomAsync("bruecke", joinRule: JoinRule.Restricted,
             allowedRoomIds: [root.RoomId], cancellationToken: ct);
         await root.AddChildAsync(sub.RoomId, cancellationToken: ct);

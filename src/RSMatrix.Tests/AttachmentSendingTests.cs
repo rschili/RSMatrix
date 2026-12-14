@@ -153,6 +153,27 @@ public class AttachmentSendingTests
         await Assert.That(decrypted).IsEquivalentTo(plaintext);
     }
 
+    [Test]
+    public async Task SendImage_RejectsNonPositiveDimensions_AndInvalidThumbnails()
+    {
+        using var context = new MatrixTestContext();
+        var room = context.Room();
+
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => room.SendImageAsync(new MemoryStream([1]), "image/png", "a.png", width: 0));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => room.SendImageAsync(new MemoryStream([1]), "image/png", "a.png", width: -1));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => room.SendImageAsync(new MemoryStream([1]), "image/png", "a.png", height: 0));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => room.SendImageAsync(new MemoryStream([1]), "image/png", "a.png", height: -5));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => room.SendImageAsync(new MemoryStream([1]), "image/png", "a.png",
+            thumbnail: new ThumbnailUpload([1], "image/jpeg", 0, 100)));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => room.SendImageAsync(new MemoryStream([1]), "image/png", "a.png",
+            thumbnail: new ThumbnailUpload([1], "image/jpeg", 100, -1)));
+        await Assert.ThrowsAsync<ArgumentException>(() => room.SendImageAsync(new MemoryStream([1]), "image/png", "a.png",
+            thumbnail: new ThumbnailUpload(null!, "image/jpeg", 100, 100)));
+        await Assert.ThrowsAsync<ArgumentException>(() => room.SendImageAsync(new MemoryStream([1]), "image/png", "a.png",
+            thumbnail: new ThumbnailUpload([1], "", 100, 100)));
+        await Assert.That(context.Requests).IsEmpty();
+    }
+
     private sealed class ForwardOnlyStream(byte[] content) : MemoryStream(content)
     {
         public override bool CanSeek => false;

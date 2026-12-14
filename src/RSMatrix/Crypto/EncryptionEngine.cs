@@ -76,7 +76,9 @@ internal sealed partial class EncryptionEngine
     private int _membershipVersion;
     private int _deviceListVersion;
     private bool _checkedOfflineDeviceChanges;
-    private readonly ConcurrentDictionary<(string SessionId, uint Index), string> _decryptedEventIds = new();
+    internal const int MaxDecryptedEventIds = 10_000;
+    private readonly Lock _decryptedEventIdsLock = new();
+    private readonly OrderedDictionary<(string SessionId, uint Index), string> _decryptedEventIds = new();
     /// <summary>Session ID to the code another device gave for not sharing its key with us.</summary>
     private readonly ConcurrentDictionary<string, string> _withheldSessions = new();
     /// <summary>Our published device keys including the cross-signature, once the device is cross-signed.</summary>
@@ -710,7 +712,7 @@ internal sealed partial class EncryptionEngine
         try
         {
             var (plaintext, index) = record.Session.Decrypt(ciphertext);
-            var firstEventId = _decryptedEventIds.GetOrAdd((sessionId, index), encrypted.EventId);
+            var firstEventId = RecordDecryptedEvent(sessionId, index, encrypted.EventId);
             if (firstEventId != encrypted.EventId)
             {
                 failure = $"it replays the content of event {firstEventId}";
@@ -751,6 +753,23 @@ internal sealed partial class EncryptionEngine
         }
     }
 
+    internal string RecordDecryptedEvent(string sessionId, uint index, string eventId)
+    {
+        var key = (sessionId, index);
+        lock (_decryptedEventIdsLock)
+        {
+            if (_decryptedEventIds.Remove(key, out var existing))
+            {
+                _decryptedEventIds.Add(key, existing);
+                return existing;
+            }
+            _decryptedEventIds.Add(key, eventId);
+            if (_decryptedEventIds.Count > MaxDecryptedEventIds)
+                _decryptedEventIds.RemoveAt(0);
+            return eventId;
+        }
+    }
+
     /// <summary>
     /// Encrypts event content for a room, sharing the room key with every device of
     /// joined and invited members first. Returns the content of the m.room.encrypted event.
@@ -760,9 +779,9 @@ internal sealed partial class EncryptionEngine
         if (room.Encryption?.Algorithm != MegolmAlgorithm)
             throw new NotSupportedException(
                 $"Cannot send to room {room.RoomId.Full}: its encryption algorithm '{room.Encryption?.Algorithm}' is not supported.");
-        if (!DeviceKeysPublished)
-            throw new InvalidOperationException($"Cannot send to encrypted room {room.RoomId.Full}: encryption isn't set up on " +
-                "this device. MatrixClient.SetUpEncryptionAsync, VerifyWithRecoveryKeyAsync or RequestDeviceVerificationAsync set it up.");
+        if (State != EncryptionState.Operational)
+            throw new InvalidOperationException($"Cannot send to encrypted room {room.RoomId.Full}: this device isn't verified yet. " +
+                "MatrixClient.SetUpEncryptionAsync, VerifyWithRecoveryKeyAsync or RequestDeviceVerificationAsync set it up.");
 
         await _lock.WaitAsync(_http.CancellationToken).ConfigureAwait(false);
         try

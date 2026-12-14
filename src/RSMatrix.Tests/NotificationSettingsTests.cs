@@ -29,8 +29,8 @@ public class NotificationSettingsTests
     private static string SenderRule(string userId, bool enabled = true, string actions = "[]")
         => $"{{\"rule_id\":\"{userId}\",\"default\":false,\"enabled\":{(enabled ? "true" : "false")},\"actions\":{actions}}}";
 
-    private static string RoomRule(string roomId, string actions)
-        => $"{{\"rule_id\":\"{roomId}\",\"default\":false,\"enabled\":true,\"actions\":{actions}}}";
+    private static string RoomRule(string roomId, string actions, bool enabled = true)
+        => $"{{\"rule_id\":\"{roomId}\",\"default\":false,\"enabled\":{(enabled ? "true" : "false")},\"actions\":{actions}}}";
 
     private static string Underride(string ruleId, bool enabled, string actions)
         => $"{{\"rule_id\":\"{ruleId}\",\"default\":true,\"enabled\":{(enabled ? "true" : "false")},\"conditions\":[],\"actions\":{actions}}}";
@@ -315,6 +315,35 @@ public class NotificationSettingsTests
         await context.Client.NotificationSettings.UnmuteUserAsync(User("@noisy:example.org"));
 
         await Assert.That(context.Requests).IsEmpty();
+    }
+
+    [Test]
+    public async Task RoomMode_IgnoresDisabledRoomRules_AndMultiConditionRules()
+    {
+        using var context = new MatrixTestContext();
+        context.Send = (_, _) => Task.FromResult(MatrixTestContext.Json("{}"));
+        var scopedRule = """{"rule_id":"mute-alice-in-room","default":false,"enabled":true,"conditions":[{"kind":"event_match","key":"sender","pattern":"@alice:example.org"},{"kind":"event_match","key":"room_id","pattern":"!room:example.org"}],"actions":[]}""";
+        await context.Process(Sync(ServerDefaults(
+            overrides: scopedRule,
+            rooms: RoomRule(RoomId, """["notify"]""", enabled: false))));
+        var room = context.Room();
+
+        await Assert.That(room.NotificationMode).IsEqualTo(RoomNotificationMode.Default);
+
+        // Changing mode re-enables the disabled room rule and leaves the multi-condition override rule intact.
+        var setting = room.SetNotificationModeAsync(RoomNotificationMode.AllMessages);
+        await WaitUntil(() => context.Requests.Count == 2);
+        await context.Process(Sync(ServerDefaults(
+            overrides: scopedRule,
+            rooms: RoomRule(RoomId, """["notify",{"set_tweak":"sound","value":"default"}]""", enabled: true))));
+        await setting;
+
+        await Assert.That(context.Requests.Select(r => (r.Path, r.Body)).ToList()).IsEquivalentTo(new[]
+        {
+            (Rules + "room/%21room%3Aexample.org",
+                """{"actions":["notify",{"set_tweak":"sound","value":"default"}]}"""),
+            (Rules + "room/%21room%3Aexample.org/enabled", """{"enabled":true}"""),
+        }, TUnit.Assertions.Enums.CollectionOrdering.Matching);
     }
 
     private static async Task WaitUntil(Func<bool> condition)

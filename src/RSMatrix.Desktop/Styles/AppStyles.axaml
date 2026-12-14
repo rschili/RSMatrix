@@ -2,23 +2,8 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:controls="using:RSMatrix.Desktop.Controls">
 
-  <Style Selector="Window">
-    <Setter Property="Background" Value="{DynamicResource WindowBackgroundBrush}" />
-    <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
-    <Setter Property="FontFamily" Value="{DynamicResource ContentControlThemeFontFamily}" />
-    <Setter Property="FontSize" Value="{DynamicResource ControlContentThemeFontSize}" />
-  </Style>
-
   <Style Selector="ToolTip">
     <Setter Property="FontSize" Value="{DynamicResource FontSizeCompact}" />
-  </Style>
-
-  <Style Selector="SelectableTextBlock">
-    <Setter Property="Cursor" Value="IBeam" />
-    <Setter Property="SelectionBrush" Value="{DynamicResource TextSelectionBrush}" />
-  </Style>
-  <Style Selector="TextBox">
-    <Setter Property="SelectionBrush" Value="{DynamicResource TextSelectionBrush}" />
   </Style>
 
   <Style Selector="TextBlock.secondary, SelectableTextBlock.secondary">
@@ -107,6 +92,7 @@
   </Style>
   <Style Selector="Button.link:pressed /template/ ContentPresenter#PART_ContentPresenter">
     <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Foreground" Value="{DynamicResource LinkBrush}" />
   </Style>
 
   <!-- A clickable avatar, like the picture on the profile page -->
@@ -124,6 +110,25 @@
   </Style>
 
   <!-- Lists in a sidebar: rooms, settings categories -->
+  <Style Selector="ListBox.sidebar ListBoxItem, ListBox.spaceBar ListBoxItem">
+    <Setter Property="MinWidth" Value="0" />
+    <Setter Property="MinHeight" Value="0" />
+    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+    <Setter Property="Template">
+      <ControlTemplate>
+        <ContentPresenter Name="PART_ContentPresenter"
+                          Background="{TemplateBinding Background}"
+                          BorderBrush="{TemplateBinding BorderBrush}"
+                          BorderThickness="{TemplateBinding BorderThickness}"
+                          CornerRadius="{TemplateBinding CornerRadius}"
+                          ContentTemplate="{TemplateBinding ContentTemplate}"
+                          Content="{TemplateBinding Content}"
+                          Padding="{TemplateBinding Padding}"
+                          VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"
+                          HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}" />
+      </ControlTemplate>
+    </Setter>
+  </Style>
   <Style Selector="ListBox.sidebar">
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="Padding" Value="8,0" />
@@ -133,13 +138,14 @@
     <Setter Property="Margin" Value="0,1" />
     <Setter Property="CornerRadius" Value="8" />
   </Style>
-  <Style Selector="ListBox.sidebar ListBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+  <Style Selector="ListBox.sidebar ListBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter,
+                   ListBox.sidebar ListBoxItem:pressed /template/ ContentPresenter#PART_ContentPresenter">
     <Setter Property="Background" Value="{DynamicResource SidebarItemHoverBrush}" />
   </Style>
-  <Style Selector="ListBox.sidebar ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Background" Value="{DynamicResource SidebarItemSelectedBrush}" />
-  </Style>
-  <Style Selector="ListBox.sidebar ListBoxItem:selected:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+  <Style Selector="ListBox.sidebar ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter,
+                   ListBox.sidebar ListBoxItem:selected:not(:focus) /template/ ContentPresenter#PART_ContentPresenter,
+                   ListBox.sidebar ListBoxItem:selected:pointerover /template/ ContentPresenter#PART_ContentPresenter,
+                   ListBox.sidebar ListBoxItem:selected:pressed /template/ ContentPresenter#PART_ContentPresenter">
     <Setter Property="Background" Value="{DynamicResource SidebarItemSelectedBrush}" />
   </Style>
 
@@ -155,8 +161,11 @@
   </Style>
   <Style Selector="ListBox.spaceBar ListBoxItem /template/ ContentPresenter#PART_ContentPresenter,
                    ListBox.spaceBar ListBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter,
+                   ListBox.spaceBar ListBoxItem:pressed /template/ ContentPresenter#PART_ContentPresenter,
                    ListBox.spaceBar ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter,
-                   ListBox.spaceBar ListBoxItem:selected:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+                   ListBox.spaceBar ListBoxItem:selected:not(:focus) /template/ ContentPresenter#PART_ContentPresenter,
+                   ListBox.spaceBar ListBoxItem:selected:pointerover /template/ ContentPresenter#PART_ContentPresenter,
+                   ListBox.spaceBar ListBoxItem:selected:pressed /template/ ContentPresenter#PART_ContentPresenter">
     <Setter Property="Background" Value="Transparent" />
   </Style>
   <!-- A bar at the left edge: short on hover, tall for the selected group. -->
@@ -249,7 +258,7 @@
     <Setter Property="BorderBrush" Value="{DynamicResource TextTertiaryBrush}" />
   </Style>
   <Style Selector="RadioButton.card:checked /template/ Border#Card">
-    <Setter Property="BorderBrush" Value="{DynamicResource SystemAccentColor}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource AccentFillColorDefaultBrush}" />
   </Style>
   <Style Selector="RadioButton.card:focus-visible /template/ Border#Card">
     <Setter Property="BorderBrush" Value="{DynamicResource TextPrimaryBrush}" />
@@ -332,7 +341,7 @@
     <Setter Property="CornerRadius" Value="10" />
   </Style>
   <Style Selector="Border.composer:focus-within">
-    <Setter Property="BorderBrush" Value="{DynamicResource SystemAccentColor}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource AccentFillColorDefaultBrush}" />
   </Style>
 
   <!-- Timeline -->
@@ -393,9 +402,12 @@
   <Style Selector="Border.badge TextBlock">
     <Setter Property="FontSize" Value="{DynamicResource FontSizeSmall}" />
     <Setter Property="FontWeight" Value="SemiBold" />
-    <Setter Property="Foreground" Value="White" />
+    <Setter Property="Foreground" Value="{DynamicResource TextOnAccentFillColorPrimaryBrush}" />
     <Setter Property="HorizontalAlignment" Value="Center" />
     <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+  <Style Selector="Border.badge.mention TextBlock">
+    <Setter Property="Foreground" Value="White" />
   </Style>
   <Style Selector="Ellipse.status">
     <Setter Property="Fill" Value="{DynamicResource TextTertiaryBrush}" />
@@ -486,14 +498,14 @@
   <Style Selector="Border.message.pinned">
     <Setter Property="Background" Value="{DynamicResource MessageHoverBrush}" />
   </Style>
-  <Style Selector="Border.message.highlighted">
+  <Style Selector="Border.message.highlighted, Border.threadRoot.highlighted">
     <Setter Property="Background" Value="{DynamicResource MessageHighlightBrush}" />
   </Style>
 
   <!-- Reactions below a message -->
   <Style Selector="Button.reaction">
     <Setter Property="Background" Value="{DynamicResource ReactionBackgroundBrush}" />
-    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="{DynamicResource ControlStrokeColorDefaultBrush}" />
     <Setter Property="BorderThickness" Value="1" />
     <Setter Property="CornerRadius" Value="8" />
     <Setter Property="Padding" Value="7,1" />
@@ -535,6 +547,20 @@
     <Setter Property="Stroke" Value="{DynamicResource QuoteBarBrush}" />
     <Setter Property="StrokeThickness" Value="2" />
     <Setter Property="VerticalAlignment" Value="Bottom" />
+  </Style>
+  <Style Selector="Button.replyPreview">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="HorizontalAlignment" Value="Left" />
+    <Setter Property="HorizontalContentAlignment" Value="Left" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Button.replyPreview:pointerover /template/ ContentPresenter#PART_ContentPresenter, Button.replyPreview:pressed /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+  </Style>
+  <Style Selector="Button.replyPreview:pointerover TextBlock, Button.replyPreview.hoverCardOpen TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
   </Style>
   <Style Selector="Button.threadSummary">
     <Setter Property="Background" Value="Transparent" />

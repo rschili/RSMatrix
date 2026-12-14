@@ -80,7 +80,10 @@ internal static class SecretStorage
             return true;
         try
         {
-            var (_, expected) = EncryptZeros(key, CryptoPrimitives.FromBase64(iv));
+            var ivBytes = CryptoPrimitives.FromBase64(iv);
+            if (ivBytes.Length != 16)
+                return false;
+            var (_, expected) = EncryptZeros(key, ivBytes);
             return CryptographicOperations.FixedTimeEquals(expected, CryptoPrimitives.FromBase64(mac));
         }
         catch (FormatException)
@@ -111,10 +114,13 @@ internal static class SecretStorage
         var (aesKey, macKey) = DeriveKeys(key, secretName);
         try
         {
+            var ivBytes = CryptoPrimitives.FromBase64(iv);
+            if (ivBytes.Length != 16)
+                throw new CryptographicException($"The stored secret {secretName} has an invalid IV.");
             var data = CryptoPrimitives.FromBase64(ciphertext);
             if (!CryptographicOperations.FixedTimeEquals(CryptoPrimitives.Hmac(macKey, data), CryptoPrimitives.FromBase64(mac)))
                 throw new CryptographicException($"The stored secret {secretName} was not encrypted with this key.");
-            return Encoding.UTF8.GetString(CryptoPrimitives.AesCtr(aesKey, CryptoPrimitives.FromBase64(iv), data));
+            return Encoding.UTF8.GetString(CryptoPrimitives.AesCtr(aesKey, ivBytes, data));
         }
         catch (FormatException ex)
         {

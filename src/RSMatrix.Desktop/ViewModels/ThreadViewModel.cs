@@ -60,6 +60,26 @@ public sealed partial class ThreadViewModel : ConversationViewModel
 
     internal void RefreshTitle() => OnPropertyChanged(nameof(Title));
 
+    internal override Task JumpToMessageAsync(string eventId)
+    {
+        if (eventId == RootEventId && Root is { } root)
+        {
+            ScrollTo(root);
+            return Task.CompletedTask;
+        }
+        if (Timeline.Messages.Find(eventId) is { } loaded && Timeline.Items.Contains(loaded))
+        {
+            ScrollTo(loaded);
+            return Task.CompletedTask;
+        }
+        if ((Timeline.Messages.Find(eventId) ?? Timeline.Messages.FindLoadedTarget(eventId)) is { ThreadRootId: null })
+        {
+            Chat.SelectedConversation = Room;
+            return Room.JumpToMessageAsync(eventId);
+        }
+        return Task.CompletedTask;
+    }
+
     internal void ApplyServerUnread(ChatUnreadCount? count)
     {
         if (count is { NotificationCount: > 0 } || count is { MentionCount: > 0 })

@@ -127,7 +127,12 @@ internal static class HttpClientHelper
         => SendRequestAsync(parameters, path, HttpMethod.Get, null, cancellationToken, streamBody: true, isExpectedError);
 
     internal static CancellationTokenSource? Link(HttpClientParameters parameters, CancellationToken cancellationToken)
-        => cancellationToken.CanBeCanceled ? CancellationTokenSource.CreateLinkedTokenSource(parameters.CancellationToken, cancellationToken) : null;
+    {
+        ObjectDisposedException.ThrowIf(parameters.IsDisposed, typeof(MatrixClient));
+        return cancellationToken.CanBeCanceled
+            ? CancellationTokenSource.CreateLinkedTokenSource(parameters.CancellationToken, cancellationToken)
+            : null;
+    }
 
     private static async Task<HttpResponseMessage> SendRequestAsync(HttpClientParameters parameters, string relativePath, HttpMethod? method, HttpContent? content,
         CancellationToken cancellationToken, bool streamBody = false, Func<MatrixResponseException, bool>? isExpectedError = null)

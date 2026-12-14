@@ -8,20 +8,23 @@ namespace RSMatrix.Desktop.ViewModels;
 /// <summary>
 /// Searches and browses the public room directory of this homeserver or another one, page by page.
 /// </summary>
-public sealed partial class RoomDirectoryViewModel : ObservableObject
+public sealed partial class RoomDirectoryViewModel : ObservableObject, IDisposable
 {
     private const int PageSize = 20;
     private readonly ChatViewModel _chat;
     private readonly Action _close;
-    private CancellationTokenSource _lifetime;
+    private readonly CancellationTokenSource _lifetime;
+    private readonly CancellationToken _lifetimeToken;
     private CancellationTokenSource? _searchLifetime;
     private Func<CancellationToken, Task<ChatRoomDirectoryPage>>? _nextPage;
+    private bool _disposed;
 
     public RoomDirectoryViewModel(ChatViewModel chat, Action close)
     {
         _chat = chat;
         _close = close;
         _lifetime = CancellationTokenSource.CreateLinkedTokenSource(chat.Lifetime);
+        _lifetimeToken = _lifetime.Token;
         ServerPlaceholder = string.IsNullOrEmpty(chat.ServerName) ? "matrix.org" : chat.ServerName;
     }
 
@@ -97,9 +100,11 @@ public sealed partial class RoomDirectoryViewModel : ObservableObject
     [RelayCommand]
     public async Task SearchAsync()
     {
+        if (_disposed)
+            return;
         _searchLifetime?.Cancel();
         _searchLifetime?.Dispose();
-        _searchLifetime = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+        _searchLifetime = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeToken);
         var token = _searchLifetime.Token;
 
         IsLoading = true;
@@ -115,6 +120,8 @@ public sealed partial class RoomDirectoryViewModel : ObservableObject
             var term = string.IsNullOrWhiteSpace(Query) ? null : Query.Trim();
             var server = string.IsNullOrWhiteSpace(Server) ? null : Server.Trim();
             var page = await _chat.Session.BrowseRoomDirectoryAsync(term, server, _kind, PageSize, token);
+            if (_searchLifetime?.Token != token)
+                return;
             ApplyPage(page);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
@@ -122,7 +129,8 @@ public sealed partial class RoomDirectoryViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            ErrorText = $"Couldn't load public rooms: {ex.Message}";
+            if (_searchLifetime?.Token == token)
+                ErrorText = $"Couldn't load public rooms: {ex.Message}";
         }
         finally
         {
@@ -145,6 +153,8 @@ public sealed partial class RoomDirectoryViewModel : ObservableObject
         try
         {
             var page = await nextPage(token);
+            if (_searchLifetime?.Token != token)
+                return;
             ApplyPage(page);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
@@ -152,7 +162,8 @@ public sealed partial class RoomDirectoryViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            ErrorText = $"Couldn't load more rooms: {ex.Message}";
+            if (_searchLifetime?.Token == token)
+                ErrorText = $"Couldn't load more rooms: {ex.Message}";
         }
         finally
         {
@@ -180,11 +191,11 @@ public sealed partial class RoomDirectoryViewModel : ObservableObject
         ErrorText = null;
         try
         {
-            var joinedId = await _chat.Session.JoinRoomAsync(target, _lifetime.Token);
+            var joinedId = await _chat.Session.JoinRoomAsync(target, _lifetimeToken);
             _chat.OpenWhenJoined(joinedId);
             Close();
         }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        catch (OperationCanceledException) when (_lifetimeToken.IsCancellationRequested)
         {
         }
         catch (Exception ex)
@@ -214,12 +225,20 @@ public sealed partial class RoomDirectoryViewModel : ObservableObject
     [RelayCommand]
     private void Close()
     {
+        Dispose();
+        _close();
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+            return;
+        _disposed = true;
         _searchLifetime?.Cancel();
         _searchLifetime?.Dispose();
         _searchLifetime = null;
         _lifetime.Cancel();
         _lifetime.Dispose();
-        _close();
     }
 }
 

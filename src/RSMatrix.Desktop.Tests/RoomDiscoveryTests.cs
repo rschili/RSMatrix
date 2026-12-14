@@ -197,6 +197,55 @@ public class RoomDiscoveryTests
         await Assert.That(settings.IsKnockJoinRule).IsTrue();
     }
 
+    [Test]
+    public async Task RoomDirectory_IgnoresStaleSearchAndLoadMoreResults()
+    {
+        var firstSearch = new TaskCompletionSource<ChatRoomDirectoryPage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondSearch = new TaskCompletionSource<ChatRoomDirectoryPage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var staleLoadMore = new TaskCompletionSource<ChatRoomDirectoryPage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var thirdSearch = new TaskCompletionSource<ChatRoomDirectoryPage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var call = 0;
+        var session = new ControlledDirectorySession(_ => ++call switch
+        {
+            1 => firstSearch.Task,
+            2 => secondSearch.Task,
+            _ => thirdSearch.Task,
+        });
+        await using var chat = new ChatViewModel(session, _ => { });
+        using var directory = new RoomDirectoryViewModel(chat, () => { });
+
+        // First search is superseded before it finishes (even if it ignores cancellation and completes with a page).
+        var s1 = directory.SearchAsync();
+        var s2 = directory.SearchAsync();
+        var oldRoom = new ChatRoomPreview("!old:example.org", "Old", null, null, null, 1, ChatJoinRule.Public, false, false, false, false, false, false);
+        var newRoom = new ChatRoomPreview("!new:example.org", "New", null, null, null, 2, ChatJoinRule.Public, false, false, false, false, false, false);
+        secondSearch.SetResult(new ChatRoomDirectoryPage([newRoom], 2, HasMore: true, NextPage: _ => staleLoadMore.Task));
+        await s2;
+        firstSearch.SetResult(new ChatRoomDirectoryPage([oldRoom], 1, HasMore: false, NextPage: null));
+        await s1;
+
+        await Assert.That(directory.Entries.Select(e => e.DisplayName).ToList()).IsEquivalentTo(["New"]);
+        await Assert.That(directory.ErrorText).IsNull();
+
+        // LoadMore is superseded by a third search; a stale error from LoadMore must not clobber ErrorText.
+        var more = directory.LoadMoreAsync();
+        var s3 = directory.SearchAsync();
+        var thirdRoom = new ChatRoomPreview("!third:example.org", "Third", null, null, null, 3, ChatJoinRule.Public, false, false, false, false, false, false);
+        thirdSearch.SetResult(new ChatRoomDirectoryPage([thirdRoom], 3, HasMore: false, NextPage: null));
+        await s3;
+        staleLoadMore.SetException(new InvalidOperationException("Stale failure"));
+        await more;
+
+        await Assert.That(directory.Entries.Select(e => e.DisplayName).ToList()).IsEquivalentTo(["Third"]);
+        await Assert.That(directory.ErrorText).IsNull();
+    }
+
+    private sealed class ControlledDirectorySession(Func<CancellationToken, Task<ChatRoomDirectoryPage>> browse) : TestChatSession
+    {
+        public override Task<ChatRoomDirectoryPage> BrowseRoomDirectoryAsync(string? searchTerm, string? server, ChatRoomDirectoryKind kind,
+            int limit, CancellationToken cancellationToken) => browse(cancellationToken);
+    }
+
     private sealed class DiscoverySession : TestChatSession
     {
         public List<string> Log { get; } = [];

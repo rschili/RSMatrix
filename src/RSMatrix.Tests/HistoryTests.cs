@@ -278,6 +278,32 @@ public class HistoryTests
         await Assert.That(source).Contains("\"body\": \"grüezi\"");
         await Assert.That(source).Contains("\n");
     }
+
+    [Test]
+    public async Task GetSource_ReturnsRawJson_WhenServerReturnsNonObject()
+    {
+        using var context = new MatrixTestContext();
+        await context.Process(Sync(Text("$m", "hi")));
+        var message = context.ReadMessages().Single();
+
+        Serve(context, ("/event/%24m", "null"));
+        await Assert.That(await message.GetSourceAsync()).IsEqualTo("null");
+
+        Serve(context, ("/event/%24m", "\"unexpected\""));
+        await Assert.That(await message.GetSourceAsync()).IsEqualTo("\"unexpected\"");
+    }
+
+    [Test]
+    public async Task GetThreadMessages_RejectsBeforeFromAnotherRoom()
+    {
+        using var context = new MatrixTestContext();
+        await context.Process(Sync(Text("$m1", "hi")));
+        await context.Process("""{"next_batch":"n2","rooms":{"join":{"!other:example.org":{"timeline":{"events":["""
+            + Text("$m2", "other") + "]}}}}}");
+        var otherMessage = context.Client.Rooms.Single(r => r.RoomId.Full == "!other:example.org").LatestMessage!;
+
+        await Assert.ThrowsAsync<ArgumentException>(() => context.Room().GetThreadMessagesAsync("$root", 10, before: otherMessage));
+    }
     [Test]
     public async Task LimitedSync_StartsTheCacheOver_AndTheWalkCrossesTheGap()
     {

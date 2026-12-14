@@ -68,6 +68,27 @@ public class UploadTests
     }
 
     [Test]
+    public async Task Shrink_RejectsHugeDimensionsBeforeDecoding()
+    {
+        var png = TwoColorImage(1, 1, SKEncodedImageFormat.Png);
+        var claimsHuge = (byte[])png.Clone();
+        BinaryPrimitives.WriteInt32BigEndian(claimsHuge.AsSpan(16), 30_000);
+        BinaryPrimitives.WriteInt32BigEndian(claimsHuge.AsSpan(20), 30_000);
+        // Update IHDR CRC so Skia accepts the header.
+        var crc = 0xFFFFFFFFu;
+        foreach (var b in claimsHuge.AsSpan(12, 17))
+        {
+            crc ^= b;
+            for (var bit = 0; bit < 8; bit++)
+                crc = (crc & 1) != 0 ? (crc >> 1) ^ 0xEDB88320u : crc >> 1;
+        }
+        BinaryPrimitives.WriteUInt32BigEndian(claimsHuge.AsSpan(29), ~crc);
+
+        var error = await Assert.ThrowsAsync<InvalidDataException>(() => Task.FromResult(ImageShrinker.Shrink(claimsHuge, 1000, 1000)));
+        await Assert.That(error!.Message).Contains("30000 × 30000");
+    }
+
+    [Test]
     public async Task Shrink_KeepsTransparentImagesPng_AndNeverEnlarges()
     {
         var shrunk = ImageShrinker.Shrink(TwoColorImage(300, 200, SKEncodedImageFormat.Png, transparent: true), 2048, 2048);
