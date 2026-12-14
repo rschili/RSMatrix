@@ -87,7 +87,10 @@ test-desktop:
 appimage:
 	rm -rf $(APPDIR) $(APPIMAGE)
 	dotnet publish $(DESKTOP_PROJECT) --configuration Release --runtime linux-x64 --self-contained --output $(APPDIR)/usr/lib/rsmatrix
-	cp packaging/linux/AppRun packaging/linux/rsmatrix.desktop packaging/linux/rsmatrix.png $(APPDIR)/
+	mkdir -p $(APPDIR)/usr/share/applications $(APPDIR)/usr/share/metainfo
+	cp packaging/linux/AppRun packaging/linux/io.github.rschili.RSMatrix.desktop packaging/linux/rsmatrix.png $(APPDIR)/
+	cp packaging/linux/io.github.rschili.RSMatrix.desktop $(APPDIR)/usr/share/applications/
+	cp packaging/linux/io.github.rschili.RSMatrix.appdata.xml $(APPDIR)/usr/share/metainfo/
 	chmod -R a+rX $(APPDIR)
 	@test -x $(APPIMAGETOOL) || { curl -fL -o $(APPIMAGETOOL) https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage && chmod +x $(APPIMAGETOOL); }
 	ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 $(APPIMAGETOOL) $(APPDIR) $(APPIMAGE)

@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.rschili.RSMatrix</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>RSMatrix</name>
+  <summary>Matrix chat client</summary>
+  <description>
+    <p>RSMatrix is a text-focused chat client for the Matrix protocol. It supports end-to-end encryption with cross-signing and emoji verification, spaces, threads, replies, reactions, and file or image attachments.</p>
+  </description>
+  <launchable type="desktop-id">io.github.rschili.RSMatrix.desktop</launchable>
+  <url type="homepage">https://github.com/rschili/RSMatrix</url>
+  <url type="bugtracker">https://github.com/rschili/RSMatrix/issues</url>
+  <developer id="io.github.rschili">
+    <name>Robert Schili</name>
+  </developer>
+  <content_rating type="oars-1.1">
+    <content_attribute id="social-chat">intense</content_attribute>
+  </content_rating>
+  <screenshots>
+    <screenshot type="default">
+      <caption>Chat with replies, reactions, a thread and code</caption>
+      <image>https://raw.githubusercontent.com/rschili/RSMatrix/main/docs/images/desktop-chat.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Dark theme with the member list</caption>
+      <image>https://raw.githubusercontent.com/rschili/RSMatrix/main/docs/images/desktop-dark.png</image>
+    </screenshot>
+  </screenshots>
+</component>
