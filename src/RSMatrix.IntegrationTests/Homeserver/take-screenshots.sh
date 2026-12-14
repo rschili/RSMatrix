@@ -45,11 +45,11 @@ launch_app() {
     dotnet build "$DESKTOP_PROJECT" --nologo -v quiet
     rm -rf "$DATA_DIR"
     mkdir -p "$DATA_DIR" "$OUT_DIR"
-    # Start in Light theme with default layout and font so the first three shots are consistent.
+    # Start in Dark theme with default layout and font so the first three shots are consistent.
     cat >"$DATA_DIR/settings.json" <<'EOF'
 {
   "Appearance": {
-    "Theme": "Light"
+    "Theme": "Dark"
   }
 }
 EOF
@@ -117,12 +117,12 @@ ensure_server
 launch_app
 
 capture_shot 1 4 'desktop-chat.png' \
-    'Open Lighthouse -> General (light theme, scrolled to the bottom).'
+    'Open Lighthouse -> General (dark theme, scrolled to the bottom), open the member list, and click Maya to pin her contact card.'
 capture_shot 2 4 'desktop-thread.png' \
-    'Open the "Notes from yesterday'\''s call" thread in General.'
-capture_shot 3 4 'desktop-settings.png' \
-    'Go back to General and open App settings (Appearance page).'
-capture_shot 4 4 'desktop-dark.png' \
-    'Switch Theme to Dark and save, open Hardware, open the member list, and click Maya to pin her contact card.'
+    'Close the member list and open the "Notes from yesterday'\''s call" thread in General.'
+capture_shot 3 4 'desktop-dark.png' \
+    'Open Hardware (dark theme) and hover Jonas'\''s reply line so the reply preview card stays open during the countdown.'
+capture_shot 4 4 'desktop-settings.png' \
+    'Go back to General, open App settings, switch Theme to Light and save, then reopen App settings (Appearance page).'
 
 printf '\nDone. Updated screenshots are in %s.\n' "$OUT_DIR"

@@ -141,7 +141,7 @@ def main():
                  **{"m.mentions": {"user_ids": [sam.id]}})
 
         hardware = space_room("Hardware", "Boards, sensors and enclosures", team, "b")
-        theo.say(hardware, "The enclosure prints are done. Took a test picture at sunrise:")
+        enclosure = theo.say(hardware, "The enclosure prints are done. Took a test picture at sunrise:")
         image = sunrise_png()
         upload = theo.call("POST", "/_matrix/media/v3/upload?filename=first-light.png", raw=image,
                            content_type="image/png")
@@ -155,6 +155,7 @@ def main():
                            content_type="application/pdf")
         maya.say(hardware, "wiring-v3.pdf", msgtype="m.file", url=upload["content_uri"],
                  info={"mimetype": "application/pdf", "size": len(diagram)})
+        jonas.reply(hardware, enclosure, "Looks super clean! Did the vents line up with the new board?")
 
         general = space_room("General", "Everything about the station", team, "a")
         maya.say(general, "Morning! The new sensor boards arrived 📦")
@@ -203,8 +204,9 @@ def main():
 
         sam.call("PUT", sam.account_data_path(SEEDED_MARKER), {})
     finally:
-        for user in everyone:
-            user.logout()
+        # Leave the team members signed in so their online/away presence stays live for screenshots.
+        sam.logout()
+        bot.logout()
 
     print(f"Seeded the showcase on {seed.BASE}. Sign in as @sam:{SERVER} with password {PASSWORD}.")
 
