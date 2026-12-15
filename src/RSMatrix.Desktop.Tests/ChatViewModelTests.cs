@@ -488,8 +488,8 @@ public class ChatViewModelTests
         secondRoom.Update(room2 with { ExplicitName = "After leave", Name = "After leave" });
         await Assert.That(secondChanged).IsFalse();
 
-        // Open directory and preview dialogs, then dispose twice without throwing.
-        chat.OpenRoomDirectoryCommand.Execute(null);
+        // Open Manage rooms and preview dialogs, then dispose twice without throwing.
+        chat.OpenManageRoomsCommand.Execute(null);
         chat.OpenRoomPreview("#test:example.org");
         await chat.DisposeAsync();
         await chat.DisposeAsync();

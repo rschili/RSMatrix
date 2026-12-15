@@ -80,7 +80,7 @@ public class RoomDiscoveryTests
     }
 
     [Test]
-    public async Task KnockedRooms_ShowInRoomList_OpenPreviewOnClick_AndCanBeCancelled()
+    public async Task KnockedRooms_StayOutOfSidebar_ShowInManageRoomsInvites_AndCanBeCancelled()
     {
         var session = new DiscoverySession();
         await using var chat = new ChatViewModel(session, _ => { });
@@ -91,23 +91,50 @@ public class RoomDiscoveryTests
             new ChatKnockedRoom("!club:example.org", "Club", "Members only", null, "#club:example.org", IsEncrypted: true, IsSpace: false),
         ]));
 
-        var knocked = chat.SidebarEntries.OfType<KnockedRoomViewModel>().Single();
-        await Assert.That(knocked.Name).IsEqualTo("Club");
+        // Sidebar stays limited to active rooms.
+        await Assert.That(chat.SidebarEntries.OfType<RoomViewModel>().Select(r => r.RoomId)).IsEquivalentTo([Lounge.RoomId]);
+        await Assert.That(chat.SidebarEntries.Count).IsEqualTo(1);
 
-        // Clicking opens the preview with Cancel request, without leaving the current conversation.
-        chat.SelectedSidebarEntry = knocked;
-        await Assert.That(chat.SelectedConversation?.Room.RoomId).IsEqualTo(Lounge.RoomId);
-        await Assert.That(chat.RoomPreview?.CanCancelKnock).IsTrue();
-        chat.RoomPreview!.CloseCommand.Execute(null);
+        chat.OpenManageRooms(ManageRoomsPage.Invites);
+        var manage = chat.ManageRooms!;
+        var sent = manage.SentRequests.Single();
+        await Assert.That(sent.Name).IsEqualTo("Club");
+        await Assert.That(sent.Address).IsEqualTo("#club:example.org");
 
-        // Context menu "Cancel request…" asks confirmation and withdraws the knock.
-        knocked.AskToCancelRequestCommand.Execute(null);
-        await Assert.That(chat.Question?.Title).IsEqualTo("Cancel request to join Club?");
-        await chat.AnswerCommand.ExecuteAsync(Choice(chat, "Cancel request"));
+        await sent.CancelRequestCommand.ExecuteAsync(null);
         await Assert.That(session.Log).IsEquivalentTo(["withdraw !club:example.org"]);
+        await Assert.That(manage.SentRequests).IsEmpty();
+    }
 
-        chat.Apply(new KnockedRoomsChanged([]));
-        await Assert.That(chat.SidebarEntries.OfType<KnockedRoomViewModel>()).IsEmpty();
+    [Test]
+    public async Task SkippedJoinRequests_ShowRoomBanner_AndCanBeAnsweredInRoomSettings()
+    {
+        var session = new DiscoverySession();
+        await using var chat = new ChatViewModel(session, _ => { });
+        chat.Apply(new RoomJoined(Lounge with { JoinRule = ChatJoinRule.Knock }, null));
+        var room = chat.Rooms.Single();
+        chat.SelectedConversation = room;
+
+        chat.Apply(new JoinRequestReceived(Lounge.RoomId, "Lounge", Bob, "Let me in"));
+        await Assert.That(chat.Question?.Title).IsEqualTo("Bob asks to join Lounge");
+        await chat.AnswerCommand.ExecuteAsync(Choice(chat, "Later"));
+
+        await Assert.That(room.ShowJoinRequestBanner).IsTrue();
+        await Assert.That(room.JoinRequestBannerText).IsEqualTo("Bob asked to join this room.");
+
+        room.ReviewJoinRequestsCommand.Execute(null);
+        var settings = chat.RoomSettings!;
+        await settings.LoadAsync();
+        await Assert.That(settings.SelectedPageIndex).IsEqualTo((int)RoomSettingsPage.JoinRequests);
+        await Assert.That(settings.ShowJoinRequestsPage).IsTrue();
+        var row = settings.JoinRequests.Single();
+        await Assert.That(row.User.UserId).IsEqualTo(Bob.UserId);
+        await Assert.That(row.Reason).IsEqualTo("Let me in");
+
+        await row.AcceptCommand.ExecuteAsync(null);
+        await Assert.That(session.Log).IsEquivalentTo(["accept-join !lounge:example.org @bob:example.org"]);
+        await Assert.That(settings.JoinRequests).IsEmpty();
+        await Assert.That(room.ShowJoinRequestBanner).IsFalse();
     }
 
     [Test]
@@ -142,34 +169,45 @@ public class RoomDiscoveryTests
         var roomB = new ChatRoomPreview("!b:example.org", "Beta", "Ask to join", null, "#beta:example.org", 4,
             ChatJoinRule.Knock, IsSpace: true, IsWorldReadable: false, IsEncrypted: null,
             IsJoined: false, IsKnocked: false, CanJoinRestricted: false);
+        var roomC = new ChatRoomPreview("!c:example.org", "Club", "Already knocked", null, "#club:example.org", 6,
+            ChatJoinRule.Knock, IsSpace: false, IsWorldReadable: false, IsEncrypted: null,
+            IsJoined: false, IsKnocked: true, CanJoinRestricted: false);
 
         var session = new DiscoverySession
         {
             DirectoryPages =
             [
-                new ChatRoomDirectoryPage([roomA], TotalEstimate: 2, HasMore: true, NextPage: null),
-                new ChatRoomDirectoryPage([roomB], TotalEstimate: 2, HasMore: false, NextPage: null),
+                new ChatRoomDirectoryPage([roomA], TotalEstimate: 3, HasMore: true, NextPage: null),
+                new ChatRoomDirectoryPage([roomB, roomC], TotalEstimate: 3, HasMore: false, NextPage: null),
             ],
         };
         await using var chat = new ChatViewModel(session, _ => { });
 
-        chat.OpenRoomDirectoryCommand.Execute(null);
-        var directory = chat.RoomDirectory!;
-        await directory.SearchAsync();
+        chat.OpenManageRooms(ManageRoomsPage.JoinRooms);
+        var manage = chat.ManageRooms!;
+        await manage.SearchPublicRoomsAsync();
 
-        await Assert.That(directory.Entries.Count).IsEqualTo(1);
-        await Assert.That(directory.Entries[0].ActionText).IsEqualTo("Join");
-        await Assert.That(directory.HasMore).IsTrue();
-        await Assert.That(directory.SummaryText).IsEqualTo("About 2 rooms");
+        await Assert.That(manage.PublicEntries.Count).IsEqualTo(1);
+        await Assert.That(manage.PublicEntries[0].ActionText).IsEqualTo("Join");
+        await Assert.That(manage.HasMorePublicRooms).IsTrue();
+        await Assert.That(manage.PublicSummaryText).IsEqualTo("About 3 rooms");
 
-        await directory.LoadMoreAsync();
-        await Assert.That(directory.Entries.Count).IsEqualTo(2);
-        await Assert.That(directory.Entries[1].ActionText).IsEqualTo("Ask to join…");
-        await Assert.That(directory.HasMore).IsFalse();
+        await manage.LoadMorePublicRoomsAsync();
+        await Assert.That(manage.PublicEntries.Count).IsEqualTo(3);
+        await Assert.That(manage.PublicEntries[1].ActionText).IsEqualTo("Ask to join…");
+        await Assert.That(manage.PublicEntries[2].ShowPendingBadge).IsTrue();
+        await Assert.That(manage.PublicEntries[2].ActionText).IsEqualTo("Cancel request");
+        await Assert.That(manage.HasMorePublicRooms).IsFalse();
 
-        // Acting on a knock entry opens its preview dialog.
-        await directory.Entries[1].ActCommand.ExecuteAsync(null);
-        await Assert.That(chat.RoomDirectory).IsNull();
+        // Acting on a pending knock entry withdraws the knock in place.
+        await manage.PublicEntries[2].ActCommand.ExecuteAsync(null);
+        await Assert.That(session.Log).IsEquivalentTo(["withdraw !c:example.org"]);
+        await Assert.That(manage.PublicEntries[2].ShowPendingBadge).IsFalse();
+        await Assert.That(manage.PublicEntries[2].ActionText).IsEqualTo("Ask to join…");
+
+        // Acting on a knock entry opens its preview dialog on top of Manage rooms.
+        await manage.PublicEntries[1].ActCommand.ExecuteAsync(null);
+        await Assert.That(chat.ManageRooms).IsNotNull();
         await Assert.That(chat.RoomPreview?.DisplayName).IsEqualTo("Beta");
         await Assert.That(chat.RoomPreview?.CanKnock).IsTrue();
     }
@@ -212,11 +250,11 @@ public class RoomDiscoveryTests
             _ => thirdSearch.Task,
         });
         await using var chat = new ChatViewModel(session, _ => { });
-        using var directory = new RoomDirectoryViewModel(chat, () => { });
+        using var manage = new ManageRoomsViewModel(chat, () => { });
 
         // First search is superseded before it finishes (even if it ignores cancellation and completes with a page).
-        var s1 = directory.SearchAsync();
-        var s2 = directory.SearchAsync();
+        var s1 = manage.SearchPublicRoomsAsync();
+        var s2 = manage.SearchPublicRoomsAsync();
         var oldRoom = new ChatRoomPreview("!old:example.org", "Old", null, null, null, 1, ChatJoinRule.Public, false, false, false, false, false, false);
         var newRoom = new ChatRoomPreview("!new:example.org", "New", null, null, null, 2, ChatJoinRule.Public, false, false, false, false, false, false);
         secondSearch.SetResult(new ChatRoomDirectoryPage([newRoom], 2, HasMore: true, NextPage: _ => staleLoadMore.Task));
@@ -224,20 +262,20 @@ public class RoomDiscoveryTests
         firstSearch.SetResult(new ChatRoomDirectoryPage([oldRoom], 1, HasMore: false, NextPage: null));
         await s1;
 
-        await Assert.That(directory.Entries.Select(e => e.DisplayName).ToList()).IsEquivalentTo(["New"]);
-        await Assert.That(directory.ErrorText).IsNull();
+        await Assert.That(manage.PublicEntries.Select(e => e.DisplayName).ToList()).IsEquivalentTo(["New"]);
+        await Assert.That(manage.PublicRoomsError).IsNull();
 
-        // LoadMore is superseded by a third search; a stale error from LoadMore must not clobber ErrorText.
-        var more = directory.LoadMoreAsync();
-        var s3 = directory.SearchAsync();
+        // LoadMore is superseded by a third search; a stale error from LoadMore must not clobber PublicRoomsError.
+        var more = manage.LoadMorePublicRoomsAsync();
+        var s3 = manage.SearchPublicRoomsAsync();
         var thirdRoom = new ChatRoomPreview("!third:example.org", "Third", null, null, null, 3, ChatJoinRule.Public, false, false, false, false, false, false);
         thirdSearch.SetResult(new ChatRoomDirectoryPage([thirdRoom], 3, HasMore: false, NextPage: null));
         await s3;
         staleLoadMore.SetException(new InvalidOperationException("Stale failure"));
         await more;
 
-        await Assert.That(directory.Entries.Select(e => e.DisplayName).ToList()).IsEquivalentTo(["Third"]);
-        await Assert.That(directory.ErrorText).IsNull();
+        await Assert.That(manage.PublicEntries.Select(e => e.DisplayName).ToList()).IsEquivalentTo(["Third"]);
+        await Assert.That(manage.PublicRoomsError).IsNull();
     }
 
     private sealed class ControlledDirectorySession(Func<CancellationToken, Task<ChatRoomDirectoryPage>> browse) : TestChatSession

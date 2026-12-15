@@ -131,15 +131,6 @@ public sealed partial class SubspaceHeaderViewModel : ObservableObject
     private void ToggleCollapse() => _chat.ToggleSubspaceCollapsed(SpaceId);
 
     [RelayCommand]
-    private void CreateRoom() => _chat.AskToCreateRoomInSpace(SpaceId);
-
-    [RelayCommand]
-    private void CreateSubspace() => _chat.AskToCreateSpace(ParentSpaceIdOverride: SpaceId);
-
-    [RelayCommand]
-    private void BrowseRooms() => _chat.OpenSpaceDirectory(SpaceId);
-
-    [RelayCommand]
     private void Invite() => _chat.AskToInviteToSpace(SpaceId);
 
     [RelayCommand]

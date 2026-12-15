@@ -68,35 +68,52 @@ public class SpaceAndThreadTests
     }
 
     [Test]
-    public async Task SpaceSettings_AddsAndRemovesChildren_AndUpdatesOnSpacesChanged()
+    public async Task ManageRooms_MyRooms_ShowsTreeExcludesDmsAndAddsSpaceChildren()
     {
         var session = new SpaceThreadSession();
         await using var chat = new ChatViewModel(session, _ => { });
         chat.Apply(new RoomJoined(new ChatRoomInfo("!a:example.org", "Alpha", false, false), null));
         chat.Apply(new RoomJoined(new ChatRoomInfo("!b:example.org", "Beta", false, false), null));
+        chat.Apply(new RoomJoined(new ChatRoomInfo("!dm:example.org", "Alice", false, IsDirect: true), null));
         chat.Apply(new SpacesChanged([
             new ChatSpaceInfo("!space:example.org", "Team", null, ["!a:example.org"]),
         ]));
         chat.Apply(new ConnectionChanged(ConnectionState.Online, null));
 
-        chat.OpenSpaceSettings("!space:example.org");
-        var settings = chat.RoomSettings!;
-        await Assert.That(settings.IsSpace).IsTrue();
-        await Assert.That(settings.SpaceChildren.Select(c => c.RoomId)).IsEquivalentTo(["!a:example.org"]);
-        await Assert.That(settings.AvailableRoomsToAdd.Select(c => c.RoomId)).IsEquivalentTo(["!b:example.org"]);
+        chat.OpenManageRoomsCommand.Execute(null);
+        var manage = chat.ManageRooms!;
+        await Assert.That(manage.SpaceTreeEntries.Select(e => (e.RoomId, e.Depth, e.IsSpace)))
+            .IsEquivalentTo([("!space:example.org", 0, true), ("!a:example.org", 1, false)],
+                TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        // Standalone rooms list omits direct messages and rooms already in spaces.
+        await Assert.That(manage.StandaloneRooms.Select(e => e.RoomId)).IsEquivalentTo(["!b:example.org"]);
 
-        await settings.AddSpaceChildCommand.ExecuteAsync(null);
+        // Collapsing the space hides its child row without moving the child to StandaloneRooms.
+        manage.SpaceTreeEntries[0].ToggleExpandCommand.Execute(null);
+        await Assert.That(manage.SpaceTreeEntries.Select(e => e.RoomId)).IsEquivalentTo(["!space:example.org"]);
+        await Assert.That(manage.StandaloneRooms.Select(e => e.RoomId)).IsEquivalentTo(["!b:example.org"]);
+        manage.SpaceTreeEntries[0].ToggleExpandCommand.Execute(null);
+
+        // Adding an existing room to the space uses the inline picker.
+        manage.SpaceTreeEntries[0].AddExistingRoomCommand.Execute(null);
+        await Assert.That(manage.IsAddingToSpace).IsTrue();
+        await Assert.That(manage.AvailableRoomsToAdd.Select(c => c.RoomId)).IsEquivalentTo(["!b:example.org"]);
+        await manage.ConfirmAddToSpaceCommand.ExecuteAsync(null);
         await Assert.That(session.Log).Contains("add-child !space:example.org !b:example.org");
+        await Assert.That(manage.IsAddingToSpace).IsFalse();
 
-        // Live sync update refreshes the open Space settings dialog.
+        // Live sync update refreshes the open Manage rooms tree.
         chat.Apply(new SpacesChanged([
             new ChatSpaceInfo("!space:example.org", "Team", null, ["!a:example.org", "!b:example.org"]),
         ]));
-        await Assert.That(settings.SpaceChildren.Select(c => c.RoomId)).IsEquivalentTo(["!a:example.org", "!b:example.org"]);
+        await Assert.That(manage.SpaceTreeEntries.Select(e => e.RoomId))
+            .IsEquivalentTo(["!space:example.org", "!a:example.org", "!b:example.org"],
+                TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        await Assert.That(manage.StandaloneRooms).IsEmpty();
     }
 
     [Test]
-    public async Task SpaceDirectory_LoadsPagesAndJoinsSuggestedRooms()
+    public async Task ManageRooms_Discover_LoadsSpacePagesAndJoinsSuggestedRooms()
     {
         var session = new SpaceThreadSession();
         var suggestedPreview = new ChatRoomPreview("!r1:example.org", "General", "Chat", null, null, 5,
@@ -118,74 +135,66 @@ public class SpaceAndThreadTests
         chat.Apply(new SpacesChanged([new ChatSpaceInfo("!space:example.org", "Team", null, [])]));
         chat.Apply(new ConnectionChanged(ConnectionState.Online, null));
 
-        chat.OpenSpaceDirectory("!space:example.org", afterJoin: true);
-        var dialog = chat.SpaceDirectory!;
-        await dialog.LoadAsync();
-        await Assert.That(dialog.Entries.Count).IsEqualTo(1);
-        await Assert.That(dialog.CanJoinSuggested).IsTrue();
-        await Assert.That(dialog.CanLoadMore).IsTrue();
+        chat.OpenManageRooms(ManageRoomsPage.JoinRooms);
+        var manage = chat.ManageRooms!;
+        await manage.LoadSpaceRoomsAsync();
 
-        await dialog.LoadMoreAsync();
-        await Assert.That(dialog.Entries.Count).IsEqualTo(2);
-        await Assert.That(dialog.CanLoadMore).IsFalse();
+        await Assert.That(manage.SpaceEntries.Count).IsEqualTo(1);
+        await Assert.That(manage.SpaceEntries[0].SpaceLabel).IsEqualTo("In Team");
+        await Assert.That(manage.CanJoinSuggested).IsTrue();
+        await Assert.That(manage.CanLoadMoreSpaceRooms).IsTrue();
 
-        await dialog.JoinSuggestedAsync();
+        await manage.LoadMoreSpaceRoomsAsync();
+        await Assert.That(manage.SpaceEntries.Count).IsEqualTo(2);
+        await Assert.That(manage.CanLoadMoreSpaceRooms).IsFalse();
+
+        await manage.JoinSuggestedAsync();
         await Assert.That(session.Log).IsEquivalentTo(["join-entry !r1:example.org"]);
-        await Assert.That(dialog.Entries[0].IsJoined).IsTrue();
-        await Assert.That(dialog.Entries[1].IsJoined).IsFalse();
+        await Assert.That(manage.SpaceEntries[0].IsJoined).IsTrue();
+        await Assert.That(manage.SpaceEntries[0].ActionText).IsEqualTo("Open");
+        await Assert.That(manage.SpaceEntries[1].IsJoined).IsFalse();
     }
 
     [Test]
-    public async Task SpaceDirectory_MarksReplacedUpgradedAndJoinedRooms()
+    public async Task ManageRooms_Discover_FiltersJoinedAndReplacedRooms_AndMarksUpgradedAndPending()
     {
         var session = new SpaceThreadSession();
-        static ChatRoomPreview Preview(string id, string name, bool isSpace = false, bool isJoined = true) => new(
-            id, name, null, null, null, 5, ChatJoinRule.Public, IsSpace: isSpace, IsWorldReadable: false,
-            IsEncrypted: false, IsJoined: isJoined, IsKnocked: false, CanJoinRestricted: false);
+        static ChatRoomPreview Preview(string id, string name, bool isSpace = false, bool isJoined = false, bool isKnocked = false,
+            ChatJoinRule rule = ChatJoinRule.Public) => new(
+            id, name, null, null, null, 5, rule, IsSpace: isSpace, IsWorldReadable: false,
+            IsEncrypted: false, IsJoined: isJoined, IsKnocked: isKnocked, CanJoinRestricted: false);
 
         session.SpacePages.Add(new ChatSpaceDirectoryPage([
-            new ChatSpaceDirectoryEntry(Preview("!old:example.org", "General"), "!space:example.org", IsSuggested: true, IsJoined: true,
+            new ChatSpaceDirectoryEntry(Preview("!old:example.org", "General", isJoined: true), "!space:example.org", IsSuggested: true, IsJoined: true,
                 ["example.org"], _ => Task.FromResult("!old:example.org"), ReplacementRoomId: "!new:example.org", IsReplaced: true),
-            new ChatSpaceDirectoryEntry(Preview("!new:example.org", "General"), "!space:example.org", IsSuggested: false, IsJoined: true,
-                ["example.org"], _ => Task.FromResult("!new:example.org")),
-            new ChatSpaceDirectoryEntry(Preview("!up:example.org", "Legacy"), "!space:example.org", IsSuggested: false, IsJoined: true,
+            new ChatSpaceDirectoryEntry(Preview("!joined:example.org", "Already In", isJoined: true), "!space:example.org", IsSuggested: false, IsJoined: true,
+                ["example.org"], _ => Task.FromResult("!joined:example.org")),
+            new ChatSpaceDirectoryEntry(Preview("!up:example.org", "Legacy"), "!space:example.org", IsSuggested: false, IsJoined: false,
                 ["example.org"], _ => Task.FromResult("!up:example.org"), ReplacementRoomId: "!next:example.org", IsReplaced: false),
-            new ChatSpaceDirectoryEntry(Preview("!sub:example.org", "Sub", isSpace: true), "!space:example.org", IsSuggested: false, IsJoined: true,
-                ["example.org"], _ => Task.FromResult("!sub:example.org")),
+            new ChatSpaceDirectoryEntry(Preview("!knock:example.org", "Club", isKnocked: true, rule: ChatJoinRule.Knock), "!space:example.org",
+                IsSuggested: false, IsJoined: false, ["example.org"], _ => Task.FromResult("!knock:example.org")),
         ], HasMore: false, NextPage: null));
 
         await using var chat = new ChatViewModel(session, _ => { });
         chat.Apply(new SpacesChanged([new ChatSpaceInfo("!space:example.org", "Team", null, [])]));
         chat.Apply(new ConnectionChanged(ConnectionState.Online, null));
 
-        chat.OpenSpaceDirectory("!space:example.org");
-        var dialog = chat.SpaceDirectory!;
-        await dialog.LoadAsync();
+        chat.OpenManageRooms(ManageRoomsPage.JoinRooms);
+        var manage = chat.ManageRooms!;
+        await manage.LoadSpaceRoomsAsync();
 
-        var replaced = dialog.Entries[0];
-        await Assert.That(replaced.IsReplaced).IsTrue();
-        await Assert.That(replaced.IsUpgraded).IsFalse();
-        await Assert.That(replaced.ShowJoinedBadge).IsFalse();
-        await Assert.That(replaced.ShowActionButton).IsFalse();
-        await Assert.That(replaced.CanAct).IsFalse();
+        var entries = manage.SpaceEntries;
+        await Assert.That(entries.Select(e => e.RoomId))
+            .IsEquivalentTo(["!up:example.org", "!knock:example.org"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
 
-        var active = dialog.Entries[1];
-        await Assert.That(active.IsReplaced).IsFalse();
-        await Assert.That(active.ShowJoinedBadge).IsTrue();
-        await Assert.That(active.ShowActionButton).IsTrue();
-        await Assert.That(active.ActionText).IsEqualTo("Open");
-
-        var upgraded = dialog.Entries[2];
-        await Assert.That(upgraded.IsReplaced).IsFalse();
+        var upgraded = entries[0];
         await Assert.That(upgraded.IsUpgraded).IsTrue();
-        await Assert.That(upgraded.ShowJoinedBadge).IsTrue();
-        await Assert.That(upgraded.ShowActionButton).IsTrue();
-        await Assert.That(upgraded.ActionText).IsEqualTo("Open");
+        await Assert.That(upgraded.ActionText).IsEqualTo("Join");
 
-        var joinedSubspace = dialog.Entries[3];
-        await Assert.That(joinedSubspace.ShowJoinedBadge).IsTrue();
-        await Assert.That(joinedSubspace.ShowActionButton).IsFalse();
-        await Assert.That(joinedSubspace.CanAct).IsFalse();
+        var pending = entries[1];
+        await Assert.That(pending.ShowPendingBadge).IsTrue();
+        await Assert.That(pending.ActionText).IsEqualTo("Cancel request");
+        await Assert.That(pending.CanAct).IsTrue();
     }
 
     [Test]

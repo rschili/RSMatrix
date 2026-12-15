@@ -30,7 +30,7 @@ public class RoomManagementTests
         var session = new RoomManagementSession();
         await using var chat = new ChatViewModel(session, _ => { });
 
-        chat.AskToCreateRoomCommand.Execute(null);
+        chat.OpenCreateRoomDialog();
         var dialog = chat.CreateRoom!;
         await Assert.That(dialog.CreateCommand.CanExecute(null)).IsFalse();
         await Assert.That(dialog.IsPrivate).IsTrue();
@@ -70,7 +70,7 @@ public class RoomManagementTests
         var session = new RoomManagementSession();
         await using var chat = new ChatViewModel(session, _ => { });
 
-        chat.AskToCreateRoomCommand.Execute(null);
+        chat.OpenCreateRoomDialog();
         var dialog = chat.CreateRoom!;
         await Assert.That(dialog.ShowEncryptionOption).IsTrue();
         await Assert.That(dialog.IsEncrypted).IsTrue();
@@ -85,7 +85,7 @@ public class RoomManagementTests
         await Assert.That(session.CreatedRequest!.IsEncrypted).IsTrue();
 
         // Can opt out for a private room.
-        chat.AskToCreateRoomCommand.Execute(null);
+        chat.OpenCreateRoomDialog();
         dialog = chat.CreateRoom!;
         dialog.Name = "Plain";
         dialog.IsEncrypted = false;
@@ -103,7 +103,7 @@ public class RoomManagementTests
         var session = new RoomManagementSession { FailCreate = new InvalidOperationException("That room address is already taken.") };
         await using var chat = new ChatViewModel(session, _ => { });
 
-        chat.AskToCreateRoomCommand.Execute(null);
+        chat.OpenCreateRoomDialog();
         var dialog = chat.CreateRoom!;
         dialog.Name = "Design";
         dialog.IsPublic = true;

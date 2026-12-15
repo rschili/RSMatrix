@@ -27,58 +27,62 @@
 
     <!-- Space bar -->
     <Border Background="{DynamicResource SidebarBackgroundBrush}" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,1,0">
-      <ListBox Classes="spaceBar" ItemsSource="{Binding RoomGroups}" SelectedItem="{Binding SelectedRoomGroup}">
-        <ListBox.ItemTemplate>
-          <DataTemplate DataType="vm:RoomGroupViewModel">
-            <Panel Width="40" Height="40" Background="Transparent" ToolTip.Tip="{Binding Name}" ToolTip.Placement="Right">
-              <Panel.ContextMenu>
-                <ContextMenu>
-                  <MenuItem Header="Mark as read"
-                            Command="{Binding $parent[views:ChatView].((vm:ChatViewModel)DataContext).MarkGroupAsReadCommand}"
-                            CommandParameter="{Binding}"
-                            IsEnabled="{Binding CanMarkAsRead}" />
-                  <Separator IsVisible="{Binding IsSpace}" />
-                  <MenuItem Header="Browse rooms…"
-                            Command="{Binding $parent[views:ChatView].((vm:ChatViewModel)DataContext).BrowseSpaceCommand}"
-                            CommandParameter="{Binding}"
-                            IsVisible="{Binding IsSpace}" />
-                  <MenuItem Header="Create room…"
-                            Command="{Binding $parent[views:ChatView].((vm:ChatViewModel)DataContext).CreateRoomInSpaceCommand}"
-                            CommandParameter="{Binding}"
-                            IsVisible="{Binding CanManageChildren}" />
-                  <MenuItem Header="Create subspace…"
-                            Command="{Binding $parent[views:ChatView].((vm:ChatViewModel)DataContext).CreateSubspaceCommand}"
-                            CommandParameter="{Binding}"
-                            IsVisible="{Binding CanManageChildren}" />
-                  <MenuItem Header="Invite…"
-                            Command="{Binding $parent[views:ChatView].((vm:ChatViewModel)DataContext).InviteToSpaceCommand}"
-                            CommandParameter="{Binding}"
-                            IsVisible="{Binding CanInvite}" />
-                  <Separator IsVisible="{Binding IsSpace}" />
-                  <MenuItem Header="Space settings…"
-                            Command="{Binding $parent[views:ChatView].((vm:ChatViewModel)DataContext).OpenSpaceSettingsForGroupCommand}"
-                            CommandParameter="{Binding}"
-                            IsVisible="{Binding IsSpace}" />
-                  <MenuItem Header="Leave space…"
-                            Command="{Binding $parent[views:ChatView].((vm:ChatViewModel)DataContext).LeaveSpaceForGroupCommand}"
-                            CommandParameter="{Binding}"
-                            IsVisible="{Binding IsSpace}" />
-                </ContextMenu>
-              </Panel.ContextMenu>
-              <Border Classes="groupMarker" />
-              <controls:AvatarView IsSquare="True" IsVisible="{Binding IsSpace}"
-                                   DisplayName="{Binding Name}" ColorSeed="{Binding Id}" AvatarUrl="{Binding AvatarUrl}" />
-              <Border Classes="roomGroupIcon" IsVisible="{Binding !IsSpace}">
-                <Panel>
-                  <Path Classes="icon" Data="{StaticResource DirectMessagesIcon}" IsVisible="{Binding IsDirectMessages}" />
-                  <Path Classes="icon" Data="{StaticResource RoomsIcon}" IsVisible="{Binding IsRoomsWithoutSpace}" />
-                </Panel>
+      <DockPanel>
+        <StackPanel DockPanel.Dock="Bottom">
+          <Border Height="1" Margin="14,0" Background="{DynamicResource DividerBrush}" />
+          <Button Classes="spaceBarAction" Classes.active="{Binding IsManageRoomsOpen}"
+                  Command="{Binding OpenManageRoomsCommand}"
+                  ToolTip.Tip="Manage rooms" ToolTip.Placement="Right">
+            <Panel Width="40" Height="40">
+              <Border Classes="roomGroupIcon">
+                <Path Classes="icon" Data="{StaticResource ManageRoomsIcon}" />
               </Border>
-              <Ellipse Classes="unreadDot" IsVisible="{Binding HasUnread}" />
+              <Ellipse Classes="unreadDot" IsVisible="{Binding HasPendingInvites}" />
             </Panel>
-          </DataTemplate>
-        </ListBox.ItemTemplate>
-      </ListBox>
+          </Button>
+        </StackPanel>
+
+        <ListBox Classes="spaceBar" ItemsSource="{Binding RoomGroups}" SelectedItem="{Binding SelectedRoomGroup}">
+          <ListBox.ItemTemplate>
+            <DataTemplate DataType="vm:RoomGroupViewModel">
+              <Panel Width="40" Height="40" Background="Transparent" ToolTip.Tip="{Binding Name}" ToolTip.Placement="Right">
+                <Panel.ContextMenu>
+                  <ContextMenu>
+                    <MenuItem Header="Mark as read"
+                              Command="{Binding $parent[views:ChatView].((vm:ChatViewModel)DataContext).MarkGroupAsReadCommand}"
+                              CommandParameter="{Binding}"
+                              IsEnabled="{Binding CanMarkAsRead}" />
+                    <Separator IsVisible="{Binding IsSpace}" />
+                    <MenuItem Header="Invite…"
+                              Command="{Binding $parent[views:ChatView].((vm:ChatViewModel)DataContext).InviteToSpaceCommand}"
+                              CommandParameter="{Binding}"
+                              IsVisible="{Binding IsSpace}"
+                              IsEnabled="{Binding CanInvite}" />
+                    <MenuItem Header="Space settings…"
+                              Command="{Binding $parent[views:ChatView].((vm:ChatViewModel)DataContext).OpenSpaceSettingsForGroupCommand}"
+                              CommandParameter="{Binding}"
+                              IsVisible="{Binding IsSpace}" />
+                    <MenuItem Header="Leave space…"
+                              Command="{Binding $parent[views:ChatView].((vm:ChatViewModel)DataContext).LeaveSpaceForGroupCommand}"
+                              CommandParameter="{Binding}"
+                              IsVisible="{Binding IsSpace}" />
+                  </ContextMenu>
+                </Panel.ContextMenu>
+                <Border Classes="groupMarker" />
+                <controls:AvatarView IsSquare="True" IsVisible="{Binding IsSpace}"
+                                     DisplayName="{Binding Name}" ColorSeed="{Binding Id}" AvatarUrl="{Binding AvatarUrl}" />
+                <Border Classes="roomGroupIcon" IsVisible="{Binding !IsSpace}">
+                  <Panel>
+                    <Path Classes="icon" Data="{StaticResource DirectMessagesIcon}" IsVisible="{Binding IsDirectMessages}" />
+                    <Path Classes="icon" Data="{StaticResource RoomsIcon}" IsVisible="{Binding IsRoomsWithoutSpace}" />
+                  </Panel>
+                </Border>
+                <Ellipse Classes="unreadDot" IsVisible="{Binding HasUnread}" />
+              </Panel>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+      </DockPanel>
     </Border>
 
     <!-- Room list -->
@@ -87,27 +91,11 @@
       <DockPanel>
         <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="20,18,12,10">
           <TextBlock Classes="title" Text="{Binding SelectedRoomGroup.Name, FallbackValue=Rooms}" TextTrimming="CharacterEllipsis" />
-          <Button Grid.Column="1" Classes="icon" Padding="4" Margin="6,-4,0,-4" ToolTip.Tip="Start a chat or join a room">
+          <Button Grid.Column="1" Classes="icon" Padding="4" Margin="6,-4,0,-4"
+                  Command="{Binding AskToOpenDirectChatCommand}"
+                  IsVisible="{Binding SelectedRoomGroup.IsDirectMessages, FallbackValue=False}"
+                  ToolTip.Tip="New direct message">
             <Path Classes="icon" Width="14" Height="14" Data="{StaticResource AddIcon}" />
-            <Button.Flyout>
-              <MenuFlyout Placement="BottomEdgeAlignedRight">
-                <MenuItem Header="New direct message…" Command="{Binding AskToOpenDirectChatCommand}" />
-                <MenuItem Header="Create room…" Command="{Binding AskToCreateRoomCommand}" />
-                <MenuItem Header="Create subspace…" Command="{Binding CreateSubspaceInSelectedCommand}"
-                          IsVisible="{Binding SelectedRoomGroup.CanManageChildren, FallbackValue=False}" />
-                <MenuItem Header="Create space…" Command="{Binding AskToCreateSpaceCommand}" />
-                <Separator />
-                <MenuItem Header="Browse rooms in space…" Command="{Binding BrowseSelectedSpaceCommand}"
-                          IsVisible="{Binding SelectedRoomGroup.IsSpace, FallbackValue=False}" />
-                <MenuItem Header="Join room…" Command="{Binding AskToJoinRoomCommand}" />
-                <MenuItem Header="Browse public rooms…" Command="{Binding OpenRoomDirectoryCommand}" />
-                <Separator IsVisible="{Binding SelectedRoomGroup.IsSpace, FallbackValue=False}" />
-                <MenuItem Header="Space settings…" Command="{Binding OpenSelectedSpaceSettingsCommand}"
-                          IsVisible="{Binding SelectedRoomGroup.IsSpace, FallbackValue=False}" />
-                <MenuItem Header="Leave space…" Command="{Binding LeaveSelectedSpaceCommand}"
-                          IsVisible="{Binding SelectedRoomGroup.IsSpace, FallbackValue=False}" />
-              </MenuFlyout>
-            </Button.Flyout>
           </Button>
         </Grid>
 
@@ -188,8 +176,8 @@
                       controls:HoverCard.Content="{Binding}" controls:HoverCard.PlacementMode="RightEdgeAlignedTop" controls:HoverCard.OpensOnClick="False">
                   <Grid.ContextMenu>
                     <ContextMenu>
-                      <MenuItem Header="Mark as read" Command="{Binding MarkAsReadCommand}" IsVisible="{Binding CanMarkAsRead}" />
-                      <Separator IsVisible="{Binding CanMarkAsRead}" />
+                      <MenuItem Header="Mark as read" Command="{Binding MarkAsReadCommand}" IsEnabled="{Binding CanMarkAsRead}" />
+                      <Separator />
                       <MenuItem Header="Favourite" ToggleType="CheckBox" IsChecked="{Binding IsFavourite, Mode=OneWay}"
                                 Command="{Binding ToggleFavouriteCommand}" />
                       <MenuItem Header="Notifications">
@@ -210,13 +198,15 @@
                                   Command="{Binding SetNotificationModeCommand}" CommandParameter="{x:Static chat:ChatNotificationMode.Mute}" />
                       </MenuItem>
                       <Separator />
-                      <MenuItem Header="Invite…" Command="{Binding AskToInviteCommand}" IsVisible="{Binding Permissions.Invite}" />
-                      <MenuItem Header="Enable encryption…" Command="{Binding AskToEnableEncryptionCommand}" IsVisible="{Binding CanEnableEncryption}" />
+                      <MenuItem Header="Invite…" Command="{Binding AskToInviteCommand}" IsEnabled="{Binding Permissions.Invite}" />
+                      <MenuItem Header="Enable encryption…" Command="{Binding AskToEnableEncryptionCommand}"
+                                IsVisible="{Binding ShowEnableEncryption}" IsEnabled="{Binding Permissions.EnableEncryption}" />
                       <MenuItem Header="Room settings…" Command="{Binding OpenRoomSettingsCommand}" />
                       <MenuItem Header="Remove from space…"
                                 Command="{Binding $parent[views:ChatView].((vm:ChatViewModel)DataContext).RemoveRoomFromSelectedSpaceCommand}"
                                 CommandParameter="{Binding}"
-                                IsVisible="{Binding $parent[views:ChatView].((vm:ChatViewModel)DataContext).SelectedRoomGroup.CanManageChildren, FallbackValue=False}" />
+                                IsVisible="{Binding $parent[views:ChatView].((vm:ChatViewModel)DataContext).SelectedRoomGroup.IsSpace, FallbackValue=False}"
+                                IsEnabled="{Binding $parent[views:ChatView].((vm:ChatViewModel)DataContext).SelectedRoomGroup.CanManageChildren, FallbackValue=False}" />
                       <MenuItem Header="Leave room…" Command="{Binding AskToLeaveCommand}" />
                     </ContextMenu>
                   </Grid.ContextMenu>
@@ -269,13 +259,10 @@
                 <Grid ColumnDefinitions="*,Auto,Auto" Margin="{Binding IndentMargin}" Background="Transparent">
                   <Grid.ContextMenu>
                     <ContextMenu>
-                      <MenuItem Header="Browse rooms…" Command="{Binding BrowseRoomsCommand}" />
-                      <MenuItem Header="Create room…" Command="{Binding CreateRoomCommand}" IsVisible="{Binding CanManageChildren}" />
-                      <MenuItem Header="Create subspace…" Command="{Binding CreateSubspaceCommand}" IsVisible="{Binding CanManageChildren}" />
-                      <MenuItem Header="Invite…" Command="{Binding InviteCommand}" IsVisible="{Binding CanInvite}" />
+                      <MenuItem Header="Invite…" Command="{Binding InviteCommand}" IsEnabled="{Binding CanInvite}" />
                       <Separator />
                       <MenuItem Header="Space settings…" Command="{Binding OpenSettingsCommand}" />
-                      <MenuItem Header="Remove from space…" Command="{Binding RemoveFromParentCommand}" IsVisible="{Binding CanRemoveFromParent}" />
+                      <MenuItem Header="Remove from space…" Command="{Binding RemoveFromParentCommand}" IsEnabled="{Binding CanRemoveFromParent}" />
                       <MenuItem Header="Leave subspace…" Command="{Binding LeaveCommand}" />
                     </ContextMenu>
                   </Grid.ContextMenu>
@@ -288,27 +275,6 @@
                   </StackPanel>
                   <Ellipse Grid.Column="2" Width="8" Height="8" VerticalAlignment="Center" Margin="6,4,2,0"
                            Fill="{DynamicResource UnreadBadgeBrush}" IsVisible="{Binding ShowCollapsedUnreadDot}" />
-                </Grid>
-              </DataTemplate>
-              <DataTemplate DataType="vm:KnockedRoomViewModel">
-                <Grid ColumnDefinitions="Auto,*" Background="Transparent">
-                  <Grid.ContextMenu>
-                    <ContextMenu>
-                      <MenuItem Header="Cancel request…" Command="{Binding AskToCancelRequestCommand}" />
-                    </ContextMenu>
-                  </Grid.ContextMenu>
-                  <Panel Margin="0,0,10,0" VerticalAlignment="Center" IsVisible="{DynamicResource ShowRoomIcons}">
-                    <controls:AvatarView Width="28" Height="28" IsSquare="True"
-                                         DisplayName="{Binding Name}" ColorSeed="{Binding RoomId}" AvatarUrl="{Binding AvatarUrl}" />
-                  </Panel>
-                  <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
-                    <Grid ColumnDefinitions="*,Auto" HorizontalAlignment="Left">
-                      <TextBlock Classes="roomName" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
-                      <Path Grid.Column="1" Classes="icon encrypted" Width="12" Height="12" Margin="5,0,0,0" VerticalAlignment="Center"
-                            Data="{StaticResource EncryptedIcon}" IsVisible="{Binding IsEncrypted}" ToolTip.Tip="End-to-end encrypted" />
-                    </Grid>
-                    <TextBlock Classes="caption secondary" Text="Requested" />
-                  </StackPanel>
                 </Grid>
               </DataTemplate>
             </ListBox.DataTemplates>
@@ -582,6 +548,15 @@
             </DataTemplate>
           </ItemsControl.ItemTemplate>
         </ItemsControl>
+        <Border Classes="infoBanner" IsVisible="{Binding SelectedConversation.Room.ShowJoinRequestBanner, FallbackValue=False}">
+          <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+            <Path Classes="icon" Data="{StaticResource MembersIcon}" VerticalAlignment="Center" />
+            <TextBlock Grid.Column="1" Text="{Binding SelectedConversation.Room.JoinRequestBannerText, FallbackValue=''}"
+                       TextWrapping="Wrap" VerticalAlignment="Center" />
+            <Button Grid.Column="2" Classes="link" Content="Review…" VerticalAlignment="Center"
+                    Command="{Binding SelectedConversation.Room.ReviewJoinRequestsCommand}" />
+          </Grid>
+        </Border>
         <controls:NoteView Margin="20,10,20,0" Text="{Binding SelectedConversation.Room.DirectChatNote, FallbackValue={x:Null}}"
                            IsVisible="{Binding SelectedConversation.Room.DirectChatNote, Converter={x:Static ObjectConverters.IsNotNull}, FallbackValue=False}" />
       </StackPanel>
@@ -800,10 +775,9 @@
     <views:ImageViewer x:Name="Viewer" Grid.ColumnSpan="4" />
     <!-- Below the question dialog, which asks for confirmations from these -->
     <Panel x:Name="DialogHosts" Grid.ColumnSpan="4">
+      <ContentControl Content="{Binding ManageRooms}" />
       <ContentControl Content="{Binding RoomSettings}" />
       <ContentControl Content="{Binding RoomPreview}" />
-      <ContentControl Content="{Binding RoomDirectory}" />
-      <ContentControl Content="{Binding SpaceDirectory}" />
       <ContentControl Content="{Binding LeaveSpace}" />
       <ContentControl Content="{Binding AccountSettings}" />
       <ContentControl Content="{Binding ServerInfo}" />

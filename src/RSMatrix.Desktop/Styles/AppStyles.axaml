@@ -195,6 +195,30 @@
     <Setter Property="Width" Value="20" />
     <Setter Property="Height" Value="20" />
   </Style>
+  <!-- Bottom action button in the space bar, styled like the virtual room-group icons -->
+  <Style Selector="Button.spaceBarAction">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Padding" Value="12,10" />
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Button.spaceBarAction /template/ ContentPresenter#PART_ContentPresenter,
+                   Button.spaceBarAction:pointerover /template/ ContentPresenter#PART_ContentPresenter,
+                   Button.spaceBarAction:pressed /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+  </Style>
+  <Style Selector="Button.spaceBarAction:pointerover Border.roomGroupIcon">
+    <Setter Property="Background" Value="{DynamicResource SidebarItemHoverBrush}" />
+  </Style>
+  <Style Selector="Button.spaceBarAction:pointerover Path.icon,
+                   Button.spaceBarAction.active Path.icon">
+    <Setter Property="Stroke" Value="{DynamicResource TextPrimaryBrush}" />
+  </Style>
+  <Style Selector="Button.spaceBarAction.active Border.roomGroupIcon">
+    <Setter Property="Background" Value="{DynamicResource SidebarItemSelectedBrush}" />
+  </Style>
   <Style Selector="Ellipse.unreadDot">
     <Setter Property="Width" Value="12" />
     <Setter Property="Height" Value="12" />
@@ -460,6 +484,12 @@
 
   <Style Selector="Border.banner">
     <Setter Property="Background" Value="{DynamicResource WarningBackgroundBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource DividerBrush}" />
+    <Setter Property="BorderThickness" Value="0,0,0,1" />
+    <Setter Property="Padding" Value="24,8,16,8" />
+  </Style>
+  <Style Selector="Border.infoBanner">
+    <Setter Property="Background" Value="{DynamicResource SidebarBackgroundBrush}" />
     <Setter Property="BorderBrush" Value="{DynamicResource DividerBrush}" />
     <Setter Property="BorderThickness" Value="0,0,0,1" />
     <Setter Property="Padding" Value="24,8,16,8" />

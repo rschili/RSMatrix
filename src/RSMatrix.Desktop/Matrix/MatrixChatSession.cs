@@ -287,6 +287,27 @@ public sealed class MatrixChatSession : IChatSession
             permissions.CanUnban(ban.User.User.UserId))).ToList();
     }
 
+    public async Task<IReadOnlyList<ChatJoinRequest>> GetJoinRequestsAsync(string roomId, CancellationToken cancellationToken)
+    {
+        var room = GetRoom(roomId);
+        await room.GetMembersAsync(cancellationToken).ConfigureAwait(false);
+        var permissions = room.Permissions;
+        var stateEvents = room.StateEvents;
+        return room.Users.Values
+            .Where(u => u.Membership == Membership.Knock)
+            .Select(u =>
+            {
+                var reason = stateEvents.TryGetValue(("m.room.member", u.User.UserId.Full), out var ev)
+                    && ev.Content.ValueKind == System.Text.Json.JsonValueKind.Object
+                    && ev.Content.TryGetProperty("reason", out var reasonProp)
+                    && reasonProp.ValueKind == System.Text.Json.JsonValueKind.String
+                    && !string.IsNullOrWhiteSpace(reasonProp.GetString())
+                    ? reasonProp.GetString() : null;
+                return new ChatJoinRequest(ToChatUser(u), reason, permissions.Invite, permissions.CanKick(u.User.UserId));
+            })
+            .ToList();
+    }
+
     public Task KickAsync(string roomId, string userId, string? reason, CancellationToken cancellationToken)
         => GetRoom(roomId).KickAsync(ToUserId(userId), reason, cancellationToken);
 
@@ -1351,6 +1372,7 @@ public sealed class MatrixChatSession : IChatSession
                     AllowedRoomIds = space.AllowedRoomIds.Select(id => id.Full).ToList(),
                     JoinedMemberCount = space.JoinedMemberCount,
                     InvitedMemberCount = space.InvitedMemberCount,
+                    PendingJoinRequestCount = space.Users.Values.Count(u => u.Membership == Membership.Knock),
                     Permissions = ToChatPermissions(permissions),
                 };
             })
@@ -1399,6 +1421,7 @@ public sealed class MatrixChatSession : IChatSession
             PinnedMessageIds = room.PinnedMessageIds,
             IsServerNoticeRoom = room.IsServerNoticeRoom,
             ThreadUnreadCounts = threadUnreads,
+            PendingJoinRequestCount = room.Users.Values.Count(u => u.Membership == Membership.Knock),
         };
     }
 
