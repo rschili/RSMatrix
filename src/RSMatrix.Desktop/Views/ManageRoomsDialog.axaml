@@ -1,0 +1,347 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:RSMatrix.Desktop.ViewModels"
+             xmlns:controls="using:RSMatrix.Desktop.Controls"
+             x:Class="RSMatrix.Desktop.Views.ManageRoomsDialog"
+             x:DataType="vm:ManageRoomsViewModel" Focusable="True">
+  <UserControl.DataTemplates>
+    <DataTemplate DataType="vm:ManagedRoomRowViewModel">
+      <Border Padding="0,8" Margin="{Binding IndentMargin}"
+              BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,0,1">
+        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+          <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+            <Panel Width="22" Margin="0,0,6,0" IsVisible="{Binding IsInSpaceTree}">
+              <Button Classes="icon" Padding="3" VerticalAlignment="Center" HorizontalAlignment="Center"
+                      Command="{Binding ToggleExpandCommand}" IsVisible="{Binding HasChildren}"
+                      ToolTip.Tip="Toggle rooms">
+                <Panel>
+                  <Path Classes="icon" Width="12" Height="12" Data="{StaticResource ChevronDownIcon}" IsVisible="{Binding IsExpanded}" />
+                  <Path Classes="icon" Width="12" Height="12" Data="{StaticResource ChevronRightIcon}" IsVisible="{Binding !IsExpanded}" />
+                </Panel>
+              </Button>
+            </Panel>
+            <controls:AvatarView Width="30" Height="30" IsSquare="True" VerticalAlignment="Center"
+                                 DisplayName="{Binding Name}" ColorSeed="{Binding RoomId}" AvatarUrl="{Binding AvatarUrl}" />
+          </StackPanel>
+          <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <Button Classes="link" Padding="0" Command="{Binding OpenCommand}" IsVisible="{Binding IsRoom}">
+                <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+              </Button>
+              <TextBlock FontWeight="SemiBold" Text="{Binding Name}" TextTrimming="CharacterEllipsis" IsVisible="{Binding IsSpace}" />
+              <Path Classes="icon encrypted" Width="12" Height="12" VerticalAlignment="Center"
+                    Data="{StaticResource EncryptedIcon}" IsVisible="{Binding IsEncrypted}" ToolTip.Tip="End-to-end encrypted" />
+              <TextBlock Classes="caption secondary" VerticalAlignment="Center" Text="{Binding TypeLabel}" />
+              <TextBlock Classes="caption" Foreground="{DynamicResource WarningBrush}" VerticalAlignment="Center"
+                         Text="Upgraded" IsVisible="{Binding IsUpgraded}" />
+            </StackPanel>
+            <TextBlock Classes="caption secondary" Text="{Binding Topic}" TextTrimming="CharacterEllipsis" MaxLines="1"
+                       IsVisible="{Binding HasTopic}" />
+          </StackPanel>
+          <Button Grid.Column="2" Classes="icon" Padding="6" VerticalAlignment="Center" ToolTip.Tip="Actions">
+            <Path Classes="icon" Data="{StaticResource MoreIcon}" />
+            <Button.Flyout>
+              <MenuFlyout Placement="BottomEdgeAlignedRight">
+                <MenuItem Header="Open" Command="{Binding OpenCommand}" IsVisible="{Binding IsRoom}" />
+                <Separator IsVisible="{Binding IsRoom}" />
+                <MenuItem Header="Create room…" Command="{Binding CreateRoomInSpaceCommand}"
+                          IsVisible="{Binding IsSpace}" IsEnabled="{Binding CanManageChildren}" />
+                <MenuItem Header="Create subspace…" Command="{Binding CreateSubspaceCommand}"
+                          IsVisible="{Binding IsSpace}" IsEnabled="{Binding CanManageChildren}" />
+                <MenuItem Header="Add existing room…" Command="{Binding AddExistingRoomCommand}"
+                          IsVisible="{Binding IsSpace}" IsEnabled="{Binding CanManageChildren}" />
+                <Separator IsVisible="{Binding IsSpace}" />
+                <MenuItem Header="Invite…" Command="{Binding InviteCommand}" IsEnabled="{Binding CanInvite}" />
+                <MenuItem Header="{Binding SettingsLabel}" Command="{Binding OpenSettingsCommand}" />
+                <MenuItem Header="Remove from space…" Command="{Binding RemoveFromSpaceCommand}"
+                          IsVisible="{Binding HasParentSpace}" IsEnabled="{Binding CanRemoveFromParent}" />
+                <MenuItem Header="{Binding LeaveLabel}" Command="{Binding LeaveCommand}" />
+              </MenuFlyout>
+            </Button.Flyout>
+          </Button>
+        </Grid>
+      </Border>
+    </DataTemplate>
+  </UserControl.DataTemplates>
+
+  <Panel Classes="dialogBackdrop">
+    <Border Classes="dialog settingsDialog">
+      <DockPanel>
+        <Border DockPanel.Dock="Bottom" Classes="dialogButtons">
+          <Button MinWidth="88" HorizontalAlignment="Right" HorizontalContentAlignment="Center" Content="Close"
+                  Command="{Binding CloseCommand}" ToolTip.Tip="Esc" />
+        </Border>
+
+        <!-- Pages -->
+        <Border DockPanel.Dock="Left" Width="190" Background="{DynamicResource SidebarBackgroundBrush}">
+          <DockPanel Margin="0,12">
+            <TextBlock DockPanel.Dock="Top" Classes="caption secondary" Margin="20,4,16,8" Text="Manage rooms" />
+            <ListBox x:Name="Pages" Classes="sidebar" SelectedIndex="{Binding SelectedPageIndex, Mode=TwoWay}">
+              <ListBox.ItemsPanel>
+                <ItemsPanelTemplate>
+                  <StackPanel />
+                </ItemsPanelTemplate>
+              </ListBox.ItemsPanel>
+              <ListBoxItem Content="My rooms" />
+              <ListBoxItem>
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                  <TextBlock Text="Invites" VerticalAlignment="Center" />
+                  <Border Grid.Column="1" Classes="badge" IsVisible="{Binding HasPendingInvites}" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding PendingInviteCount}" />
+                  </Border>
+                </Grid>
+              </ListBoxItem>
+              <ListBoxItem Content="Join rooms" />
+            </ListBox>
+          </DockPanel>
+        </Border>
+
+        <!-- One page per entry, in the same order -->
+        <Carousel SelectedIndex="{Binding SelectedPageIndex}">
+          <!-- My rooms -->
+          <ScrollViewer>
+            <StackPanel Classes="settingsPage">
+              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                <TextBlock Classes="title" Text="My rooms" VerticalAlignment="Center" />
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                  <Button Content="Create room…" Command="{Binding CreateRoomCommand}" />
+                  <Button Content="Create space…" Command="{Binding CreateSpaceCommand}" />
+                </StackPanel>
+              </Grid>
+
+              <TextBlock Classes="error" TextWrapping="Wrap" Text="{Binding MyRoomsError}"
+                         IsVisible="{Binding MyRoomsError, Converter={x:Static ObjectConverters.IsNotNull}}" />
+
+              <Border Classes="note" IsVisible="{Binding IsAddingToSpace}">
+                <StackPanel Spacing="8">
+                  <TextBlock Text="{Binding AddToSpaceTitle}" FontWeight="SemiBold" />
+                  <TextBlock Classes="secondary" Text="All of your other rooms and spaces are already in this space."
+                             IsVisible="{Binding !HasAvailableRoomsToAdd}" />
+                  <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8" IsVisible="{Binding HasAvailableRoomsToAdd}">
+                    <ComboBox ItemsSource="{Binding AvailableRoomsToAdd}" SelectedItem="{Binding SelectedRoomToAdd}"
+                              HorizontalAlignment="Stretch" />
+                    <Button Grid.Column="1" Classes="accent" Content="Add" Command="{Binding ConfirmAddToSpaceCommand}" />
+                    <Button Grid.Column="2" Content="Cancel" Command="{Binding CancelAddToSpaceCommand}" />
+                  </Grid>
+                  <Button HorizontalAlignment="Left" Content="Close" Command="{Binding CancelAddToSpaceCommand}"
+                          IsVisible="{Binding !HasAvailableRoomsToAdd}" />
+                </StackPanel>
+              </Border>
+
+              <TextBlock Classes="secondary" Text="You haven't joined any rooms or spaces yet." IsVisible="{Binding HasNoRooms}" />
+
+              <ItemsControl ItemsSource="{Binding SpaceTreeEntries}" IsVisible="{Binding HasSpaces}" />
+
+              <StackPanel Spacing="6" IsVisible="{Binding HasStandaloneRooms}">
+                <TextBlock Text="Other rooms" FontWeight="SemiBold" IsVisible="{Binding ShowStandaloneHeading}" />
+                <ItemsControl ItemsSource="{Binding StandaloneRooms}" />
+              </StackPanel>
+            </StackPanel>
+          </ScrollViewer>
+
+          <!-- Invites -->
+          <ScrollViewer>
+            <StackPanel Classes="settingsPage">
+              <TextBlock Classes="title" Text="Invites" />
+
+              <TextBlock Classes="error" TextWrapping="Wrap" Text="{Binding InvitesError}"
+                         IsVisible="{Binding InvitesError, Converter={x:Static ObjectConverters.IsNotNull}}" />
+
+              <StackPanel Spacing="6">
+                <TextBlock Text="Pending invites" FontWeight="SemiBold" />
+                <TextBlock Classes="secondary" Text="No pending invites." IsVisible="{Binding HasNoInvites}" />
+                <ItemsControl ItemsSource="{Binding PendingInvites}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate DataType="vm:PendingInviteRowViewModel">
+                      <Border Padding="0,10" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,0,1">
+                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+                          <controls:AvatarView Width="36" Height="36" IsSquare="{Binding !IsDirect}" VerticalAlignment="Top" Margin="0,2,0,0"
+                                               DisplayName="{Binding Name}" ColorSeed="{Binding ColorSeed}" AvatarUrl="{Binding AvatarUrl}" />
+                          <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                              <TextBlock FontWeight="SemiBold" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                              <TextBlock Classes="caption secondary" VerticalAlignment="Center" Text="{Binding TypeLabel}" />
+                            </StackPanel>
+                            <TextBlock Classes="caption secondary" Text="{Binding InviterText}" ToolTip.Tip="{Binding InviterId}" />
+                            <TextBlock Classes="secondary" Text="{Binding Topic}" TextWrapping="Wrap" MaxLines="2"
+                                       TextTrimming="CharacterEllipsis" IsVisible="{Binding HasTopic}" />
+                          </StackPanel>
+                          <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                            <Button Content="Decline" Command="{Binding DeclineCommand}" />
+                            <Button Classes="accent" Content="Accept" Command="{Binding AcceptCommand}" />
+                          </StackPanel>
+                        </Grid>
+                      </Border>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </StackPanel>
+
+              <StackPanel Spacing="6">
+                <TextBlock Text="Sent requests" FontWeight="SemiBold" />
+                <TextBlock Classes="secondary" Text="No pending requests." IsVisible="{Binding HasNoSentRequests}" />
+                <ItemsControl ItemsSource="{Binding SentRequests}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate DataType="vm:SentJoinRequestRowViewModel">
+                      <Border Padding="0,10" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,0,1">
+                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+                          <controls:AvatarView Width="36" Height="36" IsSquare="True" VerticalAlignment="Top" Margin="0,2,0,0"
+                                               DisplayName="{Binding Name}" ColorSeed="{Binding RoomId}" AvatarUrl="{Binding AvatarUrl}" />
+                          <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                              <TextBlock FontWeight="SemiBold" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                              <Path Classes="icon encrypted" Width="12" Height="12" VerticalAlignment="Center"
+                                    Data="{StaticResource EncryptedIcon}" IsVisible="{Binding IsEncrypted}" ToolTip.Tip="End-to-end encrypted" />
+                              <TextBlock Classes="caption secondary" VerticalAlignment="Center" Text="Space" IsVisible="{Binding IsSpace}" />
+                              <TextBlock Classes="caption secondary" VerticalAlignment="Center" Text="Pending" />
+                            </StackPanel>
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="2" HorizontalAlignment="Left" IsVisible="{Binding HasAddress}">
+                              <TextBlock Classes="caption secondary" Text="{Binding Address}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                              <controls:CopyButton Grid.Column="1" Text="{Binding Address}" ToolTip.Tip="Copy room address" />
+                            </Grid>
+                            <TextBlock Classes="secondary" Text="{Binding Topic}" TextWrapping="Wrap" MaxLines="2"
+                                       TextTrimming="CharacterEllipsis" IsVisible="{Binding HasTopic}" />
+                          </StackPanel>
+                          <Button Grid.Column="2" VerticalAlignment="Center" Content="Cancel request"
+                                  Command="{Binding CancelRequestCommand}" />
+                        </Grid>
+                      </Border>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </StackPanel>
+            </StackPanel>
+          </ScrollViewer>
+
+          <!-- Join rooms -->
+          <ScrollViewer>
+            <StackPanel Classes="settingsPage" Spacing="16">
+              <TextBlock Classes="title" Text="Join rooms" />
+
+              <!-- Join by address or ID -->
+              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                <TextBox x:Name="AddressBox" Text="{Binding AddressInput}" PlaceholderText="Join by address, room ID, or matrix.to link" />
+                <Button Grid.Column="1" MinWidth="92" HorizontalContentAlignment="Center" Content="Continue…"
+                        Command="{Binding PreviewAddressCommand}" />
+              </Grid>
+
+              <Border Height="1" Background="{DynamicResource DividerBrush}" />
+
+              <!-- Browse & search (rooms in your spaces first, then public directory) -->
+              <StackPanel Spacing="12">
+                <Grid ColumnDefinitions="*,180,Auto" ColumnSpacing="8">
+                  <TextBox x:Name="QueryBox" Text="{Binding Query}" PlaceholderText="Search rooms and spaces" />
+                  <TextBox x:Name="ServerBox" Grid.Column="1" Text="{Binding Server}" PlaceholderText="{Binding ServerPlaceholder}"
+                           ToolTip.Tip="Server to search (leave empty for your own server)" />
+                  <Button Grid.Column="2" Classes="accent" MinWidth="84" HorizontalContentAlignment="Center" Content="Search"
+                          Command="{Binding SearchPublicRoomsCommand}" />
+                </Grid>
+
+                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+                  <StackPanel Orientation="Horizontal" Spacing="16" VerticalAlignment="Center">
+                    <RadioButton GroupName="DiscoverDirectoryKind" Content="All" IsChecked="{Binding IsAllKind}" />
+                    <RadioButton GroupName="DiscoverDirectoryKind" Content="Rooms" IsChecked="{Binding IsRoomsKind}" />
+                    <RadioButton GroupName="DiscoverDirectoryKind" Content="Spaces" IsChecked="{Binding IsSpacesKind}" />
+                  </StackPanel>
+                  <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="14" VerticalAlignment="Center">
+                    <Button Classes="link" Content="Join suggested rooms" Command="{Binding JoinSuggestedCommand}"
+                            IsVisible="{Binding CanJoinSuggested}" VerticalAlignment="Center" />
+                    <TextBlock Classes="caption secondary" VerticalAlignment="Center"
+                               Text="{Binding PublicSummaryText}" IsVisible="{Binding HasPublicSummary}" />
+                  </StackPanel>
+                </Grid>
+
+                <TextBlock Classes="error" Text="{Binding SpaceRoomsError}" TextWrapping="Wrap" IsVisible="{Binding HasSpaceRoomsError}" />
+                <TextBlock Classes="error" Text="{Binding PublicRoomsError}" TextWrapping="Wrap" IsVisible="{Binding HasPublicRoomsError}" />
+                <TextBlock Classes="secondary" Text="Loading rooms…" IsVisible="{Binding IsLoadingPublicRooms}" />
+                <TextBlock Classes="secondary" Text="No rooms found." IsVisible="{Binding IsPublicRoomsEmpty}" />
+
+                <StackPanel Spacing="0">
+                  <!-- Available rooms in spaces you are already in -->
+                  <ItemsControl ItemsSource="{Binding SpaceEntries}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate DataType="vm:SpaceDiscoverEntryViewModel">
+                        <Border Padding="0,10" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,0,1">
+                          <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+                            <controls:AvatarView Width="36" Height="36" IsSquare="True" VerticalAlignment="Top" Margin="0,2,0,0"
+                                                 DisplayName="{Binding DisplayName}" ColorSeed="{Binding RoomId}" AvatarUrl="{Binding AvatarUrl}" />
+                            <StackPanel Grid.Column="1" Spacing="2">
+                              <StackPanel Orientation="Horizontal" Spacing="8">
+                                <Button Classes="link" Padding="0" Command="{Binding PreviewRoomCommand}">
+                                  <TextBlock FontWeight="SemiBold" Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis" />
+                                </Button>
+                                <Path Classes="icon encrypted" Width="12" Height="12" VerticalAlignment="Center"
+                                      Data="{StaticResource EncryptedIcon}" IsVisible="{Binding IsEncrypted}" ToolTip.Tip="End-to-end encrypted" />
+                                <TextBlock Classes="caption secondary" VerticalAlignment="Center" Text="{Binding SpaceLabel}" />
+                                <TextBlock Classes="caption secondary" VerticalAlignment="Center" Text="Space" IsVisible="{Binding IsSpace}" />
+                                <TextBlock Classes="caption secondary" VerticalAlignment="Center" Text="Suggested" IsVisible="{Binding IsSuggested}" />
+                                <TextBlock Classes="caption secondary" VerticalAlignment="Center" Text="Pending" IsVisible="{Binding ShowPendingBadge}" />
+                                <TextBlock Classes="caption secondary" VerticalAlignment="Center" Text="Joined" IsVisible="{Binding ShowJoinedBadge}" />
+                                <TextBlock Classes="caption" Foreground="{DynamicResource WarningBrush}" VerticalAlignment="Center"
+                                           Text="Upgraded" IsVisible="{Binding IsUpgraded}" />
+                                <TextBlock Classes="caption secondary" VerticalAlignment="Center" Text="{Binding MemberCountText}" />
+                              </StackPanel>
+                              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="2" HorizontalAlignment="Left" IsVisible="{Binding HasAddress}">
+                                <TextBlock Classes="caption secondary" Text="{Binding Address}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                <controls:CopyButton Grid.Column="1" Text="{Binding Address}" ToolTip.Tip="Copy room address" />
+                              </Grid>
+                              <TextBlock Classes="secondary" Text="{Binding Topic}" TextWrapping="Wrap" MaxLines="2"
+                                         TextTrimming="CharacterEllipsis" IsVisible="{Binding HasTopic}" />
+                            </StackPanel>
+                            <Button Grid.Column="2" VerticalAlignment="Center" MinWidth="92" HorizontalContentAlignment="Center"
+                                    Content="{Binding ActionText}" Command="{Binding ActCommand}"
+                                    IsEnabled="{Binding CanAct}" IsVisible="{Binding ShowActionButton}" />
+                          </Grid>
+                        </Border>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+
+                  <Button Margin="0,8,0,4" HorizontalAlignment="Center" Content="Load more from your spaces"
+                          Command="{Binding LoadMoreSpaceRoomsCommand}" IsVisible="{Binding CanLoadMoreSpaceRooms}" />
+
+                  <!-- Public room directory -->
+                  <ItemsControl ItemsSource="{Binding PublicEntries}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate DataType="vm:PublicRoomEntryViewModel">
+                        <Border Padding="0,10" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,0,1">
+                          <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+                            <controls:AvatarView Width="36" Height="36" IsSquare="True" VerticalAlignment="Top" Margin="0,2,0,0"
+                                                 DisplayName="{Binding DisplayName}" ColorSeed="{Binding ColorSeed}" AvatarUrl="{Binding AvatarUrl}" />
+                            <StackPanel Grid.Column="1" Spacing="2">
+                              <StackPanel Orientation="Horizontal" Spacing="8">
+                                <Button Classes="link" Padding="0" Command="{Binding PreviewRoomCommand}">
+                                  <TextBlock FontWeight="SemiBold" Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis" />
+                                </Button>
+                                <TextBlock Classes="caption secondary" VerticalAlignment="Center" Text="Space" IsVisible="{Binding IsSpace}" />
+                                <TextBlock Classes="caption secondary" VerticalAlignment="Center" Text="Pending" IsVisible="{Binding ShowPendingBadge}" />
+                                <TextBlock Classes="caption secondary" VerticalAlignment="Center" Text="{Binding MemberCountText}" />
+                              </StackPanel>
+                              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="2" HorizontalAlignment="Left" IsVisible="{Binding HasAddress}">
+                                <TextBlock Classes="caption secondary" Text="{Binding Address}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                <controls:CopyButton Grid.Column="1" Text="{Binding Address}" ToolTip.Tip="Copy room address" />
+                              </Grid>
+                              <TextBlock Classes="secondary" Text="{Binding Topic}" TextWrapping="Wrap" MaxLines="2"
+                                         TextTrimming="CharacterEllipsis" IsVisible="{Binding HasTopic}" />
+                            </StackPanel>
+                            <Button Grid.Column="2" VerticalAlignment="Center" MinWidth="92" HorizontalContentAlignment="Center"
+                                    Content="{Binding ActionText}" Command="{Binding ActCommand}" IsEnabled="{Binding CanAct}" />
+                          </Grid>
+                        </Border>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </StackPanel>
+
+                <Button Margin="0,4,0,0" HorizontalAlignment="Center" MinWidth="120" HorizontalContentAlignment="Center"
+                        Content="Load more" Command="{Binding LoadMorePublicRoomsCommand}" IsVisible="{Binding CanLoadMorePublicRooms}" />
+                <TextBlock Classes="secondary" Margin="0,4,0,0" HorizontalAlignment="Center" Text="Loading more…"
+                           IsVisible="{Binding IsLoadingMorePublicRooms}" />
+              </StackPanel>
+            </StackPanel>
+          </ScrollViewer>
+        </Carousel>
+      </DockPanel>
+    </Border>
+  </Panel>
+</UserControl>

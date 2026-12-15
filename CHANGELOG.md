@@ -2,6 +2,11 @@
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
+## [Unreleased]
+
+### Changed
+- Desktop app: moved room and space management (joined room tree, pending invites and sent requests, joining by address, and browsing spaces and public rooms) into a dedicated "Manage rooms" dialog on the space bar, and moved incoming join requests to Room settings.
+
 ## [3.0.1] - 2026-12-14
 
 ### Added

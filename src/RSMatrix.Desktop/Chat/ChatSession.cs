@@ -120,6 +120,9 @@ public interface IChatSession : IAsyncDisposable
     /// <summary>The users banned from the room.</summary>
     Task<IReadOnlyList<ChatBan>> GetBannedUsersAsync(string roomId, CancellationToken cancellationToken);
 
+    /// <summary>Users who knocked on the room and are waiting for approval.</summary>
+    Task<IReadOnlyList<ChatJoinRequest>> GetJoinRequestsAsync(string roomId, CancellationToken cancellationToken);
+
     /// <summary>Removes a member from the room, or withdraws their invite.</summary>
     Task KickAsync(string roomId, string userId, string? reason, CancellationToken cancellationToken);
 
@@ -466,6 +469,9 @@ public sealed record ChatMember(ChatUser User, bool IsInvited, ChatPresence? Pre
 /// <param name="BannedBy">Null when the session doesn't know.</param>
 public sealed record ChatBan(ChatUser User, ChatUser? BannedBy, string? Reason, bool CanUnban);
 
+/// <summary>A user who knocked on a room to ask for permission to join.</summary>
+public sealed record ChatJoinRequest(ChatUser User, string? Reason, bool CanAccept, bool CanDecline);
+
 /// <summary>Someone else removed or banned the current user from a room.</summary>
 public sealed record ChatRemoval(ChatUser By, string? Reason, bool IsBanned);
 
@@ -579,6 +585,8 @@ public sealed record ChatRoomInfo(string RoomId, string Name, bool IsEncrypted, 
     /// <summary>Server-counted unread notifications per thread, keyed by thread root event ID.</summary>
     public IReadOnlyDictionary<string, ChatUnreadCount> ThreadUnreadCounts { get; init; }
         = new Dictionary<string, ChatUnreadCount>(StringComparer.Ordinal);
+    /// <summary>Number of users currently waiting for approval to join this room.</summary>
+    public int PendingJoinRequestCount { get; init; }
 }
 
 public sealed record ChatUnreadCount(int NotificationCount, int MentionCount);
@@ -672,6 +680,7 @@ public sealed record ChatSpaceInfo(string SpaceId, string Name, string? AvatarUr
     public IReadOnlyList<string> AllowedRoomIds { get; init; } = [];
     public int JoinedMemberCount { get; init; }
     public int InvitedMemberCount { get; init; }
+    public int PendingJoinRequestCount { get; init; }
     public ChatRoomPermissions Permissions { get; init; } = ChatRoomPermissions.All;
 }
 

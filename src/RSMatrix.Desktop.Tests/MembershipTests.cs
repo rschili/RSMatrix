@@ -63,14 +63,15 @@ public class MembershipTests
     }
 
     [Test]
-    public async Task Joining_Asks_For_The_Address_Previews_And_Opens_The_Room()
+    public async Task Joining_By_Address_In_ManageRooms_Previews_And_Opens_The_Room()
     {
         var session = new MembershipSession();
         await using var chat = new ChatViewModel(session, _ => { });
 
-        chat.AskToJoinRoomCommand.Execute(null);
-        chat.Question!.InputText = " #lounge:example.org ";
-        await chat.AnswerCommand.ExecuteAsync(Choice(chat, "Continue"));
+        chat.OpenManageRooms(ManageRoomsPage.JoinRooms);
+        var manage = chat.ManageRooms!;
+        manage.AddressInput = " #lounge:example.org ";
+        manage.PreviewAddressCommand.Execute(null);
         await Assert.That(chat.RoomPreview).IsNotNull();
         await chat.RoomPreview!.LoadAsync();
         await chat.RoomPreview.JoinCommand.ExecuteAsync(null);
@@ -81,12 +82,13 @@ public class MembershipTests
     }
 
     [Test]
-    public async Task Creating_Asks_For_A_Name_And_Opens_The_Room()
+    public async Task Creating_From_ManageRooms_Asks_For_A_Name_And_Opens_The_Room()
     {
         var session = new MembershipSession();
         await using var chat = new ChatViewModel(session, _ => { });
 
-        chat.AskToCreateRoomCommand.Execute(null);
+        chat.OpenManageRoomsCommand.Execute(null);
+        chat.ManageRooms!.CreateRoomCommand.Execute(null);
         var dialog = chat.CreateRoom!;
         dialog.Name = " Lounge ";
         await dialog.CreateCommand.ExecuteAsync(null);
@@ -95,6 +97,41 @@ public class MembershipTests
 
         chat.Apply(new RoomJoined(Lounge, null));
         await Assert.That(chat.SelectedConversation?.Room.RoomId).IsEqualTo(Lounge.RoomId);
+    }
+
+    [Test]
+    public async Task Skipped_Invites_Stay_In_ManageRooms_With_Badge_Until_Answered()
+    {
+        var session = new MembershipSession();
+        await using var chat = new ChatViewModel(session, _ => { });
+        var spaceInvite = new InviteReceived("!team:example.org", "Team", Alice, "Join us", IsDirect: false, IsSpace: true);
+
+        chat.Apply(Invite(Lounge));
+        chat.Apply(spaceInvite);
+        await Assert.That(chat.HasPendingInvites).IsTrue();
+        await Assert.That(chat.PendingInviteCount).IsEqualTo(2);
+
+        // Skipping both popups keeps them pending and keeps the space-bar dot active.
+        await chat.AnswerCommand.ExecuteAsync(Choice(chat, "Later"));
+        await chat.AnswerCommand.ExecuteAsync(Choice(chat, "Later"));
+        await Assert.That(chat.Question).IsNull();
+        await Assert.That(chat.HasPendingInvites).IsTrue();
+
+        chat.OpenManageRooms(ManageRoomsPage.Invites);
+        var manage = chat.ManageRooms!;
+        await Assert.That(manage.PendingInvites.Count).IsEqualTo(2);
+
+        // Declining the room invite removes it from the list.
+        await manage.PendingInvites[0].DeclineCommand.ExecuteAsync(null);
+        await Assert.That(session.Answers).Contains($"decline {Lounge.RoomId}");
+        await Assert.That(manage.PendingInvites.Count).IsEqualTo(1);
+        await Assert.That(chat.HasPendingInvites).IsTrue();
+
+        // Accepting the space invite clears the badge and switches Manage rooms to Discover.
+        await manage.PendingInvites[0].AcceptCommand.ExecuteAsync(null);
+        await Assert.That(session.Answers).Contains("accept !team:example.org");
+        await Assert.That(chat.HasPendingInvites).IsFalse();
+        await Assert.That(manage.SelectedPageIndex).IsEqualTo((int)ManageRoomsPage.JoinRooms);
     }
 
     [Test]

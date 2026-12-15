@@ -65,6 +65,8 @@ internal class TestChatSession : IChatSession
         => Task.FromResult<IReadOnlyList<ChatMember>>([]);
     public virtual Task<IReadOnlyList<ChatBan>> GetBannedUsersAsync(string roomId, CancellationToken cancellationToken)
         => Task.FromResult<IReadOnlyList<ChatBan>>([]);
+    public virtual Task<IReadOnlyList<ChatJoinRequest>> GetJoinRequestsAsync(string roomId, CancellationToken cancellationToken)
+        => Task.FromResult<IReadOnlyList<ChatJoinRequest>>([]);
     public virtual Task KickAsync(string roomId, string userId, string? reason, CancellationToken cancellationToken) => Task.CompletedTask;
     public virtual Task BanAsync(string roomId, string userId, string? reason, CancellationToken cancellationToken) => Task.CompletedTask;
     public virtual Task UnbanAsync(string roomId, string userId, CancellationToken cancellationToken) => Task.CompletedTask;

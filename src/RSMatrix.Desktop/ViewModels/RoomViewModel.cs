@@ -52,7 +52,7 @@ public sealed partial class RoomViewModel : ConversationViewModel
     public partial string Name { get; private set; } = "";
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(CardDetailText), nameof(CanEnableEncryption))]
+    [NotifyPropertyChangedFor(nameof(CardDetailText), nameof(CanEnableEncryption), nameof(ShowEnableEncryption))]
     public partial bool IsEncrypted { get; private set; }
 
     [ObservableProperty]
@@ -208,8 +208,30 @@ public sealed partial class RoomViewModel : ConversationViewModel
 
     /// <summary>What the current user may do here. Actions they may not take are hidden.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(CanSendMessages), nameof(IsReadOnly), nameof(CanEnableEncryption))]
+    [NotifyPropertyChangedFor(nameof(CanSendMessages), nameof(IsReadOnly), nameof(CanEnableEncryption), nameof(ShowJoinRequestBanner))]
     public partial ChatRoomPermissions Permissions { get; private set; } = ChatRoomPermissions.All;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowJoinRequestBanner), nameof(JoinRequestBannerText))]
+    public partial int PendingJoinRequestCount { get; private set; }
+
+    private string? _singleJoinRequesterName;
+
+    public bool ShowJoinRequestBanner => Permissions.Invite && PendingJoinRequestCount > 0;
+
+    public string JoinRequestBannerText => PendingJoinRequestCount switch
+    {
+        1 when !string.IsNullOrWhiteSpace(_singleJoinRequesterName) => $"{_singleJoinRequesterName} asked to join this room.",
+        1 => "1 person asked to join this room.",
+        var count => $"{count} people asked to join this room.",
+    };
+
+    internal void SetPendingJoinRequests(int count, string? singleRequesterName)
+    {
+        _singleJoinRequesterName = count == 1 ? singleRequesterName : null;
+        PendingJoinRequestCount = Math.Max(0, count);
+        OnPropertyChanged(nameof(JoinRequestBannerText));
+    }
 
     /// <summary>Which messages new members can read.</summary>
     [ObservableProperty]
@@ -243,7 +265,7 @@ public sealed partial class RoomViewModel : ConversationViewModel
 
     /// <summary>The room was upgraded; the conversation continues in a new room the user can join.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(CanSendMessages), nameof(IsReadOnly), nameof(CanEnableEncryption))]
+    [NotifyPropertyChangedFor(nameof(CanSendMessages), nameof(IsReadOnly), nameof(CanEnableEncryption), nameof(ShowEnableEncryption))]
     public partial bool IsUpgraded { get; private set; }
 
     /// <summary>Whether the composer shows. Upgraded rooms point to the new room instead.</summary>
@@ -251,7 +273,9 @@ public sealed partial class RoomViewModel : ConversationViewModel
 
     public bool IsReadOnly => !Permissions.SendMessages && !IsUpgraded;
 
-    public bool CanEnableEncryption => !IsEncrypted && !IsUpgraded && Permissions.EnableEncryption;
+    public bool ShowEnableEncryption => !IsEncrypted && !IsUpgraded;
+
+    public bool CanEnableEncryption => ShowEnableEncryption && Permissions.EnableEncryption;
 
     public string MemberCountToolTip
     {
@@ -273,6 +297,9 @@ public sealed partial class RoomViewModel : ConversationViewModel
 
     [RelayCommand]
     private void OpenRoomSettings() => Chat.OpenRoomSettings(this);
+
+    [RelayCommand]
+    private void ReviewJoinRequests() => Chat.OpenRoomSettings(this, RoomSettingsPage.JoinRequests);
 
     [RelayCommand]
     private void AskToEnableEncryption() => Chat.AskToEnableEncryption(this);
@@ -350,6 +377,7 @@ public sealed partial class RoomViewModel : ConversationViewModel
         AvatarUrl = info.AvatarUrl;
         JoinedMemberCount = info.JoinedMemberCount;
         InvitedMemberCount = info.InvitedMemberCount;
+        PendingJoinRequestCount = info.PendingJoinRequestCount;
         Permissions = info.Permissions;
         IsUpgraded = info.IsUpgraded;
         HistoryVisibility = info.HistoryVisibility;

@@ -148,6 +148,8 @@ public sealed partial class RoomPreviewViewModel : ObservableObject, IDisposable
         try
         {
             var joinedId = await _chat.Session.JoinRoomAsync(_target, _lifetimeToken);
+            if (Preview is not { IsSpace: true })
+                _chat.CloseManageRooms();
             _chat.OpenWhenJoined(joinedId);
             Close();
         }
