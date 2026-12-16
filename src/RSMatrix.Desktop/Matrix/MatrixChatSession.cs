@@ -1483,7 +1483,18 @@ public sealed class MatrixChatSession : IChatSession
             var picture = new ImageBlock(new MediaReference(attachment.MxcUri, attachment.FileName, attachment.Width, attachment.Height));
             return chatMessage with { Kind = ChatMessageKind.Image, Content = new MessageDocument([picture, .. caption]) };
         }
-        // Files, audio and video. The file name stands in for a missing caption in previews.
+        if (message.Kind == MessageKind.Video)
+        {
+            var video = new VideoBlock(attachment.MxcUri, attachment.FileName, attachment.Size, attachment.Width, attachment.Height,
+                attachment.Duration, attachment.MimeType);
+            return chatMessage with
+            {
+                Kind = ChatMessageKind.Video,
+                Body = message.Body.Length > 0 ? message.Body : attachment.FileName,
+                Content = new MessageDocument([video, .. caption]),
+            };
+        }
+        // Files and audio. The file name stands in for a missing caption in previews.
         return chatMessage with
         {
             Body = message.Body.Length > 0 ? message.Body : attachment.FileName,

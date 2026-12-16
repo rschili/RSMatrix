@@ -168,6 +168,99 @@ public class MediaLoaderTests
         await Assert.That(bitmap).IsNull();
     }
 
+    [Test]
+    public async Task LoadThumbnailAsync_DoesNotDownloadFullFile_WhenNoThumbnailExists()
+    {
+        var session = new VideoMediaSession();
+        using var loader = new MediaLoader(session);
+
+        var first = await loader.LoadThumbnailAsync("mxc://example.org/video");
+        var second = await loader.LoadThumbnailAsync("mxc://example.org/video");
+
+        await Assert.That(first).IsNull();
+        await Assert.That(second).IsNull();
+        await Assert.That(session.Thumbnails).IsEqualTo(1);
+        await Assert.That(session.FullDownloads).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task DownloadToTempAsync_CachesForTheSession_AndCleansUpOnDispose()
+    {
+        var tempDirectory = NewDirectory();
+        var session = new VideoMediaSession { FileBytes = [10, 20, 30, 40] };
+        string path;
+        using (var loader = new MediaLoader(session, tempDirectory: tempDirectory))
+        {
+            await Assert.That(loader.TryGetTempFile("mxc://example.org/clip", "clip.mp4", "video/mp4")).IsNull();
+
+            var reported = new List<long>();
+            path = await loader.DownloadToTempAsync("mxc://example.org/clip", "clip.mp4", "video/mp4",
+                new Progress<long>(reported.Add), CancellationToken.None);
+            var second = await loader.DownloadToTempAsync("mxc://example.org/clip", "clip.mp4", "video/mp4",
+                new Progress<long>(_ => { }), CancellationToken.None);
+
+            await Assert.That(second).IsEqualTo(path);
+            await Assert.That(loader.TryGetTempFile("mxc://example.org/clip", "clip.mp4", "video/mp4")).IsEqualTo(path);
+            await Assert.That(session.StreamDownloads).IsEqualTo(1);
+            await Assert.That(await File.ReadAllBytesAsync(path)).IsEquivalentTo(session.FileBytes);
+        }
+
+        await Assert.That(Directory.Exists(tempDirectory)).IsFalse();
+    }
+
+    [Test]
+    public async Task DownloadToTempAsync_DeletesPartialFile_WhenDownloadFails()
+    {
+        var tempDirectory = NewDirectory();
+        try
+        {
+            var session = new VideoMediaSession { FailStreamDownload = true };
+            using var loader = new MediaLoader(session, tempDirectory: tempDirectory);
+
+            await Assert.ThrowsAsync<InvalidDataException>(() =>
+                loader.DownloadToTempAsync("mxc://example.org/bad", "bad.mp4", "video/mp4",
+                    new Progress<long>(_ => { }), CancellationToken.None));
+
+            await Assert.That(loader.TryGetTempFile("mxc://example.org/bad", "bad.mp4", "video/mp4")).IsNull();
+            var remainingFiles = Directory.Exists(tempDirectory) ? Directory.GetFiles(tempDirectory, "*", SearchOption.AllDirectories) : [];
+            await Assert.That(remainingFiles).IsEmpty();
+        }
+        finally
+        {
+            if (Directory.Exists(tempDirectory))
+                Directory.Delete(tempDirectory, recursive: true);
+        }
+    }
+
+    private sealed class VideoMediaSession : TestChatSession
+    {
+        public int Thumbnails { get; private set; }
+        public int FullDownloads { get; private set; }
+        public int StreamDownloads { get; private set; }
+        public byte[] FileBytes { get; init; } = [1, 2, 3];
+        public bool FailStreamDownload { get; init; }
+
+        public override Task<byte[]?> DownloadThumbnailAsync(string mxcUri, int width, int height, bool crop, CancellationToken cancellationToken)
+        {
+            Thumbnails++;
+            return Task.FromResult<byte[]?>(null);
+        }
+
+        public override Task<byte[]?> DownloadMediaAsync(string mxcUri, CancellationToken cancellationToken)
+        {
+            FullDownloads++;
+            return Task.FromResult<byte[]?>(FileBytes);
+        }
+
+        public override async Task DownloadMediaAsync(string mxcUri, Stream destination, CancellationToken cancellationToken)
+        {
+            StreamDownloads++;
+            await destination.WriteAsync(FileBytes, cancellationToken);
+            if (FailStreamDownload)
+                throw new InvalidDataException("Hash mismatch.");
+        }
+    }
+
     private sealed class BlockingStream(byte[] data, TaskCompletionSource started, TaskCompletionSource release) : Stream
     {
         private readonly MemoryStream _inner = new(data);

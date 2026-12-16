@@ -784,4 +784,28 @@
   <Style Selector="controls|MessageDocumentView.notice">
     <Setter Property="TextElement.Foreground" Value="{DynamicResource TextSecondaryBrush}" />
   </Style>
+
+  <!-- Clickable video thumbnail with a centered play circle -->
+  <Style Selector="Button.videoPreview">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="CornerRadius" Value="0" />
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
+    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Button.videoPreview:pointerover /template/ ContentPresenter#PART_ContentPresenter, Button.videoPreview:pressed /template/ ContentPresenter#PART_ContentPresenter, Button.videoPreview:disabled /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+  </Style>
+  <Style Selector="Button.videoPreview Border.videoPlayBadge">
+    <Setter Property="Background" Value="{DynamicResource VideoOverlayBrush}" />
+  </Style>
+  <Style Selector="Button.videoPreview:pointerover Border.videoPlayBadge">
+    <Setter Property="Background" Value="{DynamicResource VideoOverlayHoverBrush}" />
+  </Style>
+  <Style Selector="Button.videoPreview:disabled">
+    <Setter Property="Cursor" Value="Arrow" />
+    <Setter Property="Opacity" Value="0.7" />
+  </Style>
 </Styles>

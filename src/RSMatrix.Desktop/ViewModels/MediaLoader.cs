@@ -1,7 +1,10 @@
 using System.Collections.Concurrent;
+using System.Security.Cryptography;
+using System.Text;
 using Avalonia.Media.Imaging;
 using RSMatrix.Desktop.Chat;
 using RSMatrix.Desktop.Content;
+using RSMatrix.Desktop.Controls;
 using RSMatrix.Desktop.Storage;
 using SkiaSharp;
 
@@ -15,14 +18,17 @@ public sealed class MediaLoader : IDisposable
 {
     private readonly IChatSession _session;
     private readonly AvatarCache? _avatarCache;
+    private readonly string _tempDirectory;
     private readonly CancellationTokenSource _lifetime = new();
     private readonly CancellationToken _lifetimeToken;
+    private bool _tempDirectoryCreated;
     private bool _disposed;
 
-    public MediaLoader(IChatSession session, AvatarCache? avatarCache = null)
+    public MediaLoader(IChatSession session, AvatarCache? avatarCache = null, string? tempDirectory = null)
     {
         _session = session;
         _avatarCache = avatarCache;
+        _tempDirectory = tempDirectory ?? Path.Combine(Path.GetTempPath(), $"rsmatrix-media-{Guid.NewGuid():N}");
         _lifetimeToken = _lifetime.Token;
         if (avatarCache != null)
             _ = Task.Run(avatarCache.DeleteUnused);
@@ -104,6 +110,20 @@ public sealed class MediaLoader : IDisposable
         return image;
     }
 
+    /// <summary>
+    /// A preview thumbnail only, without falling back to downloading the full file. Used for videos, where a missing
+    /// thumbnail should never pull a large file just to inspect it. Call on the UI thread.
+    /// </summary>
+    public Task<Bitmap?> LoadThumbnailAsync(string mxcUri)
+    {
+        if (!_images.Remove(mxcUri, out var image))
+            image = DecodeAsync(token => _session.DownloadThumbnailAsync(mxcUri, ImageThumbnailWidth, ImageThumbnailHeight, crop: false, token));
+        _images.Add(mxcUri, image);
+        if (_images.Count > MaxCachedImages)
+            _images.RemoveAt(0);
+        return image;
+    }
+
     /// <summary>A user's or room's picture, cut square. Call on the UI thread. Returns null when there is none.</summary>
     public Task<Bitmap?> LoadAvatarAsync(string mxcUri)
         => GetOrLoad(_avatars, mxcUri, uri => DecodeAsync(token => Task.Run(() => LoadAvatarContentAsync(uri, token), token)));
@@ -176,6 +196,107 @@ public sealed class MediaLoader : IDisposable
             return;
         }
         await _session.DownloadMediaAsync(mxcUri, output, linked.Token).ConfigureAwait(false);
+    }
+
+    /// <summary>Returns the session temp path of a file already downloaded for playback, or null if not cached yet.</summary>
+    public string? TryGetTempFile(string mxcUri, string fileName, string? mimeType)
+    {
+        var path = GetTempFilePath(mxcUri, fileName, mimeType);
+        return File.Exists(path) ? path : null;
+    }
+
+    /// <summary>
+    /// Downloads a file into a session-scoped temp folder so an external app can open it, reusing a copy already
+    /// downloaded in this session. Removes partial files on failure or cancellation.
+    /// </summary>
+    public async Task<string> DownloadToTempAsync(string mxcUri, string fileName, string? mimeType,
+        IProgress<long> progress, CancellationToken cancellationToken)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        var targetPath = GetTempFilePath(mxcUri, fileName, mimeType);
+        if (File.Exists(targetPath))
+            return targetPath;
+
+        var itemDirectory = Path.GetDirectoryName(targetPath)!;
+        CreateOwnerDirectory(_tempDirectory);
+        _tempDirectoryCreated = true;
+        CreateOwnerDirectory(itemDirectory);
+
+        var partialPath = $"{targetPath}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            await using (var stream = CreateOwnerFile(partialPath))
+                await SaveAsync(mxcUri, stream, progress, cancellationToken).ConfigureAwait(false);
+            if (File.Exists(targetPath))
+                TryDeleteFile(partialPath);
+            else
+                File.Move(partialPath, targetPath);
+            return targetPath;
+        }
+        catch
+        {
+            TryDeleteFile(partialPath);
+            throw;
+        }
+    }
+
+    private string GetTempFilePath(string mxcUri, string fileName, string? mimeType)
+    {
+        var key = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(mxcUri)))[..16];
+        return Path.Combine(_tempDirectory, key, ToTempFileName(fileName, mimeType));
+    }
+
+    internal static string ToTempFileName(string fileName, string? mimeType)
+    {
+        var safeName = FileRowView.ToSafeFileName(fileName);
+        if (Path.HasExtension(safeName))
+            return safeName;
+        var extension = ExtensionForMimeType(mimeType);
+        return extension != null ? safeName + extension : safeName;
+    }
+
+    private static string? ExtensionForMimeType(string? mimeType)
+    {
+        var normalized = mimeType?.Split(';', 2)[0].Trim().ToLowerInvariant();
+        return normalized switch
+        {
+            "video/mp4" => ".mp4",
+            "video/webm" => ".webm",
+            "video/quicktime" => ".mov",
+            "video/x-matroska" => ".mkv",
+            "video/ogg" => ".ogv",
+            "video/x-msvideo" => ".avi",
+            "video/mpeg" => ".mpeg",
+            _ => null,
+        };
+    }
+
+    private static void CreateOwnerDirectory(string directory)
+    {
+        if (OperatingSystem.IsWindows())
+            Directory.CreateDirectory(directory);
+        else
+            Directory.CreateDirectory(directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+    }
+
+    private static FileStream CreateOwnerFile(string path)
+    {
+        var options = new FileStreamOptions
+        {
+            Mode = FileMode.CreateNew,
+            Access = FileAccess.Write,
+            Share = FileShare.None,
+            Options = FileOptions.Asynchronous,
+        };
+        if (!OperatingSystem.IsWindows())
+            options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        return new FileStream(path, options);
+    }
+
+    private static void TryDeleteFile(string path)
+    {
+        try { File.Delete(path); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 
     private static Task<Bitmap?> GetOrLoad(Dictionary<string, Task<Bitmap?>> cache, string mxcUri, Func<string, Task<Bitmap?>> load)
@@ -276,6 +397,11 @@ public sealed class MediaLoader : IDisposable
             DisposeWhenDone(image);
         _images.Clear();
         _avatars.Clear();
+        if (_tempDirectoryCreated)
+        {
+            try { Directory.Delete(_tempDirectory, recursive: true); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
     }
 }
 

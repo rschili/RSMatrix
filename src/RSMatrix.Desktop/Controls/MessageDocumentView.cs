@@ -60,6 +60,7 @@ public sealed class MessageDocumentView : StackPanel
         TableBlock table => CreateTable(table),
         RuleBlock => CreateRule(),
         ImageBlock image => CreateImage(image),
+        VideoBlock video => new VideoView(video),
         FileBlock file => new FileRowView(file),
         _ => new Control(),
     };
