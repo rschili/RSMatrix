@@ -34,6 +34,10 @@
       <SolidColorBrush x:Key="MentionBadgeBrush" Color="#D03C3C" />
       <SolidColorBrush x:Key="AwayBrush" Color="#D69E2E" />
       <SolidColorBrush x:Key="FavouriteBrush" Color="#E0A526" />
+      <SolidColorBrush x:Key="VideoOverlayBrush" Color="#99000000" />
+      <SolidColorBrush x:Key="VideoOverlayHoverBrush" Color="#CC000000" />
+      <SolidColorBrush x:Key="VideoOverlayForegroundBrush" Color="#FFFFFFFF" />
+      <SolidColorBrush x:Key="VideoLetterboxBrush" Color="#FF14161A" />
     </ResourceDictionary>
     <ResourceDictionary x:Key="Dark">
       <StaticResource x:Key="WindowBackgroundBrush" ResourceKey="SolidBackgroundFillColorBaseBrush" />
@@ -67,6 +71,10 @@
       <SolidColorBrush x:Key="MentionBadgeBrush" Color="#E05555" />
       <SolidColorBrush x:Key="AwayBrush" Color="#E3B341" />
       <SolidColorBrush x:Key="FavouriteBrush" Color="#E8B33A" />
+      <SolidColorBrush x:Key="VideoOverlayBrush" Color="#99000000" />
+      <SolidColorBrush x:Key="VideoOverlayHoverBrush" Color="#CC000000" />
+      <SolidColorBrush x:Key="VideoOverlayForegroundBrush" Color="#FFFFFFFF" />
+      <SolidColorBrush x:Key="VideoLetterboxBrush" Color="#FF14161A" />
     </ResourceDictionary>
   </ResourceDictionary.ThemeDictionaries>
 </ResourceDictionary>

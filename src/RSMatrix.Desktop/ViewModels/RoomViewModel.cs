@@ -831,6 +831,7 @@ public sealed partial class RoomViewModel : ConversationViewModel
         }
         var preview = message.IsDeleted ? "Message deleted"
             : message.Kind == ChatMessageKind.Image ? "Image"
+            : message.Kind == ChatMessageKind.Video ? "Video"
             : message.Kind == ChatMessageKind.Sticker ? (string.IsNullOrWhiteSpace(message.Body) ? "Sticker" : message.Body)
             : PlainTextParser.ToPreview(message.Body);
         LastMessagePreview = IsDirect && !isMine ? preview : $"{(isMine ? "You" : message.Sender.DisplayName)}: {preview}";

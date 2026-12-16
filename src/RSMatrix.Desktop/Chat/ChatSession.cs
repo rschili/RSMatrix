@@ -693,6 +693,7 @@ public enum ChatMessageKind
     ServerNotice,
     Emote,
     Image,
+    Video,
     Sticker,
 }
 

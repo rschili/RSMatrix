@@ -4,6 +4,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+- Desktop app: incoming videos show their thumbnail, duration and size in the timeline and open in the system's default video player on click.
+
 ### Changed
 - Desktop app: moved room and space management (joined room tree, pending invites and sent requests, joining by address, and browsing spaces and public rooms) into a dedicated "Manage rooms" dialog on the space bar, and moved incoming join requests to Room settings.
 

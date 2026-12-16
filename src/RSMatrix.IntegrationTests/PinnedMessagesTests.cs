@@ -38,7 +38,8 @@ public class PinnedMessagesTests
         await room.UnpinMessageAsync(firstId, server.CancellationToken);
         await Assert.That(room.PinnedMessageIds).IsEquivalentTo([secondId]);
 
-        await ReceiveUpdateAsync<RoomChanged>(bob, c => c.Room == bobsRoom && c.Change == RoomChange.PinnedMessages, server.CancellationToken);
+        while (!bobsRoom.PinnedMessageIds.SequenceEqual([secondId]))
+            await ReceiveUpdateAsync<RoomChanged>(bob, c => c.Room == bobsRoom && c.Change == RoomChange.PinnedMessages, server.CancellationToken);
         await Assert.That(bobsRoom.PinnedMessageIds).IsEquivalentTo([secondId]);
 
         var aliceAgain = await server.LoginClientAsync(aliceName);

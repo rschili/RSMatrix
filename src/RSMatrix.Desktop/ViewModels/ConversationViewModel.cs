@@ -583,6 +583,7 @@ public abstract partial class ConversationViewModel : ObservableObject
         => content.Blocks.Select(block => block switch
         {
             ImageBlock image => image.Image.MxcUri,
+            VideoBlock video => video.MxcUri,
             FileBlock file => file.MxcUri,
             _ => null,
         }).FirstOrDefault(uri => uri != null);
