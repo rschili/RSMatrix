@@ -116,44 +116,6 @@ public class SessionTests
     }
 
     [Test]
-    public async Task Resume_RefreshesExpiredLegacyToken_WithoutPassword()
-    {
-        await using var server = new LocalHomeserver();
-        var store = server.StoreRoot;
-        var first = await server.LoginClientAsync("alice", store, crossSign: false);
-        await first.DisposeAsync();
-
-        var stored = ReadSession(store);
-        await Assert.That(stored.RefreshToken).IsNotNull();
-        var originalRefreshToken = stored.RefreshToken!;
-
-        // Simulate an expired access token while keeping the valid refresh token.
-        using (var session = SessionStore.Open(store, "@alice:localhost"))
-        {
-            session.Save(new SessionData
-            {
-                UserId = stored.UserId,
-                DeviceId = stored.DeviceId,
-                Homeserver = stored.Homeserver,
-                AccessToken = "syt_expired_test_token",
-                RefreshToken = originalRefreshToken,
-                SyncToken = stored.SyncToken,
-                Presence = stored.Presence,
-            });
-        }
-
-        // Resuming without a password must refresh via POST /_matrix/client/v3/refresh and rotate both tokens.
-        var restarted = await server.ResumeClientAsync("alice", store, crossSign: false, password: null);
-        await restarted.DisposeAsync();
-
-        var refreshed = ReadSession(store);
-        await Assert.That(refreshed.AccessToken).IsNotEqualTo("syt_expired_test_token");
-        await Assert.That(refreshed.AccessToken).IsNotEqualTo(stored.AccessToken);
-        await Assert.That(refreshed.RefreshToken).IsNotNull();
-        await Assert.That(refreshed.RefreshToken).IsNotEqualTo(originalRefreshToken);
-    }
-
-    [Test]
     public async Task Logout_EndsSessionOnServer_AndDeletesStore()
     {
         await using var server = new LocalHomeserver();
@@ -181,22 +143,22 @@ public class SessionTests
 
         var auth = await MatrixClient.GetAuthOptionsAsync(baseUrl, cancellationToken: ct);
         await Assert.That(auth.SupportsPasswordLogin).IsTrue();
-        await Assert.That(auth.LegacyRegistration).IsNotNull();
-        await Assert.That(auth.LegacyRegistration!.RequiresToken).IsFalse();
+        await Assert.That(auth.PasswordAccountCreation).IsNotNull();
+        await Assert.That(auth.PasswordAccountCreation!.RequiresToken).IsFalse();
 
         // Duplicate and invalid usernames map cleanly to ArgumentException from live Synapse error codes.
         await Assert.ThrowsAsync<ArgumentException>(() =>
-            MatrixClient.RegisterAsync(baseUrl, "alice", LocalHomeserver.Password, cancellationToken: ct));
+            MatrixClient.CreateAccountAsync(baseUrl, "alice", LocalHomeserver.Password, cancellationToken: ct));
         await Assert.ThrowsAsync<ArgumentException>(() =>
-            MatrixClient.RegisterAsync(baseUrl, "bad user!", LocalHomeserver.Password, cancellationToken: ct));
+            MatrixClient.CreateAccountAsync(baseUrl, "bad user!", LocalHomeserver.Password, cancellationToken: ct));
 
         var username = $"regtest_{Guid.NewGuid():N}"[..16];
         var expectedUserId = $"@{username}:localhost";
-        await using (var registered = await MatrixClient.RegisterAsync(
+        await using (var registered = await MatrixClient.CreateAccountAsync(
             baseUrl, username, LocalHomeserver.Password,
             deviceDisplayName: "RSMatrix Register Test", storeDirectory: store, cancellationToken: ct))
         {
-            await Assert.That(registered.UsesOAuth).IsFalse();
+            await Assert.That(registered.ManagesAccountInBrowser).IsFalse();
             await Assert.That(registered.CurrentUser.UserId.Full).IsEqualTo(expectedUserId);
 
             var devices = await registered.GetDevicesAsync(ct);
@@ -205,7 +167,7 @@ public class SessionTests
 
         var saved = SessionStore.Read(store, expectedUserId);
         await Assert.That(saved).IsNotNull();
-        await Assert.That(saved!.RefreshToken).IsNotNull();
+        await Assert.That(saved!.OAuth).IsNull();
 
         // The stored session can be resumed and logged out cleanly.
         var storedSession = MatrixClient.GetStoredSession(store, expectedUserId)!;

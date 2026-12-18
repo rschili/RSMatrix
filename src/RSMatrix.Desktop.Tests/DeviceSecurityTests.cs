@@ -261,7 +261,7 @@ public class DeviceSecurityTests
     }
 
     [Test]
-    public async Task OAuth_Reset_OpensBrowserApproval_Waits_AndSupportsCancel()
+    public async Task Reset_In_The_Browser_Waits_For_Confirmation_And_Can_Be_Cancelled()
     {
         var session = new SecuritySession(DeviceSecurity.NotVerified) { IsOAuth = true };
         List<Uri> opened = [];
@@ -269,7 +269,7 @@ public class DeviceSecurityTests
         var screen = chat.SecurityScreen!;
         screen.ShowResetCommand.Execute(null);
 
-        await Assert.That(screen.UsesOAuth).IsTrue();
+        await Assert.That(screen.ManagesAccountInBrowser).IsTrue();
         await Assert.That(screen.ResetCommand.CanExecute(null)).IsTrue();
 
         // First try: cancel while waiting for browser approval.
@@ -277,6 +277,7 @@ public class DeviceSecurityTests
         session.NextOAuthReset = firstReset;
         var cancelRun = screen.ResetCommand.ExecuteAsync(null);
         await Assert.That(screen.IsWaitingForBrowserApproval).IsTrue();
+        await Assert.That(screen.ApprovalUrl).IsEqualTo("https://auth.example.org/account/?action=org.matrix.cross_signing_reset");
         await Assert.That(opened).IsEquivalentTo([new Uri("https://auth.example.org/account/?action=org.matrix.cross_signing_reset")]);
 
         screen.CancelOAuthResetCommand.Execute(null);
@@ -299,7 +300,7 @@ public class DeviceSecurityTests
     {
         public override DeviceSecurity Security { get; } = security;
         public bool IsOAuth { get; set; }
-        public override bool UsesOAuth => IsOAuth;
+        public override bool ManagesAccountInBrowser => IsOAuth;
         public FakeEncryptionReset? NextOAuthReset { get; set; }
         public bool AccountHasRecoveryKey { get; set; } = true;
         public override bool HasRecoveryKey => AccountHasRecoveryKey;

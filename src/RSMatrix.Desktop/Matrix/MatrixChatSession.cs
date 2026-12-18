@@ -96,7 +96,7 @@ public sealed class MatrixChatSession : IChatSession
 
     public ChatServer Server => new(_client.Homeserver.AbsoluteUri.TrimEnd('/'), _client.ServerSpecVersions);
 
-    public bool UsesOAuth => _client.UsesOAuth;
+    public bool ManagesAccountInBrowser => _client.ManagesAccountInBrowser;
 
     public Uri? GetAccountManagementUrl(ChatAccountManagementAction? action = null, string? deviceId = null)
     {
@@ -118,7 +118,7 @@ public sealed class MatrixChatSession : IChatSession
         => MatrixClient.GetAuthOptionsAsync(server, loggerFactory.CreateLogger<MatrixClient>(), cancellationToken);
 
     /// <summary>Signs in or creates an account through the OAuth 2.0 browser flow using a local loopback callback.</summary>
-    public static async Task<MatrixChatSession> ConnectOAuthAsync(string server, bool register, string? loginHint,
+    public static async Task<MatrixChatSession> ConnectOAuthAsync(string server, bool createAccount, string? loginHint,
         string? deviceName, string? recoveryKeyFile, Action<Uri> openBrowser, LocalData localData,
         ILoggerFactory loggerFactory, CancellationToken cancellationToken)
     {
@@ -126,10 +126,10 @@ public sealed class MatrixChatSession : IChatSession
             ? (await File.ReadAllTextAsync(path, cancellationToken)).Trim()
             : null;
         var logger = loggerFactory.CreateLogger<MatrixClient>();
-        using var callback = new LoopbackCallback(isAccountCreation: register);
+        using var callback = new LoopbackCallback(isAccountCreation: createAccount);
         // Keep the caller's synchronization context through openBrowser so UI updates and Launcher run on the UI thread.
         using var login = await MatrixClient.StartBrowserLoginAsync(
-            server, callback.RedirectUri, DesktopOAuthClient, register: register, loginHint: loginHint,
+            server, callback.RedirectUri, DesktopOAuthClient, createAccount: createAccount, loginHint: loginHint,
             logger: logger, cancellationToken: cancellationToken);
         openBrowser(login.Url);
         var callbackUri = await callback.WaitForCallbackAsync(cancellationToken).ConfigureAwait(false);
@@ -145,7 +145,7 @@ public sealed class MatrixChatSession : IChatSession
         ILoggerFactory loggerFactory, CancellationToken cancellationToken)
     {
         var logger = loggerFactory.CreateLogger<MatrixClient>();
-        var client = await MatrixClient.RegisterAsync(
+        var client = await MatrixClient.CreateAccountAsync(
             registration.Server,
             registration.Username,
             registration.Password,

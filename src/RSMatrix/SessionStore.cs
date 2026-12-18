@@ -6,7 +6,7 @@ using System.Text.Json.Serialization;
 namespace RSMatrix;
 
 /// <summary>The session file. Contains the access token.</summary>
-internal sealed class SessionData
+internal sealed record SessionData
 {
     public const int CurrentVersion = 1;
 
@@ -20,28 +20,29 @@ internal sealed class SessionData
     public required string Homeserver { get; init; }
     [JsonPropertyName("access_token")]
     public required string AccessToken { get; init; }
-    [JsonPropertyName("refresh_token")]
-    public string? RefreshToken { get; init; }
     [JsonPropertyName("sync_token")]
     public string? SyncToken { get; init; }
     /// <summary>The presence the user chose, as in the spec (<c>online</c>, <c>unavailable</c>, <c>offline</c>).</summary>
     [JsonPropertyName("presence")]
     public string? Presence { get; init; }
-    /// <summary><c>"oauth"</c> for OAuth 2.0 sessions; null or <c>"legacy"</c> for legacy sessions.</summary>
-    [JsonPropertyName("auth_mode")]
-    public string? AuthMode { get; init; }
-    [JsonPropertyName("oauth_client_id")]
-    public string? OAuthClientId { get; init; }
-    [JsonPropertyName("oauth_token_endpoint")]
-    public string? OAuthTokenEndpoint { get; init; }
-    [JsonPropertyName("oauth_revocation_endpoint")]
-    public string? OAuthRevocationEndpoint { get; init; }
-    [JsonPropertyName("oauth_account_management_uri")]
-    public string? OAuthAccountManagementUri { get; init; }
-    [JsonPropertyName("oauth_account_management_actions")]
-    public string[]? OAuthAccountManagementActions { get; init; }
+    /// <summary>Set for sessions that signed in through OAuth 2.0; null for password sessions.</summary>
+    [JsonPropertyName("oauth")]
+    public OAuthSession? OAuth { get; init; }
 
     public override string ToString() => $"Session of {UserId} with device {DeviceId}";
+}
+
+/// <summary>What refreshing and revoking the tokens of an OAuth 2.0 session needs.</summary>
+internal sealed record OAuthSession
+{
+    [JsonPropertyName("client_id")]
+    public required string ClientId { get; init; }
+    [JsonPropertyName("token_endpoint")]
+    public required string TokenEndpoint { get; init; }
+    [JsonPropertyName("revocation_endpoint")]
+    public string? RevocationEndpoint { get; init; }
+    [JsonPropertyName("refresh_token")]
+    public string? RefreshToken { get; init; }
 }
 
 /// <summary>

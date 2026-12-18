@@ -5,8 +5,10 @@ Requires Podman or Docker, Bash, curl, and the .NET SDK.
 
 - **Local testing only:** credentials are deliberately public. Do not expose the server beyond loopback or use it for real messages.
 - `make matrix-up` starts two disposable homeservers: a legacy Synapse on `http://127.0.0.1:8008` and an OAuth 2.0 Synapse on `http://127.0.0.1:8009` backed by MAS (`http://127.0.0.1:8089`) and PostgreSQL.
+- Like real deployments, an nginx proxy serves `8009`: password login, logout and refresh go to MAS, everything else to Synapse. So the OAuth server also accepts passwords.
+- MAS has its admin API on, with a test client in `mas-config.yaml`. The OAuth tests create a fresh user through it for each run.
 - All server state lives on tmpfs and is lost when stopped. Recreate with `make matrix-down` / `make matrix-up`, not a container restart, to reprovision users.
-- Override `MATRIX_PORT`, `MATRIX_OAUTH_PORT`, `MATRIX_MAS_PORT`, `MATRIX_CONTAINER_NAME`, `MATRIX_SYNAPSE_IMAGE`, `MATRIX_MAS_IMAGE`, `MATRIX_POSTGRES_IMAGE`, or `MATRIX_CONTAINER_RUNTIME` (`podman` or `docker`) as needed; keep the same environment for startup, tests, and cleanup.
+- Override `MATRIX_PORT`, `MATRIX_OAUTH_PORT`, `MATRIX_MAS_PORT`, `MATRIX_CONTAINER_NAME`, `MATRIX_SYNAPSE_IMAGE`, `MATRIX_MAS_IMAGE`, `MATRIX_POSTGRES_IMAGE`, `MATRIX_PROXY_IMAGE`, or `MATRIX_CONTAINER_RUNTIME` (`podman` or `docker`) as needed; keep the same environment for startup, tests, and cleanup.
 - Encryption tests register new users through the registration shared secret, so cross-signing identities from earlier runs don't get in the way. `LocalHomeserver` keeps the recovery key a user's first encrypted client created and gives it to the user's later devices.
 - Set `RSMATRIX_TEST_LOG` to a log level like `Warning` or `Debug` to see the clients' logs.
 - The interop tests with matrix-rust-sdk run `RustPeer` through `RSMATRIX_RUST_PEER`. `make test-integration` builds it with cargo, which fetches matrix-sdk 0.18 from crates.io into `~/.cargo` on the first build.

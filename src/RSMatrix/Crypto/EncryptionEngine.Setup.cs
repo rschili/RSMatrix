@@ -338,9 +338,8 @@ internal sealed partial class EncryptionEngine
     private const int OAuthUiaMaxPollAttempts = 150;
 
     /// <summary>
-    /// Starts replacing the account's signing keys and recovery key using OAuth 2.0 (<c>m.oauth</c> UIA).
-    /// When the server requires browser approval, returns an <see cref="EncryptionReset"/> with <see cref="EncryptionReset.ApprovalUrl"/>
-    /// set; otherwise the server accepted the keys directly and <see cref="EncryptionReset.CompleteAsync"/> finishes locally.
+    /// Starts replacing the account's signing keys and recovery key on a server that confirms this in the browser
+    /// (<c>m.oauth</c>). When the server accepts the keys right away, the reset is finished before this returns.
     /// </summary>
     public async Task<EncryptionReset> StartEncryptionResetAsync(CancellationToken cancellationToken = default)
     {
@@ -352,9 +351,8 @@ internal sealed partial class EncryptionEngine
         Ed25519KeyPair selfSigning;
         Ed25519KeyPair userSigning;
         JsonObject body;
-        Uri? approvalUrl = null;
-        string? session = null;
-        var alreadyUploaded = false;
+        Uri approvalUrl;
+        string session;
 
         await _lock.WaitAsync(token).ConfigureAwait(false);
         try
@@ -371,7 +369,10 @@ internal sealed partial class EncryptionEngine
             {
                 await RequestAsync("Uploading cross-signing keys", DeviceSigningUploadPath, HttpMethod.Post, body, retry: true,
                     token, isExpectedError: static ex => ex.StatusCode == HttpStatusCode.Unauthorized).ConfigureAwait(false);
-                alreadyUploaded = true;
+                // Accepted without confirmation, so finish now: dropping the handle must not leave keys nobody holds.
+                var recoveryKey = await CommitIdentityAsync(master, selfSigning, userSigning, ownDevice, token).ConfigureAwait(false);
+                ForgetDevices(_userId);
+                return new EncryptionReset(approvalUrl: null, _ => Task.FromResult(recoveryKey));
             }
             catch (MatrixResponseException ex) when (ex.StatusCode == HttpStatusCode.Unauthorized &&
                 UserInteractiveAuth.TryParseOAuthChallenge(ex.ResponseBody, _http.BaseUri,
@@ -397,42 +398,38 @@ internal sealed partial class EncryptionEngine
         }
 
         return new EncryptionReset(approvalUrl, ct => CompleteOAuthEncryptionResetAsync(
-            master, selfSigning, userSigning, body, ownDevice, session, alreadyUploaded, ct));
+            master, selfSigning, userSigning, body, ownDevice, session, ct));
     }
 
     private async Task<string> CompleteOAuthEncryptionResetAsync(Ed25519KeyPair master, Ed25519KeyPair selfSigning,
-        Ed25519KeyPair userSigning, JsonObject body, JsonElement? ownDevice, string? session, bool alreadyUploaded,
-        CancellationToken cancellationToken)
+        Ed25519KeyPair userSigning, JsonObject body, JsonElement? ownDevice, string session, CancellationToken cancellationToken)
     {
         using var linked = HttpClientHelper.Link(_http, cancellationToken);
         var token = linked?.Token ?? _http.CancellationToken;
 
-        if (!alreadyUploaded)
+        body["auth"] = new JsonObject { ["session"] = session };
+        var startedAt = Stopwatch.GetTimestamp();
+        var attempts = 0;
+        while (true)
         {
-            body["auth"] = new JsonObject { ["session"] = session };
-            var startedAt = Stopwatch.GetTimestamp();
-            var attempts = 0;
-            while (true)
+            token.ThrowIfCancellationRequested();
+            if (attempts >= OAuthUiaMaxPollAttempts || Stopwatch.GetElapsedTime(startedAt) >= OAuthUiaPollTimeout)
+                throw new TimeoutException("The encryption reset was not approved in time.");
+
+            await _http.RetryDelayAsync(OAuthUiaPollInterval, token).ConfigureAwait(false);
+            attempts++;
+
+            try
             {
-                token.ThrowIfCancellationRequested();
-                if (attempts >= OAuthUiaMaxPollAttempts || Stopwatch.GetElapsedTime(startedAt) >= OAuthUiaPollTimeout)
-                    throw new TimeoutException("The encryption reset was not approved in time.");
-
-                await _http.RetryDelayAsync(OAuthUiaPollInterval, token).ConfigureAwait(false);
-                attempts++;
-
-                try
-                {
-                    await RequestAsync("Polling cross-signing key upload", DeviceSigningUploadPath, HttpMethod.Post, body, retry: true,
-                        token, isExpectedError: static ex => ex.StatusCode == HttpStatusCode.Unauthorized).ConfigureAwait(false);
-                    break;
-                }
-                catch (MatrixResponseException ex) when (ex.StatusCode == HttpStatusCode.Unauthorized &&
-                    UserInteractiveAuth.TryParseUiaChallenge(ex.ResponseBody, out _, out _))
-                {
-                    // Still waiting for the user to approve in the account management web UI.
-                    continue;
-                }
+                await RequestAsync("Polling cross-signing key upload", DeviceSigningUploadPath, HttpMethod.Post, body, retry: true,
+                    token, isExpectedError: static ex => ex.StatusCode == HttpStatusCode.Unauthorized).ConfigureAwait(false);
+                break;
+            }
+            catch (MatrixResponseException ex) when (ex.StatusCode == HttpStatusCode.Unauthorized &&
+                UserInteractiveAuth.TryParseUiaChallenge(ex.ResponseBody, out _, out _))
+            {
+                // Still waiting for the user to approve in the account management web UI.
+                continue;
             }
         }
 

@@ -33,16 +33,17 @@ public class OAuthIntegrationTests
         await Assert.That(legacy.SupportsPasswordLogin).IsTrue();
         await Assert.That(legacy.SupportsBrowserLogin).IsFalse();
         await Assert.That(legacy.SupportsDeviceLogin).IsFalse();
-        await Assert.That(legacy.LegacyRegistration).IsNotNull();
-        await Assert.That(legacy.LegacyRegistration!.RequiresToken).IsFalse();
-        await Assert.That(legacy.LegacyRegistration.Policies).IsEmpty();
+        await Assert.That(legacy.PasswordAccountCreation).IsNotNull();
+        await Assert.That(legacy.PasswordAccountCreation!.RequiresToken).IsFalse();
+        await Assert.That(legacy.PasswordAccountCreation.Policies).IsEmpty();
 
+        // Like real deployments, the OAuth server also takes passwords: its proxy sends /login to MAS.
         var oauth = await MatrixClient.GetAuthOptionsAsync(oauthUrl);
         await Assert.That(oauth.SupportsBrowserLogin).IsTrue();
         await Assert.That(oauth.SupportsBrowserAccountCreation).IsTrue();
         await Assert.That(oauth.SupportsDeviceLogin).IsTrue();
-        await Assert.That(oauth.SupportsPasswordLogin).IsFalse();
-        await Assert.That(oauth.LegacyRegistration).IsNull();
+        await Assert.That(oauth.SupportsPasswordLogin).IsTrue();
+        await Assert.That(oauth.PasswordAccountCreation).IsNull();
     }
 
     [Test]
@@ -52,7 +53,7 @@ public class OAuthIntegrationTests
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var redirectUri = new Uri("http://127.0.0.1:49154/callback");
         using var login = await MatrixClient.StartBrowserLoginAsync(
-            oauthUrl, redirectUri, TestClient, register: true, cancellationToken: timeout.Token);
+            oauthUrl, redirectUri, TestClient, createAccount: true, cancellationToken: timeout.Token);
 
         await Assert.That(login.Url.Query).Contains("prompt=create");
 
@@ -79,15 +80,16 @@ public class OAuthIntegrationTests
         {
             var redirectUri = new Uri("http://127.0.0.1:49152/callback");
             using var login = await MatrixClient.StartBrowserLoginAsync(
-                oauthUrl, redirectUri, TestClient, register: false, loginHint: "mxid:@alice:localhost",
+                oauthUrl, redirectUri, TestClient, createAccount: false, loginHint: "mxid:@alice:localhost",
                 cancellationToken: timeout.Token);
 
             var callbackUri = await DriveMasBrowserConsentAsync(login.Url, redirectUri, "alice", LocalHomeserver.Password, timeout.Token);
 
-            await using var client = await login.CompleteAsync(callbackUri, storeDirectory: store,
-                deviceDisplayName: "RSMatrix OAuth Test", cancellationToken: timeout.Token);
+            await using var client = await login.CompleteAsync(callbackUri, deviceDisplayName: "RSMatrix OAuth Test",
+                storeDirectory: store, cancellationToken: timeout.Token);
 
             await Assert.That(client.UsesOAuth).IsTrue();
+            await Assert.That(client.ManagesAccountInBrowser).IsTrue();
             await Assert.That(client.CurrentUser.UserId.Full).IsEqualTo("@alice:localhost");
 
             var devices = await client.GetDevicesAsync(timeout.Token);
@@ -96,30 +98,14 @@ public class OAuthIntegrationTests
             await client.DisposeAsync();
 
             var stored = SessionStore.Read(store, "@alice:localhost")!;
-            await Assert.That(stored.AuthMode).IsEqualTo("oauth");
-            await Assert.That(stored.RefreshToken).IsNotNull();
+            await Assert.That(stored.OAuth?.RefreshToken).IsNotNull();
             var oldAccess = stored.AccessToken;
-            var oldRefresh = stored.RefreshToken!;
+            var oldRefresh = stored.OAuth!.RefreshToken!;
 
             // Overwrite access_token to simulate expiry; ResumeAsync must refresh via MAS's /oauth2/token.
             using (var sessionStore = SessionStore.Open(store, "@alice:localhost"))
             {
-                sessionStore.Update(s => new SessionData
-                {
-                    UserId = s.UserId,
-                    DeviceId = s.DeviceId,
-                    Homeserver = s.Homeserver,
-                    AccessToken = "mat_expired_test_token",
-                    RefreshToken = s.RefreshToken,
-                    SyncToken = s.SyncToken,
-                    Presence = s.Presence,
-                    AuthMode = s.AuthMode,
-                    OAuthClientId = s.OAuthClientId,
-                    OAuthTokenEndpoint = s.OAuthTokenEndpoint,
-                    OAuthRevocationEndpoint = s.OAuthRevocationEndpoint,
-                    OAuthAccountManagementUri = s.OAuthAccountManagementUri,
-                    OAuthAccountManagementActions = s.OAuthAccountManagementActions,
-                });
+                sessionStore.Update(s => s with { AccessToken = "mat_expired_test_token" });
             }
 
             var storedSession = MatrixClient.GetStoredSession(store, "@alice:localhost")!;
@@ -129,13 +115,13 @@ public class OAuthIntegrationTests
             var refreshed = SessionStore.Read(store, "@alice:localhost")!;
             await Assert.That(refreshed.AccessToken).IsNotEqualTo("mat_expired_test_token");
             await Assert.That(refreshed.AccessToken).IsNotEqualTo(oldAccess);
-            await Assert.That(refreshed.RefreshToken).IsNotNull();
-            await Assert.That(refreshed.RefreshToken).IsNotEqualTo(oldRefresh);
+            await Assert.That(refreshed.OAuth!.RefreshToken).IsNotNull();
+            await Assert.That(refreshed.OAuth.RefreshToken).IsNotEqualTo(oldRefresh);
 
             // Logout must revoke the OAuth session at MAS and delete the store.
-            var revokedRefreshToken = refreshed.RefreshToken!;
-            var tokenEndpoint = refreshed.OAuthTokenEndpoint!;
-            var clientId = refreshed.OAuthClientId!;
+            var revokedRefreshToken = refreshed.OAuth.RefreshToken!;
+            var tokenEndpoint = refreshed.OAuth.TokenEndpoint;
+            var clientId = refreshed.OAuth.ClientId;
             await resumed.LogoutAsync(timeout.Token);
             await Assert.That(SessionStore.Read(store, "@alice:localhost")).IsNull();
 
@@ -150,6 +136,62 @@ public class OAuthIntegrationTests
             await Assert.That(refreshRes.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
             var refreshBody = await refreshRes.Content.ReadAsStringAsync(timeout.Token);
             await Assert.That(refreshBody).Contains("invalid_grant");
+        }
+        finally
+        {
+            if (Directory.Exists(store))
+                Directory.Delete(store, recursive: true);
+        }
+    }
+
+    [Test]
+    public async Task PasswordLogin_OnOAuthServer_ManagesAccountInBrowser_ResumesAndLogsOut()
+    {
+        var oauthUrl = GetOAuthServerUrl();
+        var store = NewStore();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        try
+        {
+            var user = await CreateMasUserAsync(oauthUrl, "pw", timeout.Token);
+            var userId = $"@{user}:localhost";
+            await using (var client = await MatrixClient.LoginAsync(userId, LocalHomeserver.Password,
+                storeDirectory: store, homeserver: new Uri(oauthUrl), cancellationToken: timeout.Token))
+            {
+                await Assert.That(client.UsesOAuth).IsFalse();
+                await Assert.That(client.ManagesAccountInBrowser).IsTrue();
+                await Assert.That(client.Capabilities.ChangePassword).IsFalse();
+                await Assert.That(client.GetAccountManagementUrl(AccountManagementAction.DeviceDelete, "OTHER")?.Query)
+                    .Contains("action=org.matrix.device_delete");
+                await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    client.DeleteDeviceAsync("OTHER", LocalHomeserver.Password, timeout.Token));
+                await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    client.ResetEncryptionAsync(LocalHomeserver.Password, timeout.Token));
+            }
+            await Assert.That(SessionStore.Read(store, userId)!.OAuth).IsNull();
+
+            var session = MatrixClient.GetStoredSession(store, userId)!;
+            await using var resumed = await MatrixClient.ResumeAsync(session, cancellationToken: timeout.Token);
+            await Assert.That(resumed.ManagesAccountInBrowser).IsTrue();
+            var accessToken = SessionStore.Read(store, userId)!.AccessToken;
+
+            // Logging out goes to MAS through /logout, which ends the token.
+            await resumed.LogoutAsync(timeout.Token);
+            await Assert.That(SessionStore.Read(store, userId)).IsNull();
+            // Synapse keeps accepting a token it checked before until MAS tells it the device is gone, a moment later.
+            using var checkHttp = new HttpClient(new HttpClientHandler { UseProxy = false });
+            var deadline = DateTimeOffset.UtcNow.AddSeconds(10);
+            HttpStatusCode status;
+            do
+            {
+                using var whoAmI = new HttpRequestMessage(HttpMethod.Get, $"{oauthUrl}/_matrix/client/v3/account/whoami");
+                whoAmI.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", accessToken);
+                using var response = await checkHttp.SendAsync(whoAmI, timeout.Token);
+                status = response.StatusCode;
+                if (status == HttpStatusCode.Unauthorized)
+                    break;
+                await Task.Delay(100, timeout.Token);
+            } while (DateTimeOffset.UtcNow < deadline);
+            await Assert.That(status).IsEqualTo(HttpStatusCode.Unauthorized);
         }
         finally
         {
@@ -178,7 +220,7 @@ public class OAuthIntegrationTests
 
             // Approve the code at MAS's /link page while CompleteAsync is polling.
             var approval = DriveMasDeviceApprovalAsync(login.VerificationUri, login.UserCode, "bob", LocalHomeserver.Password, timeout.Token);
-            await using var client = await login.CompleteAsync(storeDirectory: store, deviceDisplayName: "RSMatrix Headless Bot",
+            await using var client = await login.CompleteAsync(deviceDisplayName: "RSMatrix Headless Bot", storeDirectory: store,
                 cancellationToken: timeout.Token);
             await approval;
 
@@ -194,26 +236,27 @@ public class OAuthIntegrationTests
     }
 
     [Test]
-    public async Task EncryptionReset_WithMOAuthUia_AndAccountManagementUrls_AgainstMas()
+    public async Task EncryptionReset_WaitsForApprovalInTheBrowser_AndAccountManagementUrls_AgainstMas()
     {
         var oauthUrl = GetOAuthServerUrl();
         var store = NewStore();
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
         try
         {
+            // A new user each run, so MAS never has an approval left over from an earlier run.
+            var user = await CreateMasUserAsync(oauthUrl, "reset", timeout.Token);
             var redirectUri = new Uri("http://127.0.0.1:49153/callback");
             using var login = await MatrixClient.StartBrowserLoginAsync(
-                oauthUrl, redirectUri, TestClient, register: false, loginHint: "mxid:@carol:localhost",
+                oauthUrl, redirectUri, TestClient, createAccount: false, loginHint: $"@{user}:localhost",
                 cancellationToken: timeout.Token);
 
-            var callbackUri = await DriveMasBrowserConsentAsync(login.Url, redirectUri, "carol", LocalHomeserver.Password, timeout.Token);
-            await using var client = await login.CompleteAsync(callbackUri, storeDirectory: store,
-                deviceDisplayName: "RSMatrix Reset Test", cancellationToken: timeout.Token);
+            var callbackUri = await DriveMasBrowserConsentAsync(login.Url, redirectUri, user, LocalHomeserver.Password, timeout.Token);
+            await using var client = await login.CompleteAsync(callbackUri, deviceDisplayName: "RSMatrix Reset Test",
+                storeDirectory: store, cancellationToken: timeout.Token);
 
             var devices = await client.GetDevicesAsync(timeout.Token);
             var thisDevice = devices.Single(d => d.IsCurrent);
 
-            // Verify live MAS account management deep links.
             await Assert.That(client.GetAccountManagementUrl()).IsNotNull();
             var profileUrl = client.GetAccountManagementUrl(AccountManagementAction.Profile);
             await Assert.That(profileUrl?.Query).Contains("action=org.matrix.profile");
@@ -221,26 +264,18 @@ public class OAuthIntegrationTests
             await Assert.That(deleteUrl?.Query).Contains("action=org.matrix.device_delete");
             await Assert.That(deleteUrl?.Query).Contains($"device_id={Uri.EscapeDataString(thisDevice.DeviceId)}");
 
-            // Ensure carol has cross-signing keys so resetting them requires m.oauth UIA from Synapse + MAS.
-            if (client.EncryptionState == EncryptionState.AccountNotSetUp)
-                await client.SetUpEncryptionAsync(timeout.Token);
+            // The first keys of a new account need no approval; replacing them does.
+            await Assert.That(client.EncryptionState).IsEqualTo(EncryptionState.AccountNotSetUp);
+            var firstRecoveryKey = await client.SetUpEncryptionAsync(timeout.Token);
 
             var reset = await client.StartEncryptionResetAsync(timeout.Token);
-            // If a previous test run within MAS's 10-minute reset window didn't already unlock it, MAS requires browser approval.
-            if (reset.ApprovalUrl != null)
-            {
-                await Assert.That(reset.ApprovalUrl.Query).Contains("action=org.matrix.cross_signing_reset");
-                var approvalTask = ApproveMasCrossSigningResetAsync(reset.ApprovalUrl, "carol", LocalHomeserver.Password, timeout.Token);
-                var newRecoveryKey = await reset.CompleteAsync(timeout.Token);
-                await approvalTask;
-                await Assert.That(newRecoveryKey).IsNotEmpty();
-            }
-            else
-            {
-                var newRecoveryKey = await reset.CompleteAsync(timeout.Token);
-                await Assert.That(newRecoveryKey).IsNotEmpty();
-            }
+            await Assert.That(reset.ApprovalUrl).IsNotNull();
+            await Assert.That(reset.ApprovalUrl!.Query).Contains("action=org.matrix.cross_signing_reset");
+            var approval = ApproveMasCrossSigningResetAsync(reset.ApprovalUrl, user, LocalHomeserver.Password, timeout.Token);
+            var newRecoveryKey = await reset.CompleteAsync(timeout.Token);
+            await approval;
 
+            await Assert.That(newRecoveryKey).IsNotEqualTo(firstRecoveryKey);
             await Assert.That(client.EncryptionState).IsEqualTo(EncryptionState.Operational);
             await Assert.That(client.HasRecoveryKey).IsTrue();
             await client.LogoutAsync(timeout.Token);
@@ -251,6 +286,52 @@ public class OAuthIntegrationTests
                 Directory.Delete(store, recursive: true);
         }
     }
+
+    /// <summary>
+    /// Creates a user with <see cref="LocalHomeserver.Password"/> through MAS's admin API and returns its username.
+    /// MAS is found through the server's OAuth metadata.
+    /// </summary>
+    private static async Task<string> CreateMasUserAsync(string oauthUrl, string prefix, CancellationToken cancellationToken)
+    {
+        using var http = new HttpClient(new HttpClientHandler { UseProxy = false });
+        using var metadata = JsonDocument.Parse(await http.GetStringAsync($"{oauthUrl}/_matrix/client/v1/auth_metadata", cancellationToken));
+        var masOrigin = metadata.RootElement.GetProperty("issuer").GetString()!.TrimEnd('/');
+
+        using var tokenRequest = new HttpRequestMessage(HttpMethod.Post, $"{masOrigin}/oauth2/token")
+        {
+            Content = new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["grant_type"] = "client_credentials",
+                ["scope"] = "urn:mas:admin",
+            }),
+        };
+        tokenRequest.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Basic",
+            Convert.ToBase64String(System.Text.Encoding.ASCII.GetBytes($"{MasAdminClientId}:{MasAdminClientSecret}")));
+        using var tokenResponse = await http.SendAsync(tokenRequest, cancellationToken);
+        var tokenBody = await tokenResponse.Content.ReadAsStringAsync(cancellationToken);
+        if (!tokenResponse.IsSuccessStatusCode)
+            throw new InvalidOperationException($"MAS refused the admin token ({(int)tokenResponse.StatusCode}): {tokenBody}. Restart the test servers with make matrix-down and make matrix-up.");
+        using var token = JsonDocument.Parse(tokenBody);
+        http.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer",
+            token.RootElement.GetProperty("access_token").GetString());
+
+        var username = $"{prefix}{Guid.NewGuid():N}"[..16];
+        using var created = await http.PostAsJsonAsync($"{masOrigin}/api/admin/v1/users", new { username }, cancellationToken);
+        var createdBody = await created.Content.ReadAsStringAsync(cancellationToken);
+        if (!created.IsSuccessStatusCode)
+            throw new InvalidOperationException($"MAS couldn't create {username} ({(int)created.StatusCode}): {createdBody}");
+        using var user = JsonDocument.Parse(createdBody);
+        var masUserId = user.RootElement.GetProperty("data").GetProperty("id").GetString();
+
+        using var password = await http.PostAsJsonAsync($"{masOrigin}/api/admin/v1/users/{masUserId}/set-password",
+            new { password = LocalHomeserver.Password, skip_password_check = true }, cancellationToken);
+        if (!password.IsSuccessStatusCode)
+            throw new InvalidOperationException($"MAS couldn't set the password of {username} ({(int)password.StatusCode}): {await password.Content.ReadAsStringAsync(cancellationToken)}");
+        return username;
+    }
+
+    private const string MasAdminClientId = "01J0000000000000000000ADM1";
+    private const string MasAdminClientSecret = "rsmatrix-local-test-admin-only";
 
     private static async Task ApproveMasCrossSigningResetAsync(Uri approvalUrl, string username, string password,
         CancellationToken cancellationToken)

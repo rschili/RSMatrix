@@ -10,6 +10,7 @@ http:
         - name: compat
         - name: graphql
         - name: assets
+        - name: adminapi
       binds:
         - address: '[::]:8080'
       proxy_protocol: false
@@ -97,8 +98,16 @@ passwords:
       algorithm: argon2id
   minimum_complexity: 0
 
+# The integration tests create fresh users through the admin API with this client.
+clients:
+  - client_id: 01J0000000000000000000ADM1
+    client_auth_method: client_secret_basic
+    client_secret: rsmatrix-local-test-admin-only
+
 policy:
   data:
+    admin_clients:
+      - 01J0000000000000000000ADM1
     client_registration:
       allow_insecure_uris: true
 

@@ -23,8 +23,12 @@ public sealed partial class DevicesViewModel(ChatViewModel chat) : ObservableObj
     [NotifyPropertyChangedFor(nameof(HasNoOtherDevices))]
     public partial bool IsLoading { get; private set; }
 
+    /// <summary>The page where the user confirms an encryption reset, while waiting for that. Null otherwise.</summary>
     [ObservableProperty]
-    public partial bool IsWaitingForBrowserApproval { get; private set; }
+    [NotifyPropertyChangedFor(nameof(IsWaitingForBrowserApproval))]
+    public partial string? ApprovalUrl { get; private set; }
+
+    public bool IsWaitingForBrowserApproval => ApprovalUrl != null;
 
     [ObservableProperty]
     public partial string? ErrorText { get; private set; }
@@ -54,27 +58,17 @@ public sealed partial class DevicesViewModel(ChatViewModel chat) : ObservableObj
     }
 
     private DeviceRowViewModel CreateRow(ChatDevice device, DateTimeOffset now)
-    {
-        Action<DeviceRowViewModel>? signOut = null;
-        if (!device.IsCurrent)
-        {
-            if (chat.Session.UsesOAuth)
-            {
-                if (GetOAuthDeviceDeleteUrl(device.Id) is { } url)
-                    signOut = _ => chat.OpenBrowser(url);
-            }
-            else
-            {
-                signOut = AskToSignOut;
-            }
-        }
-        return new(device, now, AskToRename, signOut);
-    }
+        => new(device, now, AskToRename, device.IsCurrent ? null : GetSignOut(device));
 
-    private Uri? GetOAuthDeviceDeleteUrl(string deviceId)
-        => chat.Session.GetAccountManagementUrl(ChatAccountManagementAction.DeviceDelete, deviceId)
-           ?? chat.Session.GetAccountManagementUrl(ChatAccountManagementAction.DevicesList)
-           ?? chat.Session.GetAccountManagementUrl();
+    /// <summary>Asks for the password, or opens the server's page when the server manages the account there.</summary>
+    private Action<DeviceRowViewModel>? GetSignOut(ChatDevice device)
+    {
+        if (!chat.Session.ManagesAccountInBrowser)
+            return AskToSignOut;
+        return chat.Session.GetAccountManagementUrl(ChatAccountManagementAction.DeviceDelete, device.Id) is { } url
+            ? _ => chat.OpenBrowser(url)
+            : null;
+    }
 
     private void AskToRename(DeviceRowViewModel row)
     {
@@ -128,11 +122,11 @@ public sealed partial class DevicesViewModel(ChatViewModel chat) : ObservableObj
     private void AskToResetEncryption()
     {
         const string warning = "Only reset if you can't verify from another device and you've lost your recovery key. Your older encrypted messages will be lost, the people you chat with will see a notice that your encryption changed, and devices where you're still signed in need to be verified again.";
-        if (chat.Session.UsesOAuth)
+        if (chat.Session.ManagesAccountInBrowser)
         {
             chat.Ask(new QuestionViewModel("Reset encryption?",
                 "Confirm in your browser to replace your encryption keys.",
-                [QuestionChoice.Cancel(), new("Reset encryption", ResetEncryptionWithOAuthAsync, IsAccent: true)],
+                [QuestionChoice.Cancel(), new("Reset encryption", ResetEncryptionInBrowserAsync, IsAccent: true)],
                 warning: warning));
             return;
         }
@@ -148,7 +142,7 @@ public sealed partial class DevicesViewModel(ChatViewModel chat) : ObservableObj
     [RelayCommand]
     internal void CancelEncryptionReset() => _resetCancellation?.Cancel();
 
-    private async Task ResetEncryptionWithOAuthAsync()
+    private async Task ResetEncryptionInBrowserAsync()
     {
         ErrorText = null;
         IsLoading = true;
@@ -165,7 +159,7 @@ public sealed partial class DevicesViewModel(ChatViewModel chat) : ObservableObj
                     ErrorText = "Browser approval isn't available in this environment.";
                     return;
                 }
-                IsWaitingForBrowserApproval = true;
+                ApprovalUrl = reset.ApprovalUrl.AbsoluteUri;
                 chat.OpenBrowser(reset.ApprovalUrl);
             }
             recoveryKey = await reset.CompleteAsync(cts.Token);
@@ -183,7 +177,7 @@ public sealed partial class DevicesViewModel(ChatViewModel chat) : ObservableObj
         {
             if (ReferenceEquals(_resetCancellation, cts))
                 _resetCancellation = null;
-            IsWaitingForBrowserApproval = false;
+            ApprovalUrl = null;
             IsLoading = false;
         }
         await LoadAsync();

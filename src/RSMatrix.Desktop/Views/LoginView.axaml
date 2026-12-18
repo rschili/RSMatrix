@@ -1,13 +1,22 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:RSMatrix.Desktop.ViewModels"
+             xmlns:controls="using:RSMatrix.Desktop.Controls"
              x:Class="RSMatrix.Desktop.Views.LoginView"
              x:DataType="vm:LoginViewModel">
   <ScrollViewer>
     <StackPanel Classes="screen">
       <TextBlock Classes="title" Text="{Binding ScreenTitle}" />
 
-      <!-- Step 1: Enter Matrix ID or server to sign in -->
+      <!-- The server, on the steps after it was chosen -->
+      <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding IsServerChosen}">
+        <TextBlock Classes="secondary" Text="{Binding ResolvedServerDisplay}" TextTrimming="CharacterEllipsis"
+                   VerticalAlignment="Center" />
+        <Button Grid.Column="1" Classes="link" Content="Change" Command="{Binding ChangeServerCommand}"
+                IsVisible="{Binding !IsBrowserAuthStep}" />
+      </Grid>
+
+      <!-- Matrix ID or server to sign in -->
       <StackPanel Spacing="14" IsVisible="{Binding IsSignInStep}">
         <StackPanel Spacing="6">
           <TextBlock Classes="caption secondary" Text="Matrix ID or server" />
@@ -16,39 +25,16 @@
           <TextBlock Classes="caption secondary" TextWrapping="Wrap"
                      Text="Enter your Matrix ID, a server name like matrix.org, or a full URL (including a port if needed)." />
         </StackPanel>
-
-        <ProgressBar Classes="thin" IsVisible="{Binding IsConnecting}" />
-
-        <TextBlock Text="{Binding NoticeMessage}" IsVisible="{Binding NoticeMessage, Converter={x:Static ObjectConverters.IsNotNull}}"
-                   Classes="secondary" TextWrapping="Wrap" />
-
-        <TextBlock Classes="error" Text="{Binding ErrorText}" IsVisible="{Binding ErrorText, Converter={x:Static ObjectConverters.IsNotNull}}"
-                   TextWrapping="Wrap" />
-
         <StackPanel Orientation="Horizontal" Spacing="6">
           <TextBlock Classes="secondary" Text="New to Matrix?" VerticalAlignment="Center" />
           <Button Classes="link" Content="Create an account" Command="{Binding ShowCreateAccountCommand}" VerticalAlignment="Center" />
         </StackPanel>
-
-        <Grid ColumnDefinitions="*,Auto" Margin="0,6,0,0">
-          <StackPanel Orientation="Horizontal" Spacing="16" VerticalAlignment="Center">
-            <Button Classes="link" Content="Settings…" Command="{Binding OpenSettingsCommand}" />
-            <Button Classes="link" Content="About…" Command="{Binding OpenAboutCommand}" />
-          </StackPanel>
-          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
-            <Button Classes="wide" Content="Cancel" Command="{Binding CancelCommand}"
-                    IsVisible="{Binding IsConnecting}" />
-            <Button Classes="wide accent" Content="Continue"
-                    Command="{Binding ContinueCommand}" ToolTip.Tip="Enter" />
-          </StackPanel>
-        </Grid>
       </StackPanel>
 
-      <!-- Step 1B: Choose a server to create a new account -->
+      <!-- Server for a new account -->
       <StackPanel Spacing="14" IsVisible="{Binding IsCreateAccountStep}">
         <TextBlock Classes="secondary" TextWrapping="Wrap"
                    Text="Choose a server for your new account. matrix.org is the main public server, or enter another server." />
-
         <StackPanel Spacing="6">
           <TextBlock Classes="caption secondary" Text="Server" />
           <TextBox x:Name="CreateAccountServerBox" Text="{Binding CreateAccountServer}" PlaceholderText="matrix.org"
@@ -56,66 +42,33 @@
           <TextBlock Classes="caption secondary" TextWrapping="Wrap"
                      Text="A server name like matrix.org, or a full URL (including a port if needed)." />
         </StackPanel>
-
-        <ProgressBar Classes="thin" IsVisible="{Binding IsConnecting}" />
-
-        <TextBlock Classes="error" Text="{Binding ErrorText}" IsVisible="{Binding ErrorText, Converter={x:Static ObjectConverters.IsNotNull}}"
-                   TextWrapping="Wrap" />
-
         <StackPanel Orientation="Horizontal" Spacing="6">
           <TextBlock Classes="secondary" Text="Already have an account?" VerticalAlignment="Center" />
           <Button Classes="link" Content="Sign in" Command="{Binding BackToSignInCommand}" VerticalAlignment="Center" />
         </StackPanel>
-
-        <Grid ColumnDefinitions="*,Auto" Margin="0,6,0,0">
-          <StackPanel Orientation="Horizontal" Spacing="16" VerticalAlignment="Center">
-            <Button Classes="link" Content="Settings…" Command="{Binding OpenSettingsCommand}" />
-            <Button Classes="link" Content="About…" Command="{Binding OpenAboutCommand}" />
-          </StackPanel>
-          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
-            <Button Classes="wide" Content="Cancel" Command="{Binding CancelCommand}"
-                    IsVisible="{Binding IsConnecting}" />
-            <Button Classes="wide accent" Content="Continue"
-                    Command="{Binding ContinueCreateAccountCommand}" ToolTip.Tip="Enter" />
-          </StackPanel>
-        </Grid>
       </StackPanel>
 
-      <!-- Step 2A: Waiting for OAuth 2.0 browser sign-in or account creation -->
-      <StackPanel Spacing="14" IsVisible="{Binding IsBrowserAuthStep}">
-        <TextBlock Classes="secondary" Text="{Binding ResolvedServerDisplay}" TextTrimming="CharacterEllipsis" />
-
-        <StackPanel Spacing="10">
-          <TextBlock Text="{Binding OAuthWaitingTitle}" TextWrapping="Wrap" />
-          <TextBlock Classes="secondary" Text="{Binding OAuthWaitingDescription}" TextWrapping="Wrap" />
+      <!-- Waiting for the browser -->
+      <StackPanel Spacing="10" IsVisible="{Binding IsBrowserAuthStep}">
+        <TextBlock Text="{Binding OAuthWaitingTitle}" TextWrapping="Wrap" />
+        <TextBlock Classes="secondary" Text="{Binding OAuthWaitingDescription}" TextWrapping="Wrap" />
+        <StackPanel Spacing="2" IsVisible="{Binding BrowserUrl, Converter={x:Static ObjectConverters.IsNotNull}}">
+          <TextBlock Classes="caption secondary" Text="If your browser didn't open, open this address:" />
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="2">
+            <TextBlock Classes="caption" Text="{Binding BrowserUrl}" TextTrimming="CharacterEllipsis"
+                       ToolTip.Tip="{Binding BrowserUrl}" VerticalAlignment="Center" />
+            <controls:CopyButton Grid.Column="1" Text="{Binding BrowserUrl}" ToolTip.Tip="Copy address" />
+          </Grid>
         </StackPanel>
-
-        <ProgressBar Classes="thin" IsVisible="{Binding IsConnecting}" />
-
-        <Grid ColumnDefinitions="*,Auto" Margin="0,6,0,0">
-          <StackPanel Orientation="Horizontal" Spacing="16" VerticalAlignment="Center">
-            <Button Classes="link" Content="Settings…" Command="{Binding OpenSettingsCommand}" />
-            <Button Classes="link" Content="About…" Command="{Binding OpenAboutCommand}" />
-          </StackPanel>
-          <Button Grid.Column="1" Classes="wide" Content="Cancel"
-                  Command="{Binding CancelCommand}" />
-        </Grid>
       </StackPanel>
 
-      <!-- Step 2B: Legacy password sign-in -->
+      <!-- Password sign-in -->
       <StackPanel Spacing="14" IsVisible="{Binding IsPasswordStep}">
-        <Grid ColumnDefinitions="*,Auto">
-          <TextBlock Classes="secondary" Text="{Binding ResolvedServerDisplay}" TextTrimming="CharacterEllipsis"
-                     VerticalAlignment="Center" />
-          <Button Grid.Column="1" Classes="link" Content="Change" Command="{Binding ChangeServerCommand}" />
-        </Grid>
-
         <StackPanel Spacing="6">
           <TextBlock Classes="caption secondary" Text="{Binding UserIdLabel}" />
           <TextBox x:Name="UserIdBox" Text="{Binding UserId}" PlaceholderText="{Binding UserIdPlaceholder}"
                    IsEnabled="{Binding !IsConnecting}" />
         </StackPanel>
-
         <StackPanel Spacing="6">
           <Grid ColumnDefinitions="*,Auto">
             <TextBlock Classes="caption secondary" Text="Password" VerticalAlignment="Center" />
@@ -125,66 +78,34 @@
           <TextBox x:Name="PasswordBox" Text="{Binding Password}" PasswordChar="•" RevealPassword="False"
                    IsEnabled="{Binding !IsConnecting}" />
         </StackPanel>
-
-        <ProgressBar Classes="thin" IsVisible="{Binding IsConnecting}" />
-
-        <TextBlock Text="{Binding NoticeMessage}" IsVisible="{Binding NoticeMessage, Converter={x:Static ObjectConverters.IsNotNull}}"
-                   Classes="secondary" TextWrapping="Wrap" />
-
-        <TextBlock Classes="error" Text="{Binding ErrorText}" IsVisible="{Binding ErrorText, Converter={x:Static ObjectConverters.IsNotNull}}"
-                   TextWrapping="Wrap" />
-
         <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding CanRegisterLegacy}">
           <TextBlock Classes="secondary" Text="New to this server?" VerticalAlignment="Center" />
           <Button Classes="link" Content="Create account" Command="{Binding ShowRegisterCommand}" VerticalAlignment="Center" />
         </StackPanel>
-
-        <Grid ColumnDefinitions="*,Auto" Margin="0,6,0,0">
-          <StackPanel Orientation="Horizontal" Spacing="16" VerticalAlignment="Center">
-            <Button Classes="link" Content="Settings…" Command="{Binding OpenSettingsCommand}" />
-            <Button Classes="link" Content="About…" Command="{Binding OpenAboutCommand}" />
-          </StackPanel>
-          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
-            <Button Classes="wide" Content="Cancel" Command="{Binding CancelCommand}"
-                    IsVisible="{Binding IsConnecting}" />
-            <Button Classes="wide accent" Content="Sign in"
-                    Command="{Binding SignInCommand}" ToolTip.Tip="Enter" />
-          </StackPanel>
-        </Grid>
       </StackPanel>
 
-      <!-- Step 2C: Legacy password account creation -->
+      <!-- Password account creation -->
       <StackPanel Spacing="14" IsVisible="{Binding IsRegisterStep}">
-        <Grid ColumnDefinitions="*,Auto">
-          <TextBlock Classes="secondary" Text="{Binding ResolvedServerDisplay}" TextTrimming="CharacterEllipsis"
-                     VerticalAlignment="Center" />
-          <Button Grid.Column="1" Classes="link" Content="Change" Command="{Binding ChangeServerCommand}" />
-        </Grid>
-
         <StackPanel Spacing="6">
           <TextBlock Classes="caption secondary" Text="Username" />
           <TextBox x:Name="RegisterUsernameBox" Text="{Binding RegisterUsername}" PlaceholderText="alice"
                    IsEnabled="{Binding !IsConnecting}" />
         </StackPanel>
-
         <StackPanel Spacing="6">
           <TextBlock Classes="caption secondary" Text="Password" />
           <TextBox Text="{Binding Password}" PasswordChar="•" RevealPassword="False"
                    IsEnabled="{Binding !IsConnecting}" />
         </StackPanel>
-
         <StackPanel Spacing="6">
           <TextBlock Classes="caption secondary" Text="Confirm password" />
           <TextBox Text="{Binding ConfirmPassword}" PasswordChar="•" RevealPassword="False"
                    IsEnabled="{Binding !IsConnecting}" />
         </StackPanel>
-
         <StackPanel Spacing="6" IsVisible="{Binding RequiresRegistrationToken}">
           <TextBlock Classes="caption secondary" Text="Registration token" />
           <TextBox Text="{Binding RegistrationToken}" PlaceholderText="Token from your server administrator"
                    IsEnabled="{Binding !IsConnecting}" />
         </StackPanel>
-
         <StackPanel Spacing="6" IsVisible="{Binding HasRegistrationPolicies}" IsEnabled="{Binding !IsConnecting}">
           <TextBlock Classes="caption secondary" Text="Server policies" />
           <ItemsControl ItemsSource="{Binding RegistrationPolicies}">
@@ -201,30 +122,37 @@
             </ItemsControl.ItemTemplate>
           </ItemsControl>
         </StackPanel>
-
-        <ProgressBar Classes="thin" IsVisible="{Binding IsConnecting}" />
-
-        <TextBlock Classes="error" Text="{Binding ErrorText}" IsVisible="{Binding ErrorText, Converter={x:Static ObjectConverters.IsNotNull}}"
-                   TextWrapping="Wrap" />
-
         <StackPanel Orientation="Horizontal" Spacing="6">
           <TextBlock Classes="secondary" Text="Already have an account?" VerticalAlignment="Center" />
           <Button Classes="link" Content="Sign in" Command="{Binding ShowSignInCommand}" VerticalAlignment="Center" />
         </StackPanel>
-
-        <Grid ColumnDefinitions="*,Auto" Margin="0,6,0,0">
-          <StackPanel Orientation="Horizontal" Spacing="16" VerticalAlignment="Center">
-            <Button Classes="link" Content="Settings…" Command="{Binding OpenSettingsCommand}" />
-            <Button Classes="link" Content="About…" Command="{Binding OpenAboutCommand}" />
-          </StackPanel>
-          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
-            <Button Classes="wide" Content="Cancel" Command="{Binding CancelCommand}"
-                    IsVisible="{Binding IsConnecting}" />
-            <Button Classes="wide accent" Content="Create account"
-                    Command="{Binding RegisterCommand}" ToolTip.Tip="Enter" />
-          </StackPanel>
-        </Grid>
       </StackPanel>
+
+      <ProgressBar Classes="thin" IsVisible="{Binding IsConnecting}" />
+
+      <TextBlock Text="{Binding NoticeMessage}" IsVisible="{Binding NoticeMessage, Converter={x:Static ObjectConverters.IsNotNull}}"
+                 Classes="secondary" TextWrapping="Wrap" />
+
+      <TextBlock Classes="error" Text="{Binding ErrorText}" IsVisible="{Binding ErrorText, Converter={x:Static ObjectConverters.IsNotNull}}"
+                 TextWrapping="Wrap" />
+
+      <Grid ColumnDefinitions="*,Auto" Margin="0,6,0,0">
+        <StackPanel Orientation="Horizontal" Spacing="16" VerticalAlignment="Center">
+          <Button Classes="link" Content="Settings…" Command="{Binding OpenSettingsCommand}" />
+          <Button Classes="link" Content="About…" Command="{Binding OpenAboutCommand}" />
+        </StackPanel>
+        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+          <Button Classes="wide" Content="Cancel" Command="{Binding CancelCommand}" IsVisible="{Binding IsConnecting}" />
+          <Button Classes="wide accent" Content="Continue" Command="{Binding ContinueCommand}" ToolTip.Tip="Enter"
+                  IsVisible="{Binding IsSignInStep}" />
+          <Button Classes="wide accent" Content="Continue" Command="{Binding ContinueCreateAccountCommand}" ToolTip.Tip="Enter"
+                  IsVisible="{Binding IsCreateAccountStep}" />
+          <Button Classes="wide accent" Content="Sign in" Command="{Binding SignInCommand}" ToolTip.Tip="Enter"
+                  IsVisible="{Binding IsPasswordStep}" />
+          <Button Classes="wide accent" Content="Create account" Command="{Binding RegisterCommand}" ToolTip.Tip="Enter"
+                  IsVisible="{Binding IsRegisterStep}" />
+        </StackPanel>
+      </Grid>
     </StackPanel>
   </ScrollViewer>
 </UserControl>

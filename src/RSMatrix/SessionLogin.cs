@@ -56,7 +56,7 @@ internal static class SessionLogin
                 }
                 catch
                 {
-                    await TryLogOutAsync(http with { TokenRefresher = null }, login.DeviceId).ConfigureAwait(false);
+                    await TryLogOutAsync(http, login.DeviceId).ConfigureAwait(false);
                     throw;
                 }
                 previous = store.Session;
@@ -71,7 +71,6 @@ internal static class SessionLogin
             {
                 encryptionStore = EncryptionStore.Create(store.Directory, confirmedUserId.Full, login.DeviceId);
                 store.Save(CreateSessionData(http, confirmedUserId, login.DeviceId, syncToken: null, presence: null));
-                AttachTokenPersistence(http, store);
             }
             return await MatrixClient.CreateClientAsync(http, lifetime, confirmedUserId, login.DeviceId, password, recoveryKey, store,
                 encryptionStore, syncToken: null, optionalUpdates).ConfigureAwait(false);
@@ -83,8 +82,8 @@ internal static class SessionLogin
         }
     }
 
-    /// <summary>Registers a new account on a legacy password homeserver, stores the session, and starts the client.</summary>
-    internal static async Task<MatrixClient> RegisterAsync(HttpClientParameters http, CancellationTokenSource lifetime,
+    /// <summary>Creates an account with a password, stores the session, and starts the client.</summary>
+    internal static async Task<MatrixClient> CreateAccountAsync(HttpClientParameters http, CancellationTokenSource lifetime,
         string server, string username, string password, string? registrationToken, bool acceptTerms,
         string? deviceId, string? deviceDisplayName, string? storeDirectory, OptionalUpdates optionalUpdates)
     {
@@ -109,8 +108,6 @@ internal static class SessionLogin
             throw new InvalidOperationException($"The server registered the account with an invalid user ID: {registered.UserId}");
 
         http.BearerToken = registered.AccessToken;
-        if (!string.IsNullOrEmpty(registered.RefreshToken))
-            http.TokenRefresher = new TokenRefresher(registered.RefreshToken);
         await UseLoginWellKnownAsync(http, registered.WellKnown).ConfigureAwait(false);
 
         SessionStore? store = null;
@@ -122,7 +119,7 @@ internal static class SessionLogin
             }
             catch
             {
-                await TryLogOutAsync(http with { TokenRefresher = null }, registered.DeviceId).ConfigureAwait(false);
+                await TryLogOutAsync(http, registered.DeviceId).ConfigureAwait(false);
                 throw;
             }
         }
@@ -137,7 +134,6 @@ internal static class SessionLogin
             {
                 encryptionStore = EncryptionStore.Create(store.Directory, confirmedUserId.Full, registered.DeviceId);
                 store.Save(CreateSessionData(http, confirmedUserId, registered.DeviceId, syncToken: null, presence: null));
-                AttachTokenPersistence(http, store);
             }
             http.Logger.LogInformation("Registered account {UserId} with device {DeviceId}", confirmedUserId.Full, registered.DeviceId);
             return await MatrixClient.CreateClientAsync(http, lifetime, confirmedUserId, registered.DeviceId, password,
@@ -152,7 +148,7 @@ internal static class SessionLogin
 
     /// <summary>Starts an OAuth 2.0 Authorization Code + PKCE browser login or account creation flow.</summary>
     internal static async Task<BrowserLogin> StartBrowserLoginAsync(HttpClientParameters http, CancellationTokenSource lifetime,
-        string server, Uri redirectUri, OAuthClientInfo clientInfo, bool register, string? loginHint, CancellationToken cancellationToken)
+        string server, Uri redirectUri, OAuthClientInfo clientInfo, bool createAccount, string? loginHint, CancellationToken cancellationToken)
     {
         OAuthHelper.ValidateClientInfo(clientInfo);
         var (registrationRedirectUri, applicationType, responseMode) = OAuthHelper.ClassifyRedirectUri(redirectUri);
@@ -162,7 +158,7 @@ internal static class SessionLogin
             ?? throw new InvalidOperationException($"The homeserver at {http.BaseUri} does not support OAuth 2.0 login.");
         if (!metadata.SupportsBrowserLogin)
             throw new InvalidOperationException($"The homeserver at {http.BaseUri} does not advertise full OAuth 2.0 browser login support.");
-        if (register && !metadata.SupportsBrowserAccountCreation)
+        if (createAccount && !metadata.SupportsBrowserAccountCreation)
             throw new InvalidOperationException($"The homeserver at {http.BaseUri} does not support account creation via OAuth 2.0.");
 
         var clientId = await OAuthHelper.RegisterClientAsync(
@@ -177,7 +173,7 @@ internal static class SessionLogin
         var codeVerifier = OAuthHelper.GeneratePkceVerifier();
         var codeChallenge = OAuthHelper.ComputePkceChallenge(codeVerifier);
         var url = OAuthHelper.BuildAuthorizationUrl(
-            metadata.AuthorizationEndpoint!, clientId, redirectUri, deviceId, state, responseMode, codeChallenge, register, loginHint);
+            metadata.AuthorizationEndpoint!, clientId, redirectUri, deviceId, state, responseMode, codeChallenge, createAccount, loginHint);
 
         return new BrowserLogin(http, lifetime, url, metadata, clientId, redirectUri, deviceId, state, responseMode, codeVerifier);
     }
@@ -217,14 +213,11 @@ internal static class SessionLogin
 
     /// <summary>Finishes an OAuth 2.0 login once tokens have been obtained: confirms identity via /whoami, stores the session, and starts the client.</summary>
     internal static async Task<MatrixClient> CompleteOAuthLoginAsync(HttpClientParameters http, CancellationTokenSource lifetime,
-        OAuthSessionInfo oauth, string accessToken, string? refreshToken, string requestedDeviceId, string? deviceDisplayName,
+        OAuthSession oauth, string accessToken, string requestedDeviceId, string? deviceDisplayName,
         string? storeDirectory, string? recoveryKey, OptionalUpdates optionalUpdates)
     {
         http.BearerToken = accessToken;
-        http.TokenRefresher = new TokenRefresher(refreshToken, oauth)
-        {
-            OAuthRefreshAsync = OAuthHelper.RefreshTokenAsync,
-        };
+        http.TokenRefresher = new TokenRefresher(oauth);
 
         var whoAmI = await MatrixRetry.ExecuteAsync(http, "Confirming OAuth login identity",
             () => MatrixHelper.GetWhoAmIAsync(http)).ConfigureAwait(false);
@@ -255,7 +248,7 @@ internal static class SessionLogin
             {
                 encryptionStore = EncryptionStore.Create(store.Directory, confirmedUserId.Full, confirmedDeviceId);
                 store.Save(CreateSessionData(http, confirmedUserId, confirmedDeviceId, syncToken: null, presence: null));
-                AttachTokenPersistence(http, store);
+                http.TokenRefresher!.Store = store;
             }
             http.Logger.LogInformation("Logged in via OAuth 2.0 as {UserId} with device {DeviceId}", confirmedUserId.Full, confirmedDeviceId);
             return await MatrixClient.CreateClientAsync(http, lifetime, confirmedUserId, confirmedDeviceId, password: null,
@@ -285,25 +278,8 @@ internal static class SessionLogin
             var deviceId = stored.DeviceId;
             http.BaseUri = stored.Homeserver;
             http.BearerToken = stored.AccessToken;
-            var oauth = ReadOAuthSessionInfo(stored);
-            if (oauth != null)
-            {
-                // Best-effort refresh of OAuth server metadata so endpoint changes or new account management actions take effect.
-                try
-                {
-                    var latest = await OAuthHelper.FetchServerMetadataAsync(http, http.CancellationToken).ConfigureAwait(false);
-                    if (latest != null && !string.IsNullOrWhiteSpace(latest.TokenEndpoint))
-                        oauth = latest.ToSessionInfo(oauth.ClientId);
-                }
-                catch (Exception ex) when (ex is not OperationCanceledException)
-                {
-                    http.Logger.LogWarning(ex, "Could not refresh OAuth server metadata; using stored endpoints.");
-                }
-            }
-            http.TokenRefresher = new TokenRefresher(stored.RefreshToken, oauth, CreateTokenSaveCallback(store))
-            {
-                OAuthRefreshAsync = oauth != null ? OAuthHelper.RefreshTokenAsync : null,
-            };
+            if (stored.OAuth is { } oauth)
+                http.TokenRefresher = new TokenRefresher(oauth) { Store = store };
             http.Logger.LogInformation("Resuming the stored session at {Url}", http.BaseUri);
             try
             {
@@ -317,7 +293,7 @@ internal static class SessionLogin
             {
                 http.BearerToken = null;
                 ThrowIfSessionEnded(ex, store);
-                if (oauth != null)
+                if (stored.OAuth != null)
                 {
                     store.Delete();
                     throw new SessionEndedException("The server ended this OAuth session. Sign in again to create a new device.", ex);
@@ -469,10 +445,6 @@ internal static class SessionLogin
             throw new InvalidOperationException("Failed to login to server.");
         }
         http.BearerToken = loginResponse.AccessToken;
-        if (http.TokenRefresher != null)
-            http.TokenRefresher.SetRefreshToken(loginResponse.RefreshToken);
-        else if (!string.IsNullOrEmpty(loginResponse.RefreshToken))
-            http.TokenRefresher = new TokenRefresher(loginResponse.RefreshToken);
         logger.LogInformation("Logged in as {UserId} with device {DeviceId}", loginResponse.UserId, loginResponse.DeviceId);
         await UseLoginWellKnownAsync(http, loginResponse.WellKnown).ConfigureAwait(false);
         return loginResponse;
@@ -525,15 +497,10 @@ internal static class SessionLogin
     {
         try
         {
-            var previousOAuth = ReadOAuthSessionInfo(previous);
-            if (previousOAuth != null && !string.IsNullOrWhiteSpace(previousOAuth.RevocationEndpoint))
+            if (previous.OAuth is { } previousOAuth)
             {
-                var hasRefresh = !string.IsNullOrWhiteSpace(previous.RefreshToken);
-                var token = hasRefresh ? previous.RefreshToken! : previous.AccessToken;
-                var hint = hasRefresh ? "refresh_token" : "access_token";
-                await OAuthHelper.RevokeTokenAsync(http with { BearerToken = null, TokenRefresher = null },
-                    previousOAuth, token, hint, http.CancellationToken).ConfigureAwait(false);
-                http.Logger.LogInformation("Revoked OAuth token for previous device {DeviceId}.", previous.DeviceId);
+                if (await OAuthHelper.RevokeSessionAsync(http, previousOAuth, previous.AccessToken, http.CancellationToken).ConfigureAwait(false))
+                    http.Logger.LogInformation("Revoked the OAuth session of the previous device {DeviceId}.", previous.DeviceId);
             }
             else
             {
@@ -561,66 +528,15 @@ internal static class SessionLogin
         }
     }
 
-    internal static void AttachTokenPersistence(HttpClientParameters http, SessionStore store)
-    {
-        if (http.TokenRefresher != null)
-            http.TokenRefresher.SetOnTokensRefreshed(CreateTokenSaveCallback(store));
-        else
-            http.TokenRefresher = new TokenRefresher(refreshToken: null, onTokensRefreshed: CreateTokenSaveCallback(store));
-    }
-
-    internal static Action<string, string?> CreateTokenSaveCallback(SessionStore store) => (accessToken, refreshToken) =>
-        store.Update(existing => new SessionData
-        {
-            UserId = existing.UserId,
-            DeviceId = existing.DeviceId,
-            Homeserver = existing.Homeserver,
-            AccessToken = accessToken,
-            RefreshToken = refreshToken,
-            SyncToken = existing.SyncToken,
-            Presence = existing.Presence,
-            AuthMode = existing.AuthMode,
-            OAuthClientId = existing.OAuthClientId,
-            OAuthTokenEndpoint = existing.OAuthTokenEndpoint,
-            OAuthRevocationEndpoint = existing.OAuthRevocationEndpoint,
-            OAuthAccountManagementUri = existing.OAuthAccountManagementUri,
-            OAuthAccountManagementActions = existing.OAuthAccountManagementActions,
-        });
-
-    internal static OAuthSessionInfo? ReadOAuthSessionInfo(SessionData session)
-    {
-        if (!string.Equals(session.AuthMode, "oauth", StringComparison.Ordinal))
-            return null;
-        if (string.IsNullOrWhiteSpace(session.OAuthClientId) || string.IsNullOrWhiteSpace(session.OAuthTokenEndpoint))
-            throw new InvalidOperationException($"The stored OAuth session of {session.UserId} is missing its client ID or token endpoint.");
-        return new OAuthSessionInfo(
-            session.OAuthClientId,
-            session.OAuthTokenEndpoint,
-            session.OAuthRevocationEndpoint,
-            session.OAuthAccountManagementUri,
-            session.OAuthAccountManagementActions);
-    }
-
     internal static SessionData CreateSessionData(HttpClientParameters http, MatrixId userId, string deviceId, string? syncToken,
-        string? presence)
+        string? presence) => new()
     {
-        var refresher = http.TokenRefresher;
-        var oauth = refresher?.OAuth;
-        return new SessionData
-        {
-            UserId = userId.Full,
-            DeviceId = deviceId,
-            Homeserver = http.BaseUri,
-            AccessToken = http.BearerToken!,
-            RefreshToken = refresher?.RefreshToken,
-            SyncToken = syncToken,
-            Presence = presence,
-            AuthMode = oauth != null ? "oauth" : null,
-            OAuthClientId = oauth?.ClientId,
-            OAuthTokenEndpoint = oauth?.TokenEndpoint,
-            OAuthRevocationEndpoint = oauth?.RevocationEndpoint,
-            OAuthAccountManagementUri = oauth?.AccountManagementUri,
-            OAuthAccountManagementActions = oauth?.AccountManagementActions,
-        };
-    }
+        UserId = userId.Full,
+        DeviceId = deviceId,
+        Homeserver = http.BaseUri,
+        AccessToken = http.BearerToken!,
+        SyncToken = syncToken,
+        Presence = presence,
+        OAuth = http.TokenRefresher?.Session,
+    };
 }

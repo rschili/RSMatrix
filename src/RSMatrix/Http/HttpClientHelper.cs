@@ -27,7 +27,7 @@ internal record HttpClientParameters
 
     public MatrixDiagnostics Diagnostics { get; init; } = MatrixDiagnostics.Off;
 
-    /// <summary>When set, lazily refreshes an expired access token on <c>401 M_UNKNOWN_TOKEN</c> and retries the request once.</summary>
+    /// <summary>Set for OAuth 2.0 sessions: refreshes an expired access token, and the request is sent once more.</summary>
     internal TokenRefresher? TokenRefresher { get; set; }
 
     // Per-client test seam: production delays are cancellable, tests need not sleep.
@@ -220,7 +220,7 @@ internal static class HttpClientHelper
             }
 
             if (!refreshedOnce && error.StatusCode == HttpStatusCode.Unauthorized && error.ErrorCode == "M_UNKNOWN_TOKEN"
-                && !string.IsNullOrEmpty(sentToken) && parameters.TokenRefresher is { RefreshToken: not null } refresher)
+                && !string.IsNullOrEmpty(sentToken) && parameters.TokenRefresher is { } refresher)
             {
                 refreshedOnce = true;
                 if (await refresher.TryRefreshAsync(parameters, sentToken, cancellationToken).ConfigureAwait(false))

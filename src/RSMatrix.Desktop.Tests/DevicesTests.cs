@@ -138,7 +138,7 @@ public class DevicesTests
     }
 
     [Test]
-    public async Task OAuthDevices_SignOutOpensBrowser_AndResetEncryptionUsesBrowserApproval()
+    public async Task On_Servers_That_Manage_Accounts_In_The_Browser_Sign_Out_And_Reset_Open_The_Browser()
     {
         var session = new OAuthDevicesSession();
         List<Uri> opened = [];
@@ -160,6 +160,7 @@ public class DevicesTests
         session.NextReset = reset;
         var confirmTask = chat.AnswerCommand.ExecuteAsync(chat.Question.Choices.Single(c => c.IsAccent));
         await Assert.That(devices.IsWaitingForBrowserApproval).IsTrue();
+        await Assert.That(devices.ApprovalUrl).IsEqualTo("https://auth.example.org/account/?action=org.matrix.cross_signing_reset");
         await Assert.That(opened.Last()).IsEqualTo(new Uri("https://auth.example.org/account/?action=org.matrix.cross_signing_reset"));
 
         reset.Complete("OAUTH DEVICES RESET KEY");
@@ -181,7 +182,7 @@ public class DevicesTests
     private sealed class OAuthDevicesSession : DevicesSession
     {
         public FakeOAuthReset? NextReset { get; set; }
-        public override bool UsesOAuth => true;
+        public override bool ManagesAccountInBrowser => true;
 
         public override Uri? GetAccountManagementUrl(ChatAccountManagementAction? action = null, string? deviceId = null) => action switch
         {

@@ -200,6 +200,8 @@ public class LoginTests
                     return new HttpResponseMessage(HttpStatusCode.NotFound) { Content = new StringContent("<html>Not found</html>") };
                 return Json($$"""{"versions":{{versions}}}""");
             }
+            if (path == "/_matrix/client/v1/auth_metadata")
+                return Json("""{"errcode":"M_UNRECOGNIZED","error":"Unrecognized request"}""", HttpStatusCode.NotFound);
             if (path == "/_matrix/client/v3/login" && request.Method == HttpMethod.Get)
                 return Json("""{"flows":[{"type":"m.login.password"}]}""");
             if (path == "/_matrix/client/v3/login" && request.Method == HttpMethod.Post)

@@ -13,7 +13,7 @@ internal class TestChatSession : IChatSession
     public virtual ChatPresence? CurrentUserPresence => null;
     public string ServerName => "example.org";
     public virtual ChatServer? Server => null;
-    public virtual bool UsesOAuth => false;
+    public virtual bool ManagesAccountInBrowser => false;
     public virtual Uri? GetAccountManagementUrl(ChatAccountManagementAction? action = null, string? deviceId = null) => null;
     public virtual long? MaxUploadSize => null;
     public virtual DeviceSecurity Security => DeviceSecurity.Verified;

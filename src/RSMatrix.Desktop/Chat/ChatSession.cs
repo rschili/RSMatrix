@@ -19,14 +19,13 @@ public interface IChatSession : IAsyncDisposable
     /// <summary>The homeserver's address and the Matrix versions it supports, or null when unknown.</summary>
     ChatServer? Server { get; }
 
-    /// <summary>True when this session authenticated via OAuth 2.0 rather than the legacy password API.</summary>
-    bool UsesOAuth { get; }
-
     /// <summary>
-    /// Web URL where the user manages their account on an OAuth 2.0 server, optionally deep-linked to
-    /// <paramref name="action"/> (and <paramref name="deviceId"/> for device-specific actions). Returns null for
-    /// legacy sessions or when the server does not advertise the requested action.
+    /// The server manages the account on its own web pages: password, email addresses, other devices, deactivating
+    /// the account and confirming new encryption keys.
     /// </summary>
+    bool ManagesAccountInBrowser { get; }
+
+    /// <summary>The server's account page, opened at <paramref name="action"/> when it offers that. Null without an account page.</summary>
     Uri? GetAccountManagementUrl(ChatAccountManagementAction? action = null, string? deviceId = null);
 
     /// <summary>Single reader. Completes when the session ends.</summary>

@@ -85,7 +85,7 @@ public class LoginTests
     }
 
     [Test]
-    public async Task LoopbackCallback_IgnoresOtherPaths_AndReturnsCallbackUri()
+    public async Task Loopback_Callback_Ignores_Other_Paths_And_Returns_The_Callback_Address()
     {
         using var callback = new LoopbackCallback();
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
@@ -106,7 +106,7 @@ public class LoginTests
     }
 
     [Test]
-    public async Task LoopbackCallback_AccountCreation_ShowsAccountReadyHeading()
+    public async Task Loopback_Callback_Says_The_Account_Is_Ready_After_Creating_One()
     {
         using var callback = new LoopbackCallback(isAccountCreation: true);
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
@@ -121,7 +121,7 @@ public class LoginTests
     }
 
     [Test]
-    public async Task LoopbackCallback_CancelsCleanly()
+    public async Task Loopback_Callback_Stops_When_Cancelled()
     {
         using var callback = new LoopbackCallback();
         using var cts = new CancellationTokenSource();
@@ -132,7 +132,7 @@ public class LoginTests
     }
 
     [Test]
-    public async Task LoopbackCallback_IgnoresIdlePreconnectAndDroppedSockets_AndShowsErrorPageOnOAuthError()
+    public async Task Loopback_Callback_Survives_Idle_And_Dropped_Connections_And_Shows_Server_Errors()
     {
         using var callback = new LoopbackCallback();
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
@@ -157,7 +157,7 @@ public class LoginTests
     }
 
     [Test]
-    public async Task SignIn_PrefersOAuth_AndLaunchesBrowserDirectlyWithoutIntermediateStep()
+    public async Task Sign_In_Opens_The_Browser_Right_Away_On_Servers_With_Browser_Sign_In()
     {
         var dir = Path.Combine(Path.GetTempPath(), $"rsmatrix-desktop-login-{Guid.NewGuid():N}");
         try
@@ -175,7 +175,7 @@ public class LoginTests
                     SupportsBrowserAccountCreation: true,
                     SupportsDeviceLogin: false,
                     SupportsPasswordLogin: true,
-                    LegacyRegistration: null)),
+                    PasswordAccountCreation: null)),
                 connectOAuth: (server, register, loginHint, _, _, open, _) =>
                 {
                     oauthCall = (server, register, loginHint);
@@ -196,7 +196,7 @@ public class LoginTests
             await Assert.That(saved.LastUserId).IsEqualTo("@me:example.org");
             await Assert.That(saved.LastHomeserver).IsNull();
 
-            // Create account defaults to the domain from SignIn and sends register: true without loginHint.
+            // Create account defaults to the domain from SignIn and sends createAccount: true without loginHint.
             vm.ShowCreateAccountCommand.Execute(null);
             await Assert.That(vm.IsCreateAccountStep).IsTrue();
             await Assert.That(vm.ScreenTitle).IsEqualTo("Create account");
@@ -212,7 +212,7 @@ public class LoginTests
     }
 
     [Test]
-    public async Task SignIn_ExplicitUrlWithPort_SavesLastHomeserver_AndReturnsToStepOnCancel()
+    public async Task Sign_In_With_A_Server_Url_Remembers_It_And_Cancel_Goes_Back()
     {
         var dir = Path.Combine(Path.GetTempPath(), $"rsmatrix-desktop-login-{Guid.NewGuid():N}");
         try
@@ -232,7 +232,7 @@ public class LoginTests
                         SupportsBrowserAccountCreation: false,
                         SupportsDeviceLogin: false,
                         SupportsPasswordLogin: false,
-                        LegacyRegistration: null));
+                        PasswordAccountCreation: null));
                 },
                 connectOAuth: (_, _, _, _, _, open, ct) =>
                 {
@@ -244,6 +244,8 @@ public class LoginTests
             var runTask = vm.ContinueCommand.ExecuteAsync(null);
             await Assert.That(vm.IsBrowserAuthStep).IsTrue();
             await Assert.That(vm.ResolvedServerDisplay).IsEqualTo("http://127.0.0.1:8009");
+            await Assert.That(vm.IsServerChosen).IsTrue();
+            await Assert.That(vm.BrowserUrl).IsEqualTo("http://127.0.0.1:8089/authorize");
             await Assert.That(checkedServer).IsEqualTo("http://127.0.0.1:8009");
 
             // Cancelling while waiting for browser returns cleanly to SignIn without an error.
@@ -273,7 +275,7 @@ public class LoginTests
     }
 
     [Test]
-    public async Task ServerDiscovery_RoutesLegacyServersToPassword_AcceptsPlainUsername_AndRejectsUnsupportedServers()
+    public async Task Password_Servers_Ask_For_The_Password_And_Unsupported_Servers_Show_An_Error()
     {
         var dir = Path.Combine(Path.GetTempPath(), $"rsmatrix-desktop-login-{Guid.NewGuid():N}");
         try
@@ -287,7 +289,7 @@ public class LoginTests
                     SupportsBrowserAccountCreation: false,
                     SupportsDeviceLogin: false,
                     SupportsPasswordLogin: true,
-                    LegacyRegistration: null)),
+                    PasswordAccountCreation: null)),
                 connectLegacy: (login, _) =>
                 {
                     submittedLogin = login;
@@ -325,7 +327,7 @@ public class LoginTests
     }
 
     [Test]
-    public async Task OAuthWaitingCopy_AndTitles_DistinguishSignInFromAccountCreation()
+    public async Task Waiting_For_The_Browser_Says_Whether_It_Signs_In_Or_Creates_An_Account()
     {
         var dir = Path.Combine(Path.GetTempPath(), $"rsmatrix-desktop-login-{Guid.NewGuid():N}");
         try
@@ -340,7 +342,7 @@ public class LoginTests
                     SupportsBrowserAccountCreation: true,
                     SupportsDeviceLogin: false,
                     SupportsPasswordLogin: false,
-                    LegacyRegistration: null)),
+                    PasswordAccountCreation: null)),
                 connectOAuth: (_, _, _, _, _, open, _) =>
                 {
                     open(new Uri("https://auth.example.org/authorize"));
@@ -369,7 +371,7 @@ public class LoginTests
     }
 
     [Test]
-    public async Task LegacyRegistration_ValidatesInputs_OpensPolicies_AndRegisters()
+    public async Task Creating_An_Account_With_A_Password_Checks_The_Form_Opens_Policies_And_Signs_In()
     {
         var dir = Path.Combine(Path.GetTempPath(), $"rsmatrix-desktop-login-{Guid.NewGuid():N}");
         try
@@ -388,9 +390,9 @@ public class LoginTests
                     SupportsBrowserAccountCreation: false,
                     SupportsDeviceLogin: false,
                     SupportsPasswordLogin: true,
-                    LegacyRegistration: new LegacyRegistrationOptions(
+                    PasswordAccountCreation: new PasswordAccountCreationOptions(
                         RequiresToken: true,
-                        Policies: [new RegistrationPolicy("Terms of Service", policyUrl, "1.0")]))),
+                        Policies: [new ServerPolicy("Terms of Service", policyUrl, "1.0")]))),
                 registerLegacy: (reg, _) =>
                 {
                     submitted = reg;
@@ -462,7 +464,7 @@ public class LoginTests
     }
 
     [Test]
-    public async Task CreateAccount_RoutesDirectlyToLegacyRegistration_WhenServerAllowsIt()
+    public async Task Create_Account_Goes_To_The_Password_Form_When_The_Server_Allows_It()
     {
         var dir = Path.Combine(Path.GetTempPath(), $"rsmatrix-desktop-login-{Guid.NewGuid():N}");
         try
@@ -475,7 +477,7 @@ public class LoginTests
                     SupportsBrowserAccountCreation: false,
                     SupportsDeviceLogin: false,
                     SupportsPasswordLogin: true,
-                    LegacyRegistration: new LegacyRegistrationOptions(RequiresToken: false, Policies: []))));
+                    PasswordAccountCreation: new PasswordAccountCreationOptions(RequiresToken: false, Policies: []))));
 
             vm.ShowCreateAccountCommand.Execute(null);
             vm.CreateAccountServer = "legacy.example.org";

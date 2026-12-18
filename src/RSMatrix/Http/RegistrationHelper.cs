@@ -31,7 +31,7 @@ internal static class RegistrationHelper
     /// flow is available. Returns null when registration is disabled or only offers unsupported stages (such as captcha
     /// or email verification).
     /// </summary>
-    internal static async Task<LegacyRegistrationOptions?> ProbeRegistrationAsync(HttpClientParameters http,
+    internal static async Task<PasswordAccountCreationOptions?> ProbeRegistrationAsync(HttpClientParameters http,
         CancellationToken cancellationToken)
     {
         try
@@ -57,7 +57,7 @@ internal static class RegistrationHelper
             var policies = flow.Contains(StageTerms, StringComparer.Ordinal)
                 ? challenge.Policies
                 : [];
-            return new LegacyRegistrationOptions(requiresToken, policies);
+            return new PasswordAccountCreationOptions(requiresToken, policies);
         }
         catch (Exception ex) when (ex is MatrixResponseException or JsonException)
         {
@@ -85,7 +85,6 @@ internal static class RegistrationHelper
                 ["username"] = username,
                 ["password"] = password,
                 ["initial_device_display_name"] = deviceDisplayName,
-                ["refresh_token"] = true,
             };
             if (deviceId != null)
                 body["device_id"] = deviceId;
@@ -276,7 +275,7 @@ internal static class RegistrationHelper
         }
     }
 
-    private static bool TryParsePolicies(JsonElement root, string homeserverBaseUri, out IReadOnlyList<RegistrationPolicy> policies)
+    private static bool TryParsePolicies(JsonElement root, string homeserverBaseUri, out IReadOnlyList<ServerPolicy> policies)
     {
         policies = [];
         if (!root.TryGetProperty("params", out var paramsElem) || paramsElem.ValueKind != JsonValueKind.Object ||
@@ -286,7 +285,7 @@ internal static class RegistrationHelper
             return false;
         }
 
-        var result = new List<RegistrationPolicy>();
+        var result = new List<ServerPolicy>();
         foreach (var policyProp in policiesElem.EnumerateObject())
         {
             var policyObj = policyProp.Value;
@@ -326,7 +325,7 @@ internal static class RegistrationHelper
                 return false;
 
             var chosen = PickTranslation(translations);
-            result.Add(new RegistrationPolicy(chosen.Name, chosen.Url, version));
+            result.Add(new ServerPolicy(chosen.Name, chosen.Url, version));
         }
 
         if (result.Count == 0)
@@ -372,6 +371,6 @@ internal static class RegistrationHelper
         string? Session,
         string? ErrorCode,
         string? Error,
-        IReadOnlyList<RegistrationPolicy> Policies,
+        IReadOnlyList<ServerPolicy> Policies,
         bool PoliciesValid);
 }

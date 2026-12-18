@@ -19,7 +19,7 @@ public class RegistrationTests
             var opts = await MatrixClient.GetAuthOptionsWithHttpClientAsync(
                 "https://matrix.example.org", NullLogger.Instance, new HttpClient(closed, disposeHandler: false), CancellationToken.None);
             await Assert.That(opts.SupportsPasswordLogin).IsTrue();
-            await Assert.That(opts.LegacyRegistration).IsNull();
+            await Assert.That(opts.PasswordAccountCreation).IsNull();
         }
 
         // Unsupported stage only (recaptcha)
@@ -27,7 +27,7 @@ public class RegistrationTests
         {
             var opts = await MatrixClient.GetAuthOptionsWithHttpClientAsync(
                 "https://matrix.example.org", NullLogger.Instance, new HttpClient(captcha, disposeHandler: false), CancellationToken.None);
-            await Assert.That(opts.LegacyRegistration).IsNull();
+            await Assert.That(opts.PasswordAccountCreation).IsNull();
         }
 
         // Open registration (dummy)
@@ -35,9 +35,9 @@ public class RegistrationTests
         {
             var opts = await MatrixClient.GetAuthOptionsWithHttpClientAsync(
                 "https://matrix.example.org", NullLogger.Instance, new HttpClient(open, disposeHandler: false), CancellationToken.None);
-            await Assert.That(opts.LegacyRegistration).IsNotNull();
-            await Assert.That(opts.LegacyRegistration!.RequiresToken).IsFalse();
-            await Assert.That(opts.LegacyRegistration.Policies).IsEmpty();
+            await Assert.That(opts.PasswordAccountCreation).IsNotNull();
+            await Assert.That(opts.PasswordAccountCreation!.RequiresToken).IsFalse();
+            await Assert.That(opts.PasswordAccountCreation.Policies).IsEmpty();
         }
 
         // Token + terms
@@ -45,12 +45,12 @@ public class RegistrationTests
         {
             var opts = await MatrixClient.GetAuthOptionsWithHttpClientAsync(
                 "https://matrix.example.org", NullLogger.Instance, new HttpClient(tokenTerms, disposeHandler: false), CancellationToken.None);
-            await Assert.That(opts.LegacyRegistration).IsNotNull();
-            await Assert.That(opts.LegacyRegistration!.RequiresToken).IsTrue();
-            await Assert.That(opts.LegacyRegistration.Policies.Count).IsEqualTo(1);
-            await Assert.That(opts.LegacyRegistration.Policies[0].Name).IsEqualTo("Terms of Service");
-            await Assert.That(opts.LegacyRegistration.Policies[0].Url).IsEqualTo(new Uri("https://example.org/terms-en.html"));
-            await Assert.That(opts.LegacyRegistration.Policies[0].Version).IsEqualTo("1.0");
+            await Assert.That(opts.PasswordAccountCreation).IsNotNull();
+            await Assert.That(opts.PasswordAccountCreation!.RequiresToken).IsTrue();
+            await Assert.That(opts.PasswordAccountCreation.Policies.Count).IsEqualTo(1);
+            await Assert.That(opts.PasswordAccountCreation.Policies[0].Name).IsEqualTo("Terms of Service");
+            await Assert.That(opts.PasswordAccountCreation.Policies[0].Url).IsEqualTo(new Uri("https://example.org/terms-en.html"));
+            await Assert.That(opts.PasswordAccountCreation.Policies[0].Version).IsEqualTo("1.0");
         }
 
         // Both open and token offered: prefers token-free flow
@@ -58,8 +58,8 @@ public class RegistrationTests
         {
             var opts = await MatrixClient.GetAuthOptionsWithHttpClientAsync(
                 "https://matrix.example.org", NullLogger.Instance, new HttpClient(openOrToken, disposeHandler: false), CancellationToken.None);
-            await Assert.That(opts.LegacyRegistration).IsNotNull();
-            await Assert.That(opts.LegacyRegistration!.RequiresToken).IsFalse();
+            await Assert.That(opts.PasswordAccountCreation).IsNotNull();
+            await Assert.That(opts.PasswordAccountCreation!.RequiresToken).IsFalse();
         }
 
         // HTTPS -> HTTP policy URL downgrade is rejected
@@ -67,7 +67,7 @@ public class RegistrationTests
         {
             var opts = await MatrixClient.GetAuthOptionsWithHttpClientAsync(
                 "https://matrix.example.org", NullLogger.Instance, new HttpClient(downgrade, disposeHandler: false), CancellationToken.None);
-            await Assert.That(opts.LegacyRegistration).IsNull();
+            await Assert.That(opts.PasswordAccountCreation).IsNull();
         }
 
         // OAuth server does not probe /register
@@ -76,7 +76,7 @@ public class RegistrationTests
             var opts = await MatrixClient.GetAuthOptionsWithHttpClientAsync(
                 "https://matrix.example.org", NullLogger.Instance, new HttpClient(oauth, disposeHandler: false), CancellationToken.None);
             await Assert.That(opts.SupportsBrowserLogin).IsTrue();
-            await Assert.That(opts.LegacyRegistration).IsNull();
+            await Assert.That(opts.PasswordAccountCreation).IsNull();
             await Assert.That(oauth.RegisterAttempts).IsEqualTo(0);
         }
 
@@ -87,7 +87,7 @@ public class RegistrationTests
             var opts = await MatrixClient.GetAuthOptionsWithHttpClientAsync(
                 "https://matrix.example.org", NullLogger.Instance, new HttpClient(blocked, disposeHandler: false), CancellationToken.None);
             await Assert.That(opts.SupportsPasswordLogin).IsTrue();
-            await Assert.That(opts.LegacyRegistration).IsNull();
+            await Assert.That(opts.PasswordAccountCreation).IsNull();
         }
     }
 
@@ -98,7 +98,7 @@ public class RegistrationTests
         try
         {
             using var server = new RegistrationFakeServer { RegisterMode = FakeRegisterMode.Dummy };
-            await using var client = await MatrixClient.RegisterWithHttpClientAsync(
+            await using var client = await MatrixClient.CreateAccountWithHttpClientAsync(
                 "https://matrix.example.org", "alice", "secret-pass", registrationToken: null, acceptTerms: false,
                 deviceId: null, deviceDisplayName: "RSMatrix Laptop", storeDirectory: dir,
                 NullLogger.Instance, new HttpClient(server, disposeHandler: false), (_, _) => Task.CompletedTask);
@@ -107,12 +107,12 @@ public class RegistrationTests
             await Assert.That(client.UsesOAuth).IsFalse();
             await Assert.That(server.RegisterAttempts).IsEqualTo(2);
             await Assert.That(server.LastDeviceDisplayName).IsEqualTo("RSMatrix Laptop");
-            await Assert.That(server.LastRefreshTokenFlag).IsTrue();
+            await Assert.That(server.LastRefreshTokenFlag).IsNull();
 
             var stored = SessionStore.Read(dir, "@alice:example.org")!;
             await Assert.That(stored.DeviceId).IsEqualTo("REGDEV1");
             await Assert.That(stored.AccessToken).IsEqualTo("reg-access-1");
-            await Assert.That(stored.RefreshToken).IsEqualTo("reg-refresh-1");
+            await Assert.That(stored.OAuth).IsNull();
         }
         finally
         {
@@ -125,7 +125,7 @@ public class RegistrationTests
     public async Task Register_TokenAndTermsFlow_DrivesStagesInOrder()
     {
         using var server = new RegistrationFakeServer { RegisterMode = FakeRegisterMode.TokenAndTerms };
-        await using var client = await MatrixClient.RegisterWithHttpClientAsync(
+        await using var client = await MatrixClient.CreateAccountWithHttpClientAsync(
             "https://matrix.example.org", "bob", "secret-pass", registrationToken: "INVITE-42", acceptTerms: true,
             deviceId: "MYDEV", deviceDisplayName: "Test", storeDirectory: null,
             NullLogger.Instance, new HttpClient(server, disposeHandler: false), (_, _) => Task.CompletedTask);
@@ -141,7 +141,7 @@ public class RegistrationTests
         // Full MXID rejected before network
         using (var server = new RegistrationFakeServer { RegisterMode = FakeRegisterMode.Dummy })
         {
-            await Assert.ThrowsAsync<ArgumentException>(() => MatrixClient.RegisterWithHttpClientAsync(
+            await Assert.ThrowsAsync<ArgumentException>(() => MatrixClient.CreateAccountWithHttpClientAsync(
                 "https://matrix.example.org", "@alice:example.org", "secret", null, false, null, null, null,
                 NullLogger.Instance, new HttpClient(server, disposeHandler: false), (_, _) => Task.CompletedTask));
             await Assert.That(server.RegisterAttempts).IsEqualTo(0);
@@ -150,7 +150,7 @@ public class RegistrationTests
         // Missing required token
         using (var server = new RegistrationFakeServer { RegisterMode = FakeRegisterMode.TokenAndTerms })
         {
-            var ex = await Assert.ThrowsAsync<ArgumentException>(() => MatrixClient.RegisterWithHttpClientAsync(
+            var ex = await Assert.ThrowsAsync<ArgumentException>(() => MatrixClient.CreateAccountWithHttpClientAsync(
                 "https://matrix.example.org", "alice", "secret", registrationToken: null, acceptTerms: true, null, null, null,
                 NullLogger.Instance, new HttpClient(server, disposeHandler: false), (_, _) => Task.CompletedTask));
             await Assert.That(ex!.Message).Contains("registration token");
@@ -159,7 +159,7 @@ public class RegistrationTests
         // Invalid token rejected by server
         using (var server = new RegistrationFakeServer { RegisterMode = FakeRegisterMode.TokenAndTerms })
         {
-            var ex = await Assert.ThrowsAsync<ArgumentException>(() => MatrixClient.RegisterWithHttpClientAsync(
+            var ex = await Assert.ThrowsAsync<ArgumentException>(() => MatrixClient.CreateAccountWithHttpClientAsync(
                 "https://matrix.example.org", "alice", "secret", registrationToken: "WRONG", acceptTerms: true, null, null, null,
                 NullLogger.Instance, new HttpClient(server, disposeHandler: false), (_, _) => Task.CompletedTask));
             await Assert.That(ex!.Message).Contains("invalid or expired");
@@ -168,7 +168,7 @@ public class RegistrationTests
         // Terms not accepted
         using (var server = new RegistrationFakeServer { RegisterMode = FakeRegisterMode.TokenAndTerms })
         {
-            var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => MatrixClient.RegisterWithHttpClientAsync(
+            var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => MatrixClient.CreateAccountWithHttpClientAsync(
                 "https://matrix.example.org", "alice", "secret", registrationToken: "INVITE-42", acceptTerms: false, null, null, null,
                 NullLogger.Instance, new HttpClient(server, disposeHandler: false), (_, _) => Task.CompletedTask));
             await Assert.That(ex!.Message).Contains("terms");
@@ -177,7 +177,7 @@ public class RegistrationTests
         // Username already taken
         using (var server = new RegistrationFakeServer { RegisterMode = FakeRegisterMode.Dummy, TakenUsername = "taken" })
         {
-            var ex = await Assert.ThrowsAsync<ArgumentException>(() => MatrixClient.RegisterWithHttpClientAsync(
+            var ex = await Assert.ThrowsAsync<ArgumentException>(() => MatrixClient.CreateAccountWithHttpClientAsync(
                 "https://matrix.example.org", "taken", "secret", null, false, null, null, null,
                 NullLogger.Instance, new HttpClient(server, disposeHandler: false), (_, _) => Task.CompletedTask));
             await Assert.That(ex!.Message).Contains("already taken");
@@ -186,7 +186,7 @@ public class RegistrationTests
         // Weak password
         using (var server = new RegistrationFakeServer { RegisterMode = FakeRegisterMode.Dummy, RejectWeakPassword = true })
         {
-            var ex = await Assert.ThrowsAsync<ArgumentException>(() => MatrixClient.RegisterWithHttpClientAsync(
+            var ex = await Assert.ThrowsAsync<ArgumentException>(() => MatrixClient.CreateAccountWithHttpClientAsync(
                 "https://matrix.example.org", "alice", "123", null, false, null, null, null,
                 NullLogger.Instance, new HttpClient(server, disposeHandler: false), (_, _) => Task.CompletedTask));
             await Assert.That(ex!.Message).Contains("weak");
@@ -195,7 +195,7 @@ public class RegistrationTests
         // Captcha-only server
         using (var server = new RegistrationFakeServer { RegisterMode = FakeRegisterMode.CaptchaOnly })
         {
-            var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => MatrixClient.RegisterWithHttpClientAsync(
+            var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => MatrixClient.CreateAccountWithHttpClientAsync(
                 "https://matrix.example.org", "alice", "secret", null, false, null, null, null,
                 NullLogger.Instance, new HttpClient(server, disposeHandler: false), (_, _) => Task.CompletedTask));
             await Assert.That(ex!.Message).Contains("captcha");
@@ -351,7 +351,6 @@ public class RegistrationTests
                 {
                     user_id = $"@{effectiveUser}:example.org",
                     access_token = "reg-access-1",
-                    refresh_token = "reg-refresh-1",
                     device_id = deviceId,
                 });
             }

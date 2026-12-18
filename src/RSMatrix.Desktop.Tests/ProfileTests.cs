@@ -100,7 +100,7 @@ public class ProfileTests
     }
 
     [Test]
-    public async Task OAuthProfile_HidesLegacyDialogs_AndOpensAccountManagementInBrowser()
+    public async Task Accounts_Managed_In_The_Browser_Open_The_Server_Page_Instead_Of_Dialogs()
     {
         var session = new OAuthProfileSession();
         List<Uri> opened = [];
@@ -108,13 +108,10 @@ public class ProfileTests
         chat.OpenAccountSettingsCommand.Execute(null);
         var profile = chat.AccountSettings!.Profile;
 
-        await Assert.That(profile.UsesOAuth).IsTrue();
         await Assert.That(profile.CanChangePassword).IsFalse();
         await Assert.That(profile.CanChangeContactAddresses).IsFalse();
         await Assert.That(profile.CanDeactivateAccount).IsFalse();
-        await Assert.That(profile.HasOAuthAccountManagement).IsTrue();
         await Assert.That(profile.CanManageAccountInBrowser).IsTrue();
-        await Assert.That(profile.CanDeactivateInBrowser).IsTrue();
 
         profile.ManageAccountInBrowserCommand.Execute(null);
         profile.DeactivateInBrowserCommand.Execute(null);
@@ -127,7 +124,7 @@ public class ProfileTests
 
     private sealed class OAuthProfileSession : TestChatSession
     {
-        public override bool UsesOAuth => true;
+        public override bool ManagesAccountInBrowser => true;
         public override bool CanChangePassword => false;
         public override bool CanChangeContactAddresses => false;
 

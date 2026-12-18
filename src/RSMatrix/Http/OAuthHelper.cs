@@ -71,12 +71,13 @@ internal sealed class OAuthServerMetadata
         GrantTypesSupported?.Contains(OAuthHelper.DeviceCodeGrantType) == true &&
         GrantTypesSupported?.Contains("refresh_token") == true;
 
-    public OAuthSessionInfo ToSessionInfo(string clientId) => new(
-        clientId,
-        TokenEndpoint!,
-        RevocationEndpoint,
-        AccountManagementUri,
-        AccountManagementActionsSupported?.ToArray());
+    public OAuthSession ToSession(string clientId, string? refreshToken) => new()
+    {
+        ClientId = clientId,
+        TokenEndpoint = TokenEndpoint!,
+        RevocationEndpoint = RevocationEndpoint,
+        RefreshToken = refreshToken,
+    };
 }
 
 internal sealed class OAuthErrorResponse
@@ -152,6 +153,9 @@ internal static class OAuthHelper
                 "/_matrix/client/v1/auth_metadata",
                 cancellationToken: cancellationToken,
                 isExpectedError: IsUnsupportedOAuthMetadataError).ConfigureAwait(false);
+            // The spec requires both; without them the server answered something else than OAuth metadata.
+            if (string.IsNullOrWhiteSpace(metadata.Issuer) || string.IsNullOrWhiteSpace(metadata.TokenEndpoint))
+                return null;
             ValidateMetadataUrls(http.BaseUri, metadata);
             return metadata;
         }
@@ -198,7 +202,7 @@ internal static class OAuthHelper
             SupportsBrowserAccountCreation: metadata?.SupportsBrowserAccountCreation == true,
             SupportsDeviceLogin: metadata?.SupportsDeviceLogin == true,
             SupportsPasswordLogin: supportsPassword,
-            LegacyRegistration: legacyRegistration);
+            PasswordAccountCreation: legacyRegistration);
     }
 
     internal static void ValidateClientInfo(OAuthClientInfo clientInfo)
@@ -285,7 +289,7 @@ internal static class OAuthHelper
     }
 
     internal static Uri BuildAuthorizationUrl(string authorizationEndpoint, string clientId, Uri redirectUri,
-        string deviceId, string state, string responseMode, string codeChallenge, bool register, string? loginHint)
+        string deviceId, string state, string responseMode, string codeChallenge, bool createAccount, string? loginHint)
     {
         var query = new List<KeyValuePair<string, string>>
         {
@@ -298,7 +302,7 @@ internal static class OAuthHelper
             new("code_challenge", codeChallenge),
             new("code_challenge_method", "S256"),
         };
-        if (register)
+        if (createAccount)
             query.Add(new("prompt", "create"));
         if (!string.IsNullOrWhiteSpace(loginHint))
         {
@@ -465,7 +469,7 @@ internal static class OAuthHelper
     /// so the session ends cleanly.
     /// </summary>
     internal static async Task<(string AccessToken, string? RefreshToken)> RefreshTokenAsync(HttpClientParameters http,
-        OAuthSessionInfo oauth, string refreshToken, CancellationToken cancellationToken)
+        OAuthSession oauth, string refreshToken, CancellationToken cancellationToken)
     {
         var form = new Dictionary<string, string>
         {
@@ -503,12 +507,28 @@ internal static class OAuthHelper
         };
     }
 
-    internal static async Task RevokeTokenAsync(HttpClientParameters http, OAuthSessionInfo oauth, string token,
-        string tokenTypeHint, CancellationToken cancellationToken)
+    /// <summary>
+    /// Revokes the session's tokens, which also deletes its device. Returns false when the server has no revocation
+    /// endpoint.
+    /// </summary>
+    internal static async Task<bool> RevokeSessionAsync(HttpClientParameters http, OAuthSession oauth, string? accessToken,
+        CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(oauth.RevocationEndpoint))
-            throw new InvalidOperationException("The OAuth server metadata does not provide a revocation endpoint.");
+            return false;
+        // Revoking either token revokes both; the refresh token is the one that lives longer.
+        var (token, hint) = oauth.RefreshToken is { Length: > 0 } refreshToken
+            ? (refreshToken, "refresh_token")
+            : (accessToken, "access_token");
+        if (string.IsNullOrEmpty(token))
+            return false;
+        await RevokeTokenAsync(http, oauth, token, hint, cancellationToken).ConfigureAwait(false);
+        return true;
+    }
 
+    private static async Task RevokeTokenAsync(HttpClientParameters http, OAuthSession oauth, string token,
+        string tokenTypeHint, CancellationToken cancellationToken)
+    {
         var form = new Dictionary<string, string>
         {
             ["token"] = token,
@@ -528,53 +548,38 @@ internal static class OAuthHelper
         throw CreateOAuthException("OAuth token revocation failed", response.StatusCode, body);
     }
 
-    internal static Uri? BuildAccountManagementUrl(OAuthSessionInfo? oauth, AccountManagementAction? action, string? deviceId)
+    /// <summary>
+    /// The server's account page, with <paramref name="action"/> when the server lists it. Null when the server has no
+    /// account page.
+    /// </summary>
+    internal static Uri? BuildAccountManagementUrl(OAuthServerMetadata? metadata, AccountManagementAction? action, string? deviceId)
     {
-        if (oauth == null || string.IsNullOrWhiteSpace(oauth.AccountManagementUri) ||
-            !Uri.TryCreate(oauth.AccountManagementUri, UriKind.Absolute, out var baseUri) ||
-            baseUri.Scheme is not ("https" or "http"))
-        {
-            return null;
-        }
-
-        if (action == null)
-            return baseUri;
-
-        if (action is AccountManagementAction.DeviceView or AccountManagementAction.DeviceDelete &&
-            string.IsNullOrWhiteSpace(deviceId))
-        {
+        if (action is AccountManagementAction.DeviceView or AccountManagementAction.DeviceDelete && string.IsNullOrWhiteSpace(deviceId))
             throw new ArgumentException("A device ID is required for this account management action.", nameof(deviceId));
-        }
-
-        var supported = oauth.AccountManagementActions;
-        if (supported == null || supported.Length == 0)
+        if (metadata?.AccountManagementUri is not { } accountPage ||
+            !Uri.TryCreate(accountPage, UriKind.Absolute, out var baseUri) || baseUri.Scheme is not ("https" or "http"))
             return null;
 
-        string[] candidates = action.Value switch
+        var actionName = action switch
         {
-            AccountManagementAction.Profile => ["org.matrix.profile"],
-            AccountManagementAction.DevicesList => ["org.matrix.devices_list", "org.matrix.sessions_list"],
-            AccountManagementAction.DeviceView => ["org.matrix.device_view", "org.matrix.session_view"],
-            AccountManagementAction.DeviceDelete => ["org.matrix.device_delete", "org.matrix.session_end"],
-            AccountManagementAction.AccountDeactivate => ["org.matrix.account_deactivate"],
-            AccountManagementAction.CrossSigningReset => ["org.matrix.cross_signing_reset"],
+            null => null,
+            AccountManagementAction.Profile => "org.matrix.profile",
+            AccountManagementAction.DevicesList => "org.matrix.devices_list",
+            AccountManagementAction.DeviceView => "org.matrix.device_view",
+            AccountManagementAction.DeviceDelete => "org.matrix.device_delete",
+            AccountManagementAction.AccountDeactivate => "org.matrix.account_deactivate",
+            AccountManagementAction.CrossSigningReset => "org.matrix.cross_signing_reset",
             _ => throw new ArgumentOutOfRangeException(nameof(action), action, "Unknown account management action."),
         };
+        if (actionName == null || metadata.AccountManagementActionsSupported?.Contains(actionName) != true)
+            return baseUri;
 
-        var matched = candidates.FirstOrDefault(candidate =>
-            supported.Any(s => string.Equals(s, candidate, StringComparison.Ordinal)));
-        if (matched == null)
-            return null;
-
-        var extraParams = new List<string> { $"action={Uri.EscapeDataString(matched)}" };
+        var parameters = $"action={Uri.EscapeDataString(actionName)}";
         if (!string.IsNullOrWhiteSpace(deviceId))
-            extraParams.Add($"device_id={Uri.EscapeDataString(deviceId)}");
-
+            parameters += $"&device_id={Uri.EscapeDataString(deviceId)}";
         var builder = new UriBuilder(baseUri);
         var existingQuery = builder.Query.TrimStart('?');
-        builder.Query = string.IsNullOrEmpty(existingQuery)
-            ? string.Join("&", extraParams)
-            : $"{existingQuery}&{string.Join("&", extraParams)}";
+        builder.Query = existingQuery.Length == 0 ? parameters : $"{existingQuery}&{parameters}";
         return new Uri(builder.Uri.AbsoluteUri);
     }
 

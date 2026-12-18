@@ -79,10 +79,14 @@ public sealed partial class DeviceSecurityViewModel : ObservableObject
 
     public bool HasRecoveryKey => _session.HasRecoveryKey;
 
-    public bool UsesOAuth => _session.UsesOAuth;
+    public bool ManagesAccountInBrowser => _session.ManagesAccountInBrowser;
 
+    /// <summary>The page where the user confirms the reset, while waiting for that. Null otherwise.</summary>
     [ObservableProperty]
-    public partial bool IsWaitingForBrowserApproval { get; private set; }
+    [NotifyPropertyChangedFor(nameof(IsWaitingForBrowserApproval))]
+    public partial string? ApprovalUrl { get; private set; }
+
+    public bool IsWaitingForBrowserApproval => ApprovalUrl != null;
 
     public string VerifyDescription => HasRecoveryKey
         ? "Your account uses encryption. Verify that this device is yours from another device where you're signed in, or with your recovery key."
@@ -270,12 +274,12 @@ public sealed partial class DeviceSecurityViewModel : ObservableObject
     [RelayCommand]
     private void CancelOAuthReset() => CancelReset();
 
-    private bool CanReset() => !IsBusy && (UsesOAuth || !string.IsNullOrEmpty(Password));
+    private bool CanReset() => !IsBusy && (ManagesAccountInBrowser || !string.IsNullOrEmpty(Password));
 
     [RelayCommand(CanExecute = nameof(CanReset))]
     private async Task ResetAsync()
     {
-        if (!UsesOAuth)
+        if (!ManagesAccountInBrowser)
         {
             await RunAsync(async () =>
             {
@@ -300,7 +304,7 @@ public sealed partial class DeviceSecurityViewModel : ObservableObject
                     ErrorText = "Browser approval isn't available in this environment.";
                     return;
                 }
-                IsWaitingForBrowserApproval = true;
+                ApprovalUrl = reset.ApprovalUrl.AbsoluteUri;
                 _openBrowser(reset.ApprovalUrl);
             }
             var recoveryKey = await reset.CompleteAsync(cts.Token);
@@ -317,7 +321,7 @@ public sealed partial class DeviceSecurityViewModel : ObservableObject
         {
             if (ReferenceEquals(_resetCancellation, cts))
                 _resetCancellation = null;
-            IsWaitingForBrowserApproval = false;
+            ApprovalUrl = null;
             IsBusy = false;
         }
     }

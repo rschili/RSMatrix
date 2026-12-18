@@ -3,33 +3,33 @@ using RSMatrix.Http;
 
 namespace RSMatrix.Models;
 
-/// <summary>A policy document (such as Terms of Service or a Privacy Policy) the server requires accepting during legacy registration.</summary>
-/// <param name="Name">Human-readable document name in the best available language.</param>
-/// <param name="Url">Web URL where the user can read the policy document.</param>
-/// <param name="Version">Policy version identifier reported by the server.</param>
-public sealed record RegistrationPolicy(string Name, Uri Url, string Version);
+/// <summary>A document like terms of service or a privacy policy that the server asks to accept before creating an account.</summary>
+/// <param name="Name">The document's name, in the user's language when the server has it.</param>
+/// <param name="Url">Where the user can read the document.</param>
+/// <param name="Version">The document's version, as the server names it.</param>
+public sealed record ServerPolicy(string Name, Uri Url, string Version);
 
-/// <summary>Legacy <c>/register</c> account creation requirements advertised by a password homeserver.</summary>
-/// <param name="RequiresToken">True when registering requires a pre-shared registration token (<c>m.login.registration_token</c>).</param>
-/// <param name="Policies">Policy documents the user must accept (<c>m.login.terms</c>), or empty if none are required.</param>
-public sealed record LegacyRegistrationOptions(
+/// <summary>What the server asks for before it creates an account with a password.</summary>
+/// <param name="RequiresToken">True when the server asks for a registration token from its administrator.</param>
+/// <param name="Policies">Documents the user has to accept; empty when there are none.</param>
+public sealed record PasswordAccountCreationOptions(
     bool RequiresToken,
-    IReadOnlyList<RegistrationPolicy> Policies);
+    IReadOnlyList<ServerPolicy> Policies);
 
-/// <summary>Authentication capabilities advertised by a Matrix homeserver.</summary>
-/// <param name="Homeserver">The resolved base URL of the homeserver.</param>
-/// <param name="SupportsBrowserLogin">True when the server supports the OAuth 2.0 Authorization Code flow with PKCE.</param>
-/// <param name="SupportsBrowserAccountCreation">True when the server supports creating new accounts via OAuth 2.0 (<c>prompt=create</c>).</param>
-/// <param name="SupportsDeviceLogin">True when the server supports the OAuth 2.0 Device Authorization Grant (RFC 8628) for headless clients and bots.</param>
-/// <param name="SupportsPasswordLogin">True when the server supports legacy <c>m.login.password</c> login.</param>
-/// <param name="LegacyRegistration">Legacy <c>/register</c> options on password servers when a supported registration flow is available, or null.</param>
+/// <summary>The ways a homeserver offers to sign in and create an account.</summary>
+/// <param name="Homeserver">The homeserver's address.</param>
+/// <param name="SupportsBrowserLogin">Signing in in the browser (<see cref="MatrixClient.StartBrowserLoginAsync"/>).</param>
+/// <param name="SupportsBrowserAccountCreation">Creating an account in the browser (<see cref="MatrixClient.StartBrowserLoginAsync"/> with <c>createAccount: true</c>).</param>
+/// <param name="SupportsDeviceLogin">Signing in with a code on another device, for bots and command line tools (<see cref="MatrixClient.StartDeviceLoginAsync"/>).</param>
+/// <param name="SupportsPasswordLogin">Signing in with a password (<see cref="MatrixClient.LoginAsync"/>).</param>
+/// <param name="PasswordAccountCreation">What creating an account with a password asks for (<see cref="MatrixClient.CreateAccountAsync"/>), or null when the server doesn't allow it.</param>
 public sealed record ServerAuthOptions(
     Uri Homeserver,
     bool SupportsBrowserLogin,
     bool SupportsBrowserAccountCreation,
     bool SupportsDeviceLogin,
     bool SupportsPasswordLogin,
-    LegacyRegistrationOptions? LegacyRegistration);
+    PasswordAccountCreationOptions? PasswordAccountCreation);
 
 /// <summary>Account management actions that an OAuth 2.0 homeserver may support via deep links.</summary>
 public enum AccountManagementAction
@@ -141,8 +141,8 @@ public sealed class BrowserLogin : IDisposable
     /// Completes the login with the redirected callback URI received from the browser, starts syncing, and returns the
     /// connected <see cref="MatrixClient"/>.
     /// </summary>
-    public async Task<MatrixClient> CompleteAsync(Uri callbackUri, string? storeDirectory = null,
-        string? deviceDisplayName = null, string? recoveryKey = null, OptionalUpdates optionalUpdates = OptionalUpdates.All,
+    public async Task<MatrixClient> CompleteAsync(Uri callbackUri, string? deviceDisplayName = null,
+        string? storeDirectory = null, string? recoveryKey = null, OptionalUpdates optionalUpdates = OptionalUpdates.All,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(callbackUri);
@@ -158,7 +158,7 @@ public sealed class BrowserLogin : IDisposable
                 _http, _metadata.TokenEndpoint!, _clientId, _redirectUri, code, _codeVerifier, _lifetime.Token)
                 .ConfigureAwait(false);
             return await SessionLogin.CompleteOAuthLoginAsync(
-                _http, _lifetime, _metadata.ToSessionInfo(_clientId), token.AccessToken!, token.RefreshToken,
+                _http, _lifetime, _metadata.ToSession(_clientId, token.RefreshToken), token.AccessToken!,
                 _deviceId, deviceDisplayName, storeDirectory, recoveryKey, optionalUpdates)
                 .ConfigureAwait(false);
         }
@@ -231,8 +231,8 @@ public sealed class DeviceLogin : IDisposable
     /// <summary>
     /// Polls the authorization server until the user approves, starts syncing, and returns the connected <see cref="MatrixClient"/>.
     /// </summary>
-    public async Task<MatrixClient> CompleteAsync(string? storeDirectory = null,
-        string? deviceDisplayName = null, string? recoveryKey = null, OptionalUpdates optionalUpdates = OptionalUpdates.All,
+    public async Task<MatrixClient> CompleteAsync(string? deviceDisplayName = null,
+        string? storeDirectory = null, string? recoveryKey = null, OptionalUpdates optionalUpdates = OptionalUpdates.All,
         CancellationToken cancellationToken = default)
     {
         if (Interlocked.Exchange(ref _completedOrDisposed, 1) != 0)
@@ -246,7 +246,7 @@ public sealed class DeviceLogin : IDisposable
                 _http, _metadata.TokenEndpoint!, _clientId, _deviceCode, _interval, ExpiresAt, _lifetime.Token)
                 .ConfigureAwait(false);
             return await SessionLogin.CompleteOAuthLoginAsync(
-                _http, _lifetime, _metadata.ToSessionInfo(_clientId), token.AccessToken!, token.RefreshToken,
+                _http, _lifetime, _metadata.ToSession(_clientId, token.RefreshToken), token.AccessToken!,
                 _deviceId, deviceDisplayName, storeDirectory, recoveryKey, optionalUpdates)
                 .ConfigureAwait(false);
         }

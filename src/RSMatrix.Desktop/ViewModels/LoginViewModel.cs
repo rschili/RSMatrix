@@ -33,7 +33,7 @@ public sealed partial class RegistrationPolicyItem : ObservableObject
     private readonly Action<Uri>? _openBrowser;
     private readonly Action _onAcceptedChanged;
 
-    public RegistrationPolicyItem(RegistrationPolicy policy, Action<Uri>? openBrowser, Action onAcceptedChanged)
+    public RegistrationPolicyItem(ServerPolicy policy, Action<Uri>? openBrowser, Action onAcceptedChanged)
     {
         Name = policy.Name;
         Url = policy.Url;
@@ -72,7 +72,7 @@ public sealed partial class LoginViewModel : ObservableObject
     private readonly Func<MatrixRegistration, CancellationToken, Task<IChatSession>> _registerLegacy;
     private string? _explicitServerUrl;
     private string? _serverDomain;
-    private LegacyRegistrationOptions? _legacyRegistration;
+    private PasswordAccountCreationOptions? _legacyRegistration;
 
     public LoginViewModel(LocalData localData, ILoggerFactory loggerFactory, Action<IChatSession> onConnected, Action onSettingsRequested,
         Action onAboutRequested, Action<string?>? onForgotPasswordRequested = null, Action<Uri>? openBrowser = null,
@@ -91,8 +91,8 @@ public sealed partial class LoginViewModel : ObservableObject
         _getAuthOptions = getAuthOptions
             ?? ((server, ct) => MatrixChatSession.GetAuthOptionsAsync(server, _loggerFactory, ct));
         _connectOAuth = connectOAuth
-            ?? (async (server, register, loginHint, deviceName, recoveryKeyFile, open, ct) =>
-                await MatrixChatSession.ConnectOAuthAsync(server, register, loginHint, deviceName, recoveryKeyFile, open,
+            ?? (async (server, createAccount, loginHint, deviceName, recoveryKeyFile, open, ct) =>
+                await MatrixChatSession.ConnectOAuthAsync(server, createAccount, loginHint, deviceName, recoveryKeyFile, open,
                     _localData, _loggerFactory, ct));
         _connectLegacy = connectLegacy
             ?? (async (login, ct) => await MatrixChatSession.ConnectAsync(login, _localData, _loggerFactory, ct));
@@ -110,12 +110,15 @@ public sealed partial class LoginViewModel : ObservableObject
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsSignInStep), nameof(IsCreateAccountStep), nameof(IsBrowserAuthStep),
-        nameof(IsPasswordStep), nameof(IsRegisterStep), nameof(ScreenTitle))]
+        nameof(IsPasswordStep), nameof(IsRegisterStep), nameof(IsServerChosen), nameof(ScreenTitle))]
     public partial LoginStep Step { get; private set; } = LoginStep.SignIn;
 
     public bool IsSignInStep => Step == LoginStep.SignIn;
     public bool IsCreateAccountStep => Step == LoginStep.CreateAccount;
     public bool IsBrowserAuthStep => Step == LoginStep.BrowserAuth;
+
+    /// <summary>Steps that show the chosen server above the form.</summary>
+    public bool IsServerChosen => Step is LoginStep.BrowserAuth or LoginStep.Password or LoginStep.Register;
     public bool IsPasswordStep => Step == LoginStep.Password;
     public bool IsRegisterStep => Step == LoginStep.Register;
 
@@ -144,6 +147,10 @@ public sealed partial class LoginViewModel : ObservableObject
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ScreenTitle), nameof(OAuthWaitingTitle), nameof(OAuthWaitingDescription))]
     public partial bool IsCreatingAccount { get; private set; }
+
+    /// <summary>The page the browser was asked to open, to copy by hand when it didn't open.</summary>
+    [ObservableProperty]
+    public partial string? BrowserUrl { get; private set; }
 
     public string OAuthWaitingTitle => IsCreatingAccount
         ? "Finish creating your account in your browser."
@@ -227,7 +234,7 @@ public sealed partial class LoginViewModel : ObservableObject
         OnPropertyChanged(nameof(UserIdPlaceholder));
     }
 
-    private void SetLegacyRegistration(LegacyRegistrationOptions? options)
+    private void SetLegacyRegistration(PasswordAccountCreationOptions? options)
     {
         _legacyRegistration = options;
         RegistrationPolicies.Clear();
@@ -268,7 +275,7 @@ public sealed partial class LoginViewModel : ObservableObject
             if (options.SupportsBrowserLogin)
             {
                 SetLegacyRegistration(null);
-                await RunOAuthAsync(resolved, register: false, parsed.LoginHint, parsed.ExplicitServerUrl,
+                await RunOAuthAsync(resolved, createAccount: false, parsed.LoginHint, parsed.ExplicitServerUrl,
                     returnStep: LoginStep.SignIn, cancellationToken);
             }
             else if (options.SupportsPasswordLogin)
@@ -276,7 +283,7 @@ public sealed partial class LoginViewModel : ObservableObject
                 var previousHomeserver = Homeserver.TrimEnd('/');
                 Homeserver = resolved;
                 SetServerDomain(parsed.ServerDomain);
-                SetLegacyRegistration(options.LegacyRegistration);
+                SetLegacyRegistration(options.PasswordAccountCreation);
                 if (parsed.UserId != null)
                     UserId = parsed.UserId;
                 else if (parsed.ServerDomain != null)
@@ -363,20 +370,20 @@ public sealed partial class LoginViewModel : ObservableObject
                     ErrorText = "This server doesn't allow creating new accounts.";
                     return;
                 }
-                await RunOAuthAsync(resolved, register: true, loginHint: null, parsed.ExplicitServerUrl,
+                await RunOAuthAsync(resolved, createAccount: true, loginHint: null, parsed.ExplicitServerUrl,
                     returnStep: LoginStep.CreateAccount, cancellationToken);
             }
             else if (options.SupportsPasswordLogin)
             {
                 Homeserver = resolved;
                 SetServerDomain(parsed.ServerDomain);
-                if (options.LegacyRegistration == null)
+                if (options.PasswordAccountCreation == null)
                 {
                     SetLegacyRegistration(null);
                     ErrorText = "This server doesn't allow creating new accounts.";
                     return;
                 }
-                SetLegacyRegistration(options.LegacyRegistration);
+                SetLegacyRegistration(options.PasswordAccountCreation);
                 Password = "";
                 ConfirmPassword = "";
                 RegistrationToken = "";
@@ -404,7 +411,7 @@ public sealed partial class LoginViewModel : ObservableObject
         }
     }
 
-    private async Task RunOAuthAsync(string resolvedServer, bool register, string? loginHint,
+    private async Task RunOAuthAsync(string resolvedServer, bool createAccount, string? loginHint,
         string? explicitServerUrl, LoginStep returnStep, CancellationToken cancellationToken)
     {
         if (_openBrowser == null)
@@ -413,10 +420,11 @@ public sealed partial class LoginViewModel : ObservableObject
             ErrorText = "Browser sign-in isn't available in this environment.";
             return;
         }
-        IsCreatingAccount = register;
-        var session = await _connectOAuth(resolvedServer, register, loginHint, DefaultDeviceName,
+        IsCreatingAccount = createAccount;
+        var session = await _connectOAuth(resolvedServer, createAccount, loginHint, DefaultDeviceName,
             RecoveryKeyFile, uri =>
             {
+                BrowserUrl = uri.AbsoluteUri;
                 Step = LoginStep.BrowserAuth;
                 _openBrowser(uri);
             }, cancellationToken);

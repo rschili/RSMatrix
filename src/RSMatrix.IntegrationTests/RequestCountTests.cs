@@ -37,6 +37,7 @@ public class RequestCountTests
             loginRequests.Stop();
         }
         await Assert.That(loginRequests.Summary).IsEqualTo("""
+            GET /_matrix/client/v1/auth_metadata
             GET /_matrix/client/v1/media/config
             GET /_matrix/client/v3/capabilities
             GET /_matrix/client/v3/login
@@ -57,6 +58,7 @@ public class RequestCountTests
             resumeRequests.Stop();
         }
         await Assert.That(resumeRequests.Summary).IsEqualTo("""
+            GET /_matrix/client/v1/auth_metadata
             GET /_matrix/client/v1/media/config
             GET /_matrix/client/v3/account/whoami
             GET /_matrix/client/v3/capabilities

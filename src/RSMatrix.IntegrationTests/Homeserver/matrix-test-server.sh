@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Disposable local test homeservers:
 #   - Legacy Synapse (password / UIA) on MATRIX_PORT (default 8008)
-#   - OAuth 2.0 Synapse + MAS + Postgres on MATRIX_OAUTH_PORT (default 8009) and MATRIX_MAS_PORT (default 8089)
+#   - OAuth 2.0 Synapse + MAS + Postgres on MATRIX_OAUTH_PORT (default 8009) and MATRIX_MAS_PORT (default 8089).
+#     Like real deployments, a proxy on MATRIX_OAUTH_PORT sends password login, logout and refresh to MAS.
 # Requires Podman or Docker, Bash and curl (no Compose).
 set -euo pipefail
 
@@ -13,6 +14,7 @@ MAS_PORT=${MATRIX_MAS_PORT:-8089}
 SYNAPSE_IMAGE=${MATRIX_SYNAPSE_IMAGE:-docker.io/matrixdotorg/synapse:v1.162.0@sha256:6b84a7bbac36f080b2d2e51e0289cf1b08b349598ea44a558df38d558f2c2311}
 MAS_IMAGE=${MATRIX_MAS_IMAGE:-ghcr.io/element-hq/matrix-authentication-service:1.31.1@sha256:35d46757d2f2848c648c497ad0ad1a3bbb34e21034d6fd49a8e75046e63c6255}
 POSTGRES_IMAGE=${MATRIX_POSTGRES_IMAGE:-docker.io/library/postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325}
+PROXY_IMAGE=${MATRIX_PROXY_IMAGE:-docker.io/nginxinc/nginx-unprivileged:1.29-alpine@sha256:0c79d56aee561a1d81c63f00eee5fb5fe29279560cdc55e91425133104c7fbe6}
 RUNTIME=${MATRIX_CONTAINER_RUNTIME:-}
 LABEL=io.rsmatrix.test-server
 
@@ -20,8 +22,9 @@ LEGACY_NAME="$NAME"
 OAUTH_NAME="${NAME}-oauth"
 MAS_NAME="${NAME}-mas"
 DB_NAME="${NAME}-mas-db"
+PROXY_NAME="${NAME}-proxy"
 NETWORK_NAME="${NAME}-net"
-ALL_CONTAINERS=("$LEGACY_NAME" "$OAUTH_NAME" "$MAS_NAME" "$DB_NAME")
+ALL_CONTAINERS=("$LEGACY_NAME" "$OAUTH_NAME" "$MAS_NAME" "$DB_NAME" "$PROXY_NAME")
 
 LEGACY_URL="http://127.0.0.1:${PORT}"
 OAUTH_URL="http://127.0.0.1:${OAUTH_PORT}"
@@ -42,7 +45,8 @@ usage() {
         '  logs    Show logs for all test containers.' \
         '  status  Show status of all test containers.' \
         'Overrides: MATRIX_PORT, MATRIX_OAUTH_PORT, MATRIX_MAS_PORT, MATRIX_CONTAINER_NAME,' \
-        '           MATRIX_SYNAPSE_IMAGE, MATRIX_MAS_IMAGE, MATRIX_POSTGRES_IMAGE, MATRIX_CONTAINER_RUNTIME.'
+        '           MATRIX_SYNAPSE_IMAGE, MATRIX_MAS_IMAGE, MATRIX_POSTGRES_IMAGE, MATRIX_PROXY_IMAGE,' \
+        '           MATRIX_CONTAINER_RUNTIME.'
 }
 
 validate_port() {
@@ -180,6 +184,7 @@ up() {
     pull_if_missing "$SYNAPSE_IMAGE"
     pull_if_missing "$POSTGRES_IMAGE"
     pull_if_missing "$MAS_IMAGE"
+    pull_if_missing "$PROXY_IMAGE"
 
     "$RUNTIME" network create --label "$LABEL=true" "$NETWORK_NAME" >/dev/null
     CREATED_NETWORK=true
@@ -265,7 +270,7 @@ up() {
     rm -f "$mas_tmp"
     "$RUNTIME" start "$mas_id" >/dev/null
 
-    # 4. OAuth Synapse (delegated auth to MAS)
+    # 4. OAuth Synapse (delegated auth to MAS), reached through the proxy below
     local oauth_config
     oauth_config=$(< "$HERE/homeserver-oauth.yaml")
     oauth_config=${oauth_config//http:\/\/localhost:8009/http:\/\/127.0.0.1:$OAUTH_PORT}
@@ -274,8 +279,7 @@ up() {
     local oauth_id
     oauth_id=$("$RUNTIME" create --name "$OAUTH_NAME" \
         --label "$LABEL=true" \
-        --network "$NETWORK_NAME" \
-        --publish "127.0.0.1:${OAUTH_PORT}:8008" "${extra_args[@]}" \
+        --network "$NETWORK_NAME" "${extra_args[@]}" \
         --user 991:991 --cap-drop ALL --security-opt no-new-privileges \
         --tmpfs /data:rw,nosuid,nodev,noexec,size=256m,mode=1777 \
         --env "RSMATRIX_SYNAPSE_CONFIG=$oauth_config" \
@@ -289,9 +293,53 @@ up() {
     CREATED_IDS+=("$oauth_id")
     "$RUNTIME" start "$oauth_id" >/dev/null
 
+    # 5. Proxy: password login, logout and refresh go to MAS, everything else to Synapse.
+    local proxy_config
+    proxy_config=$(cat <<NGINX
+pid /tmp/nginx.pid;
+events {}
+http {
+    client_body_temp_path /tmp/client_body;
+    proxy_temp_path /tmp/proxy;
+    fastcgi_temp_path /tmp/fastcgi;
+    uwsgi_temp_path /tmp/uwsgi;
+    scgi_temp_path /tmp/scgi;
+    client_max_body_size 100m;
+    proxy_http_version 1.1;
+    proxy_read_timeout 180s;
+    proxy_set_header Host \$host;
+    proxy_set_header X-Forwarded-For \$remote_addr;
+    server {
+        listen 8080;
+        location ~ ^/_matrix/client/[^/]+/(login|logout|refresh) {
+            proxy_pass http://${MAS_NAME}:8080;
+        }
+        location / {
+            proxy_pass http://${OAUTH_NAME}:8008;
+        }
+    }
+}
+NGINX
+)
+    local proxy_id
+    proxy_id=$("$RUNTIME" create --name "$PROXY_NAME" \
+        --label "$LABEL=true" \
+        --network "$NETWORK_NAME" \
+        --publish "127.0.0.1:${OAUTH_PORT}:8080" "${extra_args[@]}" \
+        --cap-drop ALL --security-opt no-new-privileges \
+        --env "RSMATRIX_PROXY_CONFIG=$proxy_config" \
+        --entrypoint /bin/sh \
+        "$PROXY_IMAGE" -ec '
+            printf "%s\n" "$RSMATRIX_PROXY_CONFIG" > /tmp/nginx.conf
+            exec nginx -c /tmp/nginx.conf -g "daemon off;"
+        ')
+    CREATED_IDS+=("$proxy_id")
+    # Nginx looks up the Synapse and MAS names when it starts; both containers run by now.
+    "$RUNTIME" start "$proxy_id" >/dev/null
+
     wait_for_http "$legacy_id" 'Legacy Synapse' "$LEGACY_URL/_matrix/client/versions"
     wait_for_http "$mas_id" 'MAS' "$MAS_URL/.well-known/openid-configuration"
-    wait_for_http "$oauth_id" 'OAuth Synapse' "$OAUTH_URL/_matrix/client/v1/auth_metadata"
+    wait_for_http "$proxy_id" 'OAuth Synapse' "$OAUTH_URL/_matrix/client/v1/auth_metadata"
 
     for user in alice bob carol; do
         "$RUNTIME" exec "$legacy_id" register_new_matrix_user \
