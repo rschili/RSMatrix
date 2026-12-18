@@ -333,9 +333,9 @@ internal sealed partial class EncryptionEngine
     }
 
     private const string DeviceSigningUploadPath = "/_matrix/client/v3/keys/device_signing/upload";
-    private static readonly TimeSpan OAuthUiaPollInterval = TimeSpan.FromMilliseconds(500);
-    private static readonly TimeSpan OAuthUiaPollTimeout = TimeSpan.FromMinutes(2);
-    private const int OAuthUiaMaxPollAttempts = 240;
+    private static readonly TimeSpan OAuthUiaPollInterval = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan OAuthUiaPollTimeout = TimeSpan.FromMinutes(5);
+    private const int OAuthUiaMaxPollAttempts = 150;
 
     /// <summary>
     /// Starts replacing the account's signing keys and recovery key using OAuth 2.0 (<c>m.oauth</c> UIA).

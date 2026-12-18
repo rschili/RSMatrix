@@ -261,7 +261,7 @@ public sealed partial class LoginViewModel : ObservableObject
             var options = await _getAuthOptions(serverToCheck, cancellationToken);
             var resolved = options.Homeserver.AbsoluteUri.TrimEnd('/');
             ResolvedServerDisplay = resolved;
-            SupportsAccountCreation = options.SupportsAccountCreation;
+            SupportsAccountCreation = options.SupportsBrowserAccountCreation;
 
             if (options.SupportsBrowserLogin)
             {
@@ -301,6 +301,7 @@ public sealed partial class LoginViewModel : ObservableObject
         Cancel();
         ErrorText = null;
         NoticeMessage = null;
+        UserId = "";
         Password = "";
         ConfirmPassword = "";
         RegisterUsername = "";

@@ -12,10 +12,15 @@ public sealed class LoopbackCallback : IDisposable
 {
     private const string CallbackPath = "/callback";
     private const int MaxRequestBytes = 16 * 1024;
-    private static readonly byte[] SignInSuccessBody = BuildSuccessBody("Sign-in complete");
-    private static readonly byte[] AccountCreatedSuccessBody = BuildSuccessBody("Account ready");
+    private const int MaxConcurrentConnections = 16;
+    private static readonly TimeSpan DefaultConnectionTimeout = TimeSpan.FromSeconds(15);
 
-    private static byte[] BuildSuccessBody(string heading) => Encoding.UTF8.GetBytes($$$"""
+    private static readonly byte[] SignInSuccessBody = BuildPageBody("Sign-in complete");
+    private static readonly byte[] SignInErrorBody = BuildPageBody("Sign-in wasn't completed");
+    private static readonly byte[] AccountCreatedSuccessBody = BuildPageBody("Account ready");
+    private static readonly byte[] AccountCreatedErrorBody = BuildPageBody("Account creation wasn't completed");
+
+    private static byte[] BuildPageBody(string heading) => Encoding.UTF8.GetBytes($$$"""
         <!DOCTYPE html>
         <html lang="en">
         <head>
@@ -35,11 +40,20 @@ public sealed class LoopbackCallback : IDisposable
 
     private readonly TcpListener _listener;
     private readonly byte[] _successBody;
+    private readonly byte[] _errorBody;
+    private readonly TimeSpan _connectionTimeout;
     private int _disposed;
 
     public LoopbackCallback(bool isAccountCreation = false)
+        : this(isAccountCreation, DefaultConnectionTimeout)
+    {
+    }
+
+    internal LoopbackCallback(bool isAccountCreation, TimeSpan connectionTimeout)
     {
         _successBody = isAccountCreation ? AccountCreatedSuccessBody : SignInSuccessBody;
+        _errorBody = isAccountCreation ? AccountCreatedErrorBody : SignInErrorBody;
+        _connectionTimeout = connectionTimeout;
         _listener = new TcpListener(IPAddress.Loopback, 0);
         _listener.Start();
         var port = ((IPEndPoint)_listener.LocalEndpoint).Port;
@@ -53,30 +67,115 @@ public sealed class LoopbackCallback : IDisposable
     public async Task<Uri> WaitForCallbackAsync(CancellationToken cancellationToken)
     {
         ObjectDisposedException.ThrowIf(_disposed != 0, this);
-        while (true)
+        var result = new TaskCompletionSource<Uri>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var stopAccepting = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        using var slots = new SemaphoreSlim(MaxConcurrentConnections, MaxConcurrentConnections);
+        using var cancelReg = cancellationToken.Register(static s => ((TaskCompletionSource<Uri>)s!).TrySetCanceled(), result);
+
+        var acceptLoop = Task.Run(async () =>
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            using var client = await _listener.AcceptTcpClientAsync(cancellationToken).ConfigureAwait(false);
-            client.ReceiveTimeout = 5000;
-            client.SendTimeout = 5000;
-            await using var stream = client.GetStream();
-
-            var requestTarget = await ReadRequestTargetAsync(stream, cancellationToken).ConfigureAwait(false);
-            if (requestTarget == null)
-                continue;
-
-            if (!Uri.TryCreate(RedirectUri, requestTarget, out var fullUri) ||
-                !string.Equals(fullUri.AbsolutePath, CallbackPath, StringComparison.Ordinal))
+            while (!stopAccepting.IsCancellationRequested)
             {
-                await WriteResponseAsync(stream, "404 Not Found", "text/plain; charset=utf-8", "Not found"u8.ToArray(), cancellationToken)
-                    .ConfigureAwait(false);
-                continue;
-            }
+                TcpClient client;
+                try
+                {
+                    await slots.WaitAsync(stopAccepting.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
 
-            await WriteResponseAsync(stream, "200 OK", "text/html; charset=utf-8", _successBody, cancellationToken)
-                .ConfigureAwait(false);
-            return fullUri;
+                try
+                {
+                    client = await _listener.AcceptTcpClientAsync(stopAccepting.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    slots.Release();
+                    break;
+                }
+                catch (ObjectDisposedException)
+                {
+                    slots.Release();
+                    break;
+                }
+                catch (SocketException)
+                {
+                    slots.Release();
+                    if (stopAccepting.IsCancellationRequested)
+                        break;
+                    continue;
+                }
+
+                // Handle each connection concurrently so idle/preconnect browser sockets never block the real /callback.
+                _ = HandleConnectionAsync(client, result, stopAccepting, slots);
+            }
+        }, CancellationToken.None);
+
+        try
+        {
+            return await result.Task.ConfigureAwait(false);
         }
+        finally
+        {
+            await stopAccepting.CancelAsync().ConfigureAwait(false);
+            try { await acceptLoop.ConfigureAwait(false); } catch { /* accept loop stopped */ }
+        }
+    }
+
+    private async Task HandleConnectionAsync(TcpClient client, TaskCompletionSource<Uri> result,
+        CancellationTokenSource stopAccepting, SemaphoreSlim slots)
+    {
+        try
+        {
+            using (client)
+            using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(stopAccepting.Token))
+            {
+                timeout.CancelAfter(_connectionTimeout);
+                await using var stream = client.GetStream();
+
+                var requestTarget = await ReadRequestTargetAsync(stream, timeout.Token).ConfigureAwait(false);
+                if (requestTarget == null)
+                    return;
+
+                if (!Uri.TryCreate(RedirectUri, requestTarget, out var fullUri) ||
+                    !string.Equals(fullUri.AbsolutePath, CallbackPath, StringComparison.Ordinal))
+                {
+                    await WriteResponseAsync(stream, "404 Not Found", "text/plain; charset=utf-8", "Not found"u8.ToArray(), timeout.Token)
+                        .ConfigureAwait(false);
+                    return;
+                }
+
+                var body = HasErrorQueryParameter(fullUri) ? _errorBody : _successBody;
+                await WriteResponseAsync(stream, "200 OK", "text/html; charset=utf-8", body, timeout.Token)
+                    .ConfigureAwait(false);
+                result.TrySetResult(fullUri);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or SocketException or OperationCanceledException or ObjectDisposedException)
+        {
+            // Browser closed a preconnect/favicon socket, timed out, or the login finished/cancelled.
+        }
+        finally
+        {
+            try { slots.Release(); } catch (ObjectDisposedException) { }
+        }
+    }
+
+    private static bool HasErrorQueryParameter(Uri uri)
+    {
+        var query = uri.Query.TrimStart('?');
+        if (string.IsNullOrEmpty(query))
+            return false;
+        foreach (var pair in query.Split('&', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var idx = pair.IndexOf('=');
+            var key = idx < 0 ? pair : pair[..idx];
+            if (string.Equals(key, "error", StringComparison.Ordinal))
+                return true;
+        }
+        return false;
     }
 
     private static async Task<string?> ReadRequestTargetAsync(NetworkStream stream, CancellationToken cancellationToken)

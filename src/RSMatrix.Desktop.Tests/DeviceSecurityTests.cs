@@ -283,7 +283,6 @@ public class DeviceSecurityTests
         await cancelRun;
         await Assert.That(screen.IsWaitingForBrowserApproval).IsFalse();
         await Assert.That(screen.ErrorText).IsNull();
-        await Assert.That(firstReset.Disposed).IsTrue();
 
         // Second try: approve and receive the new recovery key.
         var secondReset = new FakeEncryptionReset(new Uri("https://auth.example.org/account/?action=org.matrix.cross_signing_reset"));
@@ -388,13 +387,10 @@ public class DeviceSecurityTests
     {
         private readonly TaskCompletionSource<string> _tcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public Uri? ApprovalUrl { get; } = approvalUrl;
-        public bool Disposed { get; private set; }
 
         public Task<string> CompleteAsync(CancellationToken cancellationToken)
             => _tcs.Task.WaitAsync(cancellationToken);
 
         public void Complete(string recoveryKey) => _tcs.TrySetResult(recoveryKey);
-
-        public void Dispose() => Disposed = true;
     }
 }

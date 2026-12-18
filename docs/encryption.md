@@ -32,7 +32,7 @@ Some accounts created in other clients have cross-signing keys without a recover
 If the recovery key is lost and no verified device is left, `ResetEncryptionAsync(password)` resets the account's keys and server backup on legacy password servers and returns a new recovery key. On OAuth 2.0 servers (`client.UsesOAuth`), use `StartEncryptionResetAsync`:
 
 ```cs
-using var reset = await client.StartEncryptionResetAsync(cancellationToken);
+var reset = await client.StartEncryptionResetAsync(cancellationToken);
 if (reset.ApprovalUrl != null)
     OpenInBrowser(reset.ApprovalUrl);
 string newRecoveryKey = await reset.CompleteAsync(cancellationToken);

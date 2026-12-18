@@ -79,6 +79,16 @@ public class RegistrationTests
             await Assert.That(opts.LegacyRegistration).IsNull();
             await Assert.That(oauth.RegisterAttempts).IsEqualTo(0);
         }
+
+        // Reverse-proxy errors on /register (405, 501, HTML error page) must never break password sign-in discovery.
+        foreach (var mode in new[] { FakeRegisterMode.ProxyMethodNotAllowed, FakeRegisterMode.ProxyHtmlError })
+        {
+            using var blocked = new RegistrationFakeServer { RegisterMode = mode };
+            var opts = await MatrixClient.GetAuthOptionsWithHttpClientAsync(
+                "https://matrix.example.org", NullLogger.Instance, new HttpClient(blocked, disposeHandler: false), CancellationToken.None);
+            await Assert.That(opts.SupportsPasswordLogin).IsTrue();
+            await Assert.That(opts.LegacyRegistration).IsNull();
+        }
     }
 
     [Test]
@@ -200,6 +210,8 @@ public class RegistrationTests
         OpenOrToken,
         CaptchaOnly,
         TermsDowngrade,
+        ProxyMethodNotAllowed,
+        ProxyHtmlError,
     }
 
     private sealed class RegistrationFakeServer : HttpMessageHandler
@@ -283,6 +295,13 @@ public class RegistrationTests
             RegisterAttempts++;
             if (RegisterMode == FakeRegisterMode.Disabled)
                 return Json(HttpStatusCode.Forbidden, new { errcode = "M_FORBIDDEN", error = "Registration is disabled" });
+            if (RegisterMode == FakeRegisterMode.ProxyMethodNotAllowed)
+                return Json(HttpStatusCode.MethodNotAllowed, new { errcode = "M_UNRECOGNIZED", error = "Blocked" });
+            if (RegisterMode == FakeRegisterMode.ProxyHtmlError)
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("<html><body>Registration disabled by admin</body></html>", Encoding.UTF8, "text/html"),
+                };
 
             using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(body) ? "{}" : body);
             var root = doc.RootElement;

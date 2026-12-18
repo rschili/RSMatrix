@@ -67,6 +67,8 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
 
     partial void OnSecurityScreenChanged(DeviceSecurityViewModel? value) => OnChatVisibilityChanged();
 
+    internal bool CanOpenBrowser => _openBrowser != null;
+
     internal void OpenBrowser(Uri url) => _openBrowser?.Invoke(url);
 
     private void ShowSecurityScreen(string? notice)

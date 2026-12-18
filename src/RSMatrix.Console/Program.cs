@@ -109,8 +109,11 @@ async Task<MatrixClient> LoginAsync(ILogger<MatrixClient> logger, string? storeD
     var clientInfo = new OAuthClientInfo("RSMatrix Console Bot", new Uri("https://github.com/rschili/RSMatrix"));
     using var deviceLogin = await MatrixClient.StartDeviceLoginAsync(server, clientInfo, logger, ct);
     Console.WriteLine($"Open {deviceLogin.VerificationUri} and enter code: {deviceLogin.UserCode}");
-    return await deviceLogin.CompleteAsync(storeDirectory: storeDir, deviceDisplayName: "RSMatrix Console Bot",
+    var client = await deviceLogin.CompleteAsync(storeDirectory: storeDir, deviceDisplayName: "RSMatrix Console Bot",
         recoveryKey: key, cancellationToken: ct);
+    if (storeDir != null && string.IsNullOrWhiteSpace(userid))
+        Console.WriteLine($"Signed in as {client.CurrentUser.UserId}. Set MATRIX_USER_ID={client.CurrentUser.UserId} to resume this session next time.");
+    return client;
 }
 
 async Task MessageReceivedAsync(Message message)

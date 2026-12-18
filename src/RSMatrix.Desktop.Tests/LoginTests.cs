@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Sockets;
 using Microsoft.Extensions.Logging.Abstractions;
 using RSMatrix.Desktop.Chat;
 using RSMatrix.Desktop.Matrix;
@@ -77,6 +78,31 @@ public class LoginTests
     }
 
     [Test]
+    public async Task LoopbackCallback_IgnoresIdlePreconnectAndDroppedSockets_AndShowsErrorPageOnOAuthError()
+    {
+        using var callback = new LoopbackCallback();
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var waitTask = callback.WaitForCallbackAsync(cts.Token);
+
+        // Open an idle preconnect socket (never sends bytes) and a socket that closes immediately.
+        using var idleSocket = new TcpClient();
+        await idleSocket.ConnectAsync(IPAddress.Loopback, callback.RedirectUri.Port, cts.Token);
+        using (var droppedSocket = new TcpClient())
+            await droppedSocket.ConnectAsync(IPAddress.Loopback, callback.RedirectUri.Port, cts.Token);
+
+        // Real callback arrives concurrently and must NOT be blocked by the idle socket.
+        using var http = new HttpClient(new HttpClientHandler { UseProxy = false });
+        var response = await http.GetAsync($"{callback.RedirectUri}?state=s1&error=access_denied", cts.Token);
+        await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        var html = await response.Content.ReadAsStringAsync(cts.Token);
+        await Assert.That(html).Contains("wasn't completed");
+        await Assert.That(html).DoesNotContain("Sign-in complete");
+
+        var received = await waitTask;
+        await Assert.That(received.Query).IsEqualTo("?state=s1&error=access_denied");
+    }
+
+    [Test]
     public async Task ServerDiscovery_PrefersOAuth_AndConnectsViaBrowser()
     {
         var dir = Path.Combine(Path.GetTempPath(), $"rsmatrix-desktop-login-{Guid.NewGuid():N}");
@@ -92,10 +118,10 @@ public class LoginTests
                 getAuthOptions: (server, _) => Task.FromResult(new ServerAuthOptions(
                     new Uri("https://matrix.example.org"),
                     SupportsBrowserLogin: true,
-                    SupportsAccountCreation: true,
+                    SupportsBrowserAccountCreation: true,
                     SupportsDeviceLogin: false,
                     SupportsPasswordLogin: true,
-                    AccountManagementUri: new Uri("https://auth.example.org/account/"))),
+                    LegacyRegistration: null)),
                 connectOAuth: (server, register, loginHint, _, _, open, _) =>
                 {
                     oauthCall = (server, register, loginHint);
@@ -117,9 +143,10 @@ public class LoginTests
             await Assert.That(oauthCall).IsEqualTo(("https://matrix.example.org", false, "mxid:@alice:matrix.example.org"));
             await Assert.That(localData.LoadSettings().LastUserId).IsEqualTo("@me:example.org");
 
-            // Create account sends register: true without loginHint.
+            // Create account sends register: true without loginHint, and ChangeServer clears stale UserId.
             vm.ChangeServerCommand.Execute(null);
             await Assert.That(vm.IsServerStep).IsTrue();
+            await Assert.That(vm.UserId).IsEqualTo("");
             vm.Server = "matrix.example.org";
             await vm.ContinueCommand.ExecuteAsync(null);
             await vm.CreateAccountCommand.ExecuteAsync(null);
@@ -143,10 +170,10 @@ public class LoginTests
                 getAuthOptions: (_, _) => Task.FromResult(new ServerAuthOptions(
                     new Uri("https://legacy.example.org"),
                     SupportsBrowserLogin: false,
-                    SupportsAccountCreation: false,
+                    SupportsBrowserAccountCreation: false,
                     SupportsDeviceLogin: false,
                     SupportsPasswordLogin: true,
-                    AccountManagementUri: null)));
+                    LegacyRegistration: null)));
 
             legacyVm.Server = "legacy.example.org";
             await legacyVm.ContinueCommand.ExecuteAsync(null);
@@ -182,10 +209,10 @@ public class LoginTests
                 getAuthOptions: (_, _) => Task.FromResult(new ServerAuthOptions(
                     new Uri("https://matrix.example.org"),
                     SupportsBrowserLogin: true,
-                    SupportsAccountCreation: true,
+                    SupportsBrowserAccountCreation: true,
                     SupportsDeviceLogin: false,
                     SupportsPasswordLogin: false,
-                    AccountManagementUri: null)),
+                    LegacyRegistration: null)),
                 connectOAuth: (_, _, _, _, _, open, _) =>
                 {
                     open(new Uri("https://auth.example.org/authorize"));
@@ -230,10 +257,9 @@ public class LoginTests
                 getAuthOptions: (_, _) => Task.FromResult(new ServerAuthOptions(
                     new Uri("https://legacy.example.org"),
                     SupportsBrowserLogin: false,
-                    SupportsAccountCreation: false,
+                    SupportsBrowserAccountCreation: false,
                     SupportsDeviceLogin: false,
                     SupportsPasswordLogin: true,
-                    AccountManagementUri: null,
                     LegacyRegistration: new LegacyRegistrationOptions(
                         RequiresToken: true,
                         Policies: [new RegistrationPolicy("Terms of Service", policyUrl, "1.0")]))),

@@ -61,7 +61,7 @@ internal sealed class OAuthServerMetadata
         GrantTypesSupported?.Contains("refresh_token") == true &&
         CodeChallengeMethodsSupported?.Contains("S256") == true;
 
-    public bool SupportsAccountCreation =>
+    public bool SupportsBrowserAccountCreation =>
         SupportsBrowserLogin && PromptValuesSupported?.Contains("create") == true;
 
     public bool SupportsDeviceLogin =>
@@ -151,15 +151,20 @@ internal static class OAuthHelper
                 http with { BearerToken = null, TokenRefresher = null },
                 "/_matrix/client/v1/auth_metadata",
                 cancellationToken: cancellationToken,
-                isExpectedError: static ex => ex.IsNotFound).ConfigureAwait(false);
+                isExpectedError: IsUnsupportedOAuthMetadataError).ConfigureAwait(false);
             ValidateMetadataUrls(http.BaseUri, metadata);
             return metadata;
         }
-        catch (MatrixResponseException ex) when (ex.IsNotFound)
+        catch (MatrixResponseException ex) when (IsUnsupportedOAuthMetadataError(ex))
         {
             return null;
         }
     }
+
+    private static bool IsUnsupportedOAuthMetadataError(MatrixResponseException ex)
+        => ex.IsNotFound
+           || ex.ErrorCode == "M_UNRECOGNIZED"
+           || ex.StatusCode is HttpStatusCode.MethodNotAllowed or HttpStatusCode.NotImplemented;
 
     internal static async Task<ServerAuthOptions> GetAuthOptionsAsync(HttpClientParameters http, string server, CancellationToken cancellationToken)
     {
@@ -174,19 +179,12 @@ internal static class OAuthHelper
                 http with { BearerToken = null, TokenRefresher = null },
                 "/_matrix/client/v3/login",
                 cancellationToken: cancellationToken,
-                isExpectedError: static ex => ex.IsNotFound).ConfigureAwait(false);
+                isExpectedError: static ex => ex.IsNotFound || ex.ErrorCode == "M_UNRECOGNIZED").ConfigureAwait(false);
             supportsPassword = flows.Flows.Any(f => f.Type == "m.login.password");
         }
-        catch (MatrixResponseException ex) when (ex.IsNotFound)
+        catch (MatrixResponseException ex) when (ex.IsNotFound || ex.ErrorCode == "M_UNRECOGNIZED")
         {
             supportsPassword = false;
-        }
-
-        Uri? accountManagementUri = null;
-        if (!string.IsNullOrWhiteSpace(metadata?.AccountManagementUri) &&
-            Uri.TryCreate(metadata.AccountManagementUri, UriKind.Absolute, out var parsedAccountUri))
-        {
-            accountManagementUri = parsedAccountUri;
         }
 
         var supportsBrowserLogin = metadata?.SupportsBrowserLogin == true;
@@ -197,10 +195,9 @@ internal static class OAuthHelper
         return new ServerAuthOptions(
             new Uri(baseUri),
             SupportsBrowserLogin: supportsBrowserLogin,
-            SupportsAccountCreation: metadata?.SupportsAccountCreation == true,
+            SupportsBrowserAccountCreation: metadata?.SupportsBrowserAccountCreation == true,
             SupportsDeviceLogin: metadata?.SupportsDeviceLogin == true,
             SupportsPasswordLogin: supportsPassword,
-            AccountManagementUri: accountManagementUri,
             LegacyRegistration: legacyRegistration);
     }
 
@@ -304,7 +301,12 @@ internal static class OAuthHelper
         if (register)
             query.Add(new("prompt", "create"));
         if (!string.IsNullOrWhiteSpace(loginHint))
-            query.Add(new("login_hint", loginHint.Trim()));
+        {
+            var trimmedHint = loginHint.Trim();
+            if (trimmedHint.StartsWith('@') && trimmedHint.Contains(':'))
+                trimmedHint = $"mxid:{trimmedHint}";
+            query.Add(new("login_hint", trimmedHint));
+        }
 
         var separator = authorizationEndpoint.Contains('?') ? "&" : "?";
         var encoded = string.Join("&", query.Select(kvp => $"{Uri.EscapeDataString(kvp.Key)}={Uri.EscapeDataString(kvp.Value)}"));
@@ -410,32 +412,50 @@ internal static class OAuthHelper
             };
             request.Headers.Accept.Add(new System.Net.Http.Headers.MediaTypeWithQualityHeaderValue(MediaTypeNames.Application.Json));
 
-            using var response = await http.HttpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
-            var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-            if (response.IsSuccessStatusCode)
-                return ParseTokenResponse(body);
-
-            if (response.StatusCode == HttpStatusCode.BadRequest)
+            HttpResponseMessage response;
+            try
             {
-                var oauthError = TryParseOAuthError(body);
-                switch (oauthError?.Error)
-                {
-                    case "authorization_pending":
-                        continue;
-                    case "slow_down":
-                        interval += TimeSpan.FromSeconds(5);
-                        continue;
-                    case "expired_token":
-                        throw new TimeoutException("The device authorization code expired before it was approved.");
-                    case "access_denied":
-                        throw new InvalidOperationException("The user denied the device authorization request.");
-                }
+                response = await http.HttpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
+            }
+            catch (HttpRequestException ex)
+            {
+                http.Logger.LogWarning(ex, "Transient network error while polling OAuth device token; will retry.");
+                continue;
+            }
+            catch (TaskCanceledException ex) when (!cancellationToken.IsCancellationRequested)
+            {
+                http.Logger.LogWarning(ex, "HTTP timeout while polling OAuth device token; will retry.");
+                continue;
             }
 
-            if ((int)response.StatusCode >= 500 || response.StatusCode == HttpStatusCode.TooManyRequests)
-                continue;
+            using (response)
+            {
+                var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+                if (response.IsSuccessStatusCode)
+                    return ParseTokenResponse(body);
 
-            throw CreateOAuthException("Device token polling failed", response.StatusCode, body);
+                if (response.StatusCode == HttpStatusCode.BadRequest)
+                {
+                    var oauthError = TryParseOAuthError(body);
+                    switch (oauthError?.Error)
+                    {
+                        case "authorization_pending":
+                            continue;
+                        case "slow_down":
+                            interval += TimeSpan.FromSeconds(5);
+                            continue;
+                        case "expired_token":
+                            throw new TimeoutException("The device authorization code expired before it was approved.");
+                        case "access_denied":
+                            throw new InvalidOperationException("The user denied the device authorization request.");
+                    }
+                }
+
+                if ((int)response.StatusCode >= 500 || response.StatusCode == HttpStatusCode.TooManyRequests)
+                    continue;
+
+                throw CreateOAuthException("Device token polling failed", response.StatusCode, body);
+            }
         }
     }
 
@@ -483,16 +503,16 @@ internal static class OAuthHelper
         };
     }
 
-    internal static async Task RevokeTokenAsync(HttpClientParameters http, OAuthSessionInfo oauth, string accessToken,
-        CancellationToken cancellationToken)
+    internal static async Task RevokeTokenAsync(HttpClientParameters http, OAuthSessionInfo oauth, string token,
+        string tokenTypeHint, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(oauth.RevocationEndpoint))
             throw new InvalidOperationException("The OAuth server metadata does not provide a revocation endpoint.");
 
         var form = new Dictionary<string, string>
         {
-            ["token"] = accessToken,
-            ["token_type_hint"] = "access_token",
+            ["token"] = token,
+            ["token_type_hint"] = tokenTypeHint,
             ["client_id"] = oauth.ClientId,
         };
         using var request = new HttpRequestMessage(HttpMethod.Post, oauth.RevocationEndpoint)
@@ -555,7 +575,7 @@ internal static class OAuthHelper
         builder.Query = string.IsNullOrEmpty(existingQuery)
             ? string.Join("&", extraParams)
             : $"{existingQuery}&{string.Join("&", extraParams)}";
-        return builder.Uri;
+        return new Uri(builder.Uri.AbsoluteUri);
     }
 
     internal static string BuildScope(string deviceId)

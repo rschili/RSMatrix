@@ -123,13 +123,14 @@ public sealed class MatrixChatSession : IChatSession
         ILoggerFactory loggerFactory, CancellationToken cancellationToken)
     {
         var recoveryKey = recoveryKeyFile is { } path && File.Exists(path)
-            ? (await File.ReadAllTextAsync(path, cancellationToken).ConfigureAwait(false)).Trim()
+            ? (await File.ReadAllTextAsync(path, cancellationToken)).Trim()
             : null;
         var logger = loggerFactory.CreateLogger<MatrixClient>();
         using var callback = new LoopbackCallback(isAccountCreation: register);
+        // Keep the caller's synchronization context through openBrowser so UI updates and Launcher run on the UI thread.
         using var login = await MatrixClient.StartBrowserLoginAsync(
             server, callback.RedirectUri, DesktopOAuthClient, register: register, loginHint: loginHint,
-            logger: logger, cancellationToken: cancellationToken).ConfigureAwait(false);
+            logger: logger, cancellationToken: cancellationToken);
         openBrowser(login.Url);
         var callbackUri = await callback.WaitForCallbackAsync(cancellationToken).ConfigureAwait(false);
         var client = await login.CompleteAsync(
@@ -462,8 +463,6 @@ public sealed class MatrixChatSession : IChatSession
 
         public async Task<string> CompleteAsync(CancellationToken cancellationToken)
             => await keepRecoveryKey(await reset.CompleteAsync(cancellationToken).ConfigureAwait(false)).ConfigureAwait(false);
-
-        public void Dispose() => reset.Dispose();
     }
 
     public async Task<string> CreateRecoveryKeyAsync(CancellationToken cancellationToken)
@@ -534,7 +533,7 @@ public sealed class MatrixChatSession : IChatSession
     public Task SignOutDeviceAsync(string deviceId, string password, CancellationToken cancellationToken)
         => _client.DeleteDeviceAsync(deviceId, password, cancellationToken);
 
-    public bool CanChangePassword => !_client.UsesOAuth && _client.Capabilities.ChangePassword;
+    public bool CanChangePassword => _client.Capabilities.ChangePassword;
 
     public async Task ChangePasswordAsync(string currentPassword, string newPassword, bool signOutOtherDevices, CancellationToken cancellationToken)
     {
@@ -548,7 +547,7 @@ public sealed class MatrixChatSession : IChatSession
         }
     }
 
-    public bool CanChangeContactAddresses => !_client.UsesOAuth && _client.Capabilities.ChangeContactAddresses;
+    public bool CanChangeContactAddresses => _client.Capabilities.ChangeContactAddresses;
 
     public async Task<IReadOnlyList<ChatContactAddress>> GetContactAddressesAsync(CancellationToken cancellationToken)
     {

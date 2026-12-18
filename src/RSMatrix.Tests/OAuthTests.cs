@@ -23,20 +23,25 @@ public class OAuthTests
 
         await Assert.That(oauthOptions.Homeserver).IsEqualTo(new Uri("https://matrix.example.org"));
         await Assert.That(oauthOptions.SupportsBrowserLogin).IsTrue();
-        await Assert.That(oauthOptions.SupportsAccountCreation).IsTrue();
+        await Assert.That(oauthOptions.SupportsBrowserAccountCreation).IsTrue();
         await Assert.That(oauthOptions.SupportsDeviceLogin).IsTrue();
         await Assert.That(oauthOptions.SupportsPasswordLogin).IsFalse();
-        await Assert.That(oauthOptions.AccountManagementUri).IsEqualTo(new Uri("https://auth.example.org/account/"));
 
         using var legacyOnly = new OAuthFakeServer { SupportsOAuth = false, SupportsPassword = true };
         var legacyOptions = await MatrixClient.GetAuthOptionsWithHttpClientAsync(
             "https://matrix.example.org", NullLogger.Instance, new HttpClient(legacyOnly, disposeHandler: false), CancellationToken.None);
 
         await Assert.That(legacyOptions.SupportsBrowserLogin).IsFalse();
-        await Assert.That(legacyOptions.SupportsAccountCreation).IsFalse();
+        await Assert.That(legacyOptions.SupportsBrowserAccountCreation).IsFalse();
         await Assert.That(legacyOptions.SupportsDeviceLogin).IsFalse();
         await Assert.That(legacyOptions.SupportsPasswordLogin).IsTrue();
-        await Assert.That(legacyOptions.AccountManagementUri).IsNull();
+
+        // Older servers returning 400 M_UNRECOGNIZED for /auth_metadata are still detected as legacy.
+        using var oldLegacy = new OAuthFakeServer { AuthMetadataStatus = HttpStatusCode.BadRequest, SupportsOAuth = false, SupportsPassword = true };
+        var oldOptions = await MatrixClient.GetAuthOptionsWithHttpClientAsync(
+            "https://matrix.example.org", NullLogger.Instance, new HttpClient(oldLegacy, disposeHandler: false), CancellationToken.None);
+        await Assert.That(oldOptions.SupportsBrowserLogin).IsFalse();
+        await Assert.That(oldOptions.SupportsPasswordLogin).IsTrue();
     }
 
     [Test]
@@ -94,10 +99,13 @@ public class OAuthTests
             await Assert.That(stored.OAuthRevocationEndpoint).IsEqualTo("https://auth.example.org/oauth2/revoke");
             await Assert.That(stored.RefreshToken).IsEqualTo("oauth-refresh-1");
 
-            // Logout must revoke via RFC 7009 revocation endpoint, not legacy /logout.
+            // Logout must revoke the refresh token via RFC 7009 revocation endpoint, not legacy /logout.
             await client.LogoutAsync();
             await Assert.That(server.RevocationCount).IsEqualTo(1);
             await Assert.That(server.LegacyLogoutCount).IsEqualTo(0);
+            var revocationForm = ParseQuery(server.LastRevocationFormBody!);
+            await Assert.That(revocationForm["token"]).IsEqualTo("oauth-refresh-1");
+            await Assert.That(revocationForm["token_type_hint"]).IsEqualTo("refresh_token");
             await Assert.That(SessionStore.Read(directory, "@alice:example.org")).IsNull();
         }
         finally
@@ -279,6 +287,132 @@ public class OAuthTests
 
         // Non-OAuth session (null) returns null.
         await Assert.That(OAuthHelper.BuildAccountManagementUrl(null, AccountManagementAction.Profile, null)).IsNull();
+
+        // Returned URI must not leak explicit default port :443 into OriginalString.
+        var profileUrl = OAuthHelper.BuildAccountManagementUrl(stableInfo, AccountManagementAction.Profile, null)!;
+        await Assert.That(profileUrl.OriginalString).IsEqualTo("https://auth.example.org/account/?from=app&action=org.matrix.profile");
+    }
+
+    [Test]
+    public async Task BrowserLogin_CustomScheme_AutoPrefixesLoginHint_AndValidatesClientInfo()
+    {
+        using var server = new OAuthFakeServer();
+        var customUri = new Uri("com.example.app:/callback");
+        using var login = await MatrixClient.StartBrowserLoginWithHttpClientAsync(
+            "https://matrix.example.org", customUri, TestClient, register: false, loginHint: "@alice:example.org",
+            NullLogger.Instance, new HttpClient(server, disposeHandler: false), (_, _) => Task.CompletedTask, CancellationToken.None);
+
+        using var regDoc = JsonDocument.Parse(server.LastRegistrationBody!);
+        await Assert.That(regDoc.RootElement.GetProperty("application_type").GetString()).IsEqualTo("native");
+        await Assert.That(regDoc.RootElement.GetProperty("redirect_uris")[0].GetString()).IsEqualTo("com.example.app:/callback");
+        var query = ParseQuery(login.Url.Query);
+        await Assert.That(query["response_mode"]).IsEqualTo("query");
+        await Assert.That(query["login_hint"]).IsEqualTo("mxid:@alice:example.org");
+
+        // Invalid client info and redirect URIs are rejected before hitting the network.
+        await Assert.ThrowsAsync<ArgumentException>(() => MatrixClient.StartBrowserLoginWithHttpClientAsync(
+            "https://matrix.example.org", customUri, new OAuthClientInfo("App", new Uri("http://insecure.example.org")),
+            false, null, NullLogger.Instance, new HttpClient(server, disposeHandler: false), (_, _) => Task.CompletedTask, CancellationToken.None));
+        await Assert.ThrowsAsync<ArgumentException>(() => MatrixClient.StartBrowserLoginWithHttpClientAsync(
+            "https://matrix.example.org", new Uri("http://example.org/callback"), TestClient,
+            false, null, NullLogger.Instance, new HttpClient(server, disposeHandler: false), (_, _) => Task.CompletedTask, CancellationToken.None));
+        await Assert.ThrowsAsync<ArgumentException>(() => MatrixClient.StartBrowserLoginWithHttpClientAsync(
+            "https://matrix.example.org", new Uri("com.example.app://host/callback"), TestClient,
+            false, null, NullLogger.Instance, new HttpClient(server, disposeHandler: false), (_, _) => Task.CompletedTask, CancellationToken.None));
+    }
+
+    [Test]
+    public async Task DeviceLogin_HandlesDeniedExpiredAndTransientNetworkError()
+    {
+        // Survives transient HttpRequestException during polling.
+        using (var server = new OAuthFakeServer { DeviceNetworkErrorPolls = 1 })
+        {
+            using var login = await MatrixClient.StartDeviceLoginWithHttpClientAsync(
+                "https://matrix.example.org", TestClient, NullLogger.Instance,
+                new HttpClient(server, disposeHandler: false), (_, _) => Task.CompletedTask, CancellationToken.None);
+            await using var client = await login.CompleteAsync();
+            await Assert.That(client.UsesOAuth).IsTrue();
+        }
+
+        // access_denied fails cleanly.
+        using (var denied = new OAuthFakeServer { DeviceTerminalError = "access_denied" })
+        {
+            using var login = await MatrixClient.StartDeviceLoginWithHttpClientAsync(
+                "https://matrix.example.org", TestClient, NullLogger.Instance,
+                new HttpClient(denied, disposeHandler: false), (_, _) => Task.CompletedTask, CancellationToken.None);
+            var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => login.CompleteAsync());
+            await Assert.That(ex!.Message).Contains("denied");
+        }
+
+        // expired_token throws TimeoutException.
+        using (var expired = new OAuthFakeServer { DeviceTerminalError = "expired_token" })
+        {
+            using var login = await MatrixClient.StartDeviceLoginWithHttpClientAsync(
+                "https://matrix.example.org", TestClient, NullLogger.Instance,
+                new HttpClient(expired, disposeHandler: false), (_, _) => Task.CompletedTask, CancellationToken.None);
+            await Assert.ThrowsAsync<TimeoutException>(() => login.CompleteAsync());
+        }
+    }
+
+    [Test]
+    public async Task OAuthClient_DisablesLegacyCapabilities_GuardsLegacyUiaMethods_AndLogsOutWithoutRevocationEndpoint()
+    {
+        var directory = NewDirectory();
+        try
+        {
+            using var server = new OAuthFakeServer { IncludeRevocationEndpoint = false };
+            await using var client = await LoginOAuthClientAsync(server, directory);
+
+            await Assert.That(client.Capabilities.ChangePassword).IsFalse();
+            await Assert.That(client.Capabilities.ChangeContactAddresses).IsFalse();
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() => client.ResetEncryptionAsync("pw"));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => client.DeleteDeviceAsync("OTHER", "pw"));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => client.ChangePasswordAsync("old", "new"));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => client.StartAddEmailAsync("a@example.org"));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => client.RemoveContactAddressAsync(
+                new ContactAddress(ContactKind.Email, "a@example.org", DateTimeOffset.UtcNow, DateTimeOffset.UtcNow)));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => client.DeactivateAccountAsync("pw"));
+
+            // Logout succeeds and clears local store even when the server omitted revocation_endpoint.
+            await client.LogoutAsync();
+            await Assert.That(server.RevocationCount).IsEqualTo(0);
+            await Assert.That(SessionStore.Read(directory, "@alice:example.org")).IsNull();
+        }
+        finally
+        {
+            if (Directory.Exists(directory))
+                Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Test]
+    public async Task LoginAsync_ReplacingStoredOAuthSession_RevokesPreviousOAuthToken()
+    {
+        var directory = NewDirectory();
+        try
+        {
+            using var server = new OAuthFakeServer { SupportsPassword = true };
+            await using (var oauthClient = await LoginOAuthClientAsync(server, directory))
+            {
+                await Assert.That(oauthClient.UsesOAuth).IsTrue();
+            }
+
+            // Now log in with password on the same dual-mode server using the same store directory.
+            await using var passwordClient = await MatrixClient.LoginWithHttpClientAsync(
+                "@alice:example.org", "secret", CancellationToken.None, deviceId: null, deviceDisplayName: null,
+                storeDirectory: directory, homeserver: new Uri("https://matrix.example.org"), NullLogger.Instance,
+                recoveryKey: null, new HttpClient(server, disposeHandler: false), (_, _) => Task.CompletedTask);
+
+            await Assert.That(passwordClient.UsesOAuth).IsFalse();
+            await Assert.That(server.RevocationCount).IsEqualTo(1);
+            await Assert.That(server.LegacyLogoutCount).IsEqualTo(0);
+        }
+        finally
+        {
+            if (Directory.Exists(directory))
+                Directory.Delete(directory, recursive: true);
+        }
     }
 
     [Test]
@@ -293,11 +427,12 @@ public class OAuthTests
             await Assert.That(client.GetAccountManagementUrl(AccountManagementAction.Profile))
                 .IsEqualTo(new Uri("https://auth.example.org/account/?action=org.matrix.profile"));
 
-            using var reset = await client.StartEncryptionResetAsync();
+            var reset = await client.StartEncryptionResetAsync();
             await Assert.That(reset.ApprovalUrl).IsEqualTo(new Uri("https://auth.example.org/account/?action=org.matrix.cross_signing_reset"));
 
             var recoveryKey = await reset.CompleteAsync();
             await Assert.That(recoveryKey).IsNotEmpty();
+            await Assert.ThrowsAsync<InvalidOperationException>(() => reset.CompleteAsync());
             await Assert.That(client.EncryptionState).IsEqualTo(EncryptionState.Operational);
             await Assert.That(client.HasRecoveryKey).IsTrue();
             // 1 initial attempt + 2 pending polls + 1 succeeding poll.
@@ -324,21 +459,17 @@ public class OAuthTests
             };
             await using var client = await LoginOAuthClientAsync(server, directory);
 
-            using (var reset = await client.StartEncryptionResetAsync())
-            {
-                await Assert.That(reset.ApprovalUrl).IsEqualTo(new Uri("https://auth.example.org/account/?action=org.matrix.cross_signing_reset"));
-                var key = await reset.CompleteAsync();
-                await Assert.That(key).IsNotEmpty();
-            }
+            var reset = await client.StartEncryptionResetAsync();
+            await Assert.That(reset.ApprovalUrl).IsEqualTo(new Uri("https://auth.example.org/account/?action=org.matrix.cross_signing_reset"));
+            var key = await reset.CompleteAsync();
+            await Assert.That(key).IsNotEmpty();
 
             // When the server accepts the upload directly (e.g. within an open reset window), ApprovalUrl is null.
             server.SigningUploadRequiresUia = false;
-            using (var immediate = await client.StartEncryptionResetAsync())
-            {
-                await Assert.That(immediate.ApprovalUrl).IsNull();
-                var key = await immediate.CompleteAsync();
-                await Assert.That(key).IsNotEmpty();
-            }
+            var immediate = await client.StartEncryptionResetAsync();
+            await Assert.That(immediate.ApprovalUrl).IsNull();
+            var immediateKey = await immediate.CompleteAsync();
+            await Assert.That(immediateKey).IsNotEmpty();
         }
         finally
         {
@@ -375,18 +506,16 @@ public class OAuthTests
             using var server = new OAuthFakeServer { SigningUploadPendingPolls = 1000, SigningUploadUiaStage = "m.oauth" };
             await using var client = await LoginOAuthClientAsync(server, directory);
 
-            using (var reset = await client.StartEncryptionResetAsync())
+            var cancelledReset = await client.StartEncryptionResetAsync();
+            using (var cts = new CancellationTokenSource())
             {
-                using var cts = new CancellationTokenSource();
                 cts.Cancel();
-                await Assert.ThrowsAsync<OperationCanceledException>(() => reset.CompleteAsync(cts.Token));
+                await Assert.ThrowsAsync<OperationCanceledException>(() => cancelledReset.CompleteAsync(cts.Token));
             }
 
             // With mock zero-delay polling, exceeding the poll attempt cap throws TimeoutException.
-            using (var reset = await client.StartEncryptionResetAsync())
-            {
-                await Assert.ThrowsAsync<TimeoutException>(() => reset.CompleteAsync());
-            }
+            var timedOutReset = await client.StartEncryptionResetAsync();
+            await Assert.ThrowsAsync<TimeoutException>(() => timedOutReset.CompleteAsync());
         }
         finally
         {
@@ -426,11 +555,15 @@ public class OAuthTests
     private sealed class OAuthFakeServer : HttpMessageHandler
     {
         public bool SupportsOAuth { get; set; } = true;
+        public HttpStatusCode AuthMetadataStatus { get; set; } = HttpStatusCode.NotFound;
+        public bool IncludeRevocationEndpoint { get; set; } = true;
         public bool SupportsPassword { get; set; } = false;
         public string AuthBaseUrl { get; set; } = "https://auth.example.org";
         public string ValidAccessToken { get; set; } = "oauth-access-1";
         public int DevicePendingPolls { get; set; }
         public int DeviceSlowDownPolls { get; set; }
+        public int DeviceNetworkErrorPolls { get; set; }
+        public string? DeviceTerminalError { get; set; }
         public (HttpStatusCode Status, string Body)? FailOAuthRefresh { get; set; }
         public bool SigningUploadRequiresUia { get; set; } = true;
         public string SigningUploadUiaStage { get; set; } = "m.oauth";
@@ -438,6 +571,7 @@ public class OAuthTests
 
         public string? LastRegistrationBody { get; private set; }
         public string? LastTokenFormBody { get; private set; }
+        public string? LastRevocationFormBody { get; private set; }
         public string? LastDeviceDisplayName { get; private set; }
         public string? LastSigningUploadAuthSession { get; private set; }
         public int SigningUploadAttempts { get; private set; }
@@ -457,13 +591,16 @@ public class OAuthTests
             if (path == "/_matrix/client/v1/auth_metadata")
             {
                 if (!SupportsOAuth)
-                    return Json("""{"errcode":"M_UNRECOGNIZED","error":"not supported"}""", HttpStatusCode.NotFound);
+                    return Json("""{"errcode":"M_UNRECOGNIZED","error":"not supported"}""", AuthMetadataStatus);
+                var revocationLine = IncludeRevocationEndpoint
+                    ? $"\"revocation_endpoint\": \"{AuthBaseUrl}/oauth2/revoke\","
+                    : "";
                 return Json($$"""
                     {
                       "issuer": "{{AuthBaseUrl}}/",
                       "authorization_endpoint": "{{AuthBaseUrl}}/authorize",
                       "token_endpoint": "{{AuthBaseUrl}}/oauth2/token",
-                      "revocation_endpoint": "{{AuthBaseUrl}}/oauth2/revoke",
+                      {{revocationLine}}
                       "registration_endpoint": "{{AuthBaseUrl}}/oauth2/registration",
                       "device_authorization_endpoint": "{{AuthBaseUrl}}/oauth2/device",
                       "account_management_uri": "{{AuthBaseUrl}}/account/",
@@ -482,6 +619,12 @@ public class OAuthTests
                 if (!SupportsPassword)
                     return Json("""{"errcode":"M_UNRECOGNIZED","error":"legacy disabled"}""", HttpStatusCode.NotFound);
                 return Json("""{"flows":[{"type":"m.login.password"}]}""");
+            }
+
+            if (path == "/_matrix/client/v3/login" && request.Method == HttpMethod.Post)
+            {
+                ValidAccessToken = "legacy-access-1";
+                return Json("""{"user_id":"@alice:example.org","device_id":"LEGACYDEV01","access_token":"legacy-access-1"}""");
             }
 
             if (path == "/oauth2/registration")
@@ -513,9 +656,13 @@ public class OAuthTests
                 if (grant == "urn:ietf:params:oauth:grant-type:device_code")
                 {
                     var poll = _devicePolls++;
-                    if (poll < DevicePendingPolls)
+                    if (poll < DeviceNetworkErrorPolls)
+                        throw new HttpRequestException("Temporary disconnect");
+                    if (DeviceTerminalError != null)
+                        return Json($$"""{"error":"{{DeviceTerminalError}}"}""", HttpStatusCode.BadRequest);
+                    if (poll < DeviceNetworkErrorPolls + DevicePendingPolls)
                         return Json("""{"error":"authorization_pending"}""", HttpStatusCode.BadRequest);
-                    if (poll < DevicePendingPolls + DeviceSlowDownPolls)
+                    if (poll < DeviceNetworkErrorPolls + DevicePendingPolls + DeviceSlowDownPolls)
                         return Json("""{"error":"slow_down"}""", HttpStatusCode.BadRequest);
                     return Json($$"""{"access_token":"{{ValidAccessToken}}","token_type":"Bearer","expires_in":300,"refresh_token":"oauth-refresh-1"}""");
                 }
@@ -530,6 +677,7 @@ public class OAuthTests
 
             if (path == "/oauth2/revoke")
             {
+                LastRevocationFormBody = await request.Content!.ReadAsStringAsync(cancellationToken);
                 RevocationCount++;
                 return new HttpResponseMessage(HttpStatusCode.OK);
             }

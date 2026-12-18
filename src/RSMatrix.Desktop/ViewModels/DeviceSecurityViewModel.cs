@@ -292,7 +292,7 @@ public sealed partial class DeviceSecurityViewModel : ObservableObject
         _resetCancellation = cts;
         try
         {
-            using var reset = await _session.StartEncryptionResetAsync(cts.Token);
+            var reset = await _session.StartEncryptionResetAsync(cts.Token);
             if (reset.ApprovalUrl != null)
             {
                 if (_openBrowser == null)

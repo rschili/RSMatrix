@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Microsoft.Extensions.Logging;
 using RSMatrix.Models;
 
 namespace RSMatrix.Http;
@@ -41,10 +42,7 @@ internal static class RegistrationHelper
                 HttpMethod.Post,
                 JsonContent.Create(new JsonObject()),
                 cancellationToken,
-                isExpectedError: static ex => ex.StatusCode is HttpStatusCode.Unauthorized
-                    or HttpStatusCode.Forbidden
-                    or HttpStatusCode.NotFound
-                    or HttpStatusCode.BadRequest).ConfigureAwait(false);
+                isExpectedError: static _ => true).ConfigureAwait(false);
             // A 200 without auth would mean no UIA stages are required at all, which standard servers don't do for {}.
             return null;
         }
@@ -61,10 +59,9 @@ internal static class RegistrationHelper
                 : [];
             return new LegacyRegistrationOptions(requiresToken, policies);
         }
-        catch (MatrixResponseException ex) when (ex.StatusCode is HttpStatusCode.Forbidden
-            or HttpStatusCode.NotFound
-            or HttpStatusCode.BadRequest)
+        catch (Exception ex) when (ex is MatrixResponseException or JsonException)
         {
+            http.Logger.LogWarning(ex, "Could not probe legacy registration on {BaseUri}; assuming registration is unavailable.", http.BaseUri);
             return null;
         }
     }

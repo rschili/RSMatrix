@@ -37,8 +37,7 @@ internal static class SessionLogin
             // Logged out first only when reusing the same device ID, so the server creates the device anew instead of taking over its keys.
             if (previous != null && deviceId == previous.DeviceId)
             {
-                await TryLogOutAsync(http with { BaseUri = previous.Homeserver, BearerToken = previous.AccessToken, TokenRefresher = null },
-                    previous.DeviceId).ConfigureAwait(false);
+                await TryLogOutStoredAsync(http, previous).ConfigureAwait(false);
                 loggedOutPrevious = true;
             }
 
@@ -65,8 +64,7 @@ internal static class SessionLogin
             }
 
             if (previous != null && !loggedOutPrevious && previous.DeviceId != login.DeviceId)
-                await TryLogOutAsync(http with { BaseUri = previous.Homeserver, BearerToken = previous.AccessToken, TokenRefresher = null },
-                    previous.DeviceId).ConfigureAwait(false);
+                await TryLogOutStoredAsync(http, previous).ConfigureAwait(false);
 
             EncryptionStore? encryptionStore = null;
             if (store != null)
@@ -115,7 +113,19 @@ internal static class SessionLogin
             http.TokenRefresher = new TokenRefresher(registered.RefreshToken);
         await UseLoginWellKnownAsync(http, registered.WellKnown).ConfigureAwait(false);
 
-        var store = storeDirectory != null ? SessionStore.Open(storeDirectory, confirmedUserId.Full) : null;
+        SessionStore? store = null;
+        if (storeDirectory != null)
+        {
+            try
+            {
+                store = SessionStore.Open(storeDirectory, confirmedUserId.Full);
+            }
+            catch
+            {
+                await TryLogOutAsync(http with { TokenRefresher = null }, registered.DeviceId).ConfigureAwait(false);
+                throw;
+            }
+        }
         try
         {
             var previous = store?.Session;
@@ -152,7 +162,7 @@ internal static class SessionLogin
             ?? throw new InvalidOperationException($"The homeserver at {http.BaseUri} does not support OAuth 2.0 login.");
         if (!metadata.SupportsBrowserLogin)
             throw new InvalidOperationException($"The homeserver at {http.BaseUri} does not advertise full OAuth 2.0 browser login support.");
-        if (register && !metadata.SupportsAccountCreation)
+        if (register && !metadata.SupportsBrowserAccountCreation)
             throw new InvalidOperationException($"The homeserver at {http.BaseUri} does not support account creation via OAuth 2.0.");
 
         var clientId = await OAuthHelper.RegisterClientAsync(
@@ -518,8 +528,11 @@ internal static class SessionLogin
             var previousOAuth = ReadOAuthSessionInfo(previous);
             if (previousOAuth != null && !string.IsNullOrWhiteSpace(previousOAuth.RevocationEndpoint))
             {
+                var hasRefresh = !string.IsNullOrWhiteSpace(previous.RefreshToken);
+                var token = hasRefresh ? previous.RefreshToken! : previous.AccessToken;
+                var hint = hasRefresh ? "refresh_token" : "access_token";
                 await OAuthHelper.RevokeTokenAsync(http with { BearerToken = null, TokenRefresher = null },
-                    previousOAuth, previous.AccessToken, http.CancellationToken).ConfigureAwait(false);
+                    previousOAuth, token, hint, http.CancellationToken).ConfigureAwait(false);
                 http.Logger.LogInformation("Revoked OAuth token for previous device {DeviceId}.", previous.DeviceId);
             }
             else

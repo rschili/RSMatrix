@@ -803,7 +803,7 @@ public enum ChatAccountManagementAction
     CrossSigningReset,
 }
 
-public interface IEncryptionReset : IDisposable
+public interface IEncryptionReset
 {
     Uri? ApprovalUrl { get; }
     Task<string> CompleteAsync(CancellationToken cancellationToken);

@@ -27,9 +27,13 @@ public sealed class App : Application
             var localData = new LocalData(Options.DataDirectory ?? LocalData.DefaultDirectory);
             Appearance.Apply(this, localData.LoadSettings().Appearance);
             var mainWindow = new MainWindow();
-            Action<Uri> openBrowser = uri => _ = mainWindow.Launcher.LaunchUriAsync(uri);
+            var appLogger = loggerFactory.CreateLogger<App>();
+            Action<Uri> openBrowser = uri => Dispatcher.UIThread.Post(() =>
+            {
+                _ = LaunchBrowserAsync(mainWindow, uri, appLogger);
+            });
             var viewModel = new MainWindowViewModel(localData, loggerFactory, openBrowser);
-            HandleUnexpectedErrors(viewModel, loggerFactory.CreateLogger<App>());
+            HandleUnexpectedErrors(viewModel, appLogger);
             mainWindow.DataContext = viewModel;
             desktop.MainWindow = mainWindow;
             desktop.Exit += (_, _) => loggerFactory.Dispose();
@@ -61,6 +65,19 @@ public sealed class App : Application
         // The console logger writes from a queue that doesn't get to run before the process ends.
         AppDomain.CurrentDomain.UnhandledException += (_, e) =>
             Console.Error.WriteLine($"Unhandled error, the app closes: {e.ExceptionObject}");
+    }
+
+    private static async Task LaunchBrowserAsync(MainWindow mainWindow, Uri uri, ILogger logger)
+    {
+        try
+        {
+            if (!await mainWindow.Launcher.LaunchUriAsync(uri))
+                logger.LogWarning("Could not open browser for {Url}.", uri);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Could not open browser for {Url}.", uri);
+        }
     }
 
     private static ILoggerFactory CreateLoggerFactory(bool verbose) => LoggerFactory.Create(logging => logging

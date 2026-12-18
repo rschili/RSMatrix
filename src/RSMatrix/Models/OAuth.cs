@@ -19,19 +19,17 @@ public sealed record LegacyRegistrationOptions(
 /// <summary>Authentication capabilities advertised by a Matrix homeserver.</summary>
 /// <param name="Homeserver">The resolved base URL of the homeserver.</param>
 /// <param name="SupportsBrowserLogin">True when the server supports the OAuth 2.0 Authorization Code flow with PKCE.</param>
-/// <param name="SupportsAccountCreation">True when the server supports creating new accounts via OAuth 2.0 (<c>prompt=create</c>).</param>
+/// <param name="SupportsBrowserAccountCreation">True when the server supports creating new accounts via OAuth 2.0 (<c>prompt=create</c>).</param>
 /// <param name="SupportsDeviceLogin">True when the server supports the OAuth 2.0 Device Authorization Grant (RFC 8628) for headless clients and bots.</param>
 /// <param name="SupportsPasswordLogin">True when the server supports legacy <c>m.login.password</c> login.</param>
-/// <param name="AccountManagementUri">Optional web URL where users manage their account on OAuth 2.0 servers.</param>
 /// <param name="LegacyRegistration">Legacy <c>/register</c> options on password servers when a supported registration flow is available, or null.</param>
 public sealed record ServerAuthOptions(
     Uri Homeserver,
     bool SupportsBrowserLogin,
-    bool SupportsAccountCreation,
+    bool SupportsBrowserAccountCreation,
     bool SupportsDeviceLogin,
     bool SupportsPasswordLogin,
-    Uri? AccountManagementUri,
-    LegacyRegistrationOptions? LegacyRegistration = null);
+    LegacyRegistrationOptions? LegacyRegistration);
 
 /// <summary>Account management actions that an OAuth 2.0 homeserver may support via deep links.</summary>
 public enum AccountManagementAction
@@ -53,12 +51,12 @@ public enum AccountManagementAction
 /// <summary>
 /// Tracks an in-progress encryption key reset started by <see cref="MatrixClient.StartEncryptionResetAsync"/>.
 /// When <see cref="ApprovalUrl"/> is non-null, open it in the user's browser so they can approve the reset while
-/// <see cref="CompleteAsync"/> polls for completion. Dispose when finished or cancelled.
+/// <see cref="CompleteAsync"/> polls for completion.
 /// </summary>
-public sealed class EncryptionReset : IDisposable
+public sealed class EncryptionReset
 {
     private readonly Func<CancellationToken, Task<string>> _complete;
-    private int _completedOrDisposed;
+    private int _completed;
 
     internal EncryptionReset(Uri? approvalUrl, Func<CancellationToken, Task<string>> complete)
     {
@@ -78,18 +76,18 @@ public sealed class EncryptionReset : IDisposable
     /// </summary>
     public Task<string> CompleteAsync(CancellationToken cancellationToken = default)
     {
-        if (Interlocked.Exchange(ref _completedOrDisposed, 1) != 0)
-            throw new ObjectDisposedException(nameof(EncryptionReset));
+        if (Interlocked.Exchange(ref _completed, 1) != 0)
+            throw new InvalidOperationException("This encryption reset has already been completed.");
         return _complete(cancellationToken);
-    }
-
-    public void Dispose()
-    {
-        Interlocked.Exchange(ref _completedOrDisposed, 1);
     }
 }
 
-/// <summary>Public client metadata registered dynamically with a Matrix OAuth 2.0 authorization server.</summary>
+/// <summary>
+/// Public client metadata registered dynamically with a Matrix OAuth 2.0 authorization server.
+/// Per the Matrix specification, <paramref name="LogoUri"/>, <paramref name="TermsOfServiceUri"/>,
+/// <paramref name="PolicyUri"/>, and any <c>https://</c> redirect URI must share the same host as
+/// <paramref name="ClientUri"/> or be on a subdomain of it.
+/// </summary>
 /// <param name="ClientName">Human-readable application name shown to the user during authorization.</param>
 /// <param name="ClientUri">Public <c>https://</c> web page identifying this client (for example, the project homepage).</param>
 /// <param name="LogoUri">Optional <c>https://</c> URL to the client's logo.</param>

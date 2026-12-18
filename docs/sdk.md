@@ -10,12 +10,12 @@ Matrix homeservers use either **OAuth 2.0** (like `matrix.org` and servers runni
 
 ```cs
 ServerAuthOptions auth = await MatrixClient.GetAuthOptionsAsync("matrix.org", cancellationToken: cancellationToken);
-// auth.Homeserver              resolved base URL (via .well-known if needed)
-// auth.SupportsBrowserLogin    OAuth 2.0 Authorization Code + PKCE
-// auth.SupportsAccountCreation OAuth 2.0 signup (prompt=create)
-// auth.SupportsDeviceLogin     OAuth 2.0 Device Authorization Grant (bots/CLIs)
-// auth.SupportsPasswordLogin   legacy m.login.password
-// auth.LegacyRegistration      legacy /register requirements (token, policies), or null when unavailable
+// auth.Homeserver                     resolved base URL (via .well-known if needed)
+// auth.SupportsBrowserLogin           OAuth 2.0 Authorization Code + PKCE
+// auth.SupportsBrowserAccountCreation OAuth 2.0 signup (prompt=create)
+// auth.SupportsDeviceLogin            OAuth 2.0 Device Authorization Grant (bots/CLIs)
+// auth.SupportsPasswordLogin          legacy m.login.password
+// auth.LegacyRegistration             legacy /register requirements (token, policies), or null when unavailable
 ```
 
 ### Browser login and account creation (OAuth 2.0)
@@ -32,8 +32,8 @@ var redirectUri = new Uri("http://127.0.0.1:54321/callback");
 
 using BrowserLogin login = await MatrixClient.StartBrowserLoginAsync(
     "matrix.org", redirectUri, clientInfo,
-    register: false,             // pass true when auth.SupportsAccountCreation is true to open account signup
-    loginHint: null,             // optional, e.g. "mxid:@alice:matrix.org"
+    register: false,             // pass true when auth.SupportsBrowserAccountCreation is true to open account signup
+    loginHint: null,             // optional, e.g. "@alice:matrix.org"
     cancellationToken: cancellationToken);
 
 OpenInBrowser(login.Url);

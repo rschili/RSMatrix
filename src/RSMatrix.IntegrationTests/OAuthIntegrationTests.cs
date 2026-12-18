@@ -33,15 +33,40 @@ public class OAuthIntegrationTests
         await Assert.That(legacy.SupportsPasswordLogin).IsTrue();
         await Assert.That(legacy.SupportsBrowserLogin).IsFalse();
         await Assert.That(legacy.SupportsDeviceLogin).IsFalse();
-        await Assert.That(legacy.LegacyRegistration).IsNull();
+        await Assert.That(legacy.LegacyRegistration).IsNotNull();
+        await Assert.That(legacy.LegacyRegistration!.RequiresToken).IsFalse();
+        await Assert.That(legacy.LegacyRegistration.Policies).IsEmpty();
 
         var oauth = await MatrixClient.GetAuthOptionsAsync(oauthUrl);
         await Assert.That(oauth.SupportsBrowserLogin).IsTrue();
-        await Assert.That(oauth.SupportsAccountCreation).IsTrue();
+        await Assert.That(oauth.SupportsBrowserAccountCreation).IsTrue();
         await Assert.That(oauth.SupportsDeviceLogin).IsTrue();
         await Assert.That(oauth.SupportsPasswordLogin).IsFalse();
         await Assert.That(oauth.LegacyRegistration).IsNull();
-        await Assert.That(oauth.AccountManagementUri).IsNotNull();
+    }
+
+    [Test]
+    public async Task BrowserLogin_WithRegisterTrue_RoutesToMasAccountCreationPage()
+    {
+        var oauthUrl = GetOAuthServerUrl();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var redirectUri = new Uri("http://127.0.0.1:49154/callback");
+        using var login = await MatrixClient.StartBrowserLoginAsync(
+            oauthUrl, redirectUri, TestClient, register: true, cancellationToken: timeout.Token);
+
+        await Assert.That(login.Url.Query).Contains("prompt=create");
+
+        var cookies = new CookieContainer();
+        using var handler = new HttpClientHandler
+        {
+            UseProxy = false,
+            CookieContainer = cookies,
+            AllowAutoRedirect = false,
+        };
+        using var http = new HttpClient(handler);
+        var (finalUrl, html) = await GetFollowingMasRedirectsAsync(http, login.Url, redirectUri, timeout.Token);
+        await Assert.That(finalUrl.AbsolutePath).Contains("/register");
+        await Assert.That(html).Contains("Create an account");
     }
 
     [Test]
@@ -200,7 +225,7 @@ public class OAuthIntegrationTests
             if (client.EncryptionState == EncryptionState.AccountNotSetUp)
                 await client.SetUpEncryptionAsync(timeout.Token);
 
-            using var reset = await client.StartEncryptionResetAsync(timeout.Token);
+            var reset = await client.StartEncryptionResetAsync(timeout.Token);
             // If a previous test run within MAS's 10-minute reset window didn't already unlock it, MAS requires browser approval.
             if (reset.ApprovalUrl != null)
             {

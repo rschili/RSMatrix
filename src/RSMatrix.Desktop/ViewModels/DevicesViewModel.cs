@@ -157,9 +157,14 @@ public sealed partial class DevicesViewModel(ChatViewModel chat) : ObservableObj
         string recoveryKey;
         try
         {
-            using var reset = await chat.Session.StartEncryptionResetAsync(cts.Token);
+            var reset = await chat.Session.StartEncryptionResetAsync(cts.Token);
             if (reset.ApprovalUrl != null)
             {
+                if (!chat.CanOpenBrowser)
+                {
+                    ErrorText = "Browser approval isn't available in this environment.";
+                    return;
+                }
                 IsWaitingForBrowserApproval = true;
                 chat.OpenBrowser(reset.ApprovalUrl);
             }

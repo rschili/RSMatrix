@@ -234,6 +234,121 @@ public class TokenRefreshTests
         }
     }
 
+    [Test]
+    public async Task MidSync_OAuthTokenExpiry_RefreshesTransparently_AndSaveSessionPreservesRotatedTokens()
+    {
+        var directory = NewDirectory();
+        try
+        {
+            using (var store = SessionStore.Open(directory, User))
+            {
+                store.Save(new SessionData
+                {
+                    UserId = User,
+                    DeviceId = Device,
+                    Homeserver = "https://matrix.example.org",
+                    AccessToken = "oauth-access-1",
+                    RefreshToken = "oauth-refresh-1",
+                    SyncToken = "batch-1",
+                    AuthMode = "oauth",
+                    OAuthClientId = "client-1",
+                    OAuthTokenEndpoint = "https://auth.example.org/oauth2/token",
+                    OAuthRevocationEndpoint = "https://auth.example.org/oauth2/revoke",
+                });
+            }
+
+            var syncsCompleted = 0;
+            var secondSyncObserved = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var validToken = "oauth-access-1";
+            var refreshCount = 0;
+
+            var handler = new DelegateHandler(async (request, ct) =>
+            {
+                var path = request.RequestUri!.AbsolutePath;
+                if (path == "/_matrix/client/v1/auth_metadata")
+                {
+                    return Json("""
+                        {
+                          "issuer": "https://auth.example.org/",
+                          "authorization_endpoint": "https://auth.example.org/authorize",
+                          "token_endpoint": "https://auth.example.org/oauth2/token",
+                          "revocation_endpoint": "https://auth.example.org/oauth2/revoke",
+                          "registration_endpoint": "https://auth.example.org/oauth2/registration",
+                          "response_types_supported": ["code"],
+                          "grant_types_supported": ["authorization_code", "refresh_token"],
+                          "response_modes_supported": ["query", "fragment"],
+                          "code_challenge_methods_supported": ["S256"]
+                        }
+                        """);
+                }
+                if (path == "/_matrix/client/versions")
+                    return Json("""{"versions":["v1.19"]}""");
+                if (path == "/oauth2/token")
+                {
+                    Interlocked.Increment(ref refreshCount);
+                    validToken = "oauth-access-2";
+                    return Json("""{"access_token":"oauth-access-2","token_type":"Bearer","expires_in":300,"refresh_token":"oauth-refresh-2"}""");
+                }
+                if (request.Headers.Authorization?.Parameter != validToken)
+                    return Json("""{"errcode":"M_UNKNOWN_TOKEN","error":"expired"}""", HttpStatusCode.Unauthorized);
+                if (path == "/_matrix/client/v3/account/whoami")
+                    return Json("""{"user_id":"@bot:example.org","device_id":"BOT"}""");
+                if (path == "/_matrix/client/v3/capabilities")
+                    return Json("""{"capabilities":{}}""");
+                if (path == "/_matrix/client/v1/media/config")
+                    return Json("""{"m.upload.size":1000}""");
+                if (path.EndsWith("/filter", StringComparison.Ordinal))
+                    return Json("""{"filter_id":"f1"}""");
+                if (path == "/_matrix/client/v3/sync")
+                {
+                    var n = Interlocked.Increment(ref syncsCompleted);
+                    if (n == 1)
+                    {
+                        // Expire the access token right before the second sync so the running sync loop must refresh.
+                        validToken = "expired-force-refresh";
+                        return Json("""{"next_batch":"batch-2"}""");
+                    }
+                    if (n == 2)
+                    {
+                        // Second sync arrives after refreshing to oauth-access-2; advance next_batch so SaveSession runs.
+                        secondSyncObserved.TrySetResult();
+                        return Json("""{"next_batch":"batch-3"}""");
+                    }
+                    await Task.Delay(Timeout.Infinite, ct);
+                }
+                return Json("""{}""");
+            });
+
+            var session = MatrixClient.GetStoredSession(directory, User)!;
+            await using var client = await MatrixClient.ResumeWithHttpClientAsync(
+                session, CancellationToken.None, password: null, NullLogger.Instance, null,
+                new HttpClient(handler), (_, _) => Task.CompletedTask);
+
+            await secondSyncObserved.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            // Give SaveSession a moment to persist batch-3 after handling the second sync response.
+            var deadline = DateTimeOffset.UtcNow.AddSeconds(5);
+            SessionData? persisted;
+            do
+            {
+                persisted = SessionStore.Read(directory, User);
+                if (persisted?.SyncToken == "batch-3")
+                    break;
+                await Task.Delay(20);
+            } while (DateTimeOffset.UtcNow < deadline);
+
+            await Assert.That(refreshCount).IsEqualTo(1);
+            await Assert.That(persisted).IsNotNull();
+            await Assert.That(persisted!.SyncToken).IsEqualTo("batch-3");
+            await Assert.That(persisted.AccessToken).IsEqualTo("oauth-access-2");
+            await Assert.That(persisted.RefreshToken).IsEqualTo("oauth-refresh-2");
+        }
+        finally
+        {
+            if (Directory.Exists(directory))
+                Directory.Delete(directory, recursive: true);
+        }
+    }
+
     private static HttpResponseMessage Json(string body, HttpStatusCode status = HttpStatusCode.OK) => new(status)
     {
         Content = new StringContent(body, Encoding.UTF8, "application/json"),

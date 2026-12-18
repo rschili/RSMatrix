@@ -167,6 +167,15 @@ public class DevicesTests
 
         await Assert.That(devices.IsWaitingForBrowserApproval).IsFalse();
         await Assert.That(chat.RecoveryKey?.RecoveryKey).IsEqualTo("OAUTH DEVICES RESET KEY");
+
+        // Without an openBrowser handler, DevicesViewModel reports an error instead of hanging.
+        await using var noBrowserChat = new ChatViewModel(session, _ => { });
+        var noBrowserDevices = await OpenDevicesAsync(noBrowserChat);
+        session.NextReset = new FakeOAuthReset(new Uri("https://auth.example.org/account/?action=org.matrix.cross_signing_reset"));
+        noBrowserDevices.AskToResetEncryptionCommand.Execute(null);
+        await noBrowserChat.AnswerCommand.ExecuteAsync(noBrowserChat.Question!.Choices.Single(c => c.IsAccent));
+        await Assert.That(noBrowserDevices.IsWaitingForBrowserApproval).IsFalse();
+        await Assert.That(noBrowserDevices.ErrorText).Contains("Browser approval");
     }
 
     private sealed class OAuthDevicesSession : DevicesSession
@@ -191,7 +200,6 @@ public class DevicesTests
         public Uri? ApprovalUrl { get; } = approvalUrl;
         public Task<string> CompleteAsync(CancellationToken cancellationToken) => _tcs.Task.WaitAsync(cancellationToken);
         public void Complete(string key) => _tcs.TrySetResult(key);
-        public void Dispose() { }
     }
 
     /// <summary>This device, a phone and a laptop nobody used for months. Renaming and signing out change the list.</summary>

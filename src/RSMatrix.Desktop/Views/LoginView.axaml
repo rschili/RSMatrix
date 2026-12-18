@@ -55,10 +55,10 @@
         </StackPanel>
 
         <StackPanel Spacing="10" IsVisible="{Binding !IsWaitingForBrowser}">
-          <Button HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Classes="accent"
-                  Content="Sign in with browser" Command="{Binding SignInWithBrowserCommand}" />
+          <Button x:Name="BrowserSignInButton" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Classes="accent"
+                  Content="Sign in with browser…" Command="{Binding SignInWithBrowserCommand}" ToolTip.Tip="Enter" />
           <Button HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
-                  Content="Create account" Command="{Binding CreateAccountCommand}"
+                  Content="Create account…" Command="{Binding CreateAccountCommand}"
                   IsVisible="{Binding SupportsAccountCreation}" />
         </StackPanel>
 
@@ -177,11 +177,13 @@
           <ItemsControl ItemsSource="{Binding RegistrationPolicies}">
             <ItemsControl.ItemTemplate>
               <DataTemplate x:DataType="vm:RegistrationPolicyItem">
-                <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,2">
-                  <CheckBox IsChecked="{Binding IsAccepted}" VerticalAlignment="Center" Content="I accept" />
-                  <Button Classes="link" Content="{Binding Name}" Command="{Binding OpenCommand}"
-                          IsEnabled="{Binding CanOpen}" VerticalAlignment="Center" />
-                </StackPanel>
+                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6" Margin="0,2">
+                  <CheckBox IsChecked="{Binding IsAccepted}" VerticalAlignment="Top" Content="I accept" />
+                  <Button Grid.Column="1" Classes="link" Command="{Binding OpenCommand}"
+                          IsEnabled="{Binding CanOpen}" VerticalAlignment="Top" HorizontalAlignment="Left">
+                    <TextBlock Text="{Binding Name}" TextWrapping="Wrap" />
+                  </Button>
+                </Grid>
               </DataTemplate>
             </ItemsControl.ItemTemplate>
           </ItemsControl>

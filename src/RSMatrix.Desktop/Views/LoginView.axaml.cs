@@ -47,6 +47,8 @@ public partial class LoginView : UserControl
                 return;
             if (_viewModel.IsServerStep)
                 ServerBox.Focus();
+            else if (_viewModel.IsOAuthStep)
+                BrowserSignInButton.Focus();
             else if (_viewModel.IsPasswordStep)
             {
                 if (string.IsNullOrEmpty(UserIdBox.Text))
@@ -69,6 +71,11 @@ public partial class LoginView : UserControl
         if (_viewModel.IsServerStep && _viewModel.ContinueCommand.CanExecute(null))
         {
             _viewModel.ContinueCommand.Execute(null);
+            e.Handled = true;
+        }
+        else if (_viewModel.IsOAuthStep && !_viewModel.IsWaitingForBrowser && _viewModel.SignInWithBrowserCommand.CanExecute(null))
+        {
+            _viewModel.SignInWithBrowserCommand.Execute(null);
             e.Handled = true;
         }
         else if (_viewModel.IsPasswordStep && _viewModel.SignInCommand.CanExecute(null))

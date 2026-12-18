@@ -141,6 +141,8 @@ public sealed class MatrixClient : IAsyncDisposable
     {
         ArgumentException.ThrowIfNullOrEmpty(password);
         ObjectDisposedException.ThrowIf(_disposed != 0, this);
+        if (UsesOAuth)
+            throw new InvalidOperationException("This session uses OAuth 2.0. Use StartEncryptionResetAsync() instead.");
         return RequireEncryption().ResetEncryptionAsync(password, cancellationToken);
     }
 
@@ -234,6 +236,8 @@ public sealed class MatrixClient : IAsyncDisposable
         ArgumentException.ThrowIfNullOrWhiteSpace(deviceId);
         ArgumentException.ThrowIfNullOrEmpty(password);
         ObjectDisposedException.ThrowIf(_disposed != 0, this);
+        if (UsesOAuth)
+            throw new InvalidOperationException("Deleting other devices on OAuth 2.0 sessions is done through the server's account management page. Use GetAccountManagementUrl(AccountManagementAction.DeviceDelete, deviceId).");
         if (deviceId == _deviceId)
             throw new InvalidOperationException("This is the client's own device. LogoutAsync signs it out.");
         try
@@ -263,6 +267,8 @@ public sealed class MatrixClient : IAsyncDisposable
         ArgumentException.ThrowIfNullOrEmpty(currentPassword);
         ArgumentException.ThrowIfNullOrEmpty(newPassword);
         ObjectDisposedException.ThrowIf(_disposed != 0, this);
+        if (UsesOAuth)
+            throw new InvalidOperationException("Changing the password on OAuth 2.0 sessions is done through the server's account management page. Use GetAccountManagementUrl(AccountManagementAction.Profile).");
         await UserInteractiveAuth.SendWithPasswordAsync(
             auth => MatrixHelper.ChangePasswordAsync(HttpClientParameters, newPassword, signOutOtherDevices, auth, cancellationToken),
             CurrentUser.UserId.Full, currentPassword, "change the password").ConfigureAwait(false);
@@ -290,6 +296,8 @@ public sealed class MatrixClient : IAsyncDisposable
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(email);
         ObjectDisposedException.ThrowIf(_disposed != 0, this);
+        if (UsesOAuth)
+            throw new InvalidOperationException("Managing email addresses on OAuth 2.0 sessions is done through the server's account management page. Use GetAccountManagementUrl(AccountManagementAction.Profile).");
         var trimmed = email.Trim();
         var clientSecret = EmailVerificationHelper.GenerateClientSecret();
         var response = await MatrixHelper.RequestAddEmailTokenAsync(HttpClientParameters, trimmed, clientSecret, sendAttempt: 1, cancellationToken)
@@ -307,6 +315,8 @@ public sealed class MatrixClient : IAsyncDisposable
         ArgumentNullException.ThrowIfNull(contact);
         ArgumentException.ThrowIfNullOrWhiteSpace(contact.Address);
         ObjectDisposedException.ThrowIf(_disposed != 0, this);
+        if (UsesOAuth)
+            throw new InvalidOperationException("Managing email addresses on OAuth 2.0 sessions is done through the server's account management page. Use GetAccountManagementUrl(AccountManagementAction.Profile).");
         return MatrixHelper.DeleteThreePidAsync(HttpClientParameters, contact.Medium, contact.Address, cancellationToken);
     }
 
@@ -325,6 +335,8 @@ public sealed class MatrixClient : IAsyncDisposable
     {
         ArgumentException.ThrowIfNullOrEmpty(currentPassword);
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        if (UsesOAuth)
+            throw new InvalidOperationException("Deactivating an account on OAuth 2.0 sessions is done through the server's account management page. Use GetAccountManagementUrl(AccountManagementAction.AccountDeactivate).");
         var logout = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         _logout = logout;
         try
@@ -423,7 +435,7 @@ public sealed class MatrixClient : IAsyncDisposable
     /// </param>
     /// <param name="clientInfo">Client metadata registered dynamically with the authorization server.</param>
     /// <param name="register">When true, passes <c>prompt=create</c> so the server opens its account registration UI.</param>
-    /// <param name="loginHint">Optional hint such as <c>"mxid:@user:example.org"</c> to pre-fill the account on the server.</param>
+    /// <param name="loginHint">Optional hint such as <c>"@user:example.org"</c> or <c>"mxid:@user:example.org"</c> to pre-fill the account on the server.</param>
     public static Task<BrowserLogin> StartBrowserLoginAsync(string server, Uri redirectUri, OAuthClientInfo clientInfo,
         bool register = false, string? loginHint = null, ILogger? logger = null, CancellationToken cancellationToken = default)
         => StartBrowserLoginWithHttpClientAsync(server, redirectUri, clientInfo, register, loginHint, logger,
@@ -875,11 +887,11 @@ public sealed class MatrixClient : IAsyncDisposable
             || (unstableFeatures?.TryGetValue("org.matrix.msc4380.stable", out var supported) == true && supported);
         Capabilities = new ServerCapabilities
         {
-            ChangePassword = ServerCapabilities.ChangePassword?.Enabled ?? true,
+            ChangePassword = !UsesOAuth && (ServerCapabilities.ChangePassword?.Enabled ?? true),
             SetDisplayName = ServerCapabilities.SetDisplayName?.Enabled ?? true,
             BlockInvites = blockInvites,
             DefaultRoomVersion = ServerCapabilities.RoomVersions?.Default,
-            ChangeContactAddresses = ServerCapabilities.ThreePidChanges?.Enabled ?? true,
+            ChangeContactAddresses = !UsesOAuth && (ServerCapabilities.ThreePidChanges?.Enabled ?? true),
         };
         EventReader = new TimelineEventReader(this);
         SyncHandler = new SyncResponseHandler(this);
@@ -1199,9 +1211,20 @@ public sealed class MatrixClient : IAsyncDisposable
         {
             if (HttpClientParameters.TokenRefresher?.OAuth is { } oauth)
             {
-                if (!string.IsNullOrEmpty(HttpClientParameters.BearerToken))
-                    await OAuthHelper.RevokeTokenAsync(HttpClientParameters, oauth, HttpClientParameters.BearerToken, cancellationToken)
-                        .ConfigureAwait(false);
+                if (string.IsNullOrWhiteSpace(oauth.RevocationEndpoint))
+                {
+                    Logger.LogWarning("OAuth server metadata has no revocation endpoint; clearing local session for device {DeviceId}.", _deviceId);
+                }
+                else
+                {
+                    var refreshToken = HttpClientParameters.TokenRefresher.RefreshToken;
+                    var hasRefresh = !string.IsNullOrWhiteSpace(refreshToken);
+                    var tokenToRevoke = hasRefresh ? refreshToken : HttpClientParameters.BearerToken;
+                    var hint = hasRefresh ? "refresh_token" : "access_token";
+                    if (!string.IsNullOrEmpty(tokenToRevoke))
+                        await OAuthHelper.RevokeTokenAsync(HttpClientParameters, oauth, tokenToRevoke, hint, cancellationToken)
+                            .ConfigureAwait(false);
+                }
             }
             else
             {
@@ -1467,7 +1490,8 @@ public sealed class MatrixClient : IAsyncDisposable
             throw new PasswordRequiredException("The server ended the session, so logging in again needs the password. Resume with the password.", error);
         Logger.LogWarning("The server ended the session but allows logging in again (soft logout). Logging in with the same device.");
         await SessionLogin.PasswordLoginAsync(HttpClientParameters, CurrentUser.UserId, _password, _deviceId!, deviceDisplayName: null, retry: true).ConfigureAwait(false);
-        SaveSession(request.Since);
+        var presence = _requestedPresence.ToString().ToLowerInvariant();
+        _sessionStore?.Update(_ => SessionLogin.CreateSessionData(HttpClientParameters, CurrentUser.UserId, _deviceId!, request.Since, presence));
     }
 
     private void SetOnline(bool isOnline, Exception? error)
@@ -1484,13 +1508,27 @@ public sealed class MatrixClient : IAsyncDisposable
     {
         if (_sessionStore == null)
             return;
-        var stored = _sessionStore.Session;
         var presence = _requestedPresence.ToString().ToLowerInvariant();
-        var refreshToken = HttpClientParameters.TokenRefresher?.RefreshToken;
-        if (stored != null && stored.SyncToken == syncToken && stored.AccessToken == HttpClientParameters.BearerToken
-            && stored.RefreshToken == refreshToken && stored.Presence == presence)
+        var stored = _sessionStore.Session;
+        if (stored != null && stored.SyncToken == syncToken && stored.Presence == presence)
             return;
-        _sessionStore.Save(SessionLogin.CreateSessionData(HttpClientParameters, CurrentUser.UserId, _deviceId!, syncToken, presence));
+        // Update only sync position and presence atomically so a concurrent TokenRefresher rotation can never be overwritten.
+        _sessionStore.Update(existing => new SessionData
+        {
+            UserId = existing.UserId,
+            DeviceId = existing.DeviceId,
+            Homeserver = existing.Homeserver,
+            AccessToken = existing.AccessToken,
+            RefreshToken = existing.RefreshToken,
+            SyncToken = syncToken,
+            Presence = presence,
+            AuthMode = existing.AuthMode,
+            OAuthClientId = existing.OAuthClientId,
+            OAuthTokenEndpoint = existing.OAuthTokenEndpoint,
+            OAuthRevocationEndpoint = existing.OAuthRevocationEndpoint,
+            OAuthAccountManagementUri = existing.OAuthAccountManagementUri,
+            OAuthAccountManagementActions = existing.OAuthAccountManagementActions,
+        });
     }
 
     private static List<Room> SortSpaces(IEnumerable<Room> spaces) => spaces
