@@ -13,6 +13,8 @@ internal class TestChatSession : IChatSession
     public virtual ChatPresence? CurrentUserPresence => null;
     public string ServerName => "example.org";
     public virtual ChatServer? Server => null;
+    public virtual bool UsesOAuth => false;
+    public virtual Uri? GetAccountManagementUrl(ChatAccountManagementAction? action = null, string? deviceId = null) => null;
     public virtual long? MaxUploadSize => null;
     public virtual DeviceSecurity Security => DeviceSecurity.Verified;
     public virtual IReadOnlyList<ChatUser> IgnoredUsers => [];
@@ -113,6 +115,7 @@ internal class TestChatSession : IChatSession
     public virtual Task<string> SetUpEncryptionAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
     public virtual Task VerifyWithRecoveryKeyAsync(string recoveryKey, CancellationToken cancellationToken) => throw new NotSupportedException();
     public virtual Task<string> ResetEncryptionAsync(string password, CancellationToken cancellationToken) => throw new NotSupportedException();
+    public virtual Task<IEncryptionReset> StartEncryptionResetAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
     public virtual Task<string> CreateRecoveryKeyAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
     public virtual Task<IEmojiVerification> VerifyFromOtherDeviceAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
 

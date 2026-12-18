@@ -68,10 +68,24 @@ internal class LoginResponse
     public required string UserId { get; set; }
     [JsonPropertyName("access_token")]
     public required string AccessToken { get; set; }
+    [JsonPropertyName("refresh_token")]
+    public string? RefreshToken { get; set; }
+    [JsonPropertyName("expires_in_ms")]
+    public long? ExpiresInMs { get; set; }
     [JsonPropertyName("device_id")]
     public required string DeviceId { get; set; }
     [JsonPropertyName("well_known")]
     public WellKnownUriResponse? WellKnown { get; set; }
+}
+
+internal class RefreshResponse
+{
+    [JsonPropertyName("access_token")]
+    public required string AccessToken { get; set; }
+    [JsonPropertyName("refresh_token")]
+    public string? RefreshToken { get; set; }
+    [JsonPropertyName("expires_in_ms")]
+    public long? ExpiresInMs { get; set; }
 }
 
 internal class WhoAmIResponse

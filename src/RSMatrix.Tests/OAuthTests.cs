@@ -1,0 +1,642 @@
+using System.Net;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Microsoft.Extensions.Logging.Abstractions;
+using RSMatrix.Http;
+using RSMatrix.Models;
+
+namespace RSMatrix.Tests;
+
+public class OAuthTests
+{
+    private static readonly OAuthClientInfo TestClient = new("RSMatrix", new Uri("https://github.com/rschili/RSMatrix"));
+
+    private static string NewDirectory() => Path.Combine(Path.GetTempPath(), $"rsmatrix-oauth-{Guid.NewGuid():N}");
+
+    [Test]
+    public async Task GetAuthOptions_DetectsOAuthAndLegacySeparately()
+    {
+        using var oauthOnly = new OAuthFakeServer { SupportsPassword = false };
+        var oauthOptions = await MatrixClient.GetAuthOptionsWithHttpClientAsync(
+            "https://matrix.example.org", NullLogger.Instance, new HttpClient(oauthOnly, disposeHandler: false), CancellationToken.None);
+
+        await Assert.That(oauthOptions.Homeserver).IsEqualTo(new Uri("https://matrix.example.org"));
+        await Assert.That(oauthOptions.SupportsBrowserLogin).IsTrue();
+        await Assert.That(oauthOptions.SupportsAccountCreation).IsTrue();
+        await Assert.That(oauthOptions.SupportsDeviceLogin).IsTrue();
+        await Assert.That(oauthOptions.SupportsPasswordLogin).IsFalse();
+        await Assert.That(oauthOptions.AccountManagementUri).IsEqualTo(new Uri("https://auth.example.org/account/"));
+
+        using var legacyOnly = new OAuthFakeServer { SupportsOAuth = false, SupportsPassword = true };
+        var legacyOptions = await MatrixClient.GetAuthOptionsWithHttpClientAsync(
+            "https://matrix.example.org", NullLogger.Instance, new HttpClient(legacyOnly, disposeHandler: false), CancellationToken.None);
+
+        await Assert.That(legacyOptions.SupportsBrowserLogin).IsFalse();
+        await Assert.That(legacyOptions.SupportsAccountCreation).IsFalse();
+        await Assert.That(legacyOptions.SupportsDeviceLogin).IsFalse();
+        await Assert.That(legacyOptions.SupportsPasswordLogin).IsTrue();
+        await Assert.That(legacyOptions.AccountManagementUri).IsNull();
+    }
+
+    [Test]
+    public async Task BrowserLogin_LoopbackFlow_RegistersPortlessUri_VerifiesPkce_AndPersistsOAuthSession()
+    {
+        var directory = NewDirectory();
+        try
+        {
+            using var server = new OAuthFakeServer();
+            var redirectUri = new Uri("http://127.0.0.1:54321/callback");
+            using var login = await MatrixClient.StartBrowserLoginWithHttpClientAsync(
+                "https://matrix.example.org", redirectUri, TestClient, register: true, loginHint: "mxid:@alice:example.org",
+                NullLogger.Instance, new HttpClient(server, disposeHandler: false), (_, _) => Task.CompletedTask, CancellationToken.None);
+
+            // Registration must strip the port for loopback URIs per RFC 8252.
+            using var regDoc = JsonDocument.Parse(server.LastRegistrationBody!);
+            await Assert.That(regDoc.RootElement.GetProperty("application_type").GetString()).IsEqualTo("native");
+            await Assert.That(regDoc.RootElement.GetProperty("token_endpoint_auth_method").GetString()).IsEqualTo("none");
+            await Assert.That(regDoc.RootElement.GetProperty("redirect_uris")[0].GetString()).IsEqualTo("http://127.0.0.1/callback");
+
+            // Authorization URL must keep the exact bound port, PKCE S256, query response_mode, prompt=create, login_hint.
+            var query = ParseQuery(login.Url.Query);
+            await Assert.That(query["response_type"]).IsEqualTo("code");
+            await Assert.That(query["client_id"]).IsEqualTo("client-1");
+            await Assert.That(query["redirect_uri"]).IsEqualTo("http://127.0.0.1:54321/callback");
+            await Assert.That(query["response_mode"]).IsEqualTo("query");
+            await Assert.That(query["code_challenge_method"]).IsEqualTo("S256");
+            await Assert.That(query["prompt"]).IsEqualTo("create");
+            await Assert.That(query["login_hint"]).IsEqualTo("mxid:@alice:example.org");
+            await Assert.That(query["scope"]).StartsWith("urn:matrix:client:api:* urn:matrix:client:device:");
+            var expectedDeviceId = query["scope"].Split("urn:matrix:client:device:")[1];
+            await Assert.That(expectedDeviceId.Length).IsGreaterThanOrEqualTo(10);
+
+            var callbackUri = new Uri($"http://127.0.0.1:54321/callback?state={Uri.EscapeDataString(query["state"])}&code=auth-code-1#");
+            await using var client = await login.CompleteAsync(callbackUri, storeDirectory: directory, deviceDisplayName: "My Laptop");
+
+            await Assert.That(client.UsesOAuth).IsTrue();
+            await Assert.That(client.CurrentUser.UserId.Full).IsEqualTo("@alice:example.org");
+            await Assert.That(server.LastDeviceDisplayName).IsEqualTo("My Laptop");
+
+            // Verify PKCE verifier hashes to the challenge sent in the authorization URL.
+            var tokenForm = ParseQuery(server.LastTokenFormBody!);
+            await Assert.That(tokenForm["grant_type"]).IsEqualTo("authorization_code");
+            await Assert.That(tokenForm["code"]).IsEqualTo("auth-code-1");
+            await Assert.That(tokenForm["redirect_uri"]).IsEqualTo("http://127.0.0.1:54321/callback");
+            var verifierHash = Convert.ToBase64String(SHA256.HashData(Encoding.ASCII.GetBytes(tokenForm["code_verifier"])))
+                .TrimEnd('=').Replace('+', '-').Replace('/', '_');
+            await Assert.That(verifierHash).IsEqualTo(query["code_challenge"]);
+
+            // Verify session.json persisted OAuth metadata and refresh token.
+            var stored = SessionStore.Read(directory, "@alice:example.org")!;
+            await Assert.That(stored.AuthMode).IsEqualTo("oauth");
+            await Assert.That(stored.OAuthClientId).IsEqualTo("client-1");
+            await Assert.That(stored.OAuthTokenEndpoint).IsEqualTo("https://auth.example.org/oauth2/token");
+            await Assert.That(stored.OAuthRevocationEndpoint).IsEqualTo("https://auth.example.org/oauth2/revoke");
+            await Assert.That(stored.RefreshToken).IsEqualTo("oauth-refresh-1");
+
+            // Logout must revoke via RFC 7009 revocation endpoint, not legacy /logout.
+            await client.LogoutAsync();
+            await Assert.That(server.RevocationCount).IsEqualTo(1);
+            await Assert.That(server.LegacyLogoutCount).IsEqualTo(0);
+            await Assert.That(SessionStore.Read(directory, "@alice:example.org")).IsNull();
+        }
+        finally
+        {
+            if (Directory.Exists(directory))
+                Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Test]
+    public async Task BrowserLogin_HttpsRedirect_UsesWebFragmentMode()
+    {
+        using var server = new OAuthFakeServer();
+        var redirectUri = new Uri("https://app.example.org/callback");
+        using var login = await MatrixClient.StartBrowserLoginWithHttpClientAsync(
+            "https://matrix.example.org", redirectUri, TestClient, register: false, loginHint: null,
+            NullLogger.Instance, new HttpClient(server, disposeHandler: false), (_, _) => Task.CompletedTask, CancellationToken.None);
+
+        using var regDoc = JsonDocument.Parse(server.LastRegistrationBody!);
+        await Assert.That(regDoc.RootElement.GetProperty("application_type").GetString()).IsEqualTo("web");
+
+        var query = ParseQuery(login.Url.Query);
+        await Assert.That(query["response_mode"]).IsEqualTo("fragment");
+        await Assert.That(query.ContainsKey("prompt")).IsFalse();
+
+        var callbackUri = new Uri($"https://app.example.org/callback#state={Uri.EscapeDataString(query["state"])}&code=frag-code");
+        await using var client = await login.CompleteAsync(callbackUri);
+        await Assert.That(client.UsesOAuth).IsTrue();
+    }
+
+    [Test]
+    public async Task BrowserLogin_RejectsMismatchedState_AndOAuthErrors()
+    {
+        using var server = new OAuthFakeServer();
+        using var login1 = await MatrixClient.StartBrowserLoginWithHttpClientAsync(
+            "https://matrix.example.org", new Uri("http://127.0.0.1:50000/callback"), TestClient, register: false, loginHint: null,
+            NullLogger.Instance, new HttpClient(server, disposeHandler: false), (_, _) => Task.CompletedTask, CancellationToken.None);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            login1.CompleteAsync(new Uri("http://127.0.0.1:50000/callback?state=wrong-state&code=abc")));
+
+        using var login2 = await MatrixClient.StartBrowserLoginWithHttpClientAsync(
+            "https://matrix.example.org", new Uri("http://127.0.0.1:50000/callback"), TestClient, register: false, loginHint: null,
+            NullLogger.Instance, new HttpClient(server, disposeHandler: false), (_, _) => Task.CompletedTask, CancellationToken.None);
+        var state = ParseQuery(login2.Url.Query)["state"];
+
+        var err = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            login2.CompleteAsync(new Uri($"http://127.0.0.1:50000/callback?state={state}&error=access_denied&error_description=User+cancelled")));
+        await Assert.That(err!.Message).Contains("access_denied");
+    }
+
+    [Test]
+    public async Task DeviceLogin_PollsPendingAndSlowDown_ThenCompletes()
+    {
+        using var server = new OAuthFakeServer { DevicePendingPolls = 1, DeviceSlowDownPolls = 1 };
+        var delays = new List<TimeSpan>();
+        using var login = await MatrixClient.StartDeviceLoginWithHttpClientAsync(
+            "https://matrix.example.org", TestClient, NullLogger.Instance,
+            new HttpClient(server, disposeHandler: false), (delay, _) => { delays.Add(delay); return Task.CompletedTask; },
+            CancellationToken.None);
+
+        await Assert.That(login.VerificationUri).IsEqualTo(new Uri("https://auth.example.org/link"));
+        await Assert.That(login.UserCode).IsEqualTo("WDJB-MJHT");
+
+        await using var client = await login.CompleteAsync(deviceDisplayName: "Headless Bot");
+        await Assert.That(client.UsesOAuth).IsTrue();
+        await Assert.That(server.LastDeviceDisplayName).IsEqualTo("Headless Bot");
+        // Initial interval 5s, pending keeps 5s, slow_down bumps to 10s.
+        await Assert.That(delays).IsEquivalentTo([TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(10)]);
+    }
+
+    [Test]
+    public async Task OAuthResume_RefreshesExpiredAccessToken_AndHandlesInvalidGrant()
+    {
+        var directory = NewDirectory();
+        try
+        {
+            using (var store = SessionStore.Open(directory, "@alice:example.org"))
+            {
+                store.Save(new SessionData
+                {
+                    UserId = "@alice:example.org",
+                    DeviceId = "OAUTHDEV01",
+                    Homeserver = "https://matrix.example.org",
+                    AccessToken = "oauth-expired",
+                    RefreshToken = "oauth-refresh-1",
+                    SyncToken = "batch-1",
+                    AuthMode = "oauth",
+                    OAuthClientId = "client-1",
+                    OAuthTokenEndpoint = "https://auth.example.org/oauth2/token",
+                    OAuthRevocationEndpoint = "https://auth.example.org/oauth2/revoke",
+                });
+            }
+
+            using var server = new OAuthFakeServer { ValidAccessToken = "oauth-access-2" };
+            var session = MatrixClient.GetStoredSession(directory, "@alice:example.org")!;
+            await using var client = await MatrixClient.ResumeWithHttpClientAsync(
+                session, CancellationToken.None, password: null, NullLogger.Instance, null,
+                new HttpClient(server, disposeHandler: false), (_, _) => Task.CompletedTask);
+
+            await Assert.That(client.UsesOAuth).IsTrue();
+            await Assert.That(server.OAuthRefreshCount).IsEqualTo(1);
+            var saved = SessionStore.Read(directory, "@alice:example.org")!;
+            await Assert.That(saved.AccessToken).IsEqualTo("oauth-access-2");
+            await Assert.That(saved.RefreshToken).IsEqualTo("oauth-refresh-2");
+            await client.DisposeAsync();
+
+            // When the OAuth server rejects the refresh token with 400 invalid_grant, ResumeAsync deletes the store and throws SessionEndedException.
+            using var deadServer = new OAuthFakeServer
+            {
+                ValidAccessToken = "some-other-token",
+                FailOAuthRefresh = (HttpStatusCode.BadRequest, """{"error":"invalid_grant","error_description":"revoked"}"""),
+            };
+            var session2 = MatrixClient.GetStoredSession(directory, "@alice:example.org")!;
+            await Assert.ThrowsAsync<SessionEndedException>(() => MatrixClient.ResumeWithHttpClientAsync(
+                session2, CancellationToken.None, password: null, NullLogger.Instance, null,
+                new HttpClient(deadServer, disposeHandler: false), (_, _) => Task.CompletedTask));
+            await Assert.That(SessionStore.Read(directory, "@alice:example.org")).IsNull();
+        }
+        finally
+        {
+            if (Directory.Exists(directory))
+                Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Test]
+    public async Task Discovery_RejectsHttpOAuthEndpoints_OnHttpsHomeserver()
+    {
+        using var server = new OAuthFakeServer { AuthBaseUrl = "http://auth.example.org" };
+        await Assert.ThrowsAsync<InvalidOperationException>(() => MatrixClient.GetAuthOptionsWithHttpClientAsync(
+            "https://matrix.example.org", NullLogger.Instance, new HttpClient(server, disposeHandler: false), CancellationToken.None));
+    }
+
+    [Test]
+    public async Task GetAccountManagementUrl_ResolvesStableLegacyAndUnsupportedActions()
+    {
+        // Stable + legacy actions both advertised -> prefers stable action names.
+        var stableInfo = new OAuthSessionInfo(
+            "client-1", "https://auth.example.org/oauth2/token", null,
+            "https://auth.example.org/account/?from=app",
+            ["org.matrix.profile", "org.matrix.devices_list", "org.matrix.sessions_list", "org.matrix.device_view", "org.matrix.device_delete"]);
+
+        await Assert.That(OAuthHelper.BuildAccountManagementUrl(stableInfo, null, null))
+            .IsEqualTo(new Uri("https://auth.example.org/account/?from=app"));
+        await Assert.That(OAuthHelper.BuildAccountManagementUrl(stableInfo, AccountManagementAction.Profile, null))
+            .IsEqualTo(new Uri("https://auth.example.org/account/?from=app&action=org.matrix.profile"));
+        await Assert.That(OAuthHelper.BuildAccountManagementUrl(stableInfo, AccountManagementAction.DevicesList, null))
+            .IsEqualTo(new Uri("https://auth.example.org/account/?from=app&action=org.matrix.devices_list"));
+        await Assert.That(OAuthHelper.BuildAccountManagementUrl(stableInfo, AccountManagementAction.DeviceView, "DEV 1"))
+            .IsEqualTo(new Uri("https://auth.example.org/account/?from=app&action=org.matrix.device_view&device_id=DEV%201"));
+        await Assert.That(OAuthHelper.BuildAccountManagementUrl(stableInfo, AccountManagementAction.DeviceDelete, "DEV1"))
+            .IsEqualTo(new Uri("https://auth.example.org/account/?from=app&action=org.matrix.device_delete&device_id=DEV1"));
+        await Assert.That(OAuthHelper.BuildAccountManagementUrl(stableInfo, AccountManagementAction.AccountDeactivate, null))
+            .IsNull();
+
+        // Only legacy MAS aliases advertised -> falls back to org.matrix.session_*.
+        var legacyInfo = new OAuthSessionInfo(
+            "client-1", "https://auth.example.org/oauth2/token", null,
+            "https://auth.example.org/account/",
+            ["org.matrix.sessions_list", "org.matrix.session_view", "org.matrix.session_end", "org.matrix.account_deactivate", "org.matrix.cross_signing_reset"]);
+
+        await Assert.That(OAuthHelper.BuildAccountManagementUrl(legacyInfo, AccountManagementAction.DevicesList, null))
+            .IsEqualTo(new Uri("https://auth.example.org/account/?action=org.matrix.sessions_list"));
+        await Assert.That(OAuthHelper.BuildAccountManagementUrl(legacyInfo, AccountManagementAction.DeviceView, "DEV2"))
+            .IsEqualTo(new Uri("https://auth.example.org/account/?action=org.matrix.session_view&device_id=DEV2"));
+        await Assert.That(OAuthHelper.BuildAccountManagementUrl(legacyInfo, AccountManagementAction.DeviceDelete, "DEV2"))
+            .IsEqualTo(new Uri("https://auth.example.org/account/?action=org.matrix.session_end&device_id=DEV2"));
+        await Assert.That(OAuthHelper.BuildAccountManagementUrl(legacyInfo, AccountManagementAction.AccountDeactivate, null))
+            .IsEqualTo(new Uri("https://auth.example.org/account/?action=org.matrix.account_deactivate"));
+        await Assert.That(OAuthHelper.BuildAccountManagementUrl(legacyInfo, AccountManagementAction.CrossSigningReset, null))
+            .IsEqualTo(new Uri("https://auth.example.org/account/?action=org.matrix.cross_signing_reset"));
+
+        // DeviceView / DeviceDelete require a device ID.
+        await Assert.That(() => OAuthHelper.BuildAccountManagementUrl(stableInfo, AccountManagementAction.DeviceView, null))
+            .Throws<ArgumentException>();
+        await Assert.That(() => OAuthHelper.BuildAccountManagementUrl(stableInfo, AccountManagementAction.DeviceDelete, " "))
+            .Throws<ArgumentException>();
+
+        // Non-OAuth session (null) returns null.
+        await Assert.That(OAuthHelper.BuildAccountManagementUrl(null, AccountManagementAction.Profile, null)).IsNull();
+    }
+
+    [Test]
+    public async Task StartEncryptionReset_PollsMOAuthUia_AndCompletes()
+    {
+        var directory = NewDirectory();
+        try
+        {
+            using var server = new OAuthFakeServer { SigningUploadPendingPolls = 2, SigningUploadUiaStage = "m.oauth" };
+            await using var client = await LoginOAuthClientAsync(server, directory);
+
+            await Assert.That(client.GetAccountManagementUrl(AccountManagementAction.Profile))
+                .IsEqualTo(new Uri("https://auth.example.org/account/?action=org.matrix.profile"));
+
+            using var reset = await client.StartEncryptionResetAsync();
+            await Assert.That(reset.ApprovalUrl).IsEqualTo(new Uri("https://auth.example.org/account/?action=org.matrix.cross_signing_reset"));
+
+            var recoveryKey = await reset.CompleteAsync();
+            await Assert.That(recoveryKey).IsNotEmpty();
+            await Assert.That(client.EncryptionState).IsEqualTo(EncryptionState.Operational);
+            await Assert.That(client.HasRecoveryKey).IsTrue();
+            // 1 initial attempt + 2 pending polls + 1 succeeding poll.
+            await Assert.That(server.SigningUploadAttempts).IsEqualTo(4);
+            await Assert.That(server.LastSigningUploadAuthSession).IsEqualTo("uia-session-1");
+        }
+        finally
+        {
+            if (Directory.Exists(directory))
+                Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Test]
+    public async Task StartEncryptionReset_SupportsLegacyCrossSigningResetStage_AndImmediateSuccess()
+    {
+        var directory = NewDirectory();
+        try
+        {
+            using var server = new OAuthFakeServer
+            {
+                SigningUploadPendingPolls = 1,
+                SigningUploadUiaStage = "org.matrix.cross_signing_reset",
+            };
+            await using var client = await LoginOAuthClientAsync(server, directory);
+
+            using (var reset = await client.StartEncryptionResetAsync())
+            {
+                await Assert.That(reset.ApprovalUrl).IsEqualTo(new Uri("https://auth.example.org/account/?action=org.matrix.cross_signing_reset"));
+                var key = await reset.CompleteAsync();
+                await Assert.That(key).IsNotEmpty();
+            }
+
+            // When the server accepts the upload directly (e.g. within an open reset window), ApprovalUrl is null.
+            server.SigningUploadRequiresUia = false;
+            using (var immediate = await client.StartEncryptionResetAsync())
+            {
+                await Assert.That(immediate.ApprovalUrl).IsNull();
+                var key = await immediate.CompleteAsync();
+                await Assert.That(key).IsNotEmpty();
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(directory))
+                Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Test]
+    public async Task StartEncryptionReset_PasswordOnlyUia_ThrowsClearError()
+    {
+        var directory = NewDirectory();
+        try
+        {
+            using var server = new OAuthFakeServer { SigningUploadUiaStage = "m.login.password" };
+            await using var client = await LoginOAuthClientAsync(server, directory);
+
+            var err = await Assert.ThrowsAsync<InvalidOperationException>(() => client.StartEncryptionResetAsync());
+            await Assert.That(err!.Message).Contains("ResetEncryptionAsync");
+        }
+        finally
+        {
+            if (Directory.Exists(directory))
+                Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Test]
+    public async Task StartEncryptionReset_SupportsCancellationAndTimeout()
+    {
+        var directory = NewDirectory();
+        try
+        {
+            using var server = new OAuthFakeServer { SigningUploadPendingPolls = 1000, SigningUploadUiaStage = "m.oauth" };
+            await using var client = await LoginOAuthClientAsync(server, directory);
+
+            using (var reset = await client.StartEncryptionResetAsync())
+            {
+                using var cts = new CancellationTokenSource();
+                cts.Cancel();
+                await Assert.ThrowsAsync<OperationCanceledException>(() => reset.CompleteAsync(cts.Token));
+            }
+
+            // With mock zero-delay polling, exceeding the poll attempt cap throws TimeoutException.
+            using (var reset = await client.StartEncryptionResetAsync())
+            {
+                await Assert.ThrowsAsync<TimeoutException>(() => reset.CompleteAsync());
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(directory))
+                Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    private static async Task<MatrixClient> LoginOAuthClientAsync(OAuthFakeServer server, string storeDirectory)
+    {
+        var redirectUri = new Uri("http://127.0.0.1:54321/callback");
+        using var login = await MatrixClient.StartBrowserLoginWithHttpClientAsync(
+            "https://matrix.example.org", redirectUri, TestClient, register: false, loginHint: null,
+            NullLogger.Instance, new HttpClient(server, disposeHandler: false), (_, _) => Task.CompletedTask, CancellationToken.None);
+        var state = ParseQuery(login.Url.Query)["state"];
+        return await login.CompleteAsync(new Uri($"http://127.0.0.1:54321/callback?state={Uri.EscapeDataString(state)}&code=code-1"),
+            storeDirectory: storeDirectory);
+    }
+
+    private static Dictionary<string, string> ParseQuery(string query)
+    {
+        var result = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var part in query.TrimStart('?', '#').Split('&', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var idx = part.IndexOf('=');
+            result[Uri.UnescapeDataString(part[..idx].Replace('+', ' '))] =
+                Uri.UnescapeDataString(part[(idx + 1)..].Replace('+', ' '));
+        }
+        return result;
+    }
+
+    private static HttpResponseMessage Json(string body, HttpStatusCode status = HttpStatusCode.OK) => new(status)
+    {
+        Content = new StringContent(body, Encoding.UTF8, "application/json"),
+    };
+
+    private sealed class OAuthFakeServer : HttpMessageHandler
+    {
+        public bool SupportsOAuth { get; set; } = true;
+        public bool SupportsPassword { get; set; } = false;
+        public string AuthBaseUrl { get; set; } = "https://auth.example.org";
+        public string ValidAccessToken { get; set; } = "oauth-access-1";
+        public int DevicePendingPolls { get; set; }
+        public int DeviceSlowDownPolls { get; set; }
+        public (HttpStatusCode Status, string Body)? FailOAuthRefresh { get; set; }
+        public bool SigningUploadRequiresUia { get; set; } = true;
+        public string SigningUploadUiaStage { get; set; } = "m.oauth";
+        public int SigningUploadPendingPolls { get; set; }
+
+        public string? LastRegistrationBody { get; private set; }
+        public string? LastTokenFormBody { get; private set; }
+        public string? LastDeviceDisplayName { get; private set; }
+        public string? LastSigningUploadAuthSession { get; private set; }
+        public int SigningUploadAttempts { get; private set; }
+        public int RevocationCount { get; private set; }
+        public int LegacyLogoutCount { get; private set; }
+        public int OAuthRefreshCount { get; private set; }
+
+        private int _devicePolls;
+        private int _signingPollsForSession;
+        private string? _uploadedDeviceKeys;
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var uri = request.RequestUri!;
+            var path = uri.AbsolutePath;
+
+            if (path == "/_matrix/client/v1/auth_metadata")
+            {
+                if (!SupportsOAuth)
+                    return Json("""{"errcode":"M_UNRECOGNIZED","error":"not supported"}""", HttpStatusCode.NotFound);
+                return Json($$"""
+                    {
+                      "issuer": "{{AuthBaseUrl}}/",
+                      "authorization_endpoint": "{{AuthBaseUrl}}/authorize",
+                      "token_endpoint": "{{AuthBaseUrl}}/oauth2/token",
+                      "revocation_endpoint": "{{AuthBaseUrl}}/oauth2/revoke",
+                      "registration_endpoint": "{{AuthBaseUrl}}/oauth2/registration",
+                      "device_authorization_endpoint": "{{AuthBaseUrl}}/oauth2/device",
+                      "account_management_uri": "{{AuthBaseUrl}}/account/",
+                      "account_management_actions_supported": ["org.matrix.profile", "org.matrix.device_delete"],
+                      "response_types_supported": ["code"],
+                      "grant_types_supported": ["authorization_code", "refresh_token", "urn:ietf:params:oauth:grant-type:device_code"],
+                      "response_modes_supported": ["query", "fragment"],
+                      "code_challenge_methods_supported": ["S256"],
+                      "prompt_values_supported": ["login", "create"]
+                    }
+                    """);
+            }
+
+            if (path == "/_matrix/client/v3/login" && request.Method == HttpMethod.Get)
+            {
+                if (!SupportsPassword)
+                    return Json("""{"errcode":"M_UNRECOGNIZED","error":"legacy disabled"}""", HttpStatusCode.NotFound);
+                return Json("""{"flows":[{"type":"m.login.password"}]}""");
+            }
+
+            if (path == "/oauth2/registration")
+            {
+                LastRegistrationBody = await request.Content!.ReadAsStringAsync(cancellationToken);
+                return Json("""{"client_id":"client-1"}""", HttpStatusCode.Created);
+            }
+
+            if (path == "/oauth2/device")
+            {
+                return Json($$"""
+                    {
+                      "device_code": "dev-code-1",
+                      "user_code": "WDJB-MJHT",
+                      "verification_uri": "{{AuthBaseUrl}}/link",
+                      "expires_in": 600,
+                      "interval": 5
+                    }
+                    """);
+            }
+
+            if (path == "/oauth2/token")
+            {
+                LastTokenFormBody = await request.Content!.ReadAsStringAsync(cancellationToken);
+                var form = ParseQuery(LastTokenFormBody);
+                var grant = form["grant_type"];
+                if (grant == "authorization_code")
+                    return Json($$"""{"access_token":"{{ValidAccessToken}}","token_type":"Bearer","expires_in":300,"refresh_token":"oauth-refresh-1"}""");
+                if (grant == "urn:ietf:params:oauth:grant-type:device_code")
+                {
+                    var poll = _devicePolls++;
+                    if (poll < DevicePendingPolls)
+                        return Json("""{"error":"authorization_pending"}""", HttpStatusCode.BadRequest);
+                    if (poll < DevicePendingPolls + DeviceSlowDownPolls)
+                        return Json("""{"error":"slow_down"}""", HttpStatusCode.BadRequest);
+                    return Json($$"""{"access_token":"{{ValidAccessToken}}","token_type":"Bearer","expires_in":300,"refresh_token":"oauth-refresh-1"}""");
+                }
+                if (grant == "refresh_token")
+                {
+                    OAuthRefreshCount++;
+                    if (FailOAuthRefresh is { } fail)
+                        return Json(fail.Body, fail.Status);
+                    return Json($$"""{"access_token":"{{ValidAccessToken}}","token_type":"Bearer","expires_in":300,"refresh_token":"oauth-refresh-2"}""");
+                }
+            }
+
+            if (path == "/oauth2/revoke")
+            {
+                RevocationCount++;
+                return new HttpResponseMessage(HttpStatusCode.OK);
+            }
+
+            if (path == "/_matrix/client/versions")
+                return Json("""{"versions":["v1.19"]}""");
+
+            if (path == "/_matrix/client/v3/logout")
+            {
+                LegacyLogoutCount++;
+                return Json("""{}""");
+            }
+
+            if (request.Headers.Authorization?.Parameter != ValidAccessToken)
+                return Json("""{"errcode":"M_UNKNOWN_TOKEN","error":"expired"}""", HttpStatusCode.Unauthorized);
+
+            if (path == "/_matrix/client/v3/account/whoami")
+                return Json("""{"user_id":"@alice:example.org","device_id":"OAUTHDEV01"}""");
+            if (path.StartsWith("/_matrix/client/v3/devices/", StringComparison.Ordinal) && request.Method == HttpMethod.Put)
+            {
+                using var doc = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(cancellationToken));
+                LastDeviceDisplayName = doc.RootElement.GetProperty("display_name").GetString();
+                return Json("""{}""");
+            }
+            if (path == "/_matrix/client/v3/capabilities")
+                return Json("""{"capabilities":{}}""");
+            if (path == "/_matrix/client/v1/media/config")
+                return Json("""{"m.upload.size":1000}""");
+            if (path.EndsWith("/filter", StringComparison.Ordinal))
+                return Json("""{"filter_id":"f1"}""");
+            if (path.Contains("/profile/", StringComparison.Ordinal))
+                return Json("""{}""");
+            if (path.Contains("/presence/", StringComparison.Ordinal))
+                return Json("""{"presence":"online"}""");
+            if (path == "/_matrix/client/v3/keys/upload")
+            {
+                using var doc = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(cancellationToken));
+                if (doc.RootElement.TryGetProperty("device_keys", out var dk))
+                    _uploadedDeviceKeys = dk.GetRawText();
+                return Json("""{"one_time_key_counts":{"signed_curve25519":50}}""");
+            }
+            if (path == "/_matrix/client/v3/keys/query")
+            {
+                var deviceKeys = _uploadedDeviceKeys != null
+                    ? $$$"""{"@alice:example.org":{"OAUTHDEV01":{{{_uploadedDeviceKeys}}}}}"""
+                    : "{}";
+                return Json($$"""{"device_keys":{{deviceKeys}}}""");
+            }
+            if (path == "/_matrix/client/v3/keys/device_signing/upload")
+            {
+                SigningUploadAttempts++;
+                using var doc = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(cancellationToken));
+                if (!SigningUploadRequiresUia)
+                    return Json("""{}""");
+
+                var hasSession = doc.RootElement.TryGetProperty("auth", out var authObj) &&
+                    authObj.TryGetProperty("session", out var sess) && sess.GetString() is { Length: > 0 };
+                if (hasSession)
+                {
+                    LastSigningUploadAuthSession = authObj.GetProperty("session").GetString();
+                    if (_signingPollsForSession >= SigningUploadPendingPolls)
+                    {
+                        _signingPollsForSession = 0;
+                        return Json("""{}""");
+                    }
+                    _signingPollsForSession++;
+                }
+                else
+                {
+                    _signingPollsForSession = 0;
+                }
+
+                if (SigningUploadUiaStage == "m.login.password")
+                {
+                    return Json("""{"flows":[{"stages":["m.login.password"]}],"session":"uia-session-1"}""", HttpStatusCode.Unauthorized);
+                }
+
+                return Json($$"""
+                    {
+                      "flows": [{"stages": ["{{SigningUploadUiaStage}}"]}],
+                      "params": {
+                        "{{SigningUploadUiaStage}}": {
+                          "url": "{{AuthBaseUrl}}/account/?action=org.matrix.cross_signing_reset"
+                        }
+                      },
+                      "session": "uia-session-1"
+                    }
+                    """, HttpStatusCode.Unauthorized);
+            }
+            if (path == "/_matrix/client/v3/room_keys/version" && request.Method == HttpMethod.Post)
+                return Json("""{"version":"1"}""");
+            if (path == "/_matrix/client/v3/keys/signatures/upload")
+                return Json("""{"failures":{}}""");
+            if (path.Contains("/account_data/", StringComparison.Ordinal))
+            {
+                if (request.Method == HttpMethod.Get)
+                    return Json("""{"errcode":"M_NOT_FOUND","error":"not found"}""", HttpStatusCode.NotFound);
+                return Json("""{}""");
+            }
+            if (path == "/_matrix/client/v3/sync")
+            {
+                if (uri.Query.Contains("timeout=60000", StringComparison.Ordinal))
+                    await Task.Delay(Timeout.Infinite, cancellationToken);
+                return Json("""{"next_batch":"batch-2"}""");
+            }
+
+            return Json("""{}""");
+        }
+    }
+}

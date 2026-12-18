@@ -116,6 +116,44 @@ public class SessionTests
     }
 
     [Test]
+    public async Task Resume_RefreshesExpiredLegacyToken_WithoutPassword()
+    {
+        await using var server = new LocalHomeserver();
+        var store = server.StoreRoot;
+        var first = await server.LoginClientAsync("alice", store, crossSign: false);
+        await first.DisposeAsync();
+
+        var stored = ReadSession(store);
+        await Assert.That(stored.RefreshToken).IsNotNull();
+        var originalRefreshToken = stored.RefreshToken!;
+
+        // Simulate an expired access token while keeping the valid refresh token.
+        using (var session = SessionStore.Open(store, "@alice:localhost"))
+        {
+            session.Save(new SessionData
+            {
+                UserId = stored.UserId,
+                DeviceId = stored.DeviceId,
+                Homeserver = stored.Homeserver,
+                AccessToken = "syt_expired_test_token",
+                RefreshToken = originalRefreshToken,
+                SyncToken = stored.SyncToken,
+                Presence = stored.Presence,
+            });
+        }
+
+        // Resuming without a password must refresh via POST /_matrix/client/v3/refresh and rotate both tokens.
+        var restarted = await server.ResumeClientAsync("alice", store, crossSign: false, password: null);
+        await restarted.DisposeAsync();
+
+        var refreshed = ReadSession(store);
+        await Assert.That(refreshed.AccessToken).IsNotEqualTo("syt_expired_test_token");
+        await Assert.That(refreshed.AccessToken).IsNotEqualTo(stored.AccessToken);
+        await Assert.That(refreshed.RefreshToken).IsNotNull();
+        await Assert.That(refreshed.RefreshToken).IsNotEqualTo(originalRefreshToken);
+    }
+
+    [Test]
     public async Task Logout_EndsSessionOnServer_AndDeletesStore()
     {
         await using var server = new LocalHomeserver();

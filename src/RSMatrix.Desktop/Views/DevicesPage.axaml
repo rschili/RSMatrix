@@ -61,9 +61,13 @@
 
     <StackPanel Spacing="8" Margin="0,8,0,0">
       <TextBlock Classes="caption secondary" Text="Encryption" />
-      <StackPanel Orientation="Horizontal" Spacing="8">
+      <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding !IsWaitingForBrowserApproval}">
         <Button Content="New recovery key…" Command="{Binding AskForNewRecoveryKeyCommand}" IsEnabled="{Binding !IsLoading}" />
         <Button Content="Reset encryption…" Command="{Binding AskToResetEncryptionCommand}" IsEnabled="{Binding !IsLoading}" />
+      </StackPanel>
+      <StackPanel Orientation="Horizontal" Spacing="12" IsVisible="{Binding IsWaitingForBrowserApproval}">
+        <TextBlock Classes="secondary" VerticalAlignment="Center" Text="Confirm the reset in your browser…" />
+        <Button Content="Cancel" Command="{Binding CancelEncryptionResetCommand}" />
       </StackPanel>
     </StackPanel>
   </StackPanel>

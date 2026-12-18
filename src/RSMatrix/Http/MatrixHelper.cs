@@ -65,7 +65,8 @@ internal static class MatrixHelper
             Password = password,
             DeviceId = deviceId,
             InitialDeviceDisplayName = deviceDisplayName,
-            Type = "m.login.password"
+            Type = "m.login.password",
+            RefreshToken = true
         };
         var content = JsonContent.Create(request, options: HttpClientHelper.IgnoreNullsJsonOptions);
         return await HttpClientHelper.SendAsync<LoginResponse>(parameters, "/_matrix/client/v3/login", HttpMethod.Post, content).ConfigureAwait(false);

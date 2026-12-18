@@ -28,6 +28,9 @@ internal class LoginRequest
 
     [JsonPropertyName("type")]
     public required string Type { get; set; }
+
+    [JsonPropertyName("refresh_token")]
+    public bool? RefreshToken { get; set; }
 }
 
 internal class SyncParameters

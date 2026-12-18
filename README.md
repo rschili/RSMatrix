@@ -43,7 +43,7 @@ Coverage against [Matrix Client-Server API v1.19](https://spec.matrix.org/v1.19/
 
 | Area | Supported | Not supported |
 | --- | --- | --- |
-| Authentication & account | Password login, session resume (with soft-logout handling), logout, password change/reset, email contact addresses, account deactivation | OAuth 2.0, SSO, account registration, refresh tokens, guest access |
+| Authentication & account | OAuth 2.0 (Authorization Code + PKCE, account creation, RFC 8628 device flow, token revocation, `m.oauth` encryption reset, account management deep links), legacy password login, automatic refresh tokens (OAuth and legacy), session resume (with soft-logout handling), logout, password change/reset, email contact addresses, account deactivation | Legacy SSO (`m.login.sso`), legacy `/register`, guest access |
 | Sync & discovery | `/sync` with filters, lazy-loaded members, automatic reconnect and rate-limit retries, `.well-known` and server capabilities discovery | Generic custom account data |
 | Messaging | Text, HTML, notices, emotes, replies, edits, reactions, deletions, threads, mentions, pinned messages, server notices, server-side search, receiving stickers | Sending stickers (image packs), location details, reference relations |
 | Media | Authenticated downloads, thumbnails, image and file uploads, encrypted attachments, upload limits | URL previews |

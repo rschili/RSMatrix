@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -331,6 +332,123 @@ internal sealed partial class EncryptionEngine
         }
     }
 
+    private const string DeviceSigningUploadPath = "/_matrix/client/v3/keys/device_signing/upload";
+    private static readonly TimeSpan OAuthUiaPollInterval = TimeSpan.FromMilliseconds(500);
+    private static readonly TimeSpan OAuthUiaPollTimeout = TimeSpan.FromMinutes(2);
+    private const int OAuthUiaMaxPollAttempts = 240;
+
+    /// <summary>
+    /// Starts replacing the account's signing keys and recovery key using OAuth 2.0 (<c>m.oauth</c> UIA).
+    /// When the server requires browser approval, returns an <see cref="EncryptionReset"/> with <see cref="EncryptionReset.ApprovalUrl"/>
+    /// set; otherwise the server accepted the keys directly and <see cref="EncryptionReset.CompleteAsync"/> finishes locally.
+    /// </summary>
+    public async Task<EncryptionReset> StartEncryptionResetAsync(CancellationToken cancellationToken = default)
+    {
+        using var linked = HttpClientHelper.Link(_http, cancellationToken);
+        var token = linked?.Token ?? _http.CancellationToken;
+
+        JsonElement? ownDevice;
+        Ed25519KeyPair master;
+        Ed25519KeyPair selfSigning;
+        Ed25519KeyPair userSigning;
+        JsonObject body;
+        Uri? approvalUrl = null;
+        string? session = null;
+        var alreadyUploaded = false;
+
+        await _lock.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            (_, ownDevice, _) = await QueryOwnIdentityAsync(token).ConfigureAwait(false);
+            await EnsureDeviceKeysPublishedAsync(token).ConfigureAwait(false);
+
+            master = Ed25519KeyPair.Generate();
+            selfSigning = Ed25519KeyPair.Generate();
+            userSigning = Ed25519KeyPair.Generate();
+            body = CreateCrossSigningUploadBody(master, selfSigning, userSigning);
+
+            try
+            {
+                await RequestAsync("Uploading cross-signing keys", DeviceSigningUploadPath, HttpMethod.Post, body, retry: true,
+                    token, isExpectedError: static ex => ex.StatusCode == HttpStatusCode.Unauthorized).ConfigureAwait(false);
+                alreadyUploaded = true;
+            }
+            catch (MatrixResponseException ex) when (ex.StatusCode == HttpStatusCode.Unauthorized &&
+                UserInteractiveAuth.TryParseOAuthChallenge(ex.ResponseBody, _http.BaseUri,
+                    out var parsedUrl, out var parsedSession, out var supportsPassword, out var flowsJson))
+            {
+                if (parsedUrl == null)
+                {
+                    if (supportsPassword)
+                        throw new InvalidOperationException(
+                            "The server requires password authentication to reset encryption keys. Use MatrixClient.ResetEncryptionAsync(password) instead.", ex);
+                    throw new InvalidOperationException(
+                        $"The server wants a confirmation RSMatrix doesn't support to change the account's signing keys. Its options: {flowsJson}.", ex);
+                }
+                if (string.IsNullOrEmpty(parsedSession))
+                    throw new InvalidOperationException("The server returned an m.oauth challenge without a UIA session ID.", ex);
+                approvalUrl = parsedUrl;
+                session = parsedSession;
+            }
+        }
+        finally
+        {
+            _lock.Release();
+        }
+
+        return new EncryptionReset(approvalUrl, ct => CompleteOAuthEncryptionResetAsync(
+            master, selfSigning, userSigning, body, ownDevice, session, alreadyUploaded, ct));
+    }
+
+    private async Task<string> CompleteOAuthEncryptionResetAsync(Ed25519KeyPair master, Ed25519KeyPair selfSigning,
+        Ed25519KeyPair userSigning, JsonObject body, JsonElement? ownDevice, string? session, bool alreadyUploaded,
+        CancellationToken cancellationToken)
+    {
+        using var linked = HttpClientHelper.Link(_http, cancellationToken);
+        var token = linked?.Token ?? _http.CancellationToken;
+
+        if (!alreadyUploaded)
+        {
+            body["auth"] = new JsonObject { ["session"] = session };
+            var startedAt = Stopwatch.GetTimestamp();
+            var attempts = 0;
+            while (true)
+            {
+                token.ThrowIfCancellationRequested();
+                if (attempts >= OAuthUiaMaxPollAttempts || Stopwatch.GetElapsedTime(startedAt) >= OAuthUiaPollTimeout)
+                    throw new TimeoutException("The encryption reset was not approved in time.");
+
+                await _http.RetryDelayAsync(OAuthUiaPollInterval, token).ConfigureAwait(false);
+                attempts++;
+
+                try
+                {
+                    await RequestAsync("Polling cross-signing key upload", DeviceSigningUploadPath, HttpMethod.Post, body, retry: true,
+                        token, isExpectedError: static ex => ex.StatusCode == HttpStatusCode.Unauthorized).ConfigureAwait(false);
+                    break;
+                }
+                catch (MatrixResponseException ex) when (ex.StatusCode == HttpStatusCode.Unauthorized &&
+                    UserInteractiveAuth.TryParseUiaChallenge(ex.ResponseBody, out _, out _))
+                {
+                    // Still waiting for the user to approve in the account management web UI.
+                    continue;
+                }
+            }
+        }
+
+        await _lock.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            var recoveryKey = await CommitIdentityAsync(master, selfSigning, userSigning, ownDevice, token).ConfigureAwait(false);
+            ForgetDevices(_userId);
+            return recoveryKey;
+        }
+        finally
+        {
+            _lock.Release();
+        }
+    }
+
     /// <summary>The IDs of the account's devices that the self-signing key signed, this one included once verified.</summary>
     public async Task<IReadOnlySet<string>> GetVerifiedOwnDeviceIdsAsync(CancellationToken cancellationToken = default)
     {
@@ -364,6 +482,13 @@ internal sealed partial class EncryptionEngine
         return (identity, ownDevice, identity == null && hasMasterKey);
     }
 
+    private JsonObject CreateCrossSigningUploadBody(Ed25519KeyPair master, Ed25519KeyPair selfSigning, Ed25519KeyPair userSigning) => new()
+    {
+        ["master_key"] = CrossSigning.CreateKey(_userId, CrossSigning.Master, master, null),
+        ["self_signing_key"] = CrossSigning.CreateKey(_userId, CrossSigning.SelfSigning, selfSigning, master),
+        ["user_signing_key"] = CrossSigning.CreateKey(_userId, CrossSigning.UserSigning, userSigning, master)
+    };
+
     /// <summary>
     /// Creates new signing keys and a new recovery key, publishes the keys, stores the private keys in secret storage
     /// under the recovery key and signs this device. Returns the encoded recovery key.
@@ -373,18 +498,19 @@ internal sealed partial class EncryptionEngine
     {
         // First, so a device whose keys the server refuses doesn't leave the account with keys nobody got the recovery key for.
         await EnsureDeviceKeysPublishedAsync(cancellationToken).ConfigureAwait(false);
-        var recoveryKey = RandomNumberGenerator.GetBytes(32);
 
         var master = Ed25519KeyPair.Generate();
         var selfSigning = Ed25519KeyPair.Generate();
         var userSigning = Ed25519KeyPair.Generate();
-        var body = new JsonObject
-        {
-            ["master_key"] = CrossSigning.CreateKey(_userId, CrossSigning.Master, master, null),
-            ["self_signing_key"] = CrossSigning.CreateKey(_userId, CrossSigning.SelfSigning, selfSigning, master),
-            ["user_signing_key"] = CrossSigning.CreateKey(_userId, CrossSigning.UserSigning, userSigning, master)
-        };
+        var body = CreateCrossSigningUploadBody(master, selfSigning, userSigning);
         await UploadCrossSigningKeysAsync(body, password, cancellationToken).ConfigureAwait(false);
+        return await CommitIdentityAsync(master, selfSigning, userSigning, ownDevice, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<string> CommitIdentityAsync(Ed25519KeyPair master, Ed25519KeyPair selfSigning,
+        Ed25519KeyPair userSigning, JsonElement? ownDevice, CancellationToken cancellationToken)
+    {
+        var recoveryKey = RandomNumberGenerator.GetBytes(32);
         _accountHasIdentity = true;
         _store.Data.Secrets.Clear();
         _store.Data.Secrets[CrossSigning.SecretName(CrossSigning.Master)] = CryptoPrimitives.ToBase64(master.Seed);

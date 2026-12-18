@@ -19,11 +19,12 @@ public sealed partial class ProfileViewModel : ObservableObject
     private readonly Action? _openAddEmail;
     private readonly Action? _openDeactivateAccount;
     private readonly Action<QuestionViewModel>? _ask;
+    private readonly Action<Uri>? _openBrowser;
     private bool _removePicture;
 
     public ProfileViewModel(IChatSession session, CancellationToken cancellationToken, Action onSaved,
         Action? openChangePassword = null, Action? openAddEmail = null, Action? openDeactivateAccount = null,
-        Action<QuestionViewModel>? ask = null)
+        Action<QuestionViewModel>? ask = null, Action<Uri>? openBrowser = null)
     {
         _session = session;
         _saved = session.CurrentUser;
@@ -33,24 +34,55 @@ public sealed partial class ProfileViewModel : ObservableObject
         _openAddEmail = openAddEmail;
         _openDeactivateAccount = openDeactivateAccount;
         _ask = ask;
+        _openBrowser = openBrowser;
         DisplayName = _saved.DisplayName;
     }
 
     public string UserId => _saved.UserId;
 
-    public bool CanChangePassword => _session.CanChangePassword && _openChangePassword != null;
+    public bool UsesOAuth => _session.UsesOAuth;
+
+    public Uri? OAuthAccountUrl => UsesOAuth
+        ? _session.GetAccountManagementUrl(ChatAccountManagementAction.Profile) ?? _session.GetAccountManagementUrl()
+        : null;
+
+    public Uri? OAuthDeactivateUrl => UsesOAuth
+        ? _session.GetAccountManagementUrl(ChatAccountManagementAction.AccountDeactivate)
+        : null;
+
+    public bool CanManageAccountInBrowser => OAuthAccountUrl != null && _openBrowser != null;
+
+    public bool CanDeactivateInBrowser => OAuthDeactivateUrl != null && _openBrowser != null;
+
+    public bool HasOAuthAccountManagement => CanManageAccountInBrowser || CanDeactivateInBrowser;
+
+    [RelayCommand]
+    private void ManageAccountInBrowser()
+    {
+        if (OAuthAccountUrl is { } url)
+            _openBrowser?.Invoke(url);
+    }
+
+    [RelayCommand]
+    private void DeactivateInBrowser()
+    {
+        if (OAuthDeactivateUrl is { } url)
+            _openBrowser?.Invoke(url);
+    }
+
+    public bool CanChangePassword => !UsesOAuth && _session.CanChangePassword && _openChangePassword != null;
 
     [RelayCommand]
     private void ChangePassword() => _openChangePassword?.Invoke();
 
-    public bool CanChangeContactAddresses => _session.CanChangeContactAddresses;
+    public bool CanChangeContactAddresses => !UsesOAuth && _session.CanChangeContactAddresses;
 
     public bool CanAddEmail => CanChangeContactAddresses && _openAddEmail != null;
 
     [RelayCommand]
     private void AddEmail() => _openAddEmail?.Invoke();
 
-    public bool CanDeactivateAccount => _openDeactivateAccount != null;
+    public bool CanDeactivateAccount => !UsesOAuth && _openDeactivateAccount != null;
 
     [RelayCommand]
     private void DeactivateAccount() => _openDeactivateAccount?.Invoke();

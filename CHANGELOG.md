@@ -5,6 +5,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Added
+- OAuth 2.0 authentication and account creation
+- Automatic refresh of short-lived access tokens on both OAuth 2.0 and legacy servers
+- Desktop app: server-first sign-in screen with browser sign-in and account creation on OAuth 2.0 servers (such as `matrix.org` and Matrix Authentication Service).
 - Desktop app: incoming videos show their thumbnail, duration and size in the timeline and open in the system's default video player on click.
 
 ### Changed

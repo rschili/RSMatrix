@@ -34,16 +34,20 @@ public sealed partial class DeviceSecurityViewModel : ObservableObject
     private readonly IChatSession _session;
     private readonly Action _close;
     private readonly Func<Task> _signOut;
+    private readonly Action<Uri>? _openBrowser;
+    private CancellationTokenSource? _resetCancellation;
 
     /// <param name="notice">Says why the screen came back during a session, or null at sign-in.</param>
     /// <param name="close">Closes the screen and shows the chats.</param>
     /// <param name="signOut">Removes this device and ends the session.</param>
-    public DeviceSecurityViewModel(IChatSession session, DeviceSecurity security, string? notice, Action close, Func<Task> signOut)
+    public DeviceSecurityViewModel(IChatSession session, DeviceSecurity security, string? notice, Action close, Func<Task> signOut,
+        Action<Uri>? openBrowser = null)
     {
         _session = session;
         Notice = notice;
         _close = close;
         _signOut = signOut;
+        _openBrowser = openBrowser;
         Page = security == DeviceSecurity.EncryptionNotSetUp ? DeviceSecurityPage.SettingUp : DeviceSecurityPage.Verify;
     }
 
@@ -74,6 +78,11 @@ public sealed partial class DeviceSecurityViewModel : ObservableObject
     public string? Notice { get; }
 
     public bool HasRecoveryKey => _session.HasRecoveryKey;
+
+    public bool UsesOAuth => _session.UsesOAuth;
+
+    [ObservableProperty]
+    public partial bool IsWaitingForBrowserApproval { get; private set; }
 
     public string VerifyDescription => HasRecoveryKey
         ? "Your account uses encryption. Verify that this device is yours from another device where you're signed in, or with your recovery key."
@@ -247,20 +256,71 @@ public sealed partial class DeviceSecurityViewModel : ObservableObject
     [RelayCommand]
     private void Back()
     {
+        CancelReset();
         ErrorText = null;
         Password = "";
         Page = DeviceSecurityPage.Verify;
     }
 
-    private bool CanReset() => !IsBusy && !string.IsNullOrEmpty(Password);
+    public void CancelReset()
+    {
+        _resetCancellation?.Cancel();
+    }
+
+    [RelayCommand]
+    private void CancelOAuthReset() => CancelReset();
+
+    private bool CanReset() => !IsBusy && (UsesOAuth || !string.IsNullOrEmpty(Password));
 
     [RelayCommand(CanExecute = nameof(CanReset))]
-    private Task ResetAsync() => RunAsync(async () =>
+    private async Task ResetAsync()
     {
-        var recoveryKey = await _session.ResetEncryptionAsync(Password, CancellationToken.None);
-        Password = "";
-        ShowRecoveryKey(recoveryKey);
-    }, "Encryption couldn't be reset");
+        if (!UsesOAuth)
+        {
+            await RunAsync(async () =>
+            {
+                var recoveryKey = await _session.ResetEncryptionAsync(Password, CancellationToken.None);
+                Password = "";
+                ShowRecoveryKey(recoveryKey);
+            }, "Encryption couldn't be reset");
+            return;
+        }
+
+        ErrorText = null;
+        IsBusy = true;
+        using var cts = new CancellationTokenSource();
+        _resetCancellation = cts;
+        try
+        {
+            using var reset = await _session.StartEncryptionResetAsync(cts.Token);
+            if (reset.ApprovalUrl != null)
+            {
+                if (_openBrowser == null)
+                {
+                    ErrorText = "Browser approval isn't available in this environment.";
+                    return;
+                }
+                IsWaitingForBrowserApproval = true;
+                _openBrowser(reset.ApprovalUrl);
+            }
+            var recoveryKey = await reset.CompleteAsync(cts.Token);
+            ShowRecoveryKey(recoveryKey);
+        }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            ErrorText = $"Encryption couldn't be reset: {ex.Message}";
+        }
+        finally
+        {
+            if (ReferenceEquals(_resetCancellation, cts))
+                _resetCancellation = null;
+            IsWaitingForBrowserApproval = false;
+            IsBusy = false;
+        }
+    }
 
     [RelayCommand]
     private void Continue() => _close();

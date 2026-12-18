@@ -15,6 +15,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     private readonly Action? _onAboutRequested;
     private readonly Func<DateTimeOffset> _getNow;
     private readonly Action _playNotificationSound;
+    private readonly Action<Uri>? _openBrowser;
     private DateTimeOffset _lastNotificationSound;
     private readonly Dictionary<string, RoomViewModel> _roomsById = new(StringComparer.Ordinal);
     private readonly CancellationTokenSource _lifetime = new();
@@ -38,9 +39,10 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     /// <param name="onSessionEnded">Called with an error message, or null when the user signed out.</param>
     public ChatViewModel(IChatSession session, Action<string?> onSessionEnded, Action? onSettingsRequested = null,
         Action? onAboutRequested = null, Func<DateTimeOffset>? getNow = null, AvatarCache? avatarCache = null,
-        Action? playNotificationSound = null)
+        Action? playNotificationSound = null, Action<Uri>? openBrowser = null)
     {
         _playNotificationSound = playNotificationSound ?? (() => { });
+        _openBrowser = openBrowser;
         _session = session;
         _onSessionEnded = onSessionEnded;
         _onSettingsRequested = onSettingsRequested;
@@ -65,6 +67,8 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
 
     partial void OnSecurityScreenChanged(DeviceSecurityViewModel? value) => OnChatVisibilityChanged();
 
+    internal void OpenBrowser(Uri url) => _openBrowser?.Invoke(url);
+
     private void ShowSecurityScreen(string? notice)
     {
         if (_security == DeviceSecurity.Verified)
@@ -81,7 +85,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
                 return;
             _security = DeviceSecurity.Verified;
             SecurityScreen = null;
-        }, SignOutAsync);
+        }, SignOutAsync, _openBrowser);
         SecurityScreen = screen;
         if (_security == DeviceSecurity.EncryptionNotSetUp)
             screen.SetUpCommand.Execute(null);
@@ -89,6 +93,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
 
     private void CloseSecurityScreen()
     {
+        SecurityScreen?.CancelReset();
         _ = SecurityScreen?.StopEmojiVerificationAsync();
         SecurityScreen = null;
     }

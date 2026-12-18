@@ -73,5 +73,17 @@
       <TextBlock Classes="caption secondary" Text="Account" />
       <Button HorizontalAlignment="Left" Content="Deactivate account…" Command="{Binding DeactivateAccountCommand}" />
     </StackPanel>
+
+    <StackPanel Spacing="8" Margin="0,8,0,0" IsVisible="{Binding HasOAuthAccountManagement}">
+      <TextBlock Classes="caption secondary" Text="Account" />
+      <TextBlock Classes="secondary" TextWrapping="Wrap"
+                 Text="Password, email addresses and account settings are managed on your homeserver." />
+      <StackPanel Orientation="Horizontal" Spacing="8">
+        <Button Content="Manage account…" Command="{Binding ManageAccountInBrowserCommand}"
+                IsVisible="{Binding CanManageAccountInBrowser}" />
+        <Button Content="Deactivate account…" Command="{Binding DeactivateInBrowserCommand}"
+                IsVisible="{Binding CanDeactivateInBrowser}" />
+      </StackPanel>
+    </StackPanel>
   </StackPanel>
 </UserControl>

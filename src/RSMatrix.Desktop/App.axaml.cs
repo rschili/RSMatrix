@@ -26,9 +26,12 @@ public sealed class App : Application
             var loggerFactory = CreateLoggerFactory(Options.Verbose);
             var localData = new LocalData(Options.DataDirectory ?? LocalData.DefaultDirectory);
             Appearance.Apply(this, localData.LoadSettings().Appearance);
-            var viewModel = new MainWindowViewModel(localData, loggerFactory);
+            var mainWindow = new MainWindow();
+            Action<Uri> openBrowser = uri => _ = mainWindow.Launcher.LaunchUriAsync(uri);
+            var viewModel = new MainWindowViewModel(localData, loggerFactory, openBrowser);
             HandleUnexpectedErrors(viewModel, loggerFactory.CreateLogger<App>());
-            desktop.MainWindow = new MainWindow { DataContext = viewModel };
+            mainWindow.DataContext = viewModel;
+            desktop.MainWindow = mainWindow;
             desktop.Exit += (_, _) => loggerFactory.Dispose();
             viewModel.Start(Options);
         }

@@ -1142,10 +1142,10 @@ internal sealed partial class EncryptionEngine
         => $"/_matrix/client/v3/sendToDevice/{Uri.EscapeDataString(type)}/{Uri.EscapeDataString(_http.NextTransactionId())}";
 
     private Task<JsonElement> RequestAsync(string operation, string path, HttpMethod method, JsonNode? body, bool retry,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, Func<MatrixResponseException, bool>? isExpectedError = null)
     {
         Task<JsonElement> Send() => HttpClientHelper.SendAsync<JsonElement>(_http, path, method,
-            body == null ? null : JsonContent.Create(body), cancellationToken);
+            body == null ? null : JsonContent.Create(body), cancellationToken, isExpectedError: isExpectedError);
         return retry ? MatrixRetry.ExecuteAsync(_http, operation, Send, cancellationToken: cancellationToken) : Send();
     }
 

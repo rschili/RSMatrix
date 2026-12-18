@@ -137,8 +137,65 @@ public class DevicesTests
         return devices;
     }
 
+    [Test]
+    public async Task OAuthDevices_SignOutOpensBrowser_AndResetEncryptionUsesBrowserApproval()
+    {
+        var session = new OAuthDevicesSession();
+        List<Uri> opened = [];
+        await using var chat = new ChatViewModel(session, _ => { }, openBrowser: uri => opened.Add(uri));
+        var devices = await OpenDevicesAsync(chat);
+
+        // Signing out another device on OAuth opens the account management device_delete URL directly (no password dialog).
+        var phone = devices.OtherDevices.Single(d => d.Id == "PIXEL");
+        phone.SignOutCommand.Execute(null);
+        await Assert.That(chat.Question).IsNull();
+        await Assert.That(opened).IsEquivalentTo([new Uri("https://auth.example.org/account/?action=org.matrix.device_delete&device_id=PIXEL")]);
+
+        // Reset encryption confirms without password input, opens ApprovalUrl, and shows the new recovery key.
+        devices.AskToResetEncryptionCommand.Execute(null);
+        await Assert.That(chat.Question).IsNotNull();
+        await Assert.That(chat.Question!.IsPassword).IsFalse();
+
+        var reset = new FakeOAuthReset(new Uri("https://auth.example.org/account/?action=org.matrix.cross_signing_reset"));
+        session.NextReset = reset;
+        var confirmTask = chat.AnswerCommand.ExecuteAsync(chat.Question.Choices.Single(c => c.IsAccent));
+        await Assert.That(devices.IsWaitingForBrowserApproval).IsTrue();
+        await Assert.That(opened.Last()).IsEqualTo(new Uri("https://auth.example.org/account/?action=org.matrix.cross_signing_reset"));
+
+        reset.Complete("OAUTH DEVICES RESET KEY");
+        await confirmTask;
+
+        await Assert.That(devices.IsWaitingForBrowserApproval).IsFalse();
+        await Assert.That(chat.RecoveryKey?.RecoveryKey).IsEqualTo("OAUTH DEVICES RESET KEY");
+    }
+
+    private sealed class OAuthDevicesSession : DevicesSession
+    {
+        public FakeOAuthReset? NextReset { get; set; }
+        public override bool UsesOAuth => true;
+
+        public override Uri? GetAccountManagementUrl(ChatAccountManagementAction? action = null, string? deviceId = null) => action switch
+        {
+            ChatAccountManagementAction.DeviceDelete => new Uri($"https://auth.example.org/account/?action=org.matrix.device_delete&device_id={deviceId}"),
+            null => new Uri("https://auth.example.org/account/"),
+            _ => null,
+        };
+
+        public override Task<IEncryptionReset> StartEncryptionResetAsync(CancellationToken cancellationToken)
+            => Task.FromResult<IEncryptionReset>(NextReset ?? throw new InvalidOperationException("No reset configured."));
+    }
+
+    private sealed class FakeOAuthReset(Uri? approvalUrl) : IEncryptionReset
+    {
+        private readonly TaskCompletionSource<string> _tcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public Uri? ApprovalUrl { get; } = approvalUrl;
+        public Task<string> CompleteAsync(CancellationToken cancellationToken) => _tcs.Task.WaitAsync(cancellationToken);
+        public void Complete(string key) => _tcs.TrySetResult(key);
+        public void Dispose() { }
+    }
+
     /// <summary>This device, a phone and a laptop nobody used for months. Renaming and signing out change the list.</summary>
-    private sealed class DevicesSession : TestChatSession
+    private class DevicesSession : TestChatSession
     {
         public const string Password = "secret";
 

@@ -19,6 +19,16 @@ public interface IChatSession : IAsyncDisposable
     /// <summary>The homeserver's address and the Matrix versions it supports, or null when unknown.</summary>
     ChatServer? Server { get; }
 
+    /// <summary>True when this session authenticated via OAuth 2.0 rather than the legacy password API.</summary>
+    bool UsesOAuth { get; }
+
+    /// <summary>
+    /// Web URL where the user manages their account on an OAuth 2.0 server, optionally deep-linked to
+    /// <paramref name="action"/> (and <paramref name="deviceId"/> for device-specific actions). Returns null for
+    /// legacy sessions or when the server does not advertise the requested action.
+    /// </summary>
+    Uri? GetAccountManagementUrl(ChatAccountManagementAction? action = null, string? deviceId = null);
+
     /// <summary>Single reader. Completes when the session ends.</summary>
     IAsyncEnumerable<ChatEvent> ReadEventsAsync(CancellationToken cancellationToken);
 
@@ -244,6 +254,9 @@ public interface IChatSession : IAsyncDisposable
 
     /// <summary>Replaces the account's encryption keys and verifies this device. Returns the new recovery key.</summary>
     Task<string> ResetEncryptionAsync(string password, CancellationToken cancellationToken);
+
+    /// <summary>Starts replacing the account's encryption keys on an OAuth 2.0 server (<c>m.oauth</c> UIA).</summary>
+    Task<IEncryptionReset> StartEncryptionResetAsync(CancellationToken cancellationToken);
 
     /// <summary>Creates a new recovery key without replacing the encryption keys. Returns the new recovery key.</summary>
     Task<string> CreateRecoveryKeyAsync(CancellationToken cancellationToken);
@@ -778,6 +791,22 @@ public interface IPasswordReset : IDisposable
     Task ResendAsync(CancellationToken cancellationToken);
     Task SubmitCodeAsync(string code, CancellationToken cancellationToken);
     Task CompleteAsync(string newPassword, bool signOutOtherDevices, CancellationToken cancellationToken);
+}
+
+public enum ChatAccountManagementAction
+{
+    Profile,
+    DevicesList,
+    DeviceView,
+    DeviceDelete,
+    AccountDeactivate,
+    CrossSigningReset,
+}
+
+public interface IEncryptionReset : IDisposable
+{
+    Uri? ApprovalUrl { get; }
+    Task<string> CompleteAsync(CancellationToken cancellationToken);
 }
 
 public sealed record ChatServerSupport(Uri? SupportPage, IReadOnlyList<ChatServerContact> Contacts);

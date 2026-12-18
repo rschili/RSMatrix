@@ -87,7 +87,53 @@ public sealed class MatrixChatSession : IChatSession
 
     public string ServerName { get; }
 
+    private static readonly OAuthClientInfo DesktopOAuthClient =
+        new("RSMatrix", new Uri("https://github.com/rschili/RSMatrix"));
+
     public ChatServer Server => new(_client.Homeserver.AbsoluteUri.TrimEnd('/'), _client.ServerSpecVersions);
+
+    public bool UsesOAuth => _client.UsesOAuth;
+
+    public Uri? GetAccountManagementUrl(ChatAccountManagementAction? action = null, string? deviceId = null)
+    {
+        AccountManagementAction? sdkAction = action switch
+        {
+            null => null,
+            ChatAccountManagementAction.Profile => AccountManagementAction.Profile,
+            ChatAccountManagementAction.DevicesList => AccountManagementAction.DevicesList,
+            ChatAccountManagementAction.DeviceView => AccountManagementAction.DeviceView,
+            ChatAccountManagementAction.DeviceDelete => AccountManagementAction.DeviceDelete,
+            ChatAccountManagementAction.AccountDeactivate => AccountManagementAction.AccountDeactivate,
+            ChatAccountManagementAction.CrossSigningReset => AccountManagementAction.CrossSigningReset,
+            _ => throw new ArgumentOutOfRangeException(nameof(action)),
+        };
+        return _client.GetAccountManagementUrl(sdkAction, deviceId);
+    }
+
+    public static Task<ServerAuthOptions> GetAuthOptionsAsync(string server, ILoggerFactory loggerFactory, CancellationToken cancellationToken)
+        => MatrixClient.GetAuthOptionsAsync(server, loggerFactory.CreateLogger<MatrixClient>(), cancellationToken);
+
+    /// <summary>Signs in or creates an account through the OAuth 2.0 browser flow using a local loopback callback.</summary>
+    public static async Task<MatrixChatSession> ConnectOAuthAsync(string server, bool register, string? loginHint,
+        string? deviceName, string? recoveryKeyFile, Action<Uri> openBrowser, LocalData localData,
+        ILoggerFactory loggerFactory, CancellationToken cancellationToken)
+    {
+        var recoveryKey = recoveryKeyFile is { } path && File.Exists(path)
+            ? (await File.ReadAllTextAsync(path, cancellationToken).ConfigureAwait(false)).Trim()
+            : null;
+        var logger = loggerFactory.CreateLogger<MatrixClient>();
+        using var callback = new LoopbackCallback();
+        using var login = await MatrixClient.StartBrowserLoginAsync(
+            server, callback.RedirectUri, DesktopOAuthClient, register: register, loginHint: loginHint,
+            logger: logger, cancellationToken: cancellationToken).ConfigureAwait(false);
+        openBrowser(login.Url);
+        var callbackUri = await callback.WaitForCallbackAsync(cancellationToken).ConfigureAwait(false);
+        var client = await login.CompleteAsync(
+            callbackUri, storeDirectory: localData.StoreDirectory,
+            deviceDisplayName: deviceName ?? DefaultDeviceName.Get(),
+            recoveryKey: recoveryKey, cancellationToken: cancellationToken).ConfigureAwait(false);
+        return new MatrixChatSession(client, loggerFactory.CreateLogger<MatrixChatSession>(), recoveryKeyFile);
+    }
 
     /// <summary>
     /// Resumes the account's stored session, or logs in with the password if there is none or the server deleted
@@ -385,6 +431,19 @@ public sealed class MatrixChatSession : IChatSession
     public async Task<string> ResetEncryptionAsync(string password, CancellationToken cancellationToken)
         => await KeepRecoveryKeyAsync(await _client.ResetEncryptionAsync(password, cancellationToken).ConfigureAwait(false)).ConfigureAwait(false);
 
+    public async Task<IEncryptionReset> StartEncryptionResetAsync(CancellationToken cancellationToken)
+        => new MatrixEncryptionReset(await _client.StartEncryptionResetAsync(cancellationToken).ConfigureAwait(false), KeepRecoveryKeyAsync);
+
+    private sealed class MatrixEncryptionReset(EncryptionReset reset, Func<string, Task<string>> keepRecoveryKey) : IEncryptionReset
+    {
+        public Uri? ApprovalUrl => reset.ApprovalUrl;
+
+        public async Task<string> CompleteAsync(CancellationToken cancellationToken)
+            => await keepRecoveryKey(await reset.CompleteAsync(cancellationToken).ConfigureAwait(false)).ConfigureAwait(false);
+
+        public void Dispose() => reset.Dispose();
+    }
+
     public async Task<string> CreateRecoveryKeyAsync(CancellationToken cancellationToken)
         => await KeepRecoveryKeyAsync(await _client.CreateRecoveryKeyAsync(cancellationToken).ConfigureAwait(false)).ConfigureAwait(false);
 
@@ -453,7 +512,7 @@ public sealed class MatrixChatSession : IChatSession
     public Task SignOutDeviceAsync(string deviceId, string password, CancellationToken cancellationToken)
         => _client.DeleteDeviceAsync(deviceId, password, cancellationToken);
 
-    public bool CanChangePassword => _client.Capabilities.ChangePassword;
+    public bool CanChangePassword => !_client.UsesOAuth && _client.Capabilities.ChangePassword;
 
     public async Task ChangePasswordAsync(string currentPassword, string newPassword, bool signOutOtherDevices, CancellationToken cancellationToken)
     {
@@ -467,7 +526,7 @@ public sealed class MatrixChatSession : IChatSession
         }
     }
 
-    public bool CanChangeContactAddresses => _client.Capabilities.ChangeContactAddresses;
+    public bool CanChangeContactAddresses => !_client.UsesOAuth && _client.Capabilities.ChangeContactAddresses;
 
     public async Task<IReadOnlyList<ChatContactAddress>> GetContactAddressesAsync(CancellationToken cancellationToken)
     {

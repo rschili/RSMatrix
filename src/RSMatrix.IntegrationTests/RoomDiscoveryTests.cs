@@ -25,8 +25,10 @@ public class RoomDiscoveryTests
         await room.SetJoinRuleAsync(JoinRule.Knock, ct);
         await Assert.That(room.JoinRule).IsEqualTo(JoinRule.Knock);
 
-        // Bob previews the room by alias.
-        var preview = await bob.GetRoomPreviewAsync($"#{alias}:localhost", ct);
+        // Bob previews the room by alias. Synapse updates room_stats_state asynchronously under heavy load, so wait briefly for the name to appear.
+        var preview = await PollUntilAsync(
+            () => bob.GetRoomPreviewAsync($"#{alias}:localhost", ct),
+            p => p.DisplayName == "Secret Garden", ct);
         await Assert.That(preview.RoomId).IsEqualTo(room.RoomId);
         await Assert.That(preview.DisplayName).IsEqualTo("Secret Garden");
         await Assert.That(preview.Topic).IsEqualTo("Ask nicely");
@@ -117,11 +119,28 @@ public class RoomDiscoveryTests
             $"/_matrix/client/v3/directory/list/room/{Uri.EscapeDataString(created.RoomId)}", cancellationToken: ct);
         var isPublished = visibility.TryGetProperty("visibility", out var vis) && vis.GetString() == "public";
 
-        var roomsPage = await bob.BrowseRoomDirectoryAsync(searchTerm: tag, kind: RoomDirectoryKind.Rooms, cancellationToken: ct);
+        var roomsPage = isPublished
+            ? await PollUntilAsync(
+                () => bob.BrowseRoomDirectoryAsync(searchTerm: tag, kind: RoomDirectoryKind.Rooms, cancellationToken: ct),
+                page => page.Rooms.Any(r => r.RoomId.Equals(roomId) && r.DisplayName == $"Lobby {tag}"), ct)
+            : await bob.BrowseRoomDirectoryAsync(searchTerm: tag, kind: RoomDirectoryKind.Rooms, cancellationToken: ct);
         var spacesPage = await bob.BrowseRoomDirectoryAsync(searchTerm: tag, kind: RoomDirectoryKind.Spaces, cancellationToken: ct);
         await Assert.That(spacesPage.Rooms.Any(r => r.RoomId.Equals(roomId))).IsFalse();
         if (isPublished)
             await Assert.That(roomsPage.Rooms.Any(r => r.RoomId.Equals(roomId) && r.DisplayName == $"Lobby {tag}")).IsTrue();
+    }
+
+    private static async Task<T> PollUntilAsync<T>(Func<Task<T>> fetch, Func<T, bool> ready, CancellationToken cancellationToken)
+    {
+        var deadline = DateTimeOffset.UtcNow.AddSeconds(5);
+        T last;
+        while (true)
+        {
+            last = await fetch();
+            if (ready(last) || DateTimeOffset.UtcNow >= deadline)
+                return last;
+            await Task.Delay(100, cancellationToken);
+        }
     }
 
     private static async Task<T> ReceiveRequestAsync<T>(MatrixClient client, Func<T, bool> match, CancellationToken cancellationToken)

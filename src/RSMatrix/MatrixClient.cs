@@ -38,6 +38,26 @@ public sealed class MatrixClient : IAsyncDisposable
 
     /// <summary>The homeserver's address, like https://matrix.example.org.</summary>
     public Uri Homeserver => new(HttpClientParameters.BaseUri);
+
+    /// <summary>True when this session authenticated through the OAuth 2.0 API rather than the legacy login API.</summary>
+    public bool UsesOAuth => HttpClientParameters.TokenRefresher?.IsOAuth == true;
+
+    /// <summary>
+    /// Returns the OAuth 2.0 account management web URL for this server, optionally deep-linked to a specific
+    /// <paramref name="action"/> (and <paramref name="deviceId"/> for device-specific actions). Returns null for legacy
+    /// sessions, when the server does not advertise an <c>account_management_uri</c>, or when the requested action is
+    /// not advertised in <c>account_management_actions_supported</c>.
+    /// </summary>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="action"/> is <see cref="AccountManagementAction.DeviceView"/> or
+    /// <see cref="AccountManagementAction.DeviceDelete"/> and <paramref name="deviceId"/> is null or whitespace.
+    /// </exception>
+    public Uri? GetAccountManagementUrl(AccountManagementAction? action = null, string? deviceId = null)
+    {
+        ObjectDisposedException.ThrowIf(_disposed != 0, this);
+        return OAuthHelper.BuildAccountManagementUrl(HttpClientParameters.TokenRefresher?.OAuth, action, deviceId);
+    }
+
     internal HttpClientParameters HttpClientParameters { get; private set; }
     internal Capabilities ServerCapabilities { get; private set; }
 
@@ -113,8 +133,7 @@ public sealed class MatrixClient : IAsyncDisposable
     /// <remarks>
     /// This device can't read older encrypted messages it doesn't hold the keys for. Other devices of the account are no
     /// longer verified and get <see cref="EncryptionChanged"/>. Other users' clients see that the account's keys changed.
-    /// Servers ask for the password before they replace keys; servers that want a confirmation in the browser instead
-    /// are not supported.
+    /// For legacy password servers; on OAuth 2.0 servers use <see cref="StartEncryptionResetAsync"/>.
     /// </remarks>
     /// <exception cref="ArgumentException">The server refused the password.</exception>
     /// <exception cref="InvalidOperationException">The client has no store directory, or the server refused the new keys.</exception>
@@ -123,6 +142,21 @@ public sealed class MatrixClient : IAsyncDisposable
         ArgumentException.ThrowIfNullOrEmpty(password);
         ObjectDisposedException.ThrowIf(_disposed != 0, this);
         return RequireEncryption().ResetEncryptionAsync(password, cancellationToken);
+    }
+
+    /// <summary>
+    /// Starts replacing the account's encryption keys and recovery key on an OAuth 2.0 server (<c>m.oauth</c> UIA).
+    /// When <see cref="EncryptionReset.ApprovalUrl"/> is non-null, open it in the user's browser while awaiting
+    /// <see cref="EncryptionReset.CompleteAsync"/>; when it is null, the server accepted the keys directly and
+    /// <see cref="EncryptionReset.CompleteAsync"/> finishes storing them and returns the new recovery key.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">
+    /// The client has no store directory, or the server requires password authentication instead of OAuth approval.
+    /// </exception>
+    public Task<EncryptionReset> StartEncryptionResetAsync(CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed != 0, this);
+        return RequireEncryption().StartEncryptionResetAsync(cancellationToken);
     }
 
     /// <summary>
@@ -352,6 +386,119 @@ public sealed class MatrixClient : IAsyncDisposable
             }
         }
         return supportPage == null && contacts.Count == 0 ? null : new ServerSupport(supportPage, contacts);
+    }
+
+    /// <summary>
+    /// Resolves <paramref name="server"/> (a server domain like <c>"matrix.org"</c> or an explicit <c>http(s)://</c> URL)
+    /// and reports which authentication methods it advertises (OAuth 2.0 browser/device login, account creation, and legacy password login).
+    /// </summary>
+    public static Task<ServerAuthOptions> GetAuthOptionsAsync(string server, ILogger? logger = null,
+        CancellationToken cancellationToken = default)
+        => GetAuthOptionsWithHttpClientAsync(server, logger, CreateHttpClient(), cancellationToken);
+
+    /// <summary>Takes ownership of <paramref name="httpClient"/>.</summary>
+    internal static async Task<ServerAuthOptions> GetAuthOptionsWithHttpClientAsync(string server, ILogger? logger,
+        HttpClient httpClient, CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(server);
+        using (httpClient)
+        {
+            var http = new HttpClientParameters(httpClient, "", null, logger ?? NullLogger<MatrixClient>.Instance, cancellationToken)
+            {
+                Diagnostics = MatrixDiagnostics.FromEnvironment,
+            };
+            return await OAuthHelper.GetAuthOptionsAsync(http, server, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// Starts an OAuth 2.0 browser login (or account creation when <paramref name="register"/> is true) using the
+    /// Authorization Code flow with PKCE. Open <see cref="BrowserLogin.Url"/> in the user's browser and pass the
+    /// redirected callback URI to <see cref="BrowserLogin.CompleteAsync"/>.
+    /// </summary>
+    /// <param name="server">A server domain like <c>"matrix.org"</c> or an explicit <c>http(s)://</c> homeserver URL.</param>
+    /// <param name="redirectUri">
+    /// The URI the authorization server redirects back to after sign-in, such as <c>http://127.0.0.1:54321/callback</c>
+    /// for a desktop loopback listener or <c>https://app.example.org/callback</c> for a web client.
+    /// </param>
+    /// <param name="clientInfo">Client metadata registered dynamically with the authorization server.</param>
+    /// <param name="register">When true, passes <c>prompt=create</c> so the server opens its account registration UI.</param>
+    /// <param name="loginHint">Optional hint such as <c>"mxid:@user:example.org"</c> to pre-fill the account on the server.</param>
+    public static Task<BrowserLogin> StartBrowserLoginAsync(string server, Uri redirectUri, OAuthClientInfo clientInfo,
+        bool register = false, string? loginHint = null, ILogger? logger = null, CancellationToken cancellationToken = default)
+        => StartBrowserLoginWithHttpClientAsync(server, redirectUri, clientInfo, register, loginHint, logger,
+            CreateHttpClient(), (delay, token) => Task.Delay(delay, token), cancellationToken);
+
+    /// <summary>Takes ownership of <paramref name="httpClient"/>.</summary>
+    internal static async Task<BrowserLogin> StartBrowserLoginWithHttpClientAsync(string server, Uri redirectUri,
+        OAuthClientInfo clientInfo, bool register, string? loginHint, ILogger? logger, HttpClient httpClient,
+        Func<TimeSpan, CancellationToken, Task> retryDelayAsync, CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(server);
+        logger ??= NullLogger<MatrixClient>.Instance;
+        var lifetime = new CancellationTokenSource();
+        try
+        {
+            var http = new HttpClientParameters(httpClient, "", null, logger, lifetime.Token)
+            {
+                RetryDelayAsync = retryDelayAsync,
+                Diagnostics = MatrixDiagnostics.FromEnvironment,
+            };
+            using (cancellationToken.Register(static state => ((CancellationTokenSource)state!).Cancel(), lifetime))
+            {
+                return await SessionLogin.StartBrowserLoginAsync(http, lifetime, server, redirectUri, clientInfo,
+                    register, loginHint, lifetime.Token).ConfigureAwait(false);
+            }
+        }
+        catch (Exception ex)
+        {
+            if (ex is not OperationCanceledException and not ArgumentException)
+                logger.LogError(ex, "Starting OAuth browser login failed.");
+            httpClient.Dispose();
+            lifetime.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Starts an OAuth 2.0 Device Authorization Grant (RFC 8628) for headless clients and bots. Show
+    /// <see cref="DeviceLogin.VerificationUri"/> and <see cref="DeviceLogin.UserCode"/> to the user, then await
+    /// <see cref="DeviceLogin.CompleteAsync"/> while the SDK polls for approval.
+    /// </summary>
+    public static Task<DeviceLogin> StartDeviceLoginAsync(string server, OAuthClientInfo clientInfo, ILogger? logger = null,
+        CancellationToken cancellationToken = default)
+        => StartDeviceLoginWithHttpClientAsync(server, clientInfo, logger, CreateHttpClient(),
+            (delay, token) => Task.Delay(delay, token), cancellationToken);
+
+    /// <summary>Takes ownership of <paramref name="httpClient"/>.</summary>
+    internal static async Task<DeviceLogin> StartDeviceLoginWithHttpClientAsync(string server, OAuthClientInfo clientInfo,
+        ILogger? logger, HttpClient httpClient, Func<TimeSpan, CancellationToken, Task> retryDelayAsync,
+        CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(server);
+        logger ??= NullLogger<MatrixClient>.Instance;
+        var lifetime = new CancellationTokenSource();
+        try
+        {
+            var http = new HttpClientParameters(httpClient, "", null, logger, lifetime.Token)
+            {
+                RetryDelayAsync = retryDelayAsync,
+                Diagnostics = MatrixDiagnostics.FromEnvironment,
+            };
+            using (cancellationToken.Register(static state => ((CancellationTokenSource)state!).Cancel(), lifetime))
+            {
+                return await SessionLogin.StartDeviceLoginAsync(http, lifetime, server, clientInfo, lifetime.Token)
+                    .ConfigureAwait(false);
+            }
+        }
+        catch (Exception ex)
+        {
+            if (ex is not OperationCanceledException and not ArgumentException)
+                logger.LogError(ex, "Starting OAuth device login failed.");
+            httpClient.Dispose();
+            lifetime.Dispose();
+            throw;
+        }
     }
 
     /// <summary>
@@ -1017,7 +1164,16 @@ public sealed class MatrixClient : IAsyncDisposable
         _logout = logout;
         try
         {
-            await MatrixHelper.LogoutAsync(HttpClientParameters, cancellationToken).ConfigureAwait(false);
+            if (HttpClientParameters.TokenRefresher?.OAuth is { } oauth)
+            {
+                if (!string.IsNullOrEmpty(HttpClientParameters.BearerToken))
+                    await OAuthHelper.RevokeTokenAsync(HttpClientParameters, oauth, HttpClientParameters.BearerToken, cancellationToken)
+                        .ConfigureAwait(false);
+            }
+            else
+            {
+                await MatrixHelper.LogoutAsync(HttpClientParameters, cancellationToken).ConfigureAwait(false);
+            }
         }
         catch (MatrixResponseException ex) when (ex.ErrorCode == "M_UNKNOWN_TOKEN")
         {
@@ -1269,6 +1425,11 @@ public sealed class MatrixClient : IAsyncDisposable
     {
         HttpClientParameters.BearerToken = null;
         SessionLogin.ThrowIfSessionEnded(error, _sessionStore);
+        if (UsesOAuth)
+        {
+            _sessionStore?.Delete();
+            throw new SessionEndedException("The server ended this OAuth session. Sign in again to create a new device.", error);
+        }
         if (_password == null)
             throw new PasswordRequiredException("The server ended the session, so logging in again needs the password. Resume with the password.", error);
         Logger.LogWarning("The server ended the session but allows logging in again (soft logout). Logging in with the same device.");
@@ -1292,8 +1453,9 @@ public sealed class MatrixClient : IAsyncDisposable
             return;
         var stored = _sessionStore.Session;
         var presence = _requestedPresence.ToString().ToLowerInvariant();
+        var refreshToken = HttpClientParameters.TokenRefresher?.RefreshToken;
         if (stored != null && stored.SyncToken == syncToken && stored.AccessToken == HttpClientParameters.BearerToken
-            && stored.Presence == presence)
+            && stored.RefreshToken == refreshToken && stored.Presence == presence)
             return;
         _sessionStore.Save(SessionLogin.CreateSessionData(HttpClientParameters, CurrentUser.UserId, _deviceId!, syncToken, presence));
     }

@@ -260,9 +260,48 @@ public class DeviceSecurityTests
         await Assert.That(chat.SecurityScreen).IsNull();
     }
 
+    [Test]
+    public async Task OAuth_Reset_OpensBrowserApproval_Waits_AndSupportsCancel()
+    {
+        var session = new SecuritySession(DeviceSecurity.NotVerified) { IsOAuth = true };
+        List<Uri> opened = [];
+        await using var chat = new ChatViewModel(session, _ => { }, openBrowser: uri => opened.Add(uri));
+        var screen = chat.SecurityScreen!;
+        screen.ShowResetCommand.Execute(null);
+
+        await Assert.That(screen.UsesOAuth).IsTrue();
+        await Assert.That(screen.ResetCommand.CanExecute(null)).IsTrue();
+
+        // First try: cancel while waiting for browser approval.
+        var firstReset = new FakeEncryptionReset(new Uri("https://auth.example.org/account/?action=org.matrix.cross_signing_reset"));
+        session.NextOAuthReset = firstReset;
+        var cancelRun = screen.ResetCommand.ExecuteAsync(null);
+        await Assert.That(screen.IsWaitingForBrowserApproval).IsTrue();
+        await Assert.That(opened).IsEquivalentTo([new Uri("https://auth.example.org/account/?action=org.matrix.cross_signing_reset")]);
+
+        screen.CancelOAuthResetCommand.Execute(null);
+        await cancelRun;
+        await Assert.That(screen.IsWaitingForBrowserApproval).IsFalse();
+        await Assert.That(screen.ErrorText).IsNull();
+        await Assert.That(firstReset.Disposed).IsTrue();
+
+        // Second try: approve and receive the new recovery key.
+        var secondReset = new FakeEncryptionReset(new Uri("https://auth.example.org/account/?action=org.matrix.cross_signing_reset"));
+        session.NextOAuthReset = secondReset;
+        var approveRun = screen.ResetCommand.ExecuteAsync(null);
+        secondReset.Complete("OAUTH RESET KEY");
+        await approveRun;
+
+        await Assert.That(screen.IsShowingRecoveryKey).IsTrue();
+        await Assert.That(screen.RecoveryKey).IsEqualTo("OAUTH RESET KEY");
+    }
+
     private sealed class SecuritySession(DeviceSecurity security) : TestChatSession
     {
         public override DeviceSecurity Security { get; } = security;
+        public bool IsOAuth { get; set; }
+        public override bool UsesOAuth => IsOAuth;
+        public FakeEncryptionReset? NextOAuthReset { get; set; }
         public bool AccountHasRecoveryKey { get; set; } = true;
         public override bool HasRecoveryKey => AccountHasRecoveryKey;
         public IReadOnlyList<ChatDevice> Devices { get; set; } = [];
@@ -297,6 +336,9 @@ public class DeviceSecurityTests
             ResetWith = password;
             return Task.FromResult("RESET KEY");
         }
+
+        public override Task<IEncryptionReset> StartEncryptionResetAsync(CancellationToken cancellationToken)
+            => Task.FromResult<IEncryptionReset>(NextOAuthReset ?? throw new InvalidOperationException("No reset configured."));
 
         public override Task<string> CreateRecoveryKeyAsync(CancellationToken cancellationToken)
         {
@@ -340,5 +382,19 @@ public class DeviceSecurityTests
             Disposed = true;
             return ValueTask.CompletedTask;
         }
+    }
+
+    private sealed class FakeEncryptionReset(Uri? approvalUrl) : IEncryptionReset
+    {
+        private readonly TaskCompletionSource<string> _tcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public Uri? ApprovalUrl { get; } = approvalUrl;
+        public bool Disposed { get; private set; }
+
+        public Task<string> CompleteAsync(CancellationToken cancellationToken)
+            => _tcs.Task.WaitAsync(cancellationToken);
+
+        public void Complete(string recoveryKey) => _tcs.TrySetResult(recoveryKey);
+
+        public void Dispose() => Disposed = true;
     }
 }

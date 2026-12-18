@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -6,32 +7,70 @@ using RSMatrix.Desktop.ViewModels;
 
 namespace RSMatrix.Desktop.Views;
 
-/// <summary>The sign-in screen. Enter signs in.</summary>
+/// <summary>The sign-in screen. Enter advances from the server step or signs in on the password step.</summary>
 public partial class LoginView : UserControl
 {
+    private LoginViewModel? _viewModel;
+
     public LoginView()
     {
         InitializeComponent();
     }
 
+    protected override void OnDataContextChanged(EventArgs e)
+    {
+        base.OnDataContextChanged(e);
+        if (_viewModel != null)
+            _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
+        _viewModel = DataContext as LoginViewModel;
+        if (_viewModel != null)
+            _viewModel.PropertyChanged += OnViewModelPropertyChanged;
+    }
+
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
+        FocusActiveInput();
+    }
+
+    private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(LoginViewModel.Step))
+            FocusActiveInput();
+    }
+
+    private void FocusActiveInput()
+    {
         Dispatcher.UIThread.Post(() =>
         {
-            if (string.IsNullOrEmpty(UserIdBox.Text))
-                UserIdBox.Focus();
-            else
-                PasswordBox.Focus();
+            if (_viewModel == null)
+                return;
+            if (_viewModel.IsServerStep)
+                ServerBox.Focus();
+            else if (_viewModel.IsPasswordStep)
+            {
+                if (string.IsNullOrEmpty(UserIdBox.Text))
+                    UserIdBox.Focus();
+                else
+                    PasswordBox.Focus();
+            }
         });
     }
 
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
-        if (e.Key != Key.Enter || DataContext is not LoginViewModel login || !login.SignInCommand.CanExecute(null))
+        if (e.Key != Key.Enter || _viewModel == null)
             return;
-        login.SignInCommand.Execute(null);
-        e.Handled = true;
+        if (_viewModel.IsServerStep && _viewModel.ContinueCommand.CanExecute(null))
+        {
+            _viewModel.ContinueCommand.Execute(null);
+            e.Handled = true;
+        }
+        else if (_viewModel.IsPasswordStep && _viewModel.SignInCommand.CanExecute(null))
+        {
+            _viewModel.SignInCommand.Execute(null);
+            e.Handled = true;
+        }
     }
 }

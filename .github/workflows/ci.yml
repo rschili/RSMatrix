@@ -112,6 +112,7 @@ jobs:
     - name: Execute integration tests
       env:
         RSMATRIX_INTEGRATION_URL: http://127.0.0.1:8008
+        RSMATRIX_OAUTH_INTEGRATION_URL: http://127.0.0.1:8009
         RSMATRIX_RUST_PEER: ${{ github.workspace }}/src/RSMatrix.IntegrationTests/RustPeer/target/release/rust-peer
       run: dotnet run --no-build --configuration Release --project src/RSMatrix.IntegrationTests/RSMatrix.IntegrationTests.csproj
 

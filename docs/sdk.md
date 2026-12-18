@@ -6,17 +6,76 @@ A minimal bot example is in [src/RSMatrix.Console](https://github.com/rschili/RS
 
 ## Logging in
 
+Matrix homeservers use either **OAuth 2.0** (like `matrix.org` and servers running Matrix Authentication Service) or **legacy password login**, and some support both. Call `MatrixClient.GetAuthOptionsAsync(server)` first to see what a server offers:
+
+```cs
+ServerAuthOptions auth = await MatrixClient.GetAuthOptionsAsync("matrix.org", cancellationToken: cancellationToken);
+// auth.Homeserver              resolved base URL (via .well-known if needed)
+// auth.SupportsBrowserLogin    OAuth 2.0 Authorization Code + PKCE
+// auth.SupportsAccountCreation OAuth 2.0 signup (prompt=create)
+// auth.SupportsDeviceLogin     OAuth 2.0 Device Authorization Grant (bots/CLIs)
+// auth.SupportsPasswordLogin   legacy m.login.password
+```
+
+### Browser login and account creation (OAuth 2.0)
+
+Interactive apps use `StartBrowserLoginAsync` (Authorization Code + PKCE with dynamic client registration). The SDK is pure HTTP: the app opens `login.Url` in the browser and listens for the redirect back to `redirectUri`:
+
+- **Desktop / native apps:** listen on an ephemeral loopback port such as `http://127.0.0.1:54321/callback`. The SDK registers the portless URI (`http://127.0.0.1/callback`) per RFC 8252 and uses `response_mode=query`. See `LoopbackCallback` in `src/RSMatrix.Desktop/Matrix/LoopbackCallback.cs` for a small `TcpListener` implementation.
+- **Web apps:** pass your `https://app.example.org/callback` URI. The SDK registers it as a web client with `response_mode=fragment`.
+- **Custom URI schemes:** pass `com.example.app:/callback` (without a hostname).
+
+```cs
+var clientInfo = new OAuthClientInfo("MyApp", new Uri("https://example.org/myapp"));
+var redirectUri = new Uri("http://127.0.0.1:54321/callback");
+
+using BrowserLogin login = await MatrixClient.StartBrowserLoginAsync(
+    "matrix.org", redirectUri, clientInfo,
+    register: false,             // pass true when auth.SupportsAccountCreation is true to open account signup
+    loginHint: null,             // optional, e.g. "mxid:@alice:matrix.org"
+    cancellationToken: cancellationToken);
+
+OpenInBrowser(login.Url);
+Uri callbackUri = await WaitForRedirectAsync(cancellationToken);
+
+await using MatrixClient client = await login.CompleteAsync(
+    callbackUri, storeDirectory: store, deviceDisplayName: "MyApp on Linux",
+    cancellationToken: cancellationToken);
+```
+
+### Headless and bot login (OAuth 2.0 Device Authorization Grant)
+
+Bots and CLI tools on OAuth-only servers can sign in through RFC 8628 without a browser on the same machine or a local callback port (when `auth.SupportsDeviceLogin` is true):
+
+```cs
+var clientInfo = new OAuthClientInfo("MyBot", new Uri("https://example.org/mybot"));
+
+using DeviceLogin login = await MatrixClient.StartDeviceLoginAsync(
+    "matrix.org", clientInfo, cancellationToken: cancellationToken);
+Console.WriteLine($"Open {login.VerificationUri} and enter {login.UserCode}");
+
+// Polls until the user approves, denies, or the code expires (login.ExpiresAt).
+await using MatrixClient client = await login.CompleteAsync(
+    storeDirectory: store, deviceDisplayName: "MyBot",
+    cancellationToken: cancellationToken);
+```
+
+### Password login (legacy servers)
+
 ```cs
 await using MatrixClient client = await MatrixClient.LoginAsync(userId, password,
     deviceId: "MYBOT", cancellationToken: cancellationToken);
 ```
 
-Without a `homeserver` URL, the client looks it up through the `.well-known` file of the user ID's domain.
-`LoginAsync` and `ResumeAsync` return after the first sync, so `client.Rooms` is filled.
-A bot that doesn't need read receipts, typing or presence can pass `optionalUpdates: OptionalUpdates.None`, so the server leaves them out of the sync.
+Without a `homeserver` URL, `LoginAsync` looks it up through the `.well-known` file of the user ID's domain.
 
-Sync begins immediately after those methods return.
-To stop the sync, dispose the client. That stops sync, waits until it has ended and completes `client.Updates`. If the session ends with an error, reading `client.Updates` throws it.
+### Sync and token refresh
+
+`LoginAsync`, `BrowserLogin.CompleteAsync`, `DeviceLogin.CompleteAsync` and `ResumeAsync` return **after** the first sync, so `client.Rooms` is filled. A bot that doesn't need read receipts, typing or presence can pass `optionalUpdates: OptionalUpdates.None`, so the server leaves them out of the sync.
+
+Sync begins immediately after those methods return. To stop the sync, dispose the client. That stops sync, waits until it has ended and completes `client.Updates`. If the session ends with an error, reading `client.Updates` throws it.
+
+Short-lived access tokens refresh automatically for both OAuth 2.0 and legacy servers (`refresh_token: true`). If the server rejects a refresh token permanently, the SDK deletes the stored session and throws `SessionEndedException` (or `PasswordRequiredException` on a legacy soft logout).
 
 ## Updates
 
@@ -143,7 +202,15 @@ if (client.Capabilities.BlockInvites)
     await client.SetInvitesBlockedAsync(true, cancellationToken);
 ```
 
-`GetDevicesAsync` lists this device first, then the others by last activity. `DeleteDeviceAsync`, `ChangePasswordAsync`, `EmailVerification.CompleteAsync` and `DeactivateAccountAsync` need the current password and throw `ArgumentException` when it is wrong. `LogoutAsync` signs out this device; `DeactivateAccountAsync` permanently closes the account on the server and clears the local store. `SetInvitesBlockedAsync` writes `m.invite_permission_config`, and changes from other apps arrive as `InvitesBlockedChanged`.
+`GetDevicesAsync` lists this device first, then the others by last activity. `DeleteDeviceAsync`, `ChangePasswordAsync`, `EmailVerification.CompleteAsync` and `DeactivateAccountAsync` need the current password and throw `ArgumentException` when it is wrong. `LogoutAsync` signs out this device (revoking the OAuth token on OAuth 2.0 sessions); `DeactivateAccountAsync` permanently closes the account on the server and clears the local store. `SetInvitesBlockedAsync` writes `m.invite_permission_config`, and changes from other apps arrive as `InvitesBlockedChanged`.
+
+On OAuth 2.0 sessions (`client.UsesOAuth`), account management happens in the server's web UI. Use `client.GetAccountManagementUrl(...)` to build deep links for the actions the server advertises:
+
+```cs
+Uri? profileUrl = client.GetAccountManagementUrl(AccountManagementAction.Profile)
+    ?? client.GetAccountManagementUrl();
+Uri? deleteDeviceUrl = client.GetAccountManagementUrl(AccountManagementAction.DeviceDelete, device.DeviceId);
+```
 
 ## Diagnostics
 
