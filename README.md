@@ -22,9 +22,9 @@ The avalonia based desktop app has become my daily driver since then, its code i
 I published an AppImage for linux and a zip for Windows. I consider Mac/Flathub next when I feel it's stable enough.
 As of today the SDK supports the vast majority of the [Matrix Client-Server API spec version **1.19**](https://spec.matrix.org/v1.19/client-server-api/).
 
-**I am a huge advocate of simple APIs and YAGNI**, so I tried to simplify wherever I saw a chance, to make the library as pleasant to consumers.
-
-Unlike Element and many other clients RSMatrix does not use a local cache. It loads everything on demand. For my purposes (I'm only on small self hosted servers with <10 rooms and ~20 users) this works perfectly fine.
+**I am a huge advocate of simple APIs and YAGNI**, so I tried to simplify wherever I saw a chance.
+Unlike many other clients (e.g. Element) this SDK and app do not use a local cache. Everything loads on demand from the server.
+For my purposes (I'm only on small self hosted servers with <10 rooms and ~20 users) this works very well so far.
 
 ## What's in here
 
