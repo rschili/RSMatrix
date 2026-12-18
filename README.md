@@ -43,16 +43,16 @@ Coverage against [Matrix Client-Server API v1.19](https://spec.matrix.org/v1.19/
 
 | Area | Supported | Not supported |
 | --- | --- | --- |
-| Authentication & account | OAuth 2.0 (Authorization Code + PKCE, account creation, RFC 8628 device flow, token revocation, `m.oauth` encryption reset, account management deep links), legacy password login, automatic refresh tokens (OAuth and legacy), session resume (with soft-logout handling), logout, password change/reset, email contact addresses, account deactivation | Legacy SSO (`m.login.sso`), legacy `/register`, guest access |
-| Sync & discovery | `/sync` with filters, lazy-loaded members, automatic reconnect and rate-limit retries, `.well-known` and server capabilities discovery | Generic custom account data |
-| Messaging | Text, HTML, notices, emotes, replies, edits, reactions, deletions, threads, mentions, pinned messages, server notices, server-side search, receiving stickers | Sending stickers (image packs), location details, reference relations |
-| Media | Authenticated downloads, thumbnails, image and file uploads, encrypted attachments, upload limits | URL previews |
-| Rooms & spaces | Create, join, invite, leave, knock, kick/ban, power levels, aliases, upgrades, history visibility, public directory, room summaries, spaces, DMs, favourite/low-priority tags | Peeking into unjoined rooms, custom room tags, mutual rooms, server ACLs, moderation policy lists |
-| Read state & presence | Presence and status text, typing notifications, room and thread read receipts, read markers, unread counts | Private read receipts, manual mark-unread |
-| Notifications & moderation | Account and per-room notification modes (push rules), bot message toggle, muting/ignoring users, blocking invites | Keyword rules, mobile push gateways, reporting content |
-| Profiles & devices | Own profile (display name, avatar), listing, renaming and deleting devices | Per-room profiles, other users' profiles, user directory search |
-| End-to-end encryption | Pure C# Olm/Megolm (interop-tested against `matrix-rust-sdk`), cross-signing, recovery key, server-side key backup, emoji verification between own devices ([details](docs/encryption.md)) | Verifying other users, sharing room history on invite, key requests/forwarding, key export files |
-| Voice & video | — | Legacy VoIP (`m.call.*`), MatrixRTC |
+| Authentication & account | OAuth 2.0, password login, account creation, refresh tokens, session resume, password reset, email addresses, account deactivation | Legacy SSO, guest access |
+| Sync & discovery | Filtered sync, lazy-loaded members, reconnect and retries, server discovery | Custom account data |
+| Messaging | Text, HTML, replies, edits, reactions, deletions, threads, mentions, pins, server notices, search, stickers (receive) | Sending stickers, locations |
+| Media | Authenticated downloads, thumbnails, image and file uploads, encrypted attachments | URL previews |
+| Rooms & spaces | Create, join, invite, leave, knock, kick/ban, power levels, aliases, upgrades, history visibility, directory, spaces, DMs, favourites | Peeking, custom tags, mutual rooms, ACLs, policy lists |
+| Read state & presence | Presence, status text, typing, room and thread receipts, unread counts | Private receipts, mark unread |
+| Notifications & moderation | Push-rule notification modes, bot toggle, muting and ignoring users, invite blocking | Keyword rules, mobile pushers, content reporting |
+| Profiles & devices | Own profile, listing, renaming and deleting devices | Per-room profiles, user search |
+| End-to-end encryption | Pure C# Olm/Megolm, cross-signing, recovery key, server key backup, emoji verification ([details](docs/encryption.md)) | Verifying others, history sharing on invite, key export |
+| Voice & video | — | VoIP, MatrixRTC |
 
 ### Spec feature profiles
 
