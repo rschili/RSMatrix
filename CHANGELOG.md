@@ -2,7 +2,7 @@
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
-## [Unreleased]
+## [3.1.0] - 2026-12-19
 
 ### Added
 - SDK: signing in on servers with OAuth 2.0 (like `matrix.org`), in the browser or with a code for bots. These sessions renew their access token on their own.
