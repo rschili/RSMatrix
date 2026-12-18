@@ -236,7 +236,19 @@ internal static class SessionLogin
             http.Logger.LogWarning(ex, "Could not set initial display name for OAuth device {DeviceId}.", confirmedDeviceId);
         }
 
-        var store = storeDirectory != null ? SessionStore.Open(storeDirectory, confirmedUserId.Full) : null;
+        SessionStore? store = null;
+        if (storeDirectory != null)
+        {
+            try
+            {
+                store = SessionStore.Open(storeDirectory, confirmedUserId.Full);
+            }
+            catch
+            {
+                await TryRevokeOAuthAsync(http, http.TokenRefresher.Session, http.BearerToken, confirmedDeviceId).ConfigureAwait(false);
+                throw;
+            }
+        }
         try
         {
             var previous = store?.Session;
@@ -491,6 +503,19 @@ internal static class SessionLogin
     /// <summary>Whether moving from <paramref name="current"/> to <paramref name="next"/> would drop TLS.</summary>
     private static bool IsDowngrade(string current, Uri next)
         => current.StartsWith("https://", StringComparison.OrdinalIgnoreCase) && next.Scheme == Uri.UriSchemeHttp;
+
+    private static async Task TryRevokeOAuthAsync(HttpClientParameters http, OAuthSession oauth, string? accessToken, string deviceId)
+    {
+        try
+        {
+            if (await OAuthHelper.RevokeSessionAsync(http, oauth, accessToken, http.CancellationToken).ConfigureAwait(false))
+                http.Logger.LogInformation("Revoked the OAuth session of device {DeviceId}.", deviceId);
+        }
+        catch (Exception ex) when (!http.CancellationToken.IsCancellationRequested)
+        {
+            http.Logger.LogWarning(ex, "Could not revoke OAuth device {DeviceId}.", deviceId);
+        }
+    }
 
     /// <summary>Logs out a previously stored session (legacy or OAuth) when replacing it with a new login. Failures are only logged.</summary>
     private static async Task TryLogOutStoredAsync(HttpClientParameters http, SessionData previous)

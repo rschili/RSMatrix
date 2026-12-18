@@ -120,6 +120,35 @@ public class TokenRefreshTests
     }
 
     [Test]
+    public async Task NonAuth4xxRefreshFailure_PreservesRefreshToken_While400ClearsIt()
+    {
+        var tokenStatus = HttpStatusCode.RequestTimeout;
+        var handler = new DelegateHandler((request, _) =>
+        {
+            if (request.RequestUri!.AbsolutePath == "/oauth2/token")
+                return Task.FromResult(Json("""{"error":"invalid_grant"}""", tokenStatus));
+            return Task.FromResult(Json("""{"errcode":"M_UNKNOWN_TOKEN","error":"expired"}""", HttpStatusCode.Unauthorized));
+        });
+
+        var http = new HttpClientParameters(new HttpClient(handler), "https://matrix.example.org", "access-1",
+            NullLogger.Instance, CancellationToken.None)
+        {
+            TokenRefresher = new TokenRefresher(Session("refresh-1")),
+        };
+
+        var timeoutError = await Assert.ThrowsAsync<MatrixResponseException>(() => MatrixHelper.GetWhoAmIAsync(http));
+        await Assert.That(timeoutError!.StatusCode).IsEqualTo(HttpStatusCode.RequestTimeout);
+        await Assert.That(timeoutError.ErrorCode).IsNotEqualTo("M_UNKNOWN_TOKEN");
+        await Assert.That(http.TokenRefresher.Session.RefreshToken).IsEqualTo("refresh-1");
+
+        tokenStatus = HttpStatusCode.BadRequest;
+        var invalidGrant = await Assert.ThrowsAsync<MatrixResponseException>(() => MatrixHelper.GetWhoAmIAsync(http));
+        await Assert.That(invalidGrant!.ErrorCode).IsEqualTo("M_UNKNOWN_TOKEN");
+        await Assert.That(invalidGrant.SoftLogout).IsFalse();
+        await Assert.That(http.TokenRefresher.Session.RefreshToken).IsNull();
+    }
+
+    [Test]
     public async Task MidSync_OAuthTokenExpiry_RefreshesTransparently_AndSaveSessionPreservesRotatedTokens()
     {
         var directory = NewDirectory();

@@ -42,6 +42,63 @@ public class OAuthTests
             "https://matrix.example.org", NullLogger.Instance, new HttpClient(oldLegacy, disposeHandler: false), CancellationToken.None);
         await Assert.That(oldOptions.SupportsBrowserLogin).IsFalse();
         await Assert.That(oldOptions.SupportsPasswordLogin).IsTrue();
+
+        // OAuth-only servers returning 403 M_FORBIDDEN on disabled /login still report OAuth options.
+        using var forbiddenLegacy = new OAuthFakeServer { SupportsPassword = false, DisabledLoginStatus = HttpStatusCode.Forbidden };
+        var forbiddenOptions = await MatrixClient.GetAuthOptionsWithHttpClientAsync(
+            "https://matrix.example.org", NullLogger.Instance, new HttpClient(forbiddenLegacy, disposeHandler: false), CancellationToken.None);
+        await Assert.That(forbiddenOptions.SupportsBrowserLogin).IsTrue();
+        await Assert.That(forbiddenOptions.SupportsPasswordLogin).IsFalse();
+    }
+
+    [Test]
+    public async Task Login_WhenAuthMetadataReturnsForbiddenOrHtml_FallsBackToInAppAccountManagement()
+    {
+        foreach (var (status, body) in new[]
+        {
+            (HttpStatusCode.Forbidden, """{"errcode":"M_FORBIDDEN","error":"blocked"}"""),
+            (HttpStatusCode.OK, "<html>not json</html>"),
+        })
+        {
+            using var server = new OAuthFakeServer
+            {
+                SupportsOAuth = false,
+                SupportsPassword = true,
+                AuthMetadataStatus = status,
+                AuthMetadataRawBody = body,
+            };
+            await using var client = await MatrixClient.LoginWithHttpClientAsync(
+                "@alice:example.org", "secret", CancellationToken.None, "LEGACYDEV01", null, null, new Uri("https://matrix.example.org"),
+                NullLogger.Instance, null, new HttpClient(server, disposeHandler: false), (_, _) => Task.CompletedTask);
+            await Assert.That(client.ManagesAccountInBrowser).IsFalse();
+        }
+    }
+
+    [Test]
+    public async Task BrowserLogin_WhenStoreIsLocked_RevokesObtainedOAuthSession()
+    {
+        var directory = NewDirectory();
+        try
+        {
+            using var heldLock = SessionStore.Open(directory, "@alice:example.org");
+            using var server = new OAuthFakeServer();
+            var redirectUri = new Uri("http://127.0.0.1:54321/callback");
+            using var login = await MatrixClient.StartBrowserLoginWithHttpClientAsync(
+                "https://matrix.example.org", redirectUri, TestClient, createAccount: false, loginHint: null,
+                NullLogger.Instance, new HttpClient(server, disposeHandler: false), (_, _) => Task.CompletedTask, CancellationToken.None);
+
+            var query = ParseQuery(login.Url.Query);
+            var callback = new Uri($"http://127.0.0.1:54321/callback?code=auth-code-1&state={query["state"]}");
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                login.CompleteAsync(callback, storeDirectory: directory, cancellationToken: CancellationToken.None));
+            await Assert.That(server.RevocationCount).IsEqualTo(1);
+        }
+        finally
+        {
+            if (Directory.Exists(directory))
+                Directory.Delete(directory, recursive: true);
+        }
     }
 
     [Test]
@@ -557,6 +614,8 @@ public class OAuthTests
     {
         public bool SupportsOAuth { get; set; } = true;
         public HttpStatusCode AuthMetadataStatus { get; set; } = HttpStatusCode.NotFound;
+        public string? AuthMetadataRawBody { get; set; }
+        public HttpStatusCode DisabledLoginStatus { get; set; } = HttpStatusCode.NotFound;
         public bool IncludeRevocationEndpoint { get; set; } = true;
         public bool SupportsPassword { get; set; } = false;
         public string AuthBaseUrl { get; set; } = "https://auth.example.org";
@@ -592,6 +651,8 @@ public class OAuthTests
 
             if (path == "/_matrix/client/v1/auth_metadata")
             {
+                if (AuthMetadataRawBody != null)
+                    return new HttpResponseMessage(AuthMetadataStatus) { Content = new StringContent(AuthMetadataRawBody, Encoding.UTF8, "text/html") };
                 if (!SupportsOAuth)
                     return Json("""{"errcode":"M_UNRECOGNIZED","error":"not supported"}""", AuthMetadataStatus);
                 var revocationLine = IncludeRevocationEndpoint
@@ -619,7 +680,10 @@ public class OAuthTests
             if (path == "/_matrix/client/v3/login" && request.Method == HttpMethod.Get)
             {
                 if (!SupportsPassword)
-                    return Json("""{"errcode":"M_UNRECOGNIZED","error":"legacy disabled"}""", HttpStatusCode.NotFound);
+                {
+                    var errcode = DisabledLoginStatus == HttpStatusCode.Forbidden ? "M_FORBIDDEN" : "M_UNRECOGNIZED";
+                    return Json($$"""{"errcode":"{{errcode}}","error":"legacy disabled"}""", DisabledLoginStatus);
+                }
                 return Json("""{"flows":[{"type":"m.login.password"}]}""");
             }
 

@@ -168,7 +168,7 @@ internal static class RegistrationHelper
         "M_INVALID_USERNAME" => new ArgumentException("That username isn't valid on this server.", "username", ex),
         "M_EXCLUSIVE" => new ArgumentException("That username is reserved by the server.", "username", ex),
         "M_WEAK_PASSWORD" => new ArgumentException(
-            string.IsNullOrWhiteSpace(ex.Message) ? "The server rejected the password as too weak." : ex.Message,
+            string.IsNullOrWhiteSpace(ex.ErrorMessage) ? "The server rejected the password as too weak." : ex.ErrorMessage,
             "password", ex),
         "M_FORBIDDEN" when lastSubmittedStage == StageRegistrationToken =>
             new ArgumentException("The registration token is invalid or expired.", "registrationToken", ex),

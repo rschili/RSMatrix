@@ -189,7 +189,8 @@ public class RegistrationTests
             var ex = await Assert.ThrowsAsync<ArgumentException>(() => MatrixClient.CreateAccountWithHttpClientAsync(
                 "https://matrix.example.org", "alice", "123", null, false, null, null, null,
                 NullLogger.Instance, new HttpClient(server, disposeHandler: false), (_, _) => Task.CompletedTask));
-            await Assert.That(ex!.Message).Contains("weak");
+            await Assert.That(ex!.Message).Contains("Password is too weak.");
+            await Assert.That(ex.Message).DoesNotContain("M_WEAK_PASSWORD");
         }
 
         // Captcha-only server

@@ -170,6 +170,11 @@ internal static class OAuthHelper
            || ex.ErrorCode == "M_UNRECOGNIZED"
            || ex.StatusCode is HttpStatusCode.MethodNotAllowed or HttpStatusCode.NotImplemented;
 
+    private static bool IsUnsupportedPasswordLoginError(MatrixResponseException ex)
+        => ex.IsNotFound
+           || ex.ErrorCode is "M_UNRECOGNIZED" or "M_FORBIDDEN"
+           || ex.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.MethodNotAllowed or HttpStatusCode.NotImplemented;
+
     internal static async Task<ServerAuthOptions> GetAuthOptionsAsync(HttpClientParameters http, string server, CancellationToken cancellationToken)
     {
         var baseUri = await SessionLogin.ResolveHomeserverAsync(http, server, cancellationToken).ConfigureAwait(false);
@@ -183,10 +188,10 @@ internal static class OAuthHelper
                 http with { BearerToken = null, TokenRefresher = null },
                 "/_matrix/client/v3/login",
                 cancellationToken: cancellationToken,
-                isExpectedError: static ex => ex.IsNotFound || ex.ErrorCode == "M_UNRECOGNIZED").ConfigureAwait(false);
-            supportsPassword = flows.Flows.Any(f => f.Type == "m.login.password");
+                isExpectedError: IsUnsupportedPasswordLoginError).ConfigureAwait(false);
+            supportsPassword = flows.Flows?.Any(f => f.Type == "m.login.password") == true;
         }
-        catch (MatrixResponseException ex) when (ex.IsNotFound || ex.ErrorCode == "M_UNRECOGNIZED")
+        catch (MatrixResponseException ex) when (IsUnsupportedPasswordLoginError(ex))
         {
             supportsPassword = false;
         }
@@ -464,9 +469,9 @@ internal static class OAuthHelper
     }
 
     /// <summary>
-    /// Refreshes an OAuth 2.0 access token. 5xx errors propagate as transient <see cref="MatrixResponseException"/>
-    /// (preserving the old refresh token); 4xx errors map to <c>M_UNKNOWN_TOKEN</c> with <c>soft_logout: false</c>
-    /// so the session ends cleanly.
+    /// Refreshes an OAuth 2.0 access token. 400 and 401 errors map to <c>M_UNKNOWN_TOKEN</c> with
+    /// <c>soft_logout: false</c> so the session ends cleanly; other errors propagate as transient
+    /// <see cref="MatrixResponseException"/> (preserving the old refresh token).
     /// </summary>
     internal static async Task<(string AccessToken, string? RefreshToken)> RefreshTokenAsync(HttpClientParameters http,
         OAuthSession oauth, string refreshToken, CancellationToken cancellationToken)
@@ -493,7 +498,7 @@ internal static class OAuthHelper
 
         var oauthError = TryParseOAuthError(body);
         var message = FormatOAuthError("OAuth token refresh failed", response.StatusCode, oauthError);
-        if ((int)response.StatusCode >= 400 && (int)response.StatusCode < 500 && response.StatusCode != HttpStatusCode.TooManyRequests)
+        if (response.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.Unauthorized)
         {
             throw new MatrixResponseException("M_UNKNOWN_TOKEN", message, HttpStatusCode.Unauthorized, softLogout: false)
             {

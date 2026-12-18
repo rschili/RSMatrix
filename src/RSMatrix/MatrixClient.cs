@@ -1181,9 +1181,9 @@ public sealed class MatrixClient : IAsyncDisposable
             return await MatrixRetry.ExecuteAsync(http, "Fetching OAuth server metadata",
                 () => OAuthHelper.FetchServerMetadataAsync(http, http.CancellationToken)).ConfigureAwait(false);
         }
-        catch (InvalidOperationException ex)
+        catch (Exception ex) when (ex is InvalidOperationException or MatrixResponseException or HttpRequestException or System.Text.Json.JsonException)
         {
-            http.Logger.LogWarning(ex, "The server's OAuth metadata is unusable, so account management stays in the app.");
+            http.Logger.LogWarning(ex, "Couldn't read the server's OAuth metadata, so account management stays in the app.");
             return null;
         }
     }
