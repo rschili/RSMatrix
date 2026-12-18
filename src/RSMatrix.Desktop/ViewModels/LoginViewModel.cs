@@ -11,13 +11,16 @@ namespace RSMatrix.Desktop.ViewModels;
 
 public enum LoginStep
 {
-    /// <summary>Asks for the homeserver address to discover whether it uses OAuth 2.0 or password login.</summary>
-    Server,
+    /// <summary>Asks for a Matrix ID or server to sign in.</summary>
+    SignIn,
 
-    /// <summary>OAuth 2.0 server: sign in or create an account in the user's browser.</summary>
-    OAuth,
+    /// <summary>Asks which server to create a new account on (defaults to matrix.org).</summary>
+    CreateAccount,
 
-    /// <summary>Legacy password server: user ID and password sign-in form.</summary>
+    /// <summary>OAuth 2.0 server: waiting for the user to finish signing in or creating an account in their browser.</summary>
+    BrowserAuth,
+
+    /// <summary>Legacy password server: username/Matrix ID and password sign-in form.</summary>
     Password,
 
     /// <summary>Legacy password server: create a new account via /register.</summary>
@@ -54,6 +57,8 @@ public sealed partial class RegistrationPolicyItem : ObservableObject
 /// <summary>The sign-in and account creation screen. It goes away once a session is connected.</summary>
 public sealed partial class LoginViewModel : ObservableObject
 {
+    public const string DefaultPublicServer = "matrix.org";
+
     private readonly LocalData _localData;
     private readonly ILoggerFactory _loggerFactory;
     private readonly Action<IChatSession> _onConnected;
@@ -65,8 +70,8 @@ public sealed partial class LoginViewModel : ObservableObject
     private readonly Func<string, bool, string?, string?, string?, Action<Uri>, CancellationToken, Task<IChatSession>> _connectOAuth;
     private readonly Func<MatrixLogin, CancellationToken, Task<IChatSession>> _connectLegacy;
     private readonly Func<MatrixRegistration, CancellationToken, Task<IChatSession>> _registerLegacy;
-    private string? _oauthServerInput;
-    private string? _oauthLoginHint;
+    private string? _explicitServerUrl;
+    private string? _serverDomain;
     private LegacyRegistrationOptions? _legacyRegistration;
 
     public LoginViewModel(LocalData localData, ILoggerFactory loggerFactory, Action<IChatSession> onConnected, Action onSettingsRequested,
@@ -97,49 +102,44 @@ public sealed partial class LoginViewModel : ObservableObject
         var settings = localData.LoadSettings();
         UserId = settings.LastUserId ?? "";
         Homeserver = settings.LastHomeserver ?? "";
-        Server = settings.LastHomeserver ?? ExtractDomain(UserId) ?? "";
-        DeviceName = DefaultDeviceName;
+        Server = PickInitialSignInInput(settings.LastUserId, settings.LastHomeserver);
+        CreateAccountServer = DefaultPublicServer;
     }
 
     public string DefaultDeviceName { get; } = Matrix.DefaultDeviceName.Get();
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsServerStep), nameof(IsOAuthStep), nameof(IsPasswordStep), nameof(IsRegisterStep),
-        nameof(ScreenTitle))]
-    public partial LoginStep Step { get; private set; } = LoginStep.Server;
+    [NotifyPropertyChangedFor(nameof(IsSignInStep), nameof(IsCreateAccountStep), nameof(IsBrowserAuthStep),
+        nameof(IsPasswordStep), nameof(IsRegisterStep), nameof(ScreenTitle))]
+    public partial LoginStep Step { get; private set; } = LoginStep.SignIn;
 
-    public bool IsServerStep => Step == LoginStep.Server;
-    public bool IsOAuthStep => Step == LoginStep.OAuth;
+    public bool IsSignInStep => Step == LoginStep.SignIn;
+    public bool IsCreateAccountStep => Step == LoginStep.CreateAccount;
+    public bool IsBrowserAuthStep => Step == LoginStep.BrowserAuth;
     public bool IsPasswordStep => Step == LoginStep.Password;
     public bool IsRegisterStep => Step == LoginStep.Register;
 
     public string ScreenTitle => Step switch
     {
-        LoginStep.Server => "Connect to Matrix",
-        LoginStep.OAuth when IsWaitingForBrowser && IsCreatingAccount => "Create account",
-        LoginStep.OAuth when IsWaitingForBrowser => "Sign in",
-        LoginStep.OAuth when SupportsAccountCreation => "Sign in or create an account",
+        LoginStep.CreateAccount => "Create account",
+        LoginStep.BrowserAuth when IsCreatingAccount => "Create account",
         LoginStep.Register => "Create account",
         _ => "Sign in",
     };
 
-    /// <summary>Homeserver domain or URL entered on the first step, e.g. "matrix.org" or "https://matrix.example.org".</summary>
+    /// <summary>Matrix ID, server name, or URL entered on the sign-in step.</summary>
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(ContinueCommand))]
     public partial string Server { get; set; }
 
-    /// <summary>The resolved server address shown on the OAuth, Password, and Register steps.</summary>
+    /// <summary>Server name or URL entered on the create-account step.</summary>
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(ContinueCreateAccountCommand))]
+    public partial string CreateAccountServer { get; set; }
+
+    /// <summary>The friendly server name shown on follow-up steps (e.g. "matrix.org" or an explicit custom URL).</summary>
     [ObservableProperty]
     public partial string? ResolvedServerDisplay { get; private set; }
-
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ScreenTitle))]
-    [NotifyCanExecuteChangedFor(nameof(CreateAccountCommand))]
-    public partial bool SupportsAccountCreation { get; private set; }
-
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ScreenTitle))]
-    public partial bool IsWaitingForBrowser { get; private set; }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ScreenTitle), nameof(OAuthWaitingTitle), nameof(OAuthWaitingDescription))]
@@ -152,6 +152,9 @@ public sealed partial class LoginViewModel : ObservableObject
     public string OAuthWaitingDescription => IsCreatingAccount
         ? "You can return here once your browser confirms your new account."
         : "You can return here once your browser confirms the sign-in.";
+
+    public string UserIdLabel => _serverDomain != null ? "Username" : "Matrix ID";
+    public string UserIdPlaceholder => _serverDomain != null ? "alice" : "@alice:example.org";
 
     public bool CanRegisterLegacy => _legacyRegistration != null;
     public bool RequiresRegistrationToken => _legacyRegistration?.RequiresToken == true;
@@ -178,16 +181,12 @@ public sealed partial class LoginViewModel : ObservableObject
     [NotifyCanExecuteChangedFor(nameof(RegisterCommand))]
     public partial string RegistrationToken { get; set; } = "";
 
-    /// <summary>Optional. Without it, the homeserver is looked up from the user ID's domain.</summary>
+    /// <summary>Resolved homeserver URL used for legacy password login and registration.</summary>
     [ObservableProperty]
     public partial string Homeserver { get; set; }
 
     /// <summary>For development: the recovery key is read from and written to this file. Set from the command line.</summary>
     public string? RecoveryKeyFile { get; set; }
-
-    /// <summary>The name other apps show for this login. Empty means <see cref="DefaultDeviceName"/>.</summary>
-    [ObservableProperty]
-    public partial string DeviceName { get; set; }
 
     [ObservableProperty]
     public partial string? ErrorText { get; set; }
@@ -197,17 +196,35 @@ public sealed partial class LoginViewModel : ObservableObject
 
     public bool CanForgotPassword => _onForgotPasswordRequested != null;
 
-    /// <summary>True while checking the server, signing in, creating an account, or resuming the stored session.</summary>
+    /// <summary>True while checking the server, waiting for browser auth, signing in, creating an account, or resuming.</summary>
     [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(ContinueCommand), nameof(SignInCommand), nameof(SignInWithBrowserCommand),
-        nameof(CreateAccountCommand), nameof(RegisterCommand), nameof(ShowRegisterCommand), nameof(ShowSignInCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ContinueCommand), nameof(ContinueCreateAccountCommand), nameof(SignInCommand),
+        nameof(RegisterCommand), nameof(ShowCreateAccountCommand), nameof(BackToSignInCommand),
+        nameof(ShowRegisterCommand), nameof(ShowSignInCommand))]
     public partial bool IsConnecting { get; private set; }
 
     internal void ShowPasswordStep()
     {
         SetLegacyRegistration(null);
         Step = LoginStep.Password;
-        ResolvedServerDisplay = Homeserver.Trim() is { Length: > 0 } hs ? hs : ExtractDomain(UserId);
+        var domain = ExtractDomain(UserId);
+        SetServerDomain(domain);
+        if (Homeserver.Trim() is { Length: > 0 } hs)
+        {
+            _explicitServerUrl = hs.TrimEnd('/');
+            ResolvedServerDisplay = _explicitServerUrl;
+        }
+        else
+        {
+            ResolvedServerDisplay = domain;
+        }
+    }
+
+    private void SetServerDomain(string? domain)
+    {
+        _serverDomain = domain;
+        OnPropertyChanged(nameof(UserIdLabel));
+        OnPropertyChanged(nameof(UserIdPlaceholder));
     }
 
     private void SetLegacyRegistration(LegacyRegistrationOptions? options)
@@ -233,47 +250,44 @@ public sealed partial class LoginViewModel : ObservableObject
     {
         ErrorText = null;
         NoticeMessage = null;
-        var input = Server.Trim();
-        string serverToCheck;
-        string? loginHint = null;
 
-        // If the user typed a full Matrix user ID like @alice:matrix.org, extract its server domain and remember the ID.
-        if (input.StartsWith('@') && input.Contains(':'))
+        if (!TryParseSignInInput(Server, out var parsed, out var parseError))
         {
-            var domain = ExtractDomain(input);
-            if (string.IsNullOrWhiteSpace(domain))
-            {
-                ErrorText = "Enter a homeserver address like matrix.org.";
-                return;
-            }
-            serverToCheck = domain;
-            UserId = input;
-            loginHint = $"mxid:{input}";
-        }
-        else
-        {
-            serverToCheck = input;
+            ErrorText = parseError;
+            return;
         }
 
         IsConnecting = true;
         try
         {
-            var options = await _getAuthOptions(serverToCheck, cancellationToken);
+            var options = await _getAuthOptions(parsed.ServerToCheck, cancellationToken);
             var resolved = options.Homeserver.AbsoluteUri.TrimEnd('/');
-            ResolvedServerDisplay = resolved;
-            SupportsAccountCreation = options.SupportsBrowserAccountCreation;
+            ResolvedServerDisplay = parsed.DisplayServer;
+            _explicitServerUrl = parsed.ExplicitServerUrl;
 
             if (options.SupportsBrowserLogin)
             {
                 SetLegacyRegistration(null);
-                _oauthServerInput = resolved;
-                _oauthLoginHint = loginHint;
-                Step = LoginStep.OAuth;
+                await RunOAuthAsync(resolved, register: false, parsed.LoginHint, parsed.ExplicitServerUrl,
+                    returnStep: LoginStep.SignIn, cancellationToken);
             }
             else if (options.SupportsPasswordLogin)
             {
+                var previousHomeserver = Homeserver.TrimEnd('/');
                 Homeserver = resolved;
+                SetServerDomain(parsed.ServerDomain);
                 SetLegacyRegistration(options.LegacyRegistration);
+                if (parsed.UserId != null)
+                    UserId = parsed.UserId;
+                else if (parsed.ServerDomain != null)
+                {
+                    if (!string.Equals(ExtractDomain(UserId), parsed.ServerDomain, StringComparison.OrdinalIgnoreCase))
+                        UserId = "";
+                }
+                else if (!string.Equals(previousHomeserver, parsed.ExplicitServerUrl, StringComparison.OrdinalIgnoreCase))
+                {
+                    UserId = "";
+                }
                 Step = LoginStep.Password;
             }
             else
@@ -284,21 +298,140 @@ public sealed partial class LoginViewModel : ObservableObject
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
+            Step = LoginStep.SignIn;
         }
         catch (Exception ex)
         {
+            Step = LoginStep.SignIn;
             ErrorText = ex.Message;
         }
         finally
         {
+            IsCreatingAccount = false;
             IsConnecting = false;
         }
+    }
+
+    private bool CanShowCreateAccount() => !IsConnecting;
+
+    [RelayCommand(CanExecute = nameof(CanShowCreateAccount))]
+    private void ShowCreateAccount()
+    {
+        ErrorText = null;
+        NoticeMessage = null;
+        CreateAccountServer = SuggestCreateAccountServer(Server);
+        Step = LoginStep.CreateAccount;
+    }
+
+    private bool CanBackToSignIn() => !IsConnecting;
+
+    [RelayCommand(CanExecute = nameof(CanBackToSignIn))]
+    private void BackToSignIn()
+    {
+        ErrorText = null;
+        NoticeMessage = null;
+        Step = LoginStep.SignIn;
+    }
+
+    private bool CanContinueCreateAccount() => !string.IsNullOrWhiteSpace(CreateAccountServer) && !IsConnecting;
+
+    [RelayCommand(CanExecute = nameof(CanContinueCreateAccount), IncludeCancelCommand = true)]
+    private async Task ContinueCreateAccountAsync(CancellationToken cancellationToken)
+    {
+        ErrorText = null;
+        NoticeMessage = null;
+
+        if (!TryParseCreateAccountServer(CreateAccountServer, out var parsed, out var parseError))
+        {
+            ErrorText = parseError;
+            return;
+        }
+
+        IsConnecting = true;
+        try
+        {
+            var options = await _getAuthOptions(parsed.ServerToCheck, cancellationToken);
+            var resolved = options.Homeserver.AbsoluteUri.TrimEnd('/');
+            ResolvedServerDisplay = parsed.DisplayServer;
+            _explicitServerUrl = parsed.ExplicitServerUrl;
+
+            if (options.SupportsBrowserLogin)
+            {
+                SetLegacyRegistration(null);
+                if (!options.SupportsBrowserAccountCreation)
+                {
+                    ErrorText = "This server doesn't allow creating new accounts.";
+                    return;
+                }
+                await RunOAuthAsync(resolved, register: true, loginHint: null, parsed.ExplicitServerUrl,
+                    returnStep: LoginStep.CreateAccount, cancellationToken);
+            }
+            else if (options.SupportsPasswordLogin)
+            {
+                Homeserver = resolved;
+                SetServerDomain(parsed.ServerDomain);
+                if (options.LegacyRegistration == null)
+                {
+                    SetLegacyRegistration(null);
+                    ErrorText = "This server doesn't allow creating new accounts.";
+                    return;
+                }
+                SetLegacyRegistration(options.LegacyRegistration);
+                Password = "";
+                ConfirmPassword = "";
+                RegistrationToken = "";
+                Step = LoginStep.Register;
+            }
+            else
+            {
+                SetLegacyRegistration(null);
+                ErrorText = "This server doesn't support browser or password sign-in.";
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            Step = LoginStep.CreateAccount;
+        }
+        catch (Exception ex)
+        {
+            Step = LoginStep.CreateAccount;
+            ErrorText = ex.Message;
+        }
+        finally
+        {
+            IsCreatingAccount = false;
+            IsConnecting = false;
+        }
+    }
+
+    private async Task RunOAuthAsync(string resolvedServer, bool register, string? loginHint,
+        string? explicitServerUrl, LoginStep returnStep, CancellationToken cancellationToken)
+    {
+        if (_openBrowser == null)
+        {
+            Step = returnStep;
+            ErrorText = "Browser sign-in isn't available in this environment.";
+            return;
+        }
+        IsCreatingAccount = register;
+        var session = await _connectOAuth(resolvedServer, register, loginHint, DefaultDeviceName,
+            RecoveryKeyFile, uri =>
+            {
+                Step = LoginStep.BrowserAuth;
+                _openBrowser(uri);
+            }, cancellationToken);
+        var settings = _localData.LoadSettings();
+        settings.LastUserId = session.CurrentUser.UserId;
+        settings.LastHomeserver = explicitServerUrl;
+        _localData.SaveSettings(settings);
+        _onConnected(session);
     }
 
     [RelayCommand]
     private void ChangeServer()
     {
         Cancel();
+        var returnToCreateAccount = Step == LoginStep.Register;
         ErrorText = null;
         NoticeMessage = null;
         UserId = "";
@@ -307,8 +440,9 @@ public sealed partial class LoginViewModel : ObservableObject
         RegisterUsername = "";
         RegistrationToken = "";
         IsCreatingAccount = false;
+        SetServerDomain(null);
         SetLegacyRegistration(null);
-        Step = LoginStep.Server;
+        Step = returnToCreateAccount ? LoginStep.CreateAccount : LoginStep.SignIn;
     }
 
     private bool CanShowRegister() => CanRegisterLegacy && !IsConnecting;
@@ -339,59 +473,6 @@ public sealed partial class LoginViewModel : ObservableObject
         Step = LoginStep.Password;
     }
 
-    private bool CanBrowserSignIn() => !IsConnecting;
-    private bool CanCreateAccount() => SupportsAccountCreation && !IsConnecting;
-
-    [RelayCommand(CanExecute = nameof(CanBrowserSignIn), IncludeCancelCommand = true)]
-    private Task SignInWithBrowserAsync(CancellationToken cancellationToken)
-        => ConnectOAuthAsync(register: false, cancellationToken);
-
-    [RelayCommand(CanExecute = nameof(CanCreateAccount), IncludeCancelCommand = true)]
-    private Task CreateAccountAsync(CancellationToken cancellationToken)
-        => ConnectOAuthAsync(register: true, cancellationToken);
-
-    private async Task ConnectOAuthAsync(bool register, CancellationToken cancellationToken)
-    {
-        if (_openBrowser == null)
-        {
-            ErrorText = "Browser sign-in isn't available in this environment.";
-            return;
-        }
-        ErrorText = null;
-        NoticeMessage = null;
-        IsCreatingAccount = register;
-        var server = _oauthServerInput ?? Server.Trim();
-        var loginName = DeviceName.Trim() is { Length: > 0 } name ? name : DefaultDeviceName;
-        IsConnecting = true;
-        try
-        {
-            var session = await _connectOAuth(server, register, register ? null : _oauthLoginHint, loginName,
-                RecoveryKeyFile, uri =>
-                {
-                    IsWaitingForBrowser = true;
-                    _openBrowser(uri);
-                }, cancellationToken);
-            var settings = _localData.LoadSettings();
-            settings.LastUserId = session.CurrentUser.UserId;
-            settings.LastHomeserver = server;
-            _localData.SaveSettings(settings);
-            _onConnected(session);
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-        }
-        catch (Exception ex)
-        {
-            ErrorText = ex.Message;
-        }
-        finally
-        {
-            IsWaitingForBrowser = false;
-            IsCreatingAccount = false;
-            IsConnecting = false;
-        }
-    }
-
     private bool CanSignIn() => !string.IsNullOrWhiteSpace(UserId) && !string.IsNullOrEmpty(Password) && !IsConnecting;
 
     [RelayCommand(CanExecute = nameof(CanSignIn), IncludeCancelCommand = true)]
@@ -399,10 +480,10 @@ public sealed partial class LoginViewModel : ObservableObject
     {
         ErrorText = null;
         NoticeMessage = null;
-        var userId = NormalizeUserId(UserId);
+        var userId = ResolveLoginUserId(UserId, _serverDomain);
         if (!userId.StartsWith('@') || !userId.Contains(':'))
         {
-            ErrorText = "Enter the full user ID, like @alice:example.org.";
+            ErrorText = "Enter your full Matrix ID, like @alice:example.org.";
             return;
         }
         UserId = userId;
@@ -415,12 +496,8 @@ public sealed partial class LoginViewModel : ObservableObject
             return;
         }
 
-        var settings = _localData.LoadSettings();
-        settings.LastUserId = userId;
-        settings.LastHomeserver = homeserver?.ToString();
-        _localData.SaveSettings(settings);
-        var loginName = DeviceName.Trim() is { Length: > 0 } name ? name : DefaultDeviceName;
-        await ConnectAsync(new MatrixLogin(userId, Password, homeserver, RecoveryKeyFile, loginName), cancellationToken);
+        await ConnectAsync(new MatrixLogin(userId, Password, homeserver, RecoveryKeyFile, DefaultDeviceName),
+            saveLastHomeserver: true, cancellationToken);
     }
 
     private bool CanRegister() =>
@@ -449,8 +526,7 @@ public sealed partial class LoginViewModel : ObservableObject
             ErrorText = "The passwords don't match.";
             return;
         }
-        var server = Homeserver.Trim() is { Length: > 0 } hs ? hs : Server.Trim();
-        var loginName = DeviceName.Trim() is { Length: > 0 } name ? name : DefaultDeviceName;
+        var server = Homeserver.Trim() is { Length: > 0 } hs ? hs : CreateAccountServer.Trim();
         var token = RequiresRegistrationToken ? RegistrationToken.Trim() : null;
         var acceptTerms = HasRegistrationPolicies;
 
@@ -458,11 +534,11 @@ public sealed partial class LoginViewModel : ObservableObject
         try
         {
             var session = await _registerLegacy(
-                new MatrixRegistration(server, username, Password, token, acceptTerms, RecoveryKeyFile, loginName),
+                new MatrixRegistration(server, username, Password, token, acceptTerms, RecoveryKeyFile, DefaultDeviceName),
                 cancellationToken);
             var settings = _localData.LoadSettings();
             settings.LastUserId = session.CurrentUser.UserId;
-            settings.LastHomeserver = server;
+            settings.LastHomeserver = _explicitServerUrl;
             _localData.SaveSettings(settings);
             Password = "";
             ConfirmPassword = "";
@@ -502,13 +578,24 @@ public sealed partial class LoginViewModel : ObservableObject
 
     [RelayCommand(IncludeCancelCommand = true)]
     private Task ResumeAsync(CancellationToken cancellationToken)
-        => ConnectAsync(new MatrixLogin(NormalizeUserId(UserId), null, null, RecoveryKeyFile), cancellationToken);
+        => ConnectAsync(new MatrixLogin(NormalizeUserId(UserId), null, null, RecoveryKeyFile),
+            saveLastHomeserver: false, cancellationToken);
 
     /// <summary>Trims the input and adds the "@" if only that is missing, as in "alice:example.org".</summary>
     internal static string NormalizeUserId(string input)
     {
         var userId = input.Trim();
         return userId.Contains(':') && !userId.StartsWith('@') ? "@" + userId : userId;
+    }
+
+    internal static string ResolveLoginUserId(string input, string? serverDomain)
+    {
+        var trimmed = input.Trim();
+        if (trimmed.Contains(':'))
+            return NormalizeUserId(trimmed);
+        if (!string.IsNullOrWhiteSpace(serverDomain) && !string.IsNullOrWhiteSpace(trimmed) && !trimmed.StartsWith('@'))
+            return $"@{trimmed}:{serverDomain}";
+        return trimmed;
     }
 
     internal static string? ExtractDomain(string userId)
@@ -518,7 +605,181 @@ public sealed partial class LoginViewModel : ObservableObject
         return colon >= 0 && colon + 1 < trimmed.Length ? trimmed[(colon + 1)..] : null;
     }
 
-    private async Task ConnectAsync(MatrixLogin login, CancellationToken cancellationToken)
+    internal static string PickInitialSignInInput(string? lastUserId, string? lastHomeserver)
+    {
+        var userId = lastUserId?.Trim();
+        var homeserver = lastHomeserver?.Trim();
+        if (!string.IsNullOrEmpty(homeserver) &&
+            (string.IsNullOrEmpty(userId) || NeedsExplicitHomeserverUrl(homeserver)))
+        {
+            return homeserver;
+        }
+        if (!string.IsNullOrEmpty(userId))
+            return userId;
+        return homeserver ?? "";
+    }
+
+    private static bool NeedsExplicitHomeserverUrl(string homeserver)
+        => Uri.TryCreate(homeserver, UriKind.Absolute, out var uri) &&
+           (uri.Scheme == Uri.UriSchemeHttp || !uri.IsDefaultPort);
+
+    internal static string SuggestCreateAccountServer(string signInInput)
+    {
+        var trimmed = signInInput.Trim();
+        if (string.IsNullOrEmpty(trimmed))
+            return DefaultPublicServer;
+        if (trimmed.Contains("://", StringComparison.Ordinal) || TryParseHostPort(trimmed, out _))
+            return trimmed;
+        if (trimmed.StartsWith('@') || trimmed.Contains(':'))
+            return ExtractDomain(trimmed) is { Length: > 0 } domain ? domain : DefaultPublicServer;
+        return trimmed;
+    }
+
+    internal sealed record ParsedServerInput(string ServerToCheck, string DisplayServer, string? ExplicitServerUrl,
+        string? ServerDomain, string? UserId, string? LoginHint);
+
+    internal static bool TryParseSignInInput(string rawInput, out ParsedServerInput parsed, out string? error)
+    {
+        parsed = null!;
+        error = null;
+        var input = rawInput.Trim();
+        if (string.IsNullOrEmpty(input))
+        {
+            error = "Enter your Matrix ID or a server name like matrix.org.";
+            return false;
+        }
+
+        if (input.Contains("://", StringComparison.Ordinal))
+        {
+            if (!Uri.TryCreate(input, UriKind.Absolute, out var explicitUri) ||
+                explicitUri.Scheme is not ("http" or "https"))
+            {
+                error = "Enter a valid http or https server URL.";
+                return false;
+            }
+            var normalizedUrl = explicitUri.AbsoluteUri.TrimEnd('/');
+            parsed = new ParsedServerInput(normalizedUrl, normalizedUrl, normalizedUrl, null, null, null);
+            return true;
+        }
+
+        if (input.Any(char.IsWhiteSpace))
+        {
+            error = "Enter a Matrix ID like @alice:matrix.org, or a server name like matrix.org.";
+            return false;
+        }
+
+        if (input.StartsWith('@'))
+        {
+            var colon = input.IndexOf(':');
+            if (colon <= 1 || colon + 1 >= input.Length || input.Contains('/'))
+            {
+                error = "Enter a Matrix ID like @alice:matrix.org, or a server name like matrix.org.";
+                return false;
+            }
+            var domain = input[(colon + 1)..];
+            parsed = new ParsedServerInput(domain, domain, null, domain, input, $"mxid:{input}");
+            return true;
+        }
+
+        if (TryParseHostPort(input, out var httpsUrl))
+        {
+            parsed = new ParsedServerInput(httpsUrl, httpsUrl, httpsUrl, null, null, null);
+            return true;
+        }
+
+        if (input.Contains(':'))
+        {
+            var colon = input.IndexOf(':');
+            if (colon == 0 || colon + 1 >= input.Length || input.Contains('/'))
+            {
+                error = "Enter a Matrix ID like @alice:matrix.org, or a server name like matrix.org.";
+                return false;
+            }
+            var userId = "@" + input;
+            var domain = input[(colon + 1)..];
+            parsed = new ParsedServerInput(domain, domain, null, domain, userId, $"mxid:{userId}");
+            return true;
+        }
+
+        if (input.Contains('/'))
+        {
+            error = "Enter a server name like matrix.org, or a full URL starting with https://.";
+            return false;
+        }
+
+        parsed = new ParsedServerInput(input, input, null, input, null, null);
+        return true;
+    }
+
+    internal static bool TryParseCreateAccountServer(string rawInput, out ParsedServerInput parsed, out string? error)
+    {
+        parsed = null!;
+        error = null;
+        var input = rawInput.Trim();
+        if (string.IsNullOrEmpty(input))
+        {
+            error = "Enter a server name like matrix.org.";
+            return false;
+        }
+        if (input.StartsWith('@'))
+        {
+            error = "Enter a server name like matrix.org, without a username.";
+            return false;
+        }
+        if (input.Contains("://", StringComparison.Ordinal))
+        {
+            if (!Uri.TryCreate(input, UriKind.Absolute, out var explicitUri) ||
+                explicitUri.Scheme is not ("http" or "https"))
+            {
+                error = "Enter a valid http or https server URL.";
+                return false;
+            }
+            var normalizedUrl = explicitUri.AbsoluteUri.TrimEnd('/');
+            parsed = new ParsedServerInput(normalizedUrl, normalizedUrl, normalizedUrl, null, null, null);
+            return true;
+        }
+        if (input.Any(char.IsWhiteSpace))
+        {
+            error = "Enter a server name like matrix.org.";
+            return false;
+        }
+        if (TryParseHostPort(input, out var httpsUrl))
+        {
+            parsed = new ParsedServerInput(httpsUrl, httpsUrl, httpsUrl, null, null, null);
+            return true;
+        }
+        if (input.Contains(':') || input.Contains('/'))
+        {
+            error = "Enter a server name like matrix.org, or a full URL starting with https://.";
+            return false;
+        }
+        parsed = new ParsedServerInput(input, input, null, input, null, null);
+        return true;
+    }
+
+    private static bool TryParseHostPort(string input, out string httpsUrl)
+    {
+        httpsUrl = "";
+        if (input.Contains('/') || input.Contains('@'))
+            return false;
+        var colon = input.IndexOf(':');
+        if (colon <= 0 || colon != input.LastIndexOf(':') || colon + 1 >= input.Length)
+            return false;
+        var portSpan = input.AsSpan(colon + 1);
+        foreach (var ch in portSpan)
+        {
+            if (ch is < '0' or > '9')
+                return false;
+        }
+        if (!ushort.TryParse(portSpan, out var port) || port == 0)
+            return false;
+        if (!Uri.TryCreate($"https://{input}", UriKind.Absolute, out var uri))
+            return false;
+        httpsUrl = uri.AbsoluteUri.TrimEnd('/');
+        return true;
+    }
+
+    private async Task ConnectAsync(MatrixLogin login, bool saveLastHomeserver, CancellationToken cancellationToken)
     {
         IsConnecting = true;
         try
@@ -527,6 +788,8 @@ public sealed partial class LoginViewModel : ObservableObject
             // The server may spell the user ID differently, and the stored session is kept under its spelling.
             var settings = _localData.LoadSettings();
             settings.LastUserId = session.CurrentUser.UserId;
+            if (saveLastHomeserver)
+                settings.LastHomeserver = _explicitServerUrl;
             _localData.SaveSettings(settings);
             Password = "";
             _onConnected(session);
@@ -569,16 +832,14 @@ public sealed partial class LoginViewModel : ObservableObject
         NoticeMessage = "Your password was reset. Sign in with your new password.";
     }
 
-    /// <summary>Stops a running server check, sign-in, account creation, or resume.</summary>
+    /// <summary>Stops a running server check, browser auth, sign-in, account creation, or resume.</summary>
     [RelayCommand]
     private void Cancel()
     {
         if (ContinueCommand.IsRunning)
             ContinueCommand.Cancel();
-        if (SignInWithBrowserCommand.IsRunning)
-            SignInWithBrowserCommand.Cancel();
-        if (CreateAccountCommand.IsRunning)
-            CreateAccountCommand.Cancel();
+        if (ContinueCreateAccountCommand.IsRunning)
+            ContinueCreateAccountCommand.Cancel();
         if (SignInCommand.IsRunning)
             SignInCommand.Cancel();
         if (RegisterCommand.IsRunning)

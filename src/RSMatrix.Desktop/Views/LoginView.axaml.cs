@@ -45,10 +45,10 @@ public partial class LoginView : UserControl
         {
             if (_viewModel == null)
                 return;
-            if (_viewModel.IsServerStep)
-                ServerBox.Focus();
-            else if (_viewModel.IsOAuthStep)
-                BrowserSignInButton.Focus();
+            if (_viewModel.IsSignInStep)
+                SignInInputBox.Focus();
+            else if (_viewModel.IsCreateAccountStep)
+                CreateAccountServerBox.Focus();
             else if (_viewModel.IsPasswordStep)
             {
                 if (string.IsNullOrEmpty(UserIdBox.Text))
@@ -66,16 +66,24 @@ public partial class LoginView : UserControl
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
-        if (e.Key != Key.Enter || _viewModel == null)
+        if (_viewModel == null)
             return;
-        if (_viewModel.IsServerStep && _viewModel.ContinueCommand.CanExecute(null))
+        if (e.Key == Key.Escape && _viewModel.IsBrowserAuthStep)
+        {
+            _viewModel.CancelCommand.Execute(null);
+            e.Handled = true;
+            return;
+        }
+        if (e.Key != Key.Enter)
+            return;
+        if (_viewModel.IsSignInStep && _viewModel.ContinueCommand.CanExecute(null))
         {
             _viewModel.ContinueCommand.Execute(null);
             e.Handled = true;
         }
-        else if (_viewModel.IsOAuthStep && !_viewModel.IsWaitingForBrowser && _viewModel.SignInWithBrowserCommand.CanExecute(null))
+        else if (_viewModel.IsCreateAccountStep && _viewModel.ContinueCreateAccountCommand.CanExecute(null))
         {
-            _viewModel.SignInWithBrowserCommand.Execute(null);
+            _viewModel.ContinueCreateAccountCommand.Execute(null);
             e.Handled = true;
         }
         else if (_viewModel.IsPasswordStep && _viewModel.SignInCommand.CanExecute(null))

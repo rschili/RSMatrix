@@ -21,6 +21,60 @@ public class LoginTests
     }
 
     [Test]
+    [Arguments("alice", "example.org", "@alice:example.org")]
+    [Arguments("@alice:example.org", "example.org", "@alice:example.org")]
+    [Arguments("alice:other.org", "example.org", "@alice:other.org")]
+    [Arguments("alice", null, "alice")]
+    public async Task ResolveLoginUserId_CombinesPlainUsernameWithKnownServerDomain(string input, string? domain, string expected)
+    {
+        await Assert.That(LoginViewModel.ResolveLoginUserId(input, domain)).IsEqualTo(expected);
+    }
+
+    [Test]
+    [Arguments("@alice:matrix.org", "matrix.org", "matrix.org", null, "matrix.org", "@alice:matrix.org", "mxid:@alice:matrix.org")]
+    [Arguments("alice:matrix.org", "matrix.org", "matrix.org", null, "matrix.org", "@alice:matrix.org", "mxid:@alice:matrix.org")]
+    [Arguments("matrix.org", "matrix.org", "matrix.org", null, "matrix.org", null, null)]
+    [Arguments("matrix.example.org:8448", "https://matrix.example.org:8448", "https://matrix.example.org:8448", "https://matrix.example.org:8448", null, null, null)]
+    [Arguments("http://127.0.0.1:8009/", "http://127.0.0.1:8009", "http://127.0.0.1:8009", "http://127.0.0.1:8009", null, null, null)]
+    [Arguments("https://matrix.example.org:8448/", "https://matrix.example.org:8448", "https://matrix.example.org:8448", "https://matrix.example.org:8448", null, null, null)]
+    public async Task TryParseSignInInput_HandlesMatrixIdsDomainsAndPorts(string input, string serverToCheck,
+        string displayServer, string? explicitUrl, string? domain, string? userId, string? loginHint)
+    {
+        var ok = LoginViewModel.TryParseSignInInput(input, out var parsed, out var error);
+        await Assert.That(ok).IsTrue();
+        await Assert.That(error).IsNull();
+        await Assert.That(parsed.ServerToCheck).IsEqualTo(serverToCheck);
+        await Assert.That(parsed.DisplayServer).IsEqualTo(displayServer);
+        await Assert.That(parsed.ExplicitServerUrl).IsEqualTo(explicitUrl);
+        await Assert.That(parsed.ServerDomain).IsEqualTo(domain);
+        await Assert.That(parsed.UserId).IsEqualTo(userId);
+        await Assert.That(parsed.LoginHint).IsEqualTo(loginHint);
+    }
+
+    [Test]
+    [Arguments("@alice:matrix.org", null, "@alice:matrix.org")]
+    [Arguments("@alice:matrix.org", "https://matrix-client.matrix.org", "@alice:matrix.org")]
+    [Arguments("@alice:localhost", "http://127.0.0.1:8009", "http://127.0.0.1:8009")]
+    [Arguments("@alice:example.org", "https://matrix.example.org:8448", "https://matrix.example.org:8448")]
+    [Arguments(null, "https://matrix.example.org", "https://matrix.example.org")]
+    [Arguments(null, null, "")]
+    public async Task PickInitialSignInInput_PrefersUserIdUnlessCustomUrlNeeded(string? userId, string? homeserver, string expected)
+    {
+        await Assert.That(LoginViewModel.PickInitialSignInInput(userId, homeserver)).IsEqualTo(expected);
+    }
+
+    [Test]
+    [Arguments("", "matrix.org")]
+    [Arguments("@alice:community.org", "community.org")]
+    [Arguments("community.org", "community.org")]
+    [Arguments("http://127.0.0.1:8009", "http://127.0.0.1:8009")]
+    [Arguments("matrix.example.org:8448", "matrix.example.org:8448")]
+    public async Task SuggestCreateAccountServer_DefaultsToMatrixOrgOrCarriesServerOver(string signInInput, string expected)
+    {
+        await Assert.That(LoginViewModel.SuggestCreateAccountServer(signInInput)).IsEqualTo(expected);
+    }
+
+    [Test]
     [Arguments("ID=fedora\nNAME=\"Fedora Linux\"\nVERSION_ID=45", "Fedora Linux")]
     [Arguments("NAME=Ubuntu\n", "Ubuntu")]
     [Arguments("NAME=\"\"\n", null)]
@@ -103,7 +157,7 @@ public class LoginTests
     }
 
     [Test]
-    public async Task ServerDiscovery_PrefersOAuth_AndConnectsViaBrowser()
+    public async Task SignIn_PrefersOAuth_AndLaunchesBrowserDirectlyWithoutIntermediateStep()
     {
         var dir = Path.Combine(Path.GetTempPath(), $"rsmatrix-desktop-login-{Guid.NewGuid():N}");
         try
@@ -116,7 +170,7 @@ public class LoginTests
             var vm = new LoginViewModel(localData, NullLoggerFactory.Instance, s => connected = s, () => { }, () => { },
                 openBrowser: uri => opened.Add(uri),
                 getAuthOptions: (server, _) => Task.FromResult(new ServerAuthOptions(
-                    new Uri("https://matrix.example.org"),
+                    new Uri("https://matrix-client.example.org"),
                     SupportsBrowserLogin: true,
                     SupportsBrowserAccountCreation: true,
                     SupportsDeviceLogin: false,
@@ -129,28 +183,26 @@ public class LoginTests
                     return Task.FromResult<IChatSession>(new TestChatSession());
                 });
 
-            await Assert.That(vm.IsServerStep).IsTrue();
-            vm.Server = "@alice:matrix.example.org";
+            await Assert.That(vm.IsSignInStep).IsTrue();
+            await Assert.That(vm.ScreenTitle).IsEqualTo("Sign in");
+            vm.Server = "@alice:example.org";
             await vm.ContinueCommand.ExecuteAsync(null);
-
-            await Assert.That(vm.IsOAuthStep).IsTrue();
-            await Assert.That(vm.SupportsAccountCreation).IsTrue();
-
-            await vm.SignInWithBrowserCommand.ExecuteAsync(null);
 
             await Assert.That(connected).IsNotNull();
+            await Assert.That(vm.ResolvedServerDisplay).IsEqualTo("example.org");
             await Assert.That(opened).IsEquivalentTo([new Uri("https://auth.example.org/authorize?state=1")]);
-            await Assert.That(oauthCall).IsEqualTo(("https://matrix.example.org", false, "mxid:@alice:matrix.example.org"));
-            await Assert.That(localData.LoadSettings().LastUserId).IsEqualTo("@me:example.org");
+            await Assert.That(oauthCall).IsEqualTo(("https://matrix-client.example.org", false, "mxid:@alice:example.org"));
+            var saved = localData.LoadSettings();
+            await Assert.That(saved.LastUserId).IsEqualTo("@me:example.org");
+            await Assert.That(saved.LastHomeserver).IsNull();
 
-            // Create account sends register: true without loginHint, and ChangeServer clears stale UserId.
-            vm.ChangeServerCommand.Execute(null);
-            await Assert.That(vm.IsServerStep).IsTrue();
-            await Assert.That(vm.UserId).IsEqualTo("");
-            vm.Server = "matrix.example.org";
-            await vm.ContinueCommand.ExecuteAsync(null);
-            await vm.CreateAccountCommand.ExecuteAsync(null);
-            await Assert.That(oauthCall).IsEqualTo(("https://matrix.example.org", true, null));
+            // Create account defaults to the domain from SignIn and sends register: true without loginHint.
+            vm.ShowCreateAccountCommand.Execute(null);
+            await Assert.That(vm.IsCreateAccountStep).IsTrue();
+            await Assert.That(vm.ScreenTitle).IsEqualTo("Create account");
+            await Assert.That(vm.CreateAccountServer).IsEqualTo("example.org");
+            await vm.ContinueCreateAccountCommand.ExecuteAsync(null);
+            await Assert.That(oauthCall).IsEqualTo(("https://matrix-client.example.org", true, null));
         }
         finally
         {
@@ -160,25 +212,101 @@ public class LoginTests
     }
 
     [Test]
-    public async Task ServerDiscovery_RoutesLegacyServersToPassword_AndRejectsUnsupportedServers()
+    public async Task SignIn_ExplicitUrlWithPort_SavesLastHomeserver_AndReturnsToStepOnCancel()
     {
         var dir = Path.Combine(Path.GetTempPath(), $"rsmatrix-desktop-login-{Guid.NewGuid():N}");
         try
         {
             var localData = new LocalData(dir);
+            var browserGate = new TaskCompletionSource<IChatSession>();
+            string? checkedServer = null;
+
+            var vm = new LoginViewModel(localData, NullLoggerFactory.Instance, _ => { }, () => { }, () => { },
+                openBrowser: _ => { },
+                getAuthOptions: (server, _) =>
+                {
+                    checkedServer = server;
+                    return Task.FromResult(new ServerAuthOptions(
+                        new Uri(server),
+                        SupportsBrowserLogin: true,
+                        SupportsBrowserAccountCreation: false,
+                        SupportsDeviceLogin: false,
+                        SupportsPasswordLogin: false,
+                        LegacyRegistration: null));
+                },
+                connectOAuth: (_, _, _, _, _, open, ct) =>
+                {
+                    open(new Uri("http://127.0.0.1:8089/authorize"));
+                    return browserGate.Task.WaitAsync(ct);
+                });
+
+            vm.Server = "http://127.0.0.1:8009";
+            var runTask = vm.ContinueCommand.ExecuteAsync(null);
+            await Assert.That(vm.IsBrowserAuthStep).IsTrue();
+            await Assert.That(vm.ResolvedServerDisplay).IsEqualTo("http://127.0.0.1:8009");
+            await Assert.That(checkedServer).IsEqualTo("http://127.0.0.1:8009");
+
+            // Cancelling while waiting for browser returns cleanly to SignIn without an error.
+            vm.CancelCommand.Execute(null);
+            await runTask;
+            await Assert.That(vm.IsSignInStep).IsTrue();
+            await Assert.That(vm.ErrorText).IsNull();
+
+            // Completing OAuth with an explicit URL persists LastHomeserver for next startup.
+            browserGate = new TaskCompletionSource<IChatSession>();
+            browserGate.SetResult(new TestChatSession());
+            await vm.ContinueCommand.ExecuteAsync(null);
+            await Assert.That(localData.LoadSettings().LastHomeserver).IsEqualTo("http://127.0.0.1:8009");
+
+            // Closed registration on OAuth server stays on CreateAccount with a clear error.
+            vm.ShowCreateAccountCommand.Execute(null);
+            await Assert.That(vm.CreateAccountServer).IsEqualTo("http://127.0.0.1:8009");
+            await vm.ContinueCreateAccountCommand.ExecuteAsync(null);
+            await Assert.That(vm.IsCreateAccountStep).IsTrue();
+            await Assert.That(vm.ErrorText).Contains("doesn't allow creating new accounts");
+        }
+        finally
+        {
+            if (Directory.Exists(dir))
+                Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Test]
+    public async Task ServerDiscovery_RoutesLegacyServersToPassword_AcceptsPlainUsername_AndRejectsUnsupportedServers()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), $"rsmatrix-desktop-login-{Guid.NewGuid():N}");
+        try
+        {
+            var localData = new LocalData(dir);
+            MatrixLogin? submittedLogin = null;
             var legacyVm = new LoginViewModel(localData, NullLoggerFactory.Instance, _ => { }, () => { }, () => { },
                 getAuthOptions: (_, _) => Task.FromResult(new ServerAuthOptions(
-                    new Uri("https://legacy.example.org"),
+                    new Uri("https://matrix.legacy.example.org"),
                     SupportsBrowserLogin: false,
                     SupportsBrowserAccountCreation: false,
                     SupportsDeviceLogin: false,
                     SupportsPasswordLogin: true,
-                    LegacyRegistration: null)));
+                    LegacyRegistration: null)),
+                connectLegacy: (login, _) =>
+                {
+                    submittedLogin = login;
+                    return Task.FromResult<IChatSession>(new TestChatSession());
+                });
 
             legacyVm.Server = "legacy.example.org";
             await legacyVm.ContinueCommand.ExecuteAsync(null);
             await Assert.That(legacyVm.IsPasswordStep).IsTrue();
-            await Assert.That(legacyVm.Homeserver).IsEqualTo("https://legacy.example.org");
+            await Assert.That(legacyVm.ResolvedServerDisplay).IsEqualTo("legacy.example.org");
+            await Assert.That(legacyVm.Homeserver).IsEqualTo("https://matrix.legacy.example.org");
+            await Assert.That(legacyVm.UserIdLabel).IsEqualTo("Username");
+
+            legacyVm.UserId = "alice";
+            legacyVm.Password = "secret";
+            await legacyVm.SignInCommand.ExecuteAsync(null);
+            await Assert.That(submittedLogin).IsNotNull();
+            await Assert.That(submittedLogin!.UserId).IsEqualTo("@alice:legacy.example.org");
+            await Assert.That(localData.LoadSettings().LastHomeserver).IsNull();
 
             var unsupportedVm = new LoginViewModel(localData, NullLoggerFactory.Instance, _ => { }, () => { }, () => { },
                 getAuthOptions: (_, _) => Task.FromResult(new ServerAuthOptions(
@@ -186,7 +314,7 @@ public class LoginTests
 
             unsupportedVm.Server = "closed.example.org";
             await unsupportedVm.ContinueCommand.ExecuteAsync(null);
-            await Assert.That(unsupportedVm.IsServerStep).IsTrue();
+            await Assert.That(unsupportedVm.IsSignInStep).IsTrue();
             await Assert.That(unsupportedVm.ErrorText).Contains("doesn't support");
         }
         finally
@@ -219,19 +347,19 @@ public class LoginTests
                     return browserGate.Task;
                 });
 
-            await Assert.That(vm.ScreenTitle).IsEqualTo("Connect to Matrix");
-            vm.Server = "matrix.example.org";
-            await vm.ContinueCommand.ExecuteAsync(null);
-            await Assert.That(vm.ScreenTitle).IsEqualTo("Sign in or create an account");
+            await Assert.That(vm.ScreenTitle).IsEqualTo("Sign in");
+            vm.ShowCreateAccountCommand.Execute(null);
+            await Assert.That(vm.ScreenTitle).IsEqualTo("Create account");
+            await Assert.That(vm.CreateAccountServer).IsEqualTo("matrix.org");
 
-            var createTask = vm.CreateAccountCommand.ExecuteAsync(null);
-            await Assert.That(vm.IsWaitingForBrowser).IsTrue();
+            var createTask = vm.ContinueCreateAccountCommand.ExecuteAsync(null);
+            await Assert.That(vm.IsBrowserAuthStep).IsTrue();
             await Assert.That(vm.ScreenTitle).IsEqualTo("Create account");
             await Assert.That(vm.OAuthWaitingTitle).Contains("creating your account");
 
             browserGate.SetResult(new TestChatSession());
             await createTask;
-            await Assert.That(vm.IsWaitingForBrowser).IsFalse();
+            await Assert.That(vm.IsCreatingAccount).IsFalse();
         }
         finally
         {
@@ -320,11 +448,42 @@ public class LoginTests
             await Assert.That(vm.ConfirmPassword).IsEqualTo("");
             await Assert.That(vm.RegistrationToken).IsEqualTo("");
             await Assert.That(localData.LoadSettings().LastUserId).IsEqualTo("@me:example.org");
-            await Assert.That(localData.LoadSettings().LastHomeserver).IsEqualTo("https://legacy.example.org");
+            await Assert.That(localData.LoadSettings().LastHomeserver).IsNull();
 
             // Switching back to sign-in clears error and returns to Password step.
             vm.ShowSignInCommand.Execute(null);
             await Assert.That(vm.IsPasswordStep).IsTrue();
+        }
+        finally
+        {
+            if (Directory.Exists(dir))
+                Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Test]
+    public async Task CreateAccount_RoutesDirectlyToLegacyRegistration_WhenServerAllowsIt()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), $"rsmatrix-desktop-login-{Guid.NewGuid():N}");
+        try
+        {
+            var localData = new LocalData(dir);
+            var vm = new LoginViewModel(localData, NullLoggerFactory.Instance, _ => { }, () => { }, () => { },
+                getAuthOptions: (_, _) => Task.FromResult(new ServerAuthOptions(
+                    new Uri("https://matrix.legacy.example.org"),
+                    SupportsBrowserLogin: false,
+                    SupportsBrowserAccountCreation: false,
+                    SupportsDeviceLogin: false,
+                    SupportsPasswordLogin: true,
+                    LegacyRegistration: new LegacyRegistrationOptions(RequiresToken: false, Policies: []))));
+
+            vm.ShowCreateAccountCommand.Execute(null);
+            vm.CreateAccountServer = "legacy.example.org";
+            await vm.ContinueCreateAccountCommand.ExecuteAsync(null);
+
+            await Assert.That(vm.IsRegisterStep).IsTrue();
+            await Assert.That(vm.ResolvedServerDisplay).IsEqualTo("legacy.example.org");
+            await Assert.That(vm.Homeserver).IsEqualTo("https://matrix.legacy.example.org");
         }
         finally
         {

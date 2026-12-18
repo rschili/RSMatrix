@@ -65,6 +65,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
             login.Homeserver = options.Homeserver;
             login.Server = options.Homeserver;
         }
+        else if (options.UserId != null)
+        {
+            login.Server = options.UserId;
+        }
         login.RecoveryKeyFile = options.RecoveryKeyFile;
         if (options.Password != null)
         {

@@ -7,14 +7,14 @@
     <StackPanel Classes="screen">
       <TextBlock Classes="title" Text="{Binding ScreenTitle}" />
 
-      <!-- Step 1: Enter homeserver address to discover auth and registration options -->
-      <StackPanel Spacing="14" IsVisible="{Binding IsServerStep}">
-        <TextBlock Classes="secondary" Text="Enter a Matrix homeserver to sign in or create an account." TextWrapping="Wrap" />
-
+      <!-- Step 1: Enter Matrix ID or server to sign in -->
+      <StackPanel Spacing="14" IsVisible="{Binding IsSignInStep}">
         <StackPanel Spacing="6">
-          <TextBlock Classes="caption secondary" Text="Homeserver" />
-          <TextBox x:Name="ServerBox" Text="{Binding Server}" PlaceholderText="matrix.org or https://matrix.example.org"
+          <TextBlock Classes="caption secondary" Text="Matrix ID or server" />
+          <TextBox x:Name="SignInInputBox" Text="{Binding Server}" PlaceholderText="@alice:matrix.org"
                    IsEnabled="{Binding !IsConnecting}" />
+          <TextBlock Classes="caption secondary" TextWrapping="Wrap"
+                     Text="Enter your Matrix ID, a server name like matrix.org, or a full URL (including a port if needed)." />
         </StackPanel>
 
         <ProgressBar Classes="thin" IsVisible="{Binding IsConnecting}" />
@@ -24,6 +24,11 @@
 
         <TextBlock Classes="error" Text="{Binding ErrorText}" IsVisible="{Binding ErrorText, Converter={x:Static ObjectConverters.IsNotNull}}"
                    TextWrapping="Wrap" />
+
+        <StackPanel Orientation="Horizontal" Spacing="6">
+          <TextBlock Classes="secondary" Text="New to Matrix?" VerticalAlignment="Center" />
+          <Button Classes="link" Content="Create an account" Command="{Binding ShowCreateAccountCommand}" VerticalAlignment="Center" />
+        </StackPanel>
 
         <Grid ColumnDefinitions="*,Auto" Margin="0,6,0,0">
           <StackPanel Orientation="Horizontal" Spacing="16" VerticalAlignment="Center">
@@ -39,32 +44,17 @@
         </Grid>
       </StackPanel>
 
-      <!-- Step 2A: OAuth 2.0 browser sign-in & account creation -->
-      <StackPanel Spacing="14" IsVisible="{Binding IsOAuthStep}">
-        <Grid ColumnDefinitions="*,Auto">
-          <TextBlock Classes="secondary" Text="{Binding ResolvedServerDisplay}" TextTrimming="CharacterEllipsis"
-                     VerticalAlignment="Center" />
-          <Button Grid.Column="1" Classes="link" Content="Change" Command="{Binding ChangeServerCommand}" />
-        </Grid>
+      <!-- Step 1B: Choose a server to create a new account -->
+      <StackPanel Spacing="14" IsVisible="{Binding IsCreateAccountStep}">
+        <TextBlock Classes="secondary" TextWrapping="Wrap"
+                   Text="Choose a server for your new account. matrix.org is the main public server, or enter another server." />
 
-        <StackPanel Spacing="6" IsVisible="{Binding !IsWaitingForBrowser}">
-          <TextBlock Classes="caption secondary" Text="Name of this device (optional)" />
-          <TextBox Text="{Binding DeviceName}" PlaceholderText="{Binding DefaultDeviceName}" MaxLength="100"
-                   IsEnabled="{Binding !IsConnecting}"
-                   ToolTip.Tip="Shown in your list of devices, here and in other apps." />
-        </StackPanel>
-
-        <StackPanel Spacing="10" IsVisible="{Binding !IsWaitingForBrowser}">
-          <Button x:Name="BrowserSignInButton" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Classes="accent"
-                  Content="Sign in with browser…" Command="{Binding SignInWithBrowserCommand}" ToolTip.Tip="Enter" />
-          <Button HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
-                  Content="Create account…" Command="{Binding CreateAccountCommand}"
-                  IsVisible="{Binding SupportsAccountCreation}" />
-        </StackPanel>
-
-        <StackPanel Spacing="10" IsVisible="{Binding IsWaitingForBrowser}">
-          <TextBlock Text="{Binding OAuthWaitingTitle}" TextWrapping="Wrap" />
-          <TextBlock Classes="secondary" Text="{Binding OAuthWaitingDescription}" TextWrapping="Wrap" />
+        <StackPanel Spacing="6">
+          <TextBlock Classes="caption secondary" Text="Server" />
+          <TextBox x:Name="CreateAccountServerBox" Text="{Binding CreateAccountServer}" PlaceholderText="matrix.org"
+                   IsEnabled="{Binding !IsConnecting}" />
+          <TextBlock Classes="caption secondary" TextWrapping="Wrap"
+                     Text="A server name like matrix.org, or a full URL (including a port if needed)." />
         </StackPanel>
 
         <ProgressBar Classes="thin" IsVisible="{Binding IsConnecting}" />
@@ -72,13 +62,43 @@
         <TextBlock Classes="error" Text="{Binding ErrorText}" IsVisible="{Binding ErrorText, Converter={x:Static ObjectConverters.IsNotNull}}"
                    TextWrapping="Wrap" />
 
+        <StackPanel Orientation="Horizontal" Spacing="6">
+          <TextBlock Classes="secondary" Text="Already have an account?" VerticalAlignment="Center" />
+          <Button Classes="link" Content="Sign in" Command="{Binding BackToSignInCommand}" VerticalAlignment="Center" />
+        </StackPanel>
+
+        <Grid ColumnDefinitions="*,Auto" Margin="0,6,0,0">
+          <StackPanel Orientation="Horizontal" Spacing="16" VerticalAlignment="Center">
+            <Button Classes="link" Content="Settings…" Command="{Binding OpenSettingsCommand}" />
+            <Button Classes="link" Content="About…" Command="{Binding OpenAboutCommand}" />
+          </StackPanel>
+          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+            <Button Classes="wide" Content="Cancel" Command="{Binding CancelCommand}"
+                    IsVisible="{Binding IsConnecting}" />
+            <Button Classes="wide accent" Content="Continue"
+                    Command="{Binding ContinueCreateAccountCommand}" ToolTip.Tip="Enter" />
+          </StackPanel>
+        </Grid>
+      </StackPanel>
+
+      <!-- Step 2A: Waiting for OAuth 2.0 browser sign-in or account creation -->
+      <StackPanel Spacing="14" IsVisible="{Binding IsBrowserAuthStep}">
+        <TextBlock Classes="secondary" Text="{Binding ResolvedServerDisplay}" TextTrimming="CharacterEllipsis" />
+
+        <StackPanel Spacing="10">
+          <TextBlock Text="{Binding OAuthWaitingTitle}" TextWrapping="Wrap" />
+          <TextBlock Classes="secondary" Text="{Binding OAuthWaitingDescription}" TextWrapping="Wrap" />
+        </StackPanel>
+
+        <ProgressBar Classes="thin" IsVisible="{Binding IsConnecting}" />
+
         <Grid ColumnDefinitions="*,Auto" Margin="0,6,0,0">
           <StackPanel Orientation="Horizontal" Spacing="16" VerticalAlignment="Center">
             <Button Classes="link" Content="Settings…" Command="{Binding OpenSettingsCommand}" />
             <Button Classes="link" Content="About…" Command="{Binding OpenAboutCommand}" />
           </StackPanel>
           <Button Grid.Column="1" Classes="wide" Content="Cancel"
-                  Command="{Binding CancelCommand}" IsVisible="{Binding IsConnecting}" />
+                  Command="{Binding CancelCommand}" />
         </Grid>
       </StackPanel>
 
@@ -91,8 +111,8 @@
         </Grid>
 
         <StackPanel Spacing="6">
-          <TextBlock Classes="caption secondary" Text="User ID" />
-          <TextBox x:Name="UserIdBox" Text="{Binding UserId}" PlaceholderText="@alice:example.org"
+          <TextBlock Classes="caption secondary" Text="{Binding UserIdLabel}" />
+          <TextBox x:Name="UserIdBox" Text="{Binding UserId}" PlaceholderText="{Binding UserIdPlaceholder}"
                    IsEnabled="{Binding !IsConnecting}" />
         </StackPanel>
 
@@ -104,13 +124,6 @@
           </Grid>
           <TextBox x:Name="PasswordBox" Text="{Binding Password}" PasswordChar="•" RevealPassword="False"
                    IsEnabled="{Binding !IsConnecting}" />
-        </StackPanel>
-
-        <StackPanel Spacing="6">
-          <TextBlock Classes="caption secondary" Text="Name of this device (optional)" />
-          <TextBox Text="{Binding DeviceName}" PlaceholderText="{Binding DefaultDeviceName}" MaxLength="100"
-                   IsEnabled="{Binding !IsConnecting}"
-                   ToolTip.Tip="Shown in your list of devices, here and in other apps." />
         </StackPanel>
 
         <ProgressBar Classes="thin" IsVisible="{Binding IsConnecting}" />
@@ -187,13 +200,6 @@
               </DataTemplate>
             </ItemsControl.ItemTemplate>
           </ItemsControl>
-        </StackPanel>
-
-        <StackPanel Spacing="6">
-          <TextBlock Classes="caption secondary" Text="Name of this device (optional)" />
-          <TextBox Text="{Binding DeviceName}" PlaceholderText="{Binding DefaultDeviceName}" MaxLength="100"
-                   IsEnabled="{Binding !IsConnecting}"
-                   ToolTip.Tip="Shown in your list of devices, here and in other apps." />
         </StackPanel>
 
         <ProgressBar Classes="thin" IsVisible="{Binding IsConnecting}" />
