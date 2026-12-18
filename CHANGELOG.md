@@ -9,6 +9,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Automatic refresh of short-lived access tokens on both OAuth 2.0 and legacy servers
 - Desktop app: server-first sign-in screen with browser sign-in and account creation on OAuth 2.0 servers (such as `matrix.org` and Matrix Authentication Service).
 - Desktop app: incoming videos show their thumbnail, duration and size in the timeline and open in the system's default video player on click.
+- SDK: added legacy /register account creation
+- Desktop: account creation now works on both OAuth 2.0 and password servers from the same homeserver-first sign-in screen.
 
 ### Changed
 - Desktop app: moved room and space management (joined room tree, pending invites and sent requests, joining by address, and browsing spaces and public rooms) into a dedicated "Manage rooms" dialog on the space bar, and moved incoming join requests to Room settings.

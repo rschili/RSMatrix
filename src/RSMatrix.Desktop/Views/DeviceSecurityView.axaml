@@ -37,7 +37,7 @@
           <Button Classes="wide" Content="Copy" Click="OnCopyClick" />
           <Button Classes="wide" Content="Save to file…" Click="OnSaveClick" />
         </StackPanel>
-        <TextBlock Text="Whenever you sign in with your password, verify the new device from a device where you're already signed in, or enter this recovery key." />
+        <TextBlock Text="Whenever you sign in on a new device, verify it from a device where you're already signed in, or enter this recovery key." />
         <controls:NoteView IsWarning="True" Text="Keep it in a password manager or another safe place. If you lose it while you're signed out everywhere, your encrypted messages are gone for good." />
         <TextBlock Classes="error" Text="{Binding ErrorText}" IsVisible="{Binding ErrorText, Converter={x:Static ObjectConverters.IsNotNull}}" />
         <Button Classes="wide accent" HorizontalAlignment="Right" Content="Continue" Command="{Binding ContinueCommand}" />

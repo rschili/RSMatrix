@@ -85,6 +85,61 @@ internal static class SessionLogin
         }
     }
 
+    /// <summary>Registers a new account on a legacy password homeserver, stores the session, and starts the client.</summary>
+    internal static async Task<MatrixClient> RegisterAsync(HttpClientParameters http, CancellationTokenSource lifetime,
+        string server, string username, string password, string? registrationToken, bool acceptTerms,
+        string? deviceId, string? deviceDisplayName, string? storeDirectory, OptionalUpdates optionalUpdates)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(server);
+        ArgumentException.ThrowIfNullOrWhiteSpace(username);
+        ArgumentException.ThrowIfNullOrEmpty(password);
+        var trimmedUsername = username.Trim();
+        if (trimmedUsername.StartsWith('@') || trimmedUsername.Contains(':'))
+            throw new ArgumentException("Enter only the username, without '@' or the server name.", nameof(username));
+        if (deviceId != null && string.IsNullOrWhiteSpace(deviceId))
+            throw new ArgumentException("Device ID cannot be empty.", nameof(deviceId));
+
+        http.BaseUri = await ResolveHomeserverAsync(http, server, http.CancellationToken).ConfigureAwait(false);
+        var effectiveDisplayName = string.IsNullOrWhiteSpace(deviceDisplayName) ? "RSMatrix" : deviceDisplayName.Trim();
+        var registered = await RegistrationHelper.RegisterAsync(
+            http, trimmedUsername, password, registrationToken, acceptTerms, deviceId, effectiveDisplayName, http.CancellationToken)
+            .ConfigureAwait(false);
+
+        if (string.IsNullOrEmpty(registered.AccessToken) || string.IsNullOrEmpty(registered.DeviceId))
+            throw new InvalidOperationException("The server registered the account without returning a session.");
+        if (!UserId.TryParse(registered.UserId, out var confirmedUserId) || confirmedUserId == null)
+            throw new InvalidOperationException($"The server registered the account with an invalid user ID: {registered.UserId}");
+
+        http.BearerToken = registered.AccessToken;
+        if (!string.IsNullOrEmpty(registered.RefreshToken))
+            http.TokenRefresher = new TokenRefresher(registered.RefreshToken);
+        await UseLoginWellKnownAsync(http, registered.WellKnown).ConfigureAwait(false);
+
+        var store = storeDirectory != null ? SessionStore.Open(storeDirectory, confirmedUserId.Full) : null;
+        try
+        {
+            var previous = store?.Session;
+            if (previous != null && previous.DeviceId != registered.DeviceId)
+                await TryLogOutStoredAsync(http, previous).ConfigureAwait(false);
+
+            EncryptionStore? encryptionStore = null;
+            if (store != null)
+            {
+                encryptionStore = EncryptionStore.Create(store.Directory, confirmedUserId.Full, registered.DeviceId);
+                store.Save(CreateSessionData(http, confirmedUserId, registered.DeviceId, syncToken: null, presence: null));
+                AttachTokenPersistence(http, store);
+            }
+            http.Logger.LogInformation("Registered account {UserId} with device {DeviceId}", confirmedUserId.Full, registered.DeviceId);
+            return await MatrixClient.CreateClientAsync(http, lifetime, confirmedUserId, registered.DeviceId, password,
+                recoveryKey: null, store, encryptionStore, syncToken: null, optionalUpdates).ConfigureAwait(false);
+        }
+        catch
+        {
+            store?.Dispose();
+            throw;
+        }
+    }
+
     /// <summary>Starts an OAuth 2.0 Authorization Code + PKCE browser login or account creation flow.</summary>
     internal static async Task<BrowserLogin> StartBrowserLoginAsync(HttpClientParameters http, CancellationTokenSource lifetime,
         string server, Uri redirectUri, OAuthClientInfo clientInfo, bool register, string? loginHint, CancellationToken cancellationToken)

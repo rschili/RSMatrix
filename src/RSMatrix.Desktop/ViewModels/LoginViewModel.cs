@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.Extensions.Logging;
@@ -16,11 +17,41 @@ public enum LoginStep
     /// <summary>OAuth 2.0 server: sign in or create an account in the user's browser.</summary>
     OAuth,
 
-    /// <summary>Legacy password server: user ID and password form.</summary>
+    /// <summary>Legacy password server: user ID and password sign-in form.</summary>
     Password,
+
+    /// <summary>Legacy password server: create a new account via /register.</summary>
+    Register,
 }
 
-/// <summary>The sign-in screen. It goes away once a session is connected.</summary>
+/// <summary>One policy document the user must accept when creating an account on a legacy server.</summary>
+public sealed partial class RegistrationPolicyItem : ObservableObject
+{
+    private readonly Action<Uri>? _openBrowser;
+    private readonly Action _onAcceptedChanged;
+
+    public RegistrationPolicyItem(RegistrationPolicy policy, Action<Uri>? openBrowser, Action onAcceptedChanged)
+    {
+        Name = policy.Name;
+        Url = policy.Url;
+        _openBrowser = openBrowser;
+        _onAcceptedChanged = onAcceptedChanged;
+    }
+
+    public string Name { get; }
+    public Uri Url { get; }
+    public bool CanOpen => _openBrowser != null;
+
+    [ObservableProperty]
+    public partial bool IsAccepted { get; set; }
+
+    partial void OnIsAcceptedChanged(bool value) => _onAcceptedChanged();
+
+    [RelayCommand]
+    private void Open() => _openBrowser?.Invoke(Url);
+}
+
+/// <summary>The sign-in and account creation screen. It goes away once a session is connected.</summary>
 public sealed partial class LoginViewModel : ObservableObject
 {
     private readonly LocalData _localData;
@@ -33,14 +64,17 @@ public sealed partial class LoginViewModel : ObservableObject
     private readonly Func<string, CancellationToken, Task<ServerAuthOptions>> _getAuthOptions;
     private readonly Func<string, bool, string?, string?, string?, Action<Uri>, CancellationToken, Task<IChatSession>> _connectOAuth;
     private readonly Func<MatrixLogin, CancellationToken, Task<IChatSession>> _connectLegacy;
+    private readonly Func<MatrixRegistration, CancellationToken, Task<IChatSession>> _registerLegacy;
     private string? _oauthServerInput;
     private string? _oauthLoginHint;
+    private LegacyRegistrationOptions? _legacyRegistration;
 
     public LoginViewModel(LocalData localData, ILoggerFactory loggerFactory, Action<IChatSession> onConnected, Action onSettingsRequested,
         Action onAboutRequested, Action<string?>? onForgotPasswordRequested = null, Action<Uri>? openBrowser = null,
         Func<string, CancellationToken, Task<ServerAuthOptions>>? getAuthOptions = null,
         Func<string, bool, string?, string?, string?, Action<Uri>, CancellationToken, Task<IChatSession>>? connectOAuth = null,
-        Func<MatrixLogin, CancellationToken, Task<IChatSession>>? connectLegacy = null)
+        Func<MatrixLogin, CancellationToken, Task<IChatSession>>? connectLegacy = null,
+        Func<MatrixRegistration, CancellationToken, Task<IChatSession>>? registerLegacy = null)
     {
         _localData = localData;
         _loggerFactory = loggerFactory;
@@ -57,6 +91,8 @@ public sealed partial class LoginViewModel : ObservableObject
                     _localData, _loggerFactory, ct));
         _connectLegacy = connectLegacy
             ?? (async (login, ct) => await MatrixChatSession.ConnectAsync(login, _localData, _loggerFactory, ct));
+        _registerLegacy = registerLegacy
+            ?? (async (registration, ct) => await MatrixChatSession.RegisterAsync(registration, _localData, _loggerFactory, ct));
 
         var settings = localData.LoadSettings();
         UserId = settings.LastUserId ?? "";
@@ -68,36 +104,79 @@ public sealed partial class LoginViewModel : ObservableObject
     public string DefaultDeviceName { get; } = Matrix.DefaultDeviceName.Get();
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsServerStep), nameof(IsOAuthStep), nameof(IsPasswordStep))]
+    [NotifyPropertyChangedFor(nameof(IsServerStep), nameof(IsOAuthStep), nameof(IsPasswordStep), nameof(IsRegisterStep),
+        nameof(ScreenTitle))]
     public partial LoginStep Step { get; private set; } = LoginStep.Server;
 
     public bool IsServerStep => Step == LoginStep.Server;
     public bool IsOAuthStep => Step == LoginStep.OAuth;
     public bool IsPasswordStep => Step == LoginStep.Password;
+    public bool IsRegisterStep => Step == LoginStep.Register;
+
+    public string ScreenTitle => Step switch
+    {
+        LoginStep.Server => "Connect to Matrix",
+        LoginStep.OAuth when IsWaitingForBrowser && IsCreatingAccount => "Create account",
+        LoginStep.OAuth when IsWaitingForBrowser => "Sign in",
+        LoginStep.OAuth when SupportsAccountCreation => "Sign in or create an account",
+        LoginStep.Register => "Create account",
+        _ => "Sign in",
+    };
 
     /// <summary>Homeserver domain or URL entered on the first step, e.g. "matrix.org" or "https://matrix.example.org".</summary>
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(ContinueCommand))]
     public partial string Server { get; set; }
 
-    /// <summary>The resolved server address shown on the OAuth / Password step.</summary>
+    /// <summary>The resolved server address shown on the OAuth, Password, and Register steps.</summary>
     [ObservableProperty]
     public partial string? ResolvedServerDisplay { get; private set; }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ScreenTitle))]
     [NotifyCanExecuteChangedFor(nameof(CreateAccountCommand))]
     public partial bool SupportsAccountCreation { get; private set; }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ScreenTitle))]
     public partial bool IsWaitingForBrowser { get; private set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ScreenTitle), nameof(OAuthWaitingTitle), nameof(OAuthWaitingDescription))]
+    public partial bool IsCreatingAccount { get; private set; }
+
+    public string OAuthWaitingTitle => IsCreatingAccount
+        ? "Finish creating your account in your browser."
+        : "Finish signing in in your browser.";
+
+    public string OAuthWaitingDescription => IsCreatingAccount
+        ? "You can return here once your browser confirms your new account."
+        : "You can return here once your browser confirms the sign-in.";
+
+    public bool CanRegisterLegacy => _legacyRegistration != null;
+    public bool RequiresRegistrationToken => _legacyRegistration?.RequiresToken == true;
+    public bool HasRegistrationPolicies => RegistrationPolicies.Count > 0;
+    public ObservableCollection<RegistrationPolicyItem> RegistrationPolicies { get; } = [];
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(SignInCommand))]
     public partial string UserId { get; set; }
 
     [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(SignInCommand))]
+    [NotifyCanExecuteChangedFor(nameof(SignInCommand), nameof(RegisterCommand))]
     public partial string Password { get; set; } = "";
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(RegisterCommand))]
+    public partial string ConfirmPassword { get; set; } = "";
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(RegisterCommand))]
+    public partial string RegisterUsername { get; set; } = "";
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(RegisterCommand))]
+    public partial string RegistrationToken { get; set; } = "";
 
     /// <summary>Optional. Without it, the homeserver is looked up from the user ID's domain.</summary>
     [ObservableProperty]
@@ -118,15 +197,33 @@ public sealed partial class LoginViewModel : ObservableObject
 
     public bool CanForgotPassword => _onForgotPasswordRequested != null;
 
-    /// <summary>True while checking the server, signing in, or resuming the stored session.</summary>
+    /// <summary>True while checking the server, signing in, creating an account, or resuming the stored session.</summary>
     [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(ContinueCommand), nameof(SignInCommand), nameof(SignInWithBrowserCommand), nameof(CreateAccountCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ContinueCommand), nameof(SignInCommand), nameof(SignInWithBrowserCommand),
+        nameof(CreateAccountCommand), nameof(RegisterCommand), nameof(ShowRegisterCommand), nameof(ShowSignInCommand))]
     public partial bool IsConnecting { get; private set; }
 
     internal void ShowPasswordStep()
     {
+        SetLegacyRegistration(null);
         Step = LoginStep.Password;
         ResolvedServerDisplay = Homeserver.Trim() is { Length: > 0 } hs ? hs : ExtractDomain(UserId);
+    }
+
+    private void SetLegacyRegistration(LegacyRegistrationOptions? options)
+    {
+        _legacyRegistration = options;
+        RegistrationPolicies.Clear();
+        if (options != null)
+        {
+            foreach (var policy in options.Policies)
+                RegistrationPolicies.Add(new RegistrationPolicyItem(policy, _openBrowser, () => RegisterCommand.NotifyCanExecuteChanged()));
+        }
+        OnPropertyChanged(nameof(CanRegisterLegacy));
+        OnPropertyChanged(nameof(RequiresRegistrationToken));
+        OnPropertyChanged(nameof(HasRegistrationPolicies));
+        ShowRegisterCommand.NotifyCanExecuteChanged();
+        RegisterCommand.NotifyCanExecuteChanged();
     }
 
     private bool CanContinue() => !string.IsNullOrWhiteSpace(Server) && !IsConnecting;
@@ -168,6 +265,7 @@ public sealed partial class LoginViewModel : ObservableObject
 
             if (options.SupportsBrowserLogin)
             {
+                SetLegacyRegistration(null);
                 _oauthServerInput = resolved;
                 _oauthLoginHint = loginHint;
                 Step = LoginStep.OAuth;
@@ -175,10 +273,12 @@ public sealed partial class LoginViewModel : ObservableObject
             else if (options.SupportsPasswordLogin)
             {
                 Homeserver = resolved;
+                SetLegacyRegistration(options.LegacyRegistration);
                 Step = LoginStep.Password;
             }
             else
             {
+                SetLegacyRegistration(null);
                 ErrorText = "This server doesn't support browser or password sign-in.";
             }
         }
@@ -202,7 +302,40 @@ public sealed partial class LoginViewModel : ObservableObject
         ErrorText = null;
         NoticeMessage = null;
         Password = "";
+        ConfirmPassword = "";
+        RegisterUsername = "";
+        RegistrationToken = "";
+        IsCreatingAccount = false;
+        SetLegacyRegistration(null);
         Step = LoginStep.Server;
+    }
+
+    private bool CanShowRegister() => CanRegisterLegacy && !IsConnecting;
+
+    [RelayCommand(CanExecute = nameof(CanShowRegister))]
+    private void ShowRegister()
+    {
+        ErrorText = null;
+        NoticeMessage = null;
+        Password = "";
+        ConfirmPassword = "";
+        RegistrationToken = "";
+        foreach (var policy in RegistrationPolicies)
+            policy.IsAccepted = false;
+        Step = LoginStep.Register;
+    }
+
+    private bool CanShowSignIn() => !IsConnecting;
+
+    [RelayCommand(CanExecute = nameof(CanShowSignIn))]
+    private void ShowSignIn()
+    {
+        ErrorText = null;
+        NoticeMessage = null;
+        Password = "";
+        ConfirmPassword = "";
+        RegistrationToken = "";
+        Step = LoginStep.Password;
     }
 
     private bool CanBrowserSignIn() => !IsConnecting;
@@ -225,6 +358,7 @@ public sealed partial class LoginViewModel : ObservableObject
         }
         ErrorText = null;
         NoticeMessage = null;
+        IsCreatingAccount = register;
         var server = _oauthServerInput ?? Server.Trim();
         var loginName = DeviceName.Trim() is { Length: > 0 } name ? name : DefaultDeviceName;
         IsConnecting = true;
@@ -252,6 +386,7 @@ public sealed partial class LoginViewModel : ObservableObject
         finally
         {
             IsWaitingForBrowser = false;
+            IsCreatingAccount = false;
             IsConnecting = false;
         }
     }
@@ -285,6 +420,65 @@ public sealed partial class LoginViewModel : ObservableObject
         _localData.SaveSettings(settings);
         var loginName = DeviceName.Trim() is { Length: > 0 } name ? name : DefaultDeviceName;
         await ConnectAsync(new MatrixLogin(userId, Password, homeserver, RecoveryKeyFile, loginName), cancellationToken);
+    }
+
+    private bool CanRegister() =>
+        CanRegisterLegacy &&
+        !IsConnecting &&
+        !string.IsNullOrWhiteSpace(RegisterUsername) &&
+        !string.IsNullOrEmpty(Password) &&
+        !string.IsNullOrEmpty(ConfirmPassword) &&
+        (!RequiresRegistrationToken || !string.IsNullOrWhiteSpace(RegistrationToken)) &&
+        RegistrationPolicies.All(p => p.IsAccepted);
+
+    [RelayCommand(CanExecute = nameof(CanRegister), IncludeCancelCommand = true)]
+    private async Task RegisterAsync(CancellationToken cancellationToken)
+    {
+        ErrorText = null;
+        NoticeMessage = null;
+
+        var username = RegisterUsername.Trim();
+        if (username.StartsWith('@') || username.Contains(':'))
+        {
+            ErrorText = "Enter just a username, without '@' or the server name.";
+            return;
+        }
+        if (!string.Equals(Password, ConfirmPassword, StringComparison.Ordinal))
+        {
+            ErrorText = "The passwords don't match.";
+            return;
+        }
+        var server = Homeserver.Trim() is { Length: > 0 } hs ? hs : Server.Trim();
+        var loginName = DeviceName.Trim() is { Length: > 0 } name ? name : DefaultDeviceName;
+        var token = RequiresRegistrationToken ? RegistrationToken.Trim() : null;
+        var acceptTerms = HasRegistrationPolicies;
+
+        IsConnecting = true;
+        try
+        {
+            var session = await _registerLegacy(
+                new MatrixRegistration(server, username, Password, token, acceptTerms, RecoveryKeyFile, loginName),
+                cancellationToken);
+            var settings = _localData.LoadSettings();
+            settings.LastUserId = session.CurrentUser.UserId;
+            settings.LastHomeserver = server;
+            _localData.SaveSettings(settings);
+            Password = "";
+            ConfirmPassword = "";
+            RegistrationToken = "";
+            _onConnected(session);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            ErrorText = ex.Message;
+        }
+        finally
+        {
+            IsConnecting = false;
+        }
     }
 
     /// <summary>
@@ -374,7 +568,7 @@ public sealed partial class LoginViewModel : ObservableObject
         NoticeMessage = "Your password was reset. Sign in with your new password.";
     }
 
-    /// <summary>Stops a running server check, sign-in, or resume.</summary>
+    /// <summary>Stops a running server check, sign-in, account creation, or resume.</summary>
     [RelayCommand]
     private void Cancel()
     {
@@ -386,6 +580,8 @@ public sealed partial class LoginViewModel : ObservableObject
             CreateAccountCommand.Cancel();
         if (SignInCommand.IsRunning)
             SignInCommand.Cancel();
+        if (RegisterCommand.IsRunning)
+            RegisterCommand.Cancel();
         if (ResumeCommand.IsRunning)
             ResumeCommand.Cancel();
     }

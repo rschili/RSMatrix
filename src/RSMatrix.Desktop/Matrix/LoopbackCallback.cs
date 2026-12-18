@@ -12,7 +12,10 @@ public sealed class LoopbackCallback : IDisposable
 {
     private const string CallbackPath = "/callback";
     private const int MaxRequestBytes = 16 * 1024;
-    private static readonly byte[] SuccessBody = Encoding.UTF8.GetBytes("""
+    private static readonly byte[] SignInSuccessBody = BuildSuccessBody("Sign-in complete");
+    private static readonly byte[] AccountCreatedSuccessBody = BuildSuccessBody("Account ready");
+
+    private static byte[] BuildSuccessBody(string heading) => Encoding.UTF8.GetBytes($$$"""
         <!DOCTYPE html>
         <html lang="en">
         <head>
@@ -26,15 +29,17 @@ public sealed class LoopbackCallback : IDisposable
         p{margin:0;opacity:.8}
         </style>
         </head>
-        <body><div class="card"><h1>Sign-in complete</h1><p>You can close this tab and return to RSMatrix.</p></div></body>
+        <body><div class="card"><h1>{{{heading}}}</h1><p>You can close this tab and return to RSMatrix.</p></div></body>
         </html>
         """);
 
     private readonly TcpListener _listener;
+    private readonly byte[] _successBody;
     private int _disposed;
 
-    public LoopbackCallback()
+    public LoopbackCallback(bool isAccountCreation = false)
     {
+        _successBody = isAccountCreation ? AccountCreatedSuccessBody : SignInSuccessBody;
         _listener = new TcpListener(IPAddress.Loopback, 0);
         _listener.Start();
         var port = ((IPEndPoint)_listener.LocalEndpoint).Port;
@@ -68,7 +73,7 @@ public sealed class LoopbackCallback : IDisposable
                 continue;
             }
 
-            await WriteResponseAsync(stream, "200 OK", "text/html; charset=utf-8", SuccessBody, cancellationToken)
+            await WriteResponseAsync(stream, "200 OK", "text/html; charset=utf-8", _successBody, cancellationToken)
                 .ConfigureAwait(false);
             return fullUri;
         }

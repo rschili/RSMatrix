@@ -24,6 +24,10 @@ namespace RSMatrix.Desktop.Matrix;
 public sealed record MatrixLogin(string UserId, string? Password, Uri? Homeserver, string? RecoveryKeyFile = null,
     string? DeviceName = null);
 
+/// <summary>Inputs for creating a new account on a legacy password homeserver.</summary>
+public sealed record MatrixRegistration(string Server, string Username, string Password, string? RegistrationToken,
+    bool AcceptTerms, string? RecoveryKeyFile = null, string? DeviceName = null);
+
 /// <summary>
 /// Connects the UI to a homeserver through <see cref="MatrixClient"/>.
 /// Workarounds for things RSMatrix does not offer yet are kept in this class.
@@ -122,7 +126,7 @@ public sealed class MatrixChatSession : IChatSession
             ? (await File.ReadAllTextAsync(path, cancellationToken).ConfigureAwait(false)).Trim()
             : null;
         var logger = loggerFactory.CreateLogger<MatrixClient>();
-        using var callback = new LoopbackCallback();
+        using var callback = new LoopbackCallback(isAccountCreation: register);
         using var login = await MatrixClient.StartBrowserLoginAsync(
             server, callback.RedirectUri, DesktopOAuthClient, register: register, loginHint: loginHint,
             logger: logger, cancellationToken: cancellationToken).ConfigureAwait(false);
@@ -133,6 +137,24 @@ public sealed class MatrixChatSession : IChatSession
             deviceDisplayName: deviceName ?? DefaultDeviceName.Get(),
             recoveryKey: recoveryKey, cancellationToken: cancellationToken).ConfigureAwait(false);
         return new MatrixChatSession(client, loggerFactory.CreateLogger<MatrixChatSession>(), recoveryKeyFile);
+    }
+
+    /// <summary>Creates a new account on a legacy password homeserver and opens its session.</summary>
+    public static async Task<MatrixChatSession> RegisterAsync(MatrixRegistration registration, LocalData localData,
+        ILoggerFactory loggerFactory, CancellationToken cancellationToken)
+    {
+        var logger = loggerFactory.CreateLogger<MatrixClient>();
+        var client = await MatrixClient.RegisterAsync(
+            registration.Server,
+            registration.Username,
+            registration.Password,
+            registrationToken: registration.RegistrationToken,
+            acceptTerms: registration.AcceptTerms,
+            deviceDisplayName: registration.DeviceName ?? DefaultDeviceName.Get(),
+            storeDirectory: localData.StoreDirectory,
+            logger: logger,
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+        return new MatrixChatSession(client, loggerFactory.CreateLogger<MatrixChatSession>(), registration.RecoveryKeyFile);
     }
 
     /// <summary>

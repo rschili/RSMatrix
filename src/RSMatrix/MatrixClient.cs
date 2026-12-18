@@ -988,6 +988,39 @@ public sealed class MatrixClient : IAsyncDisposable
             userId, password, deviceId, deviceDisplayName, storeDirectory, homeserver, recoveryKey, optionalUpdates));
 
     /// <summary>
+    /// Creates a new account on a legacy password homeserver via <c>/register</c> and starts syncing. Supports open
+    /// registration (<c>m.login.dummy</c>), registration tokens (<c>m.login.registration_token</c>), and server policy
+    /// acceptance (<c>m.login.terms</c>). Check <see cref="GetAuthOptionsAsync"/> first to see whether the server
+    /// supports legacy registration and which inputs it requires. For OAuth 2.0 servers, use
+    /// <see cref="StartBrowserLoginAsync"/> with <c>register: true</c> instead.
+    /// </summary>
+    /// <param name="server">A server domain like <c>"example.org"</c> or an explicit <c>http(s)://</c> homeserver URL.</param>
+    /// <param name="username">The desired localpart (without <c>@</c> or server domain), like <c>"alice"</c>.</param>
+    /// <param name="password">The password for the new account.</param>
+    /// <param name="registrationToken">Pre-shared registration token when <see cref="LegacyRegistrationOptions.RequiresToken"/> is true.</param>
+    /// <param name="acceptTerms">Set to true after the user accepts the policies listed in <see cref="LegacyRegistrationOptions.Policies"/>.</param>
+    /// <param name="deviceId">Optional device ID; omit to let the server generate one.</param>
+    /// <param name="deviceDisplayName">The name other clients show for this device. Defaults to "RSMatrix".</param>
+    /// <param name="storeDirectory">Optional store directory to persist the session and encryption keys.</param>
+    /// <exception cref="ArgumentException">The username, password, or registration token is invalid or rejected by the server.</exception>
+    /// <exception cref="InvalidOperationException">Registration is disabled, requires unsupported steps, or terms were not accepted.</exception>
+    public static Task<MatrixClient> RegisterAsync(string server, string username, string password,
+        string? registrationToken = null, bool acceptTerms = false,
+        string? deviceId = null, string? deviceDisplayName = null, string? storeDirectory = null,
+        ILogger? logger = null, OptionalUpdates optionalUpdates = OptionalUpdates.All,
+        CancellationToken cancellationToken = default)
+        => RegisterWithHttpClientAsync(server, username, password, registrationToken, acceptTerms, deviceId, deviceDisplayName,
+            storeDirectory, logger, CreateHttpClient(), (delay, token) => Task.Delay(delay, token), optionalUpdates, cancellationToken);
+
+    /// <summary>Takes ownership of <paramref name="httpClient"/>, also when registration fails.</summary>
+    internal static Task<MatrixClient> RegisterWithHttpClientAsync(string server, string username, string password,
+        string? registrationToken, bool acceptTerms, string? deviceId, string? deviceDisplayName, string? storeDirectory,
+        ILogger? logger, HttpClient httpClient, Func<TimeSpan, CancellationToken, Task> retryDelayAsync,
+        OptionalUpdates optionalUpdates = OptionalUpdates.All, CancellationToken cancellationToken = default)
+        => StartAsync(httpClient, retryDelayAsync, logger, cancellationToken, (http, lifetime) => SessionLogin.RegisterAsync(http, lifetime,
+            server, username, password, registrationToken, acceptTerms, deviceId, deviceDisplayName, storeDirectory, optionalUpdates));
+
+    /// <summary>
     /// Continues a stored session without logging in, at the stored sync position: messages sent while the client was
     /// offline are delivered after resuming, as many per room as the server includes in one sync. The rest are in the
     /// room's history. The task finishes after the first sync, with <see cref="Rooms"/> filled. Dispose the client to

@@ -43,10 +43,26 @@ public class LoginTests
         var ok = await http.GetAsync($"{callback.RedirectUri}?state=abc&code=xyz", cts.Token);
         await Assert.That(ok.StatusCode).IsEqualTo(HttpStatusCode.OK);
         var html = await ok.Content.ReadAsStringAsync(cts.Token);
+        await Assert.That(html).Contains("Sign-in complete");
         await Assert.That(html).Contains("close this tab");
 
         var received = await waitTask;
         await Assert.That(received.Query).IsEqualTo("?state=abc&code=xyz");
+    }
+
+    [Test]
+    public async Task LoopbackCallback_AccountCreation_ShowsAccountReadyHeading()
+    {
+        using var callback = new LoopbackCallback(isAccountCreation: true);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var waitTask = callback.WaitForCallbackAsync(cts.Token);
+
+        using var http = new HttpClient(new HttpClientHandler { UseProxy = false });
+        var ok = await http.GetAsync($"{callback.RedirectUri}?state=s&code=c", cts.Token);
+        await Assert.That(ok.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        var html = await ok.Content.ReadAsStringAsync(cts.Token);
+        await Assert.That(html).Contains("Account ready");
+        await waitTask;
     }
 
     [Test]
@@ -145,6 +161,144 @@ public class LoginTests
             await unsupportedVm.ContinueCommand.ExecuteAsync(null);
             await Assert.That(unsupportedVm.IsServerStep).IsTrue();
             await Assert.That(unsupportedVm.ErrorText).Contains("doesn't support");
+        }
+        finally
+        {
+            if (Directory.Exists(dir))
+                Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Test]
+    public async Task OAuthWaitingCopy_AndTitles_DistinguishSignInFromAccountCreation()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), $"rsmatrix-desktop-login-{Guid.NewGuid():N}");
+        try
+        {
+            var localData = new LocalData(dir);
+            var browserGate = new TaskCompletionSource<IChatSession>();
+            var vm = new LoginViewModel(localData, NullLoggerFactory.Instance, _ => { }, () => { }, () => { },
+                openBrowser: _ => { },
+                getAuthOptions: (_, _) => Task.FromResult(new ServerAuthOptions(
+                    new Uri("https://matrix.example.org"),
+                    SupportsBrowserLogin: true,
+                    SupportsAccountCreation: true,
+                    SupportsDeviceLogin: false,
+                    SupportsPasswordLogin: false,
+                    AccountManagementUri: null)),
+                connectOAuth: (_, _, _, _, _, open, _) =>
+                {
+                    open(new Uri("https://auth.example.org/authorize"));
+                    return browserGate.Task;
+                });
+
+            await Assert.That(vm.ScreenTitle).IsEqualTo("Connect to Matrix");
+            vm.Server = "matrix.example.org";
+            await vm.ContinueCommand.ExecuteAsync(null);
+            await Assert.That(vm.ScreenTitle).IsEqualTo("Sign in or create an account");
+
+            var createTask = vm.CreateAccountCommand.ExecuteAsync(null);
+            await Assert.That(vm.IsWaitingForBrowser).IsTrue();
+            await Assert.That(vm.ScreenTitle).IsEqualTo("Create account");
+            await Assert.That(vm.OAuthWaitingTitle).Contains("creating your account");
+
+            browserGate.SetResult(new TestChatSession());
+            await createTask;
+            await Assert.That(vm.IsWaitingForBrowser).IsFalse();
+        }
+        finally
+        {
+            if (Directory.Exists(dir))
+                Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Test]
+    public async Task LegacyRegistration_ValidatesInputs_OpensPolicies_AndRegisters()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), $"rsmatrix-desktop-login-{Guid.NewGuid():N}");
+        try
+        {
+            var localData = new LocalData(dir);
+            IChatSession? connected = null;
+            List<Uri> opened = [];
+            MatrixRegistration? submitted = null;
+
+            var policyUrl = new Uri("https://legacy.example.org/terms");
+            var vm = new LoginViewModel(localData, NullLoggerFactory.Instance, s => connected = s, () => { }, () => { },
+                openBrowser: uri => opened.Add(uri),
+                getAuthOptions: (_, _) => Task.FromResult(new ServerAuthOptions(
+                    new Uri("https://legacy.example.org"),
+                    SupportsBrowserLogin: false,
+                    SupportsAccountCreation: false,
+                    SupportsDeviceLogin: false,
+                    SupportsPasswordLogin: true,
+                    AccountManagementUri: null,
+                    LegacyRegistration: new LegacyRegistrationOptions(
+                        RequiresToken: true,
+                        Policies: [new RegistrationPolicy("Terms of Service", policyUrl, "1.0")]))),
+                registerLegacy: (reg, _) =>
+                {
+                    submitted = reg;
+                    return Task.FromResult<IChatSession>(new TestChatSession());
+                });
+
+            vm.Server = "legacy.example.org";
+            await vm.ContinueCommand.ExecuteAsync(null);
+            await Assert.That(vm.IsPasswordStep).IsTrue();
+            await Assert.That(vm.CanRegisterLegacy).IsTrue();
+            await Assert.That(vm.ScreenTitle).IsEqualTo("Sign in");
+
+            vm.ShowRegisterCommand.Execute(null);
+            await Assert.That(vm.IsRegisterStep).IsTrue();
+            await Assert.That(vm.ScreenTitle).IsEqualTo("Create account");
+            await Assert.That(vm.RequiresRegistrationToken).IsTrue();
+            await Assert.That(vm.HasRegistrationPolicies).IsTrue();
+            await Assert.That(vm.RegisterCommand.CanExecute(null)).IsFalse();
+
+            // Policy link opens in browser.
+            vm.RegistrationPolicies[0].OpenCommand.Execute(null);
+            await Assert.That(opened).IsEquivalentTo([policyUrl]);
+
+            // Still disabled until all fields and policy checkbox are filled.
+            vm.RegisterUsername = "@alice:legacy.example.org";
+            vm.Password = "pass-one";
+            vm.ConfirmPassword = "pass-two";
+            vm.RegistrationToken = "INVITE-1";
+            await Assert.That(vm.RegisterCommand.CanExecute(null)).IsFalse();
+
+            vm.RegistrationPolicies[0].IsAccepted = true;
+            await Assert.That(vm.RegisterCommand.CanExecute(null)).IsTrue();
+
+            // Rejects full MXID username before hitting server.
+            await vm.RegisterCommand.ExecuteAsync(null);
+            await Assert.That(submitted).IsNull();
+            await Assert.That(vm.ErrorText).Contains("without '@'");
+
+            // Rejects mismatched passwords before hitting server.
+            vm.RegisterUsername = "alice";
+            await vm.RegisterCommand.ExecuteAsync(null);
+            await Assert.That(submitted).IsNull();
+            await Assert.That(vm.ErrorText).Contains("don't match");
+
+            // Matching inputs submit and connect.
+            vm.ConfirmPassword = "pass-one";
+            await vm.RegisterCommand.ExecuteAsync(null);
+            await Assert.That(connected).IsNotNull();
+            await Assert.That(submitted).IsNotNull();
+            await Assert.That(submitted!.Server).IsEqualTo("https://legacy.example.org");
+            await Assert.That(submitted.Username).IsEqualTo("alice");
+            await Assert.That(submitted.RegistrationToken).IsEqualTo("INVITE-1");
+            await Assert.That(submitted.AcceptTerms).IsTrue();
+            await Assert.That(vm.Password).IsEqualTo("");
+            await Assert.That(vm.ConfirmPassword).IsEqualTo("");
+            await Assert.That(vm.RegistrationToken).IsEqualTo("");
+            await Assert.That(localData.LoadSettings().LastUserId).IsEqualTo("@me:example.org");
+            await Assert.That(localData.LoadSettings().LastHomeserver).IsEqualTo("https://legacy.example.org");
+
+            // Switching back to sign-in clears error and returns to Password step.
+            vm.ShowSignInCommand.Execute(null);
+            await Assert.That(vm.IsPasswordStep).IsTrue();
         }
         finally
         {

@@ -189,13 +189,19 @@ internal static class OAuthHelper
             accountManagementUri = parsedAccountUri;
         }
 
+        var supportsBrowserLogin = metadata?.SupportsBrowserLogin == true;
+        var legacyRegistration = !supportsBrowserLogin && supportsPassword
+            ? await RegistrationHelper.ProbeRegistrationAsync(http, cancellationToken).ConfigureAwait(false)
+            : null;
+
         return new ServerAuthOptions(
             new Uri(baseUri),
-            SupportsBrowserLogin: metadata?.SupportsBrowserLogin == true,
+            SupportsBrowserLogin: supportsBrowserLogin,
             SupportsAccountCreation: metadata?.SupportsAccountCreation == true,
             SupportsDeviceLogin: metadata?.SupportsDeviceLogin == true,
             SupportsPasswordLogin: supportsPassword,
-            AccountManagementUri: accountManagementUri);
+            AccountManagementUri: accountManagementUri,
+            LegacyRegistration: legacyRegistration);
     }
 
     internal static void ValidateClientInfo(OAuthClientInfo clientInfo)

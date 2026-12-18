@@ -7,7 +7,7 @@ using RSMatrix.Desktop.ViewModels;
 
 namespace RSMatrix.Desktop.Views;
 
-/// <summary>The sign-in screen. Enter advances from the server step or signs in on the password step.</summary>
+/// <summary>The sign-in and account creation screen. Enter submits the active form.</summary>
 public partial class LoginView : UserControl
 {
     private LoginViewModel? _viewModel;
@@ -54,6 +54,10 @@ public partial class LoginView : UserControl
                 else
                     PasswordBox.Focus();
             }
+            else if (_viewModel.IsRegisterStep)
+            {
+                RegisterUsernameBox.Focus();
+            }
         });
     }
 
@@ -70,6 +74,11 @@ public partial class LoginView : UserControl
         else if (_viewModel.IsPasswordStep && _viewModel.SignInCommand.CanExecute(null))
         {
             _viewModel.SignInCommand.Execute(null);
+            e.Handled = true;
+        }
+        else if (_viewModel.IsRegisterStep && _viewModel.RegisterCommand.CanExecute(null))
+        {
+            _viewModel.RegisterCommand.Execute(null);
             e.Handled = true;
         }
     }

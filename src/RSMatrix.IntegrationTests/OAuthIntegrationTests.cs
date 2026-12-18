@@ -33,12 +33,14 @@ public class OAuthIntegrationTests
         await Assert.That(legacy.SupportsPasswordLogin).IsTrue();
         await Assert.That(legacy.SupportsBrowserLogin).IsFalse();
         await Assert.That(legacy.SupportsDeviceLogin).IsFalse();
+        await Assert.That(legacy.LegacyRegistration).IsNull();
 
         var oauth = await MatrixClient.GetAuthOptionsAsync(oauthUrl);
         await Assert.That(oauth.SupportsBrowserLogin).IsTrue();
         await Assert.That(oauth.SupportsAccountCreation).IsTrue();
         await Assert.That(oauth.SupportsDeviceLogin).IsTrue();
         await Assert.That(oauth.SupportsPasswordLogin).IsFalse();
+        await Assert.That(oauth.LegacyRegistration).IsNull();
         await Assert.That(oauth.AccountManagementUri).IsNotNull();
     }
 

@@ -15,6 +15,7 @@ ServerAuthOptions auth = await MatrixClient.GetAuthOptionsAsync("matrix.org", ca
 // auth.SupportsAccountCreation OAuth 2.0 signup (prompt=create)
 // auth.SupportsDeviceLogin     OAuth 2.0 Device Authorization Grant (bots/CLIs)
 // auth.SupportsPasswordLogin   legacy m.login.password
+// auth.LegacyRegistration      legacy /register requirements (token, policies), or null when unavailable
 ```
 
 ### Browser login and account creation (OAuth 2.0)
@@ -60,7 +61,7 @@ await using MatrixClient client = await login.CompleteAsync(
     cancellationToken: cancellationToken);
 ```
 
-### Password login (legacy servers)
+### Password login and account creation (legacy servers)
 
 ```cs
 await using MatrixClient client = await MatrixClient.LoginAsync(userId, password,
@@ -69,9 +70,25 @@ await using MatrixClient client = await MatrixClient.LoginAsync(userId, password
 
 Without a `homeserver` URL, `LoginAsync` looks it up through the `.well-known` file of the user ID's domain.
 
+When `auth.LegacyRegistration` is non-null, a new account can be created on the server via `/register` (supporting open registration, registration tokens, and policy acceptance):
+
+```cs
+if (auth.LegacyRegistration is { } reg)
+{
+    await using MatrixClient client = await MatrixClient.RegisterAsync(
+        auth.Homeserver.AbsoluteUri, username, password,
+        registrationToken: reg.RequiresToken ? token : null,
+        acceptTerms: reg.Policies.Count > 0,
+        deviceDisplayName: "MyApp on Linux", storeDirectory: store,
+        cancellationToken: cancellationToken);
+}
+```
+
 ### Sync and token refresh
 
-`LoginAsync`, `BrowserLogin.CompleteAsync`, `DeviceLogin.CompleteAsync` and `ResumeAsync` return **after** the first sync, so `client.Rooms` is filled. A bot that doesn't need read receipts, typing or presence can pass `optionalUpdates: OptionalUpdates.None`, so the server leaves them out of the sync.
+`LoginAsync`, `RegisterAsync`, `BrowserLogin.CompleteAsync`, `DeviceLogin.CompleteAsync` and `ResumeAsync` return **after** the first sync, so `client.Rooms` is filled.
+
+A bot/client that doesn't need read receipts, typing or presence can pass `optionalUpdates: OptionalUpdates.None`, so the server leaves them out of the sync.
 
 Sync begins immediately after those methods return. To stop the sync, dispose the client. That stops sync, waits until it has ended and completes `client.Updates`. If the session ends with an error, reading `client.Updates` throws it.
 

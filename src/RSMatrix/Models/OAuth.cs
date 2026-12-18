@@ -3,6 +3,19 @@ using RSMatrix.Http;
 
 namespace RSMatrix.Models;
 
+/// <summary>A policy document (such as Terms of Service or a Privacy Policy) the server requires accepting during legacy registration.</summary>
+/// <param name="Name">Human-readable document name in the best available language.</param>
+/// <param name="Url">Web URL where the user can read the policy document.</param>
+/// <param name="Version">Policy version identifier reported by the server.</param>
+public sealed record RegistrationPolicy(string Name, Uri Url, string Version);
+
+/// <summary>Legacy <c>/register</c> account creation requirements advertised by a password homeserver.</summary>
+/// <param name="RequiresToken">True when registering requires a pre-shared registration token (<c>m.login.registration_token</c>).</param>
+/// <param name="Policies">Policy documents the user must accept (<c>m.login.terms</c>), or empty if none are required.</param>
+public sealed record LegacyRegistrationOptions(
+    bool RequiresToken,
+    IReadOnlyList<RegistrationPolicy> Policies);
+
 /// <summary>Authentication capabilities advertised by a Matrix homeserver.</summary>
 /// <param name="Homeserver">The resolved base URL of the homeserver.</param>
 /// <param name="SupportsBrowserLogin">True when the server supports the OAuth 2.0 Authorization Code flow with PKCE.</param>
@@ -10,13 +23,15 @@ namespace RSMatrix.Models;
 /// <param name="SupportsDeviceLogin">True when the server supports the OAuth 2.0 Device Authorization Grant (RFC 8628) for headless clients and bots.</param>
 /// <param name="SupportsPasswordLogin">True when the server supports legacy <c>m.login.password</c> login.</param>
 /// <param name="AccountManagementUri">Optional web URL where users manage their account on OAuth 2.0 servers.</param>
+/// <param name="LegacyRegistration">Legacy <c>/register</c> options on password servers when a supported registration flow is available, or null.</param>
 public sealed record ServerAuthOptions(
     Uri Homeserver,
     bool SupportsBrowserLogin,
     bool SupportsAccountCreation,
     bool SupportsDeviceLogin,
     bool SupportsPasswordLogin,
-    Uri? AccountManagementUri);
+    Uri? AccountManagementUri,
+    LegacyRegistrationOptions? LegacyRegistration = null);
 
 /// <summary>Account management actions that an OAuth 2.0 homeserver may support via deep links.</summary>
 public enum AccountManagementAction
