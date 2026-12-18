@@ -99,6 +99,44 @@ public class ProfileTests
         await Assert.That(settings.InvitesBlocked).IsFalse();
     }
 
+    [Test]
+    public async Task Accounts_Managed_In_The_Browser_Open_The_Server_Page_Instead_Of_Dialogs()
+    {
+        var session = new OAuthProfileSession();
+        List<Uri> opened = [];
+        await using var chat = new ChatViewModel(session, _ => { }, openBrowser: uri => opened.Add(uri));
+        chat.OpenAccountSettingsCommand.Execute(null);
+        var profile = chat.AccountSettings!.Profile;
+
+        await Assert.That(profile.CanChangePassword).IsFalse();
+        await Assert.That(profile.CanChangeContactAddresses).IsFalse();
+        await Assert.That(profile.CanDeactivateAccount).IsFalse();
+        await Assert.That(profile.CanManageAccountInBrowser).IsTrue();
+
+        profile.ManageAccountInBrowserCommand.Execute(null);
+        profile.DeactivateInBrowserCommand.Execute(null);
+
+        await Assert.That(opened).IsEquivalentTo([
+            new Uri("https://auth.example.org/account/?action=org.matrix.profile"),
+            new Uri("https://auth.example.org/account/?action=org.matrix.account_deactivate"),
+        ]);
+    }
+
+    private sealed class OAuthProfileSession : TestChatSession
+    {
+        public override bool ManagesAccountInBrowser => true;
+        public override bool CanChangePassword => false;
+        public override bool CanChangeContactAddresses => false;
+
+        public override Uri? GetAccountManagementUrl(ChatAccountManagementAction? action = null, string? deviceId = null) => action switch
+        {
+            ChatAccountManagementAction.Profile => new Uri("https://auth.example.org/account/?action=org.matrix.profile"),
+            ChatAccountManagementAction.AccountDeactivate => new Uri("https://auth.example.org/account/?action=org.matrix.account_deactivate"),
+            null => new Uri("https://auth.example.org/account/"),
+            _ => null,
+        };
+    }
+
     private static async Task WaitUntil(Func<bool> condition)
     {
         for (var i = 0; i < 100 && !condition(); i++)

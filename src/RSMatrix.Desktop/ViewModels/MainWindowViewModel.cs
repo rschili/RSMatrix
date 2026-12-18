@@ -15,11 +15,13 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     private readonly LocalData _localData;
     private readonly ILoggerFactory _loggerFactory;
+    private readonly Action<Uri>? _openBrowser;
 
-    public MainWindowViewModel(LocalData localData, ILoggerFactory loggerFactory)
+    public MainWindowViewModel(LocalData localData, ILoggerFactory loggerFactory, Action<Uri>? openBrowser = null)
     {
         _localData = localData;
         _loggerFactory = loggerFactory;
+        _openBrowser = openBrowser;
     }
 
     /// <summary>Whether the main window currently has focus. Tracked from startup so a resumed session doesn't mark rooms read in the background.</summary>
@@ -59,10 +61,18 @@ public sealed partial class MainWindowViewModel : ObservableObject
         if (options.UserId != null)
             login.UserId = options.UserId;
         if (options.Homeserver != null)
+        {
             login.Homeserver = options.Homeserver;
+            login.Server = options.Homeserver;
+        }
+        else if (options.UserId != null)
+        {
+            login.Server = options.UserId;
+        }
         login.RecoveryKeyFile = options.RecoveryKeyFile;
         if (options.Password != null)
         {
+            login.ShowPasswordStep();
             login.Password = options.Password;
             Login = login;
             login.SignInCommand.Execute(null);
@@ -91,7 +101,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         Login = null;
         var settings = _localData.LoadSettings();
         Chat = new ChatViewModel(session, OnSessionEnded, OpenSettings, OpenAbout, avatarCache: new AvatarCache(_localData.AvatarCacheDirectory),
-            playNotificationSound: NotificationSound.Play)
+            playNotificationSound: NotificationSound.Play, openBrowser: _openBrowser)
         {
             IsWindowActive = IsWindowActive,
             PlaySound = settings.PlaySound,
@@ -239,5 +249,5 @@ public sealed partial class MainWindowViewModel : ObservableObject
             Login.ShowError(error);
     }
 
-    private LoginViewModel CreateLogin() => new(_localData, _loggerFactory, OpenSession, OpenSettings, OpenAbout, OpenForgotPassword);
+    private LoginViewModel CreateLogin() => new(_localData, _loggerFactory, OpenSession, OpenSettings, OpenAbout, OpenForgotPassword, _openBrowser);
 }

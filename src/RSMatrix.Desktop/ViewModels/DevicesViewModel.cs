@@ -8,6 +8,8 @@ namespace RSMatrix.Desktop.ViewModels;
 /// <summary>The Devices page of Account settings: this device and the others, to rename them or sign them out.</summary>
 public sealed partial class DevicesViewModel(ChatViewModel chat) : ObservableObject
 {
+    private CancellationTokenSource? _resetCancellation;
+
     [ObservableProperty]
     public partial DeviceRowViewModel? CurrentDevice { get; private set; }
 
@@ -20,6 +22,13 @@ public sealed partial class DevicesViewModel(ChatViewModel chat) : ObservableObj
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasNoOtherDevices))]
     public partial bool IsLoading { get; private set; }
+
+    /// <summary>The page where the user confirms an encryption reset, while waiting for that. Null otherwise.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsWaitingForBrowserApproval))]
+    public partial string? ApprovalUrl { get; private set; }
+
+    public bool IsWaitingForBrowserApproval => ApprovalUrl != null;
 
     [ObservableProperty]
     public partial string? ErrorText { get; private set; }
@@ -49,7 +58,17 @@ public sealed partial class DevicesViewModel(ChatViewModel chat) : ObservableObj
     }
 
     private DeviceRowViewModel CreateRow(ChatDevice device, DateTimeOffset now)
-        => new(device, now, AskToRename, device.IsCurrent ? null : AskToSignOut);
+        => new(device, now, AskToRename, device.IsCurrent ? null : GetSignOut(device));
+
+    /// <summary>Asks for the password, or opens the server's page when the server manages the account there.</summary>
+    private Action<DeviceRowViewModel>? GetSignOut(ChatDevice device)
+    {
+        if (!chat.Session.ManagesAccountInBrowser)
+            return AskToSignOut;
+        return chat.Session.GetAccountManagementUrl(ChatAccountManagementAction.DeviceDelete, device.Id) is { } url
+            ? _ => chat.OpenBrowser(url)
+            : null;
+    }
 
     private void AskToRename(DeviceRowViewModel row)
     {
@@ -102,13 +121,67 @@ public sealed partial class DevicesViewModel(ChatViewModel chat) : ObservableObj
     [RelayCommand]
     private void AskToResetEncryption()
     {
+        const string warning = "Only reset if you can't verify from another device and you've lost your recovery key. Your older encrypted messages will be lost, the people you chat with will see a notice that your encryption changed, and devices where you're still signed in need to be verified again.";
+        if (chat.Session.ManagesAccountInBrowser)
+        {
+            chat.Ask(new QuestionViewModel("Reset encryption?",
+                "Confirm in your browser to replace your encryption keys.",
+                [QuestionChoice.Cancel(), new("Reset encryption", ResetEncryptionInBrowserAsync, IsAccent: true)],
+                warning: warning));
+            return;
+        }
         QuestionViewModel? question = null;
         question = new QuestionViewModel("Reset encryption?",
             "Enter your password to replace your encryption keys.",
             [QuestionChoice.Cancel(), new("Reset encryption", () => ResetEncryptionAsync(question!.InputText), IsAccent: true)],
             inputPlaceholder: "Your account password", isPassword: true,
-            warning: "Only reset if you can't verify from another device and you've lost your recovery key. Your older encrypted messages will be lost, the people you chat with will see a notice that your encryption changed, and devices where you're still signed in need to be verified again.");
+            warning: warning);
         chat.Ask(question);
+    }
+
+    [RelayCommand]
+    internal void CancelEncryptionReset() => _resetCancellation?.Cancel();
+
+    private async Task ResetEncryptionInBrowserAsync()
+    {
+        ErrorText = null;
+        IsLoading = true;
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(chat.Lifetime);
+        _resetCancellation = cts;
+        string recoveryKey;
+        try
+        {
+            var reset = await chat.Session.StartEncryptionResetAsync(cts.Token);
+            if (reset.ApprovalUrl != null)
+            {
+                if (!chat.CanOpenBrowser)
+                {
+                    ErrorText = "Browser approval isn't available in this environment.";
+                    return;
+                }
+                ApprovalUrl = reset.ApprovalUrl.AbsoluteUri;
+                chat.OpenBrowser(reset.ApprovalUrl);
+            }
+            recoveryKey = await reset.CompleteAsync(cts.Token);
+        }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested)
+        {
+            return;
+        }
+        catch (Exception ex)
+        {
+            ErrorText = $"Resetting encryption failed: {ex.Message}";
+            return;
+        }
+        finally
+        {
+            if (ReferenceEquals(_resetCancellation, cts))
+                _resetCancellation = null;
+            ApprovalUrl = null;
+            IsLoading = false;
+        }
+        await LoadAsync();
+        chat.ShowRecoveryKey(recoveryKey);
     }
 
     private Task ResetEncryptionAsync(string password)

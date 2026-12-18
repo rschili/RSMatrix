@@ -23,8 +23,9 @@ media_store_path: /data/media_store
 signing_key_path: /data/localhost.signing.key
 pid_file: /data/homeserver.pid
 
-# No public signup: matrix-test-server.sh provisions three non-admin test users.
-enable_registration: false
+# Allow open registration for legacy /register integration tests (local tmpfs container only).
+enable_registration: true
+enable_registration_without_verification: true
 registration_shared_secret: rsmatrix-local-test-registration-only
 macaroon_secret_key: rsmatrix-local-test-macaroon-only
 form_secret: rsmatrix-local-test-form-only

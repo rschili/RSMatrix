@@ -37,7 +37,7 @@ internal static class SessionLogin
             // Logged out first only when reusing the same device ID, so the server creates the device anew instead of taking over its keys.
             if (previous != null && deviceId == previous.DeviceId)
             {
-                await TryLogOutAsync(http with { BaseUri = previous.Homeserver, BearerToken = previous.AccessToken }, previous.DeviceId).ConfigureAwait(false);
+                await TryLogOutStoredAsync(http, previous).ConfigureAwait(false);
                 loggedOutPrevious = true;
             }
 
@@ -64,7 +64,7 @@ internal static class SessionLogin
             }
 
             if (previous != null && !loggedOutPrevious && previous.DeviceId != login.DeviceId)
-                await TryLogOutAsync(http with { BaseUri = previous.Homeserver, BearerToken = previous.AccessToken }, previous.DeviceId).ConfigureAwait(false);
+                await TryLogOutStoredAsync(http, previous).ConfigureAwait(false);
 
             EncryptionStore? encryptionStore = null;
             if (store != null)
@@ -74,6 +74,197 @@ internal static class SessionLogin
             }
             return await MatrixClient.CreateClientAsync(http, lifetime, confirmedUserId, login.DeviceId, password, recoveryKey, store,
                 encryptionStore, syncToken: null, optionalUpdates).ConfigureAwait(false);
+        }
+        catch
+        {
+            store?.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>Creates an account with a password, stores the session, and starts the client.</summary>
+    internal static async Task<MatrixClient> CreateAccountAsync(HttpClientParameters http, CancellationTokenSource lifetime,
+        string server, string username, string password, string? registrationToken, bool acceptTerms,
+        string? deviceId, string? deviceDisplayName, string? storeDirectory, OptionalUpdates optionalUpdates)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(server);
+        ArgumentException.ThrowIfNullOrWhiteSpace(username);
+        ArgumentException.ThrowIfNullOrEmpty(password);
+        var trimmedUsername = username.Trim();
+        if (trimmedUsername.StartsWith('@') || trimmedUsername.Contains(':'))
+            throw new ArgumentException("Enter only the username, without '@' or the server name.", nameof(username));
+        if (deviceId != null && string.IsNullOrWhiteSpace(deviceId))
+            throw new ArgumentException("Device ID cannot be empty.", nameof(deviceId));
+
+        http.BaseUri = await ResolveHomeserverAsync(http, server, http.CancellationToken).ConfigureAwait(false);
+        var effectiveDisplayName = string.IsNullOrWhiteSpace(deviceDisplayName) ? "RSMatrix" : deviceDisplayName.Trim();
+        var registered = await RegistrationHelper.RegisterAsync(
+            http, trimmedUsername, password, registrationToken, acceptTerms, deviceId, effectiveDisplayName, http.CancellationToken)
+            .ConfigureAwait(false);
+
+        if (string.IsNullOrEmpty(registered.AccessToken) || string.IsNullOrEmpty(registered.DeviceId))
+            throw new InvalidOperationException("The server registered the account without returning a session.");
+        if (!UserId.TryParse(registered.UserId, out var confirmedUserId) || confirmedUserId == null)
+            throw new InvalidOperationException($"The server registered the account with an invalid user ID: {registered.UserId}");
+
+        http.BearerToken = registered.AccessToken;
+        await UseLoginWellKnownAsync(http, registered.WellKnown).ConfigureAwait(false);
+
+        SessionStore? store = null;
+        if (storeDirectory != null)
+        {
+            try
+            {
+                store = SessionStore.Open(storeDirectory, confirmedUserId.Full);
+            }
+            catch
+            {
+                await TryLogOutAsync(http, registered.DeviceId).ConfigureAwait(false);
+                throw;
+            }
+        }
+        try
+        {
+            var previous = store?.Session;
+            if (previous != null && previous.DeviceId != registered.DeviceId)
+                await TryLogOutStoredAsync(http, previous).ConfigureAwait(false);
+
+            EncryptionStore? encryptionStore = null;
+            if (store != null)
+            {
+                encryptionStore = EncryptionStore.Create(store.Directory, confirmedUserId.Full, registered.DeviceId);
+                store.Save(CreateSessionData(http, confirmedUserId, registered.DeviceId, syncToken: null, presence: null));
+            }
+            http.Logger.LogInformation("Registered account {UserId} with device {DeviceId}", confirmedUserId.Full, registered.DeviceId);
+            return await MatrixClient.CreateClientAsync(http, lifetime, confirmedUserId, registered.DeviceId, password,
+                recoveryKey: null, store, encryptionStore, syncToken: null, optionalUpdates).ConfigureAwait(false);
+        }
+        catch
+        {
+            store?.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>Starts an OAuth 2.0 Authorization Code + PKCE browser login or account creation flow.</summary>
+    internal static async Task<BrowserLogin> StartBrowserLoginAsync(HttpClientParameters http, CancellationTokenSource lifetime,
+        string server, Uri redirectUri, OAuthClientInfo clientInfo, bool createAccount, string? loginHint, CancellationToken cancellationToken)
+    {
+        OAuthHelper.ValidateClientInfo(clientInfo);
+        var (registrationRedirectUri, applicationType, responseMode) = OAuthHelper.ClassifyRedirectUri(redirectUri);
+
+        http.BaseUri = await ResolveHomeserverAsync(http, server, cancellationToken).ConfigureAwait(false);
+        var metadata = await OAuthHelper.FetchServerMetadataAsync(http, cancellationToken).ConfigureAwait(false)
+            ?? throw new InvalidOperationException($"The homeserver at {http.BaseUri} does not support OAuth 2.0 login.");
+        if (!metadata.SupportsBrowserLogin)
+            throw new InvalidOperationException($"The homeserver at {http.BaseUri} does not advertise full OAuth 2.0 browser login support.");
+        if (createAccount && !metadata.SupportsBrowserAccountCreation)
+            throw new InvalidOperationException($"The homeserver at {http.BaseUri} does not support account creation via OAuth 2.0.");
+
+        var clientId = await OAuthHelper.RegisterClientAsync(
+            http, metadata.RegistrationEndpoint!, clientInfo, applicationType,
+            grantTypes: ["authorization_code", "refresh_token"],
+            responseTypes: ["code"],
+            redirectUris: [registrationRedirectUri],
+            cancellationToken).ConfigureAwait(false);
+
+        var deviceId = OAuthHelper.GenerateDeviceId();
+        var state = OAuthHelper.GenerateState();
+        var codeVerifier = OAuthHelper.GeneratePkceVerifier();
+        var codeChallenge = OAuthHelper.ComputePkceChallenge(codeVerifier);
+        var url = OAuthHelper.BuildAuthorizationUrl(
+            metadata.AuthorizationEndpoint!, clientId, redirectUri, deviceId, state, responseMode, codeChallenge, createAccount, loginHint);
+
+        return new BrowserLogin(http, lifetime, url, metadata, clientId, redirectUri, deviceId, state, responseMode, codeVerifier);
+    }
+
+    /// <summary>Starts an OAuth 2.0 Device Authorization Grant (RFC 8628) flow for headless clients and bots.</summary>
+    internal static async Task<DeviceLogin> StartDeviceLoginAsync(HttpClientParameters http, CancellationTokenSource lifetime,
+        string server, OAuthClientInfo clientInfo, CancellationToken cancellationToken)
+    {
+        OAuthHelper.ValidateClientInfo(clientInfo);
+        http.BaseUri = await ResolveHomeserverAsync(http, server, cancellationToken).ConfigureAwait(false);
+        var metadata = await OAuthHelper.FetchServerMetadataAsync(http, cancellationToken).ConfigureAwait(false)
+            ?? throw new InvalidOperationException($"The homeserver at {http.BaseUri} does not support OAuth 2.0 login.");
+        if (!metadata.SupportsDeviceLogin)
+            throw new InvalidOperationException($"The homeserver at {http.BaseUri} does not support OAuth 2.0 device authorization login.");
+
+        var clientId = await OAuthHelper.RegisterClientAsync(
+            http, metadata.RegistrationEndpoint!, clientInfo, applicationType: "native",
+            grantTypes: [OAuthHelper.DeviceCodeGrantType, "refresh_token"],
+            responseTypes: null,
+            redirectUris: null,
+            cancellationToken).ConfigureAwait(false);
+
+        var deviceId = OAuthHelper.GenerateDeviceId();
+        var auth = await OAuthHelper.RequestDeviceAuthorizationAsync(
+            http, metadata.DeviceAuthorizationEndpoint!, clientId, deviceId, cancellationToken).ConfigureAwait(false);
+
+        var verificationUri = new Uri(auth.VerificationUri!, UriKind.Absolute);
+        var verificationUriComplete = !string.IsNullOrWhiteSpace(auth.VerificationUriComplete)
+            ? new Uri(auth.VerificationUriComplete, UriKind.Absolute)
+            : null;
+        var expiresAt = DateTimeOffset.UtcNow.AddSeconds(auth.ExpiresIn > 0 ? auth.ExpiresIn : 600);
+        var interval = TimeSpan.FromSeconds(auth.Interval is > 0 ? auth.Interval.Value : 5);
+
+        return new DeviceLogin(http, lifetime, metadata, clientId, deviceId, auth.DeviceCode!, auth.UserCode!,
+            verificationUri, verificationUriComplete, expiresAt, interval);
+    }
+
+    /// <summary>Finishes an OAuth 2.0 login once tokens have been obtained: confirms identity via /whoami, stores the session, and starts the client.</summary>
+    internal static async Task<MatrixClient> CompleteOAuthLoginAsync(HttpClientParameters http, CancellationTokenSource lifetime,
+        OAuthSession oauth, string accessToken, string requestedDeviceId, string? deviceDisplayName,
+        string? storeDirectory, string? recoveryKey, OptionalUpdates optionalUpdates)
+    {
+        http.BearerToken = accessToken;
+        http.TokenRefresher = new TokenRefresher(oauth);
+
+        var whoAmI = await MatrixRetry.ExecuteAsync(http, "Confirming OAuth login identity",
+            () => MatrixHelper.GetWhoAmIAsync(http)).ConfigureAwait(false);
+        if (!UserId.TryParse(whoAmI.UserId, out var confirmedUserId) || confirmedUserId == null)
+            throw new InvalidOperationException($"The server confirmed the OAuth login with an invalid user ID: {whoAmI.UserId}");
+        var confirmedDeviceId = string.IsNullOrWhiteSpace(whoAmI.DeviceId) ? requestedDeviceId : whoAmI.DeviceId;
+
+        var effectiveDisplayName = string.IsNullOrWhiteSpace(deviceDisplayName) ? "RSMatrix" : deviceDisplayName.Trim();
+        try
+        {
+            await MatrixHelper.PutDeviceDisplayNameAsync(http, confirmedDeviceId, effectiveDisplayName, http.CancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            http.Logger.LogWarning(ex, "Could not set initial display name for OAuth device {DeviceId}.", confirmedDeviceId);
+        }
+
+        SessionStore? store = null;
+        if (storeDirectory != null)
+        {
+            try
+            {
+                store = SessionStore.Open(storeDirectory, confirmedUserId.Full);
+            }
+            catch
+            {
+                await TryRevokeOAuthAsync(http, http.TokenRefresher.Session, http.BearerToken, confirmedDeviceId).ConfigureAwait(false);
+                throw;
+            }
+        }
+        try
+        {
+            var previous = store?.Session;
+            if (previous != null && previous.DeviceId != confirmedDeviceId)
+                await TryLogOutStoredAsync(http, previous).ConfigureAwait(false);
+
+            EncryptionStore? encryptionStore = null;
+            if (store != null)
+            {
+                encryptionStore = EncryptionStore.Create(store.Directory, confirmedUserId.Full, confirmedDeviceId);
+                store.Save(CreateSessionData(http, confirmedUserId, confirmedDeviceId, syncToken: null, presence: null));
+                http.TokenRefresher!.Store = store;
+            }
+            http.Logger.LogInformation("Logged in via OAuth 2.0 as {UserId} with device {DeviceId}", confirmedUserId.Full, confirmedDeviceId);
+            return await MatrixClient.CreateClientAsync(http, lifetime, confirmedUserId, confirmedDeviceId, password: null,
+                recoveryKey, store, encryptionStore, syncToken: null, optionalUpdates).ConfigureAwait(false);
         }
         catch
         {
@@ -99,6 +290,8 @@ internal static class SessionLogin
             var deviceId = stored.DeviceId;
             http.BaseUri = stored.Homeserver;
             http.BearerToken = stored.AccessToken;
+            if (stored.OAuth is { } oauth)
+                http.TokenRefresher = new TokenRefresher(oauth) { Store = store };
             http.Logger.LogInformation("Resuming the stored session at {Url}", http.BaseUri);
             try
             {
@@ -112,6 +305,11 @@ internal static class SessionLogin
             {
                 http.BearerToken = null;
                 ThrowIfSessionEnded(ex, store);
+                if (stored.OAuth != null)
+                {
+                    store.Delete();
+                    throw new SessionEndedException("The server ended this OAuth session. Sign in again to create a new device.", ex);
+                }
                 if (password == null)
                     throw new PasswordRequiredException("The server ended the stored session, so logging in again needs the password. Resume with the password.", ex);
                 http.Logger.LogWarning("The server ended the stored session but allows logging in again (soft logout). Logging in with the same device.");
@@ -306,6 +504,41 @@ internal static class SessionLogin
     private static bool IsDowngrade(string current, Uri next)
         => current.StartsWith("https://", StringComparison.OrdinalIgnoreCase) && next.Scheme == Uri.UriSchemeHttp;
 
+    private static async Task TryRevokeOAuthAsync(HttpClientParameters http, OAuthSession oauth, string? accessToken, string deviceId)
+    {
+        try
+        {
+            if (await OAuthHelper.RevokeSessionAsync(http, oauth, accessToken, http.CancellationToken).ConfigureAwait(false))
+                http.Logger.LogInformation("Revoked the OAuth session of device {DeviceId}.", deviceId);
+        }
+        catch (Exception ex) when (!http.CancellationToken.IsCancellationRequested)
+        {
+            http.Logger.LogWarning(ex, "Could not revoke OAuth device {DeviceId}.", deviceId);
+        }
+    }
+
+    /// <summary>Logs out a previously stored session (legacy or OAuth) when replacing it with a new login. Failures are only logged.</summary>
+    private static async Task TryLogOutStoredAsync(HttpClientParameters http, SessionData previous)
+    {
+        try
+        {
+            if (previous.OAuth is { } previousOAuth)
+            {
+                if (await OAuthHelper.RevokeSessionAsync(http, previousOAuth, previous.AccessToken, http.CancellationToken).ConfigureAwait(false))
+                    http.Logger.LogInformation("Revoked the OAuth session of the previous device {DeviceId}.", previous.DeviceId);
+            }
+            else
+            {
+                await TryLogOutAsync(http with { BaseUri = previous.Homeserver, BearerToken = previous.AccessToken, TokenRefresher = null },
+                    previous.DeviceId).ConfigureAwait(false);
+            }
+        }
+        catch (Exception ex) when (!http.CancellationToken.IsCancellationRequested)
+        {
+            http.Logger.LogWarning(ex, "Could not log out previous device {DeviceId}.", previous.DeviceId);
+        }
+    }
+
     /// <summary>Logs out a device we no longer use, so devices don't pile up on the account. Failures are only logged.</summary>
     private static async Task TryLogOutAsync(HttpClientParameters http, string deviceId)
     {
@@ -329,5 +562,6 @@ internal static class SessionLogin
         AccessToken = http.BearerToken!,
         SyncToken = syncToken,
         Presence = presence,
+        OAuth = http.TokenRefresher?.Session,
     };
 }

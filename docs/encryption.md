@@ -29,7 +29,22 @@ Encrypted rooms only work between devices verified with the account's encryption
 
 Some accounts created in other clients have cross-signing keys without a recovery key. `client.HasRecoveryKey` tells whether one exists, and `client.CreateRecoveryKeyAsync()` creates or replaces the recovery key on a verified device without resetting the account's keys or losing history.
 
-If the recovery key is lost and no verified device is left, `ResetEncryptionAsync(password)` replaces the account's keys and server backup, and returns a new recovery key. Other devices then need to be verified again, and other users see that the keys changed.
+If the recovery key is lost and no verified device is left, the account's keys and server backup can be replaced, which returns a new recovery key. Servers that manage accounts in the browser (`client.ManagesAccountInBrowser`) ask the user to confirm there; others ask for the password:
+
+```cs
+string recoveryKey;
+if (client.ManagesAccountInBrowser)
+{
+    var reset = await client.StartEncryptionResetAsync(cancellationToken);
+    if (reset.ApprovalUrl is { } url)
+        OpenInBrowser(url);
+    recoveryKey = await reset.CompleteAsync(cancellationToken);
+}
+else
+    recoveryKey = await client.ResetEncryptionAsync(password, cancellationToken);
+```
+
+Other devices then need to be verified again, and other users see that the keys changed.
 
 ## Verifying a new device
 

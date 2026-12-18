@@ -171,7 +171,7 @@ public sealed partial class AccountSettingsViewModel : ObservableObject
         {
             _chat.OnProfileSaved();
             Profile = CreateProfile();
-        }, _chat.OpenChangePassword, _chat.OpenAddEmail, _chat.OpenDeactivateAccount, _chat.Ask);
+        }, _chat.OpenChangePassword, _chat.OpenAddEmail, _chat.OpenDeactivateAccount, _chat.Ask, _chat.OpenBrowser);
         _ = profile.LoadContactAddressesAsync();
         return profile;
     }
@@ -191,5 +191,9 @@ public sealed partial class AccountSettingsViewModel : ObservableObject
             .ToList();
 
     [RelayCommand]
-    private void Close() => _close();
+    private void Close()
+    {
+        Devices.CancelEncryptionReset();
+        _close();
+    }
 }

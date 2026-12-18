@@ -2,9 +2,13 @@
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
-## [Unreleased]
+## [3.1.0] - 2026-12-19
 
 ### Added
+- SDK: signing in on servers with OAuth 2.0 (like `matrix.org`), in the browser or with a code for bots. These sessions renew their access token on their own.
+- SDK: creating accounts, in the browser or with a password, and `GetAuthOptionsAsync` to see which ways a server offers.
+- SDK: on servers that manage accounts in the browser, `ManagesAccountInBrowser` and `GetAccountManagementUrl` link to the server's pages, and `StartEncryptionResetAsync` replaces the encryption keys after confirming there.
+- Desktop app: a new sign-in screen that starts with the Matrix ID or server, signs in or creates an account in the browser or with a password, and opens the server's pages for account settings where the server manages them.
 - Desktop app: incoming videos show their thumbnail, duration and size in the timeline and open in the system's default video player on click.
 
 ### Changed

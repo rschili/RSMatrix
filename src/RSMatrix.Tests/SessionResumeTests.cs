@@ -735,6 +735,8 @@ public class SessionResumeTests
             }
             if (path == "/_matrix/client/versions")
                 return Json("""{"versions":["v1.19"]}""");
+            if (path == "/_matrix/client/v1/auth_metadata")
+                return Json("""{"errcode":"M_UNRECOGNIZED","error":"Unrecognized request"}""", HttpStatusCode.NotFound);
             if (path == "/_matrix/client/v3/login" && request.Method == HttpMethod.Get)
                 return Json("""{"flows":[{"type":"m.login.password"}]}""");
             if (path == "/_matrix/client/v3/login" && request.Method == HttpMethod.Post)

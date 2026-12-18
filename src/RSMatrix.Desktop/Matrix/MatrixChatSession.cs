@@ -24,6 +24,10 @@ namespace RSMatrix.Desktop.Matrix;
 public sealed record MatrixLogin(string UserId, string? Password, Uri? Homeserver, string? RecoveryKeyFile = null,
     string? DeviceName = null);
 
+/// <summary>Inputs for creating a new account on a legacy password homeserver.</summary>
+public sealed record MatrixRegistration(string Server, string Username, string Password, string? RegistrationToken,
+    bool AcceptTerms, string? RecoveryKeyFile = null, string? DeviceName = null);
+
 /// <summary>
 /// Connects the UI to a homeserver through <see cref="MatrixClient"/>.
 /// Workarounds for things RSMatrix does not offer yet are kept in this class.
@@ -87,7 +91,72 @@ public sealed class MatrixChatSession : IChatSession
 
     public string ServerName { get; }
 
+    private static readonly OAuthClientInfo DesktopOAuthClient =
+        new("RSMatrix", new Uri("https://github.com/rschili/RSMatrix"));
+
     public ChatServer Server => new(_client.Homeserver.AbsoluteUri.TrimEnd('/'), _client.ServerSpecVersions);
+
+    public bool ManagesAccountInBrowser => _client.ManagesAccountInBrowser;
+
+    public Uri? GetAccountManagementUrl(ChatAccountManagementAction? action = null, string? deviceId = null)
+    {
+        AccountManagementAction? sdkAction = action switch
+        {
+            null => null,
+            ChatAccountManagementAction.Profile => AccountManagementAction.Profile,
+            ChatAccountManagementAction.DevicesList => AccountManagementAction.DevicesList,
+            ChatAccountManagementAction.DeviceView => AccountManagementAction.DeviceView,
+            ChatAccountManagementAction.DeviceDelete => AccountManagementAction.DeviceDelete,
+            ChatAccountManagementAction.AccountDeactivate => AccountManagementAction.AccountDeactivate,
+            ChatAccountManagementAction.CrossSigningReset => AccountManagementAction.CrossSigningReset,
+            _ => throw new ArgumentOutOfRangeException(nameof(action)),
+        };
+        return _client.GetAccountManagementUrl(sdkAction, deviceId);
+    }
+
+    public static Task<ServerAuthOptions> GetAuthOptionsAsync(string server, ILoggerFactory loggerFactory, CancellationToken cancellationToken)
+        => MatrixClient.GetAuthOptionsAsync(server, loggerFactory.CreateLogger<MatrixClient>(), cancellationToken);
+
+    /// <summary>Signs in or creates an account through the OAuth 2.0 browser flow using a local loopback callback.</summary>
+    public static async Task<MatrixChatSession> ConnectOAuthAsync(string server, bool createAccount, string? loginHint,
+        string? deviceName, string? recoveryKeyFile, Action<Uri> openBrowser, LocalData localData,
+        ILoggerFactory loggerFactory, CancellationToken cancellationToken)
+    {
+        var recoveryKey = recoveryKeyFile is { } path && File.Exists(path)
+            ? (await File.ReadAllTextAsync(path, cancellationToken)).Trim()
+            : null;
+        var logger = loggerFactory.CreateLogger<MatrixClient>();
+        using var callback = new LoopbackCallback(isAccountCreation: createAccount);
+        // Keep the caller's synchronization context through openBrowser so UI updates and Launcher run on the UI thread.
+        using var login = await MatrixClient.StartBrowserLoginAsync(
+            server, callback.RedirectUri, DesktopOAuthClient, createAccount: createAccount, loginHint: loginHint,
+            logger: logger, cancellationToken: cancellationToken);
+        openBrowser(login.Url);
+        var callbackUri = await callback.WaitForCallbackAsync(cancellationToken).ConfigureAwait(false);
+        var client = await login.CompleteAsync(
+            callbackUri, storeDirectory: localData.StoreDirectory,
+            deviceDisplayName: deviceName ?? DefaultDeviceName.Get(),
+            recoveryKey: recoveryKey, cancellationToken: cancellationToken).ConfigureAwait(false);
+        return new MatrixChatSession(client, loggerFactory.CreateLogger<MatrixChatSession>(), recoveryKeyFile);
+    }
+
+    /// <summary>Creates a new account on a legacy password homeserver and opens its session.</summary>
+    public static async Task<MatrixChatSession> RegisterAsync(MatrixRegistration registration, LocalData localData,
+        ILoggerFactory loggerFactory, CancellationToken cancellationToken)
+    {
+        var logger = loggerFactory.CreateLogger<MatrixClient>();
+        var client = await MatrixClient.CreateAccountAsync(
+            registration.Server,
+            registration.Username,
+            registration.Password,
+            registrationToken: registration.RegistrationToken,
+            acceptTerms: registration.AcceptTerms,
+            deviceDisplayName: registration.DeviceName ?? DefaultDeviceName.Get(),
+            storeDirectory: localData.StoreDirectory,
+            logger: logger,
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+        return new MatrixChatSession(client, loggerFactory.CreateLogger<MatrixChatSession>(), registration.RecoveryKeyFile);
+    }
 
     /// <summary>
     /// Resumes the account's stored session, or logs in with the password if there is none or the server deleted
@@ -384,6 +453,17 @@ public sealed class MatrixChatSession : IChatSession
 
     public async Task<string> ResetEncryptionAsync(string password, CancellationToken cancellationToken)
         => await KeepRecoveryKeyAsync(await _client.ResetEncryptionAsync(password, cancellationToken).ConfigureAwait(false)).ConfigureAwait(false);
+
+    public async Task<IEncryptionReset> StartEncryptionResetAsync(CancellationToken cancellationToken)
+        => new MatrixEncryptionReset(await _client.StartEncryptionResetAsync(cancellationToken).ConfigureAwait(false), KeepRecoveryKeyAsync);
+
+    private sealed class MatrixEncryptionReset(EncryptionReset reset, Func<string, Task<string>> keepRecoveryKey) : IEncryptionReset
+    {
+        public Uri? ApprovalUrl => reset.ApprovalUrl;
+
+        public async Task<string> CompleteAsync(CancellationToken cancellationToken)
+            => await keepRecoveryKey(await reset.CompleteAsync(cancellationToken).ConfigureAwait(false)).ConfigureAwait(false);
+    }
 
     public async Task<string> CreateRecoveryKeyAsync(CancellationToken cancellationToken)
         => await KeepRecoveryKeyAsync(await _client.CreateRecoveryKeyAsync(cancellationToken).ConfigureAwait(false)).ConfigureAwait(false);

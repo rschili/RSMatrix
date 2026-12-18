@@ -1,0 +1,136 @@
+# Local, disposable integration-test MAS configuration ONLY. Never deploy this configuration.
+# matrix-test-server.sh substitutes ports and container hostnames before starting MAS.
+http:
+  listeners:
+    - name: web
+      resources:
+        - name: discovery
+        - name: human
+        - name: oauth
+        - name: compat
+        - name: graphql
+        - name: assets
+        - name: adminapi
+      binds:
+        - address: '[::]:8080'
+      proxy_protocol: false
+    - name: internal
+      resources:
+        - name: health
+      binds:
+        - address: '[::]:8081'
+      proxy_protocol: false
+  public_base: http://127.0.0.1:8089/
+  issuer: http://127.0.0.1:8089/
+
+database:
+  host: rsmatrix-test-server-mas-db
+  port: 5432
+  database: mas
+  username: mas
+  password: rsmatrix-local-test-db-only
+
+email:
+  from: '"Authentication Service" <root@localhost>'
+  reply_to: '"Authentication Service" <root@localhost>'
+  transport: blackhole
+
+# Public, non-secret local test keys only.
+secrets:
+  encryption: 2b592151dcc1692915da67ff066f0ce1f87a1ef5449dbb5d0eec6cba280a2182
+  keys:
+    - kid: rsmatrix-test-rsa
+      key: |
+        -----BEGIN RSA PRIVATE KEY-----
+        MIIEowIBAAKCAQEAsyuW9bjAgYIUexPa1yWiMRhx5qKq1dmZr4zco8tZxYWnElow
+        WRZEpcxVkgbpVXSybsMRIs222fJjsbj0RpZA2gmTB1xeYhTFa9oYQSlB0dhvYL8e
+        Rbi912b/sQT2Z9EEihKVI9wD3V8v3+CxkOj4nZvcfGb8403g0QRGB3VWKXec1uZC
+        CY+YyDzoanVMXjA2NAceWomoNat6RL1SM2YdnFAaSIvRVK3FITRoD71nrz3+t6Tk
+        NZ8miIBVIJvFg0RDPPMtFlDQ/YWHAc/naabb4YdZ4h0Y9830dwa6p3L5JpxZX2Tw
+        86Vw0uF+2pBRw2Otq/laXakarVa2Yaky2CZi3QIDAQABAoIBADquFAr2L1Y7HCoT
+        HqFIGg6qSuOWcw0G72anY7vhZc1jMIy6LQuAV4tVmNDyoojyZ14PVRVo+nH3CN+0
+        C4zyuNqwOA85GVBWLTJdg4QT1xK7J/8vmOKM1uAtQ6DeVzU5J5tw6peL/1gJTMyt
+        8nnbU1GLMnMr57cqUm8iTy0yKL37efB+MZKoJni39GIP1ZLfKYkvidQoxmKhgsfx
+        EKfbwhWsuIHZYoIil0wZAJJM2KpKrJnrAV4brr3EIc7ta/oi2EPyZgfLLZ4jn5YS
+        uN842PO167e4OUAjI7axsRxOooKQDs1szCCglBqWwtlYY9jXqV8wfwBXdkcJsbSZ
+        /i4q/KECgYEAw8ZRiC1mMJyUQpLaRuJX1eWMyXsFbt2x4xBPKXxZeWvnqLhWEO70
+        SMyiMnvCUezxRLx+sYUMPC12c0ILJBW2cYxSo232NLDlP40lWrQ3a9KTkQ70tMA+
+        JX4kqemdA8Tae9yfCdtLMJ8g5yvlnH19mL7GMggULsE/cynROWQvt1MCgYEA6kmj
+        TMoz/A3oa4Ts5HANeFjdhxzu3kbNKGj1WxVc3NlOzGp/jR4Bsrudy1dTyT730eAm
+        uzdV+4NdeK9X60jtruCvTbXjd6Te5hyR8evlp9J45WHaPArzR+/x6B5N0ImD1DCs
+        N6gWcwVYnr3lCl55YIJoU1tTMltYhJkfmS0/Jw8CgYEAnPVgIry7RFgU6bcRN2l6
+        oGvUzyhJd9RYLULDJPCkT5v6dCOuJQ9fXQprM+xTJBnCaahyLuMLpyeP4uJdSkX6
+        Ktkk3BBqJ153vdbszubT1CdU1iTWfh/u82JKBMvebcoinNGJ1H4zrzy1RYHFKgzW
+        aGLzReOCQuX+d9db/hZbxy8CgYAT+8/3/s9MUotekGn8Wipr93h9y9P8FaHuLnWv
+        HTVciRSVjwfuK38Nlb8x1vMImVxeBHaJRYEKAPx6DMq9AO11GykYwcjzLZbtncY9
+        Elf2Zpd1SVFqCa0Sl77Ug7EzdmdONBCcdrPjf7M9ZwkgR0qnFrh7U7DW/L+iH8V4
+        NUnLtQKBgBsOakAb4F9lTh3ISMk5uh8w0UQymDhxXv1ymnX4GgyFfL5fdtmlPZlX
+        QLUwLkMXTmj3nWv407iSYi9jqe7sUJkSoi5q4mWocj/qaTTk3fEQ0jrJkk9NYSg6
+        8oMZGfQ86tdYL/dHrnUeTVRFc6uMR4rQpxSFNkjtApNfoCbX+1RQ
+        -----END RSA PRIVATE KEY-----
+    - kid: rsmatrix-test-ec256
+      key: |
+        -----BEGIN EC PRIVATE KEY-----
+        MHcCAQEEIOupTinaY3v+A/4lrRnFK9neS3CVOwCm0HhzmEtkWQcBoAoGCCqGSM49
+        AwEHoUQDQgAEavF5TGvVg7Fvh8iK2Wx+PRG90lqRItztAu+2V2OqwubPFGarp1TK
+        jH8HOdHCLayzNtDU8ow4KPP6SlPw1uKw2A==
+        -----END EC PRIVATE KEY-----
+    - kid: rsmatrix-test-ec384
+      key: |
+        -----BEGIN EC PRIVATE KEY-----
+        MIGkAgEBBDArJ2xNU+8kv6kUQoFu7REuRwfu8LIOh6oUN1OBLZQdnd7fm7YT4BaY
+        oZmg2TLB6mSgBwYFK4EEACKhZANiAAQgINQKUK8oag5w6fiU3jgx7iHKOKBxClCy
+        iwk9vyQKdtbC7yYbuxBqm4XKAFmOlTNZC25N4OII45PAPWDooJp5eS+8Tth+EDFw
+        BJoRpM2+Cfw3Hn0gQWnDnN2dgNUwfVQ=
+        -----END EC PRIVATE KEY-----
+    - kid: rsmatrix-test-secp256k1
+      key: |
+        -----BEGIN EC PRIVATE KEY-----
+        MHQCAQEEILFLO5nIv63Sk9uQMgaJ7fcaP021V3MQayHvSvLwYynNoAcGBSuBBAAK
+        oUQDQgAE3RQ2oIh6SrCa4aGsVj0KNZzXxh++i2ckYFXKU7VHlRpzaK8rk2vuyEQU
+        hPH/bR4Ioag9/wJE5fiB6xA5BFWFwA==
+        -----END EC PRIVATE KEY-----
+
+passwords:
+  enabled: true
+  schemes:
+    - version: 1
+      algorithm: argon2id
+  minimum_complexity: 0
+
+# The integration tests create fresh users through the admin API with this client.
+clients:
+  - client_id: 01J0000000000000000000ADM1
+    client_auth_method: client_secret_basic
+    client_secret: rsmatrix-local-test-admin-only
+
+policy:
+  data:
+    admin_clients:
+      - 01J0000000000000000000ADM1
+    client_registration:
+      allow_insecure_uris: true
+
+account:
+  password_registration_enabled: true
+  account_deactivation_allowed: true
+
+matrix:
+  kind: synapse
+  homeserver: localhost
+  secret: rsmatrix-local-test-mas-secret-only
+  endpoint: http://rsmatrix-test-server-oauth:8008/
+
+rate_limiting:
+  login:
+    per_ip: {burst: 1000, per_second: 1000}
+    per_account: {burst: 1000, per_second: 1000}
+  registration: {burst: 1000, per_second: 1000}
+  email_authentication:
+    per_ip: {burst: 1000, per_second: 1000}
+    per_address: {burst: 1000, per_second: 1000}
+    emails_per_session: {burst: 1000, per_second: 1000}
+    attempt_per_session: {burst: 1000, per_second: 1000}
+  account_recovery:
+    per_ip: {burst: 1000, per_second: 1000}
+    per_address: {burst: 1000, per_second: 1000}

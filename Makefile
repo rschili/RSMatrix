@@ -1,7 +1,9 @@
-.PHONY: default build test ide clean-release publish matrix-up matrix-down matrix-logs matrix-status matrix-seed screenshots test-integration rust-peer desktop desktop-bob desktop-real test-desktop appimage windows-zip mac-zip release-notes nuget-key-check nuget-push
+.PHONY: default build test ide clean-release publish matrix-up matrix-down matrix-logs matrix-status matrix-seed screenshots test-integration rust-peer desktop desktop-bob desktop-oauth desktop-real test-desktop appimage windows-zip mac-zip release-notes nuget-key-check nuget-push
 
 MATRIX_PORT ?= 8008
-export MATRIX_PORT
+MATRIX_OAUTH_PORT ?= 8009
+MATRIX_MAS_PORT ?= 8089
+export MATRIX_PORT MATRIX_OAUTH_PORT MATRIX_MAS_PORT
 
 INTEGRATION_PROJECT := src/RSMatrix.IntegrationTests/RSMatrix.IntegrationTests.csproj
 HOMESERVER_DIR := src/RSMatrix.IntegrationTests/Homeserver
@@ -74,6 +76,11 @@ desktop:
 desktop-bob:
 	$(MAKE) desktop DESKTOP_USER=bob
 
+# Opens the sign-in screen pointed at the local OAuth Synapse + MAS server (kept across runs so resume works too; delete temp/desktop-data/oauth to start fresh).
+desktop-oauth:
+	dotnet run --project $(DESKTOP_PROJECT) -- --data-dir temp/desktop-data/oauth \
+		--homeserver http://127.0.0.1:$(MATRIX_OAUTH_PORT)
+
 # A real account: signs in through the dialog once, then resumes the stored session.
 desktop-real:
 	dotnet run --project $(DESKTOP_PROJECT) -- --data-dir $(DESKTOP_REAL_DATA) 2>&1 | tee temp/desktop-real.log
@@ -130,7 +137,9 @@ rust-peer:
 	else echo "cargo not found: the matrix-rust-sdk interop tests will be skipped"; fi
 
 test-integration: rust-peer
-	RSMATRIX_INTEGRATION_URL="http://127.0.0.1:$(MATRIX_PORT)" RSMATRIX_RUST_PEER="$$(test -x $(RUST_PEER) && realpath $(RUST_PEER))" \
+	RSMATRIX_INTEGRATION_URL="http://127.0.0.1:$(MATRIX_PORT)" \
+		RSMATRIX_OAUTH_INTEGRATION_URL="http://127.0.0.1:$(MATRIX_OAUTH_PORT)" \
+		RSMATRIX_RUST_PEER="$$(test -x $(RUST_PEER) && realpath $(RUST_PEER))" \
 		dotnet run --configuration Release --project $(INTEGRATION_PROJECT) -- --report-trx
 
 ide:

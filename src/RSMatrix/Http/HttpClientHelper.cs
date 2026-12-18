@@ -9,9 +9,15 @@ using RSMatrix.Models;
 namespace RSMatrix.Http;
 internal record HttpClientParameters
 {
+    private volatile string? _bearerToken;
+
     public HttpClient HttpClient { get; init; }
     public string BaseUri { get; set; }
-    public string? BearerToken { get; set; }
+    public string? BearerToken
+    {
+        get => _bearerToken;
+        set => _bearerToken = value;
+    }
     public ILogger Logger { get; init; }
 
     public CancellationToken CancellationToken { get; init; }
@@ -20,6 +26,9 @@ internal record HttpClientParameters
     public bool IsDisposed { get; set; }
 
     public MatrixDiagnostics Diagnostics { get; init; } = MatrixDiagnostics.Off;
+
+    /// <summary>Set for OAuth 2.0 sessions: refreshes an expired access token, and the request is sent once more.</summary>
+    internal TokenRefresher? TokenRefresher { get; set; }
 
     // Per-client test seam: production delays are cancellable, tests need not sleep.
     internal Func<TimeSpan, CancellationToken, Task> RetryDelayAsync { get; init; }
@@ -169,16 +178,18 @@ internal static class HttpClientHelper
         var debugPath = $"{requestMethod} {fullPath}";
         var client = parameters.HttpClient;
         var rateLimitCount = 0;
+        var refreshedOnce = false;
 
         while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
+            var sentToken = parameters.BearerToken;
             using var request = new HttpRequestMessage(requestMethod, fullPath);
             if (!streamBody)
                 request.Headers.Accept.Add(new System.Net.Http.Headers.MediaTypeWithQualityHeaderValue(MediaTypeNames.Application.Json));
-            if (!string.IsNullOrWhiteSpace(parameters.BearerToken))
-                request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", parameters.BearerToken);
+            if (!string.IsNullOrWhiteSpace(sentToken))
+                request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", sentToken);
             if (createContent != null)
                 request.Content = createContent();
 
@@ -206,6 +217,14 @@ internal static class HttpClientHelper
                     debugPath, (int?)error.StatusCode, error.ErrorCode, error.RetryAfter, delay.TotalSeconds);
                 await MatrixRetry.DelayAsync(parameters, delay, cancellationToken).ConfigureAwait(false);
                 continue;
+            }
+
+            if (!refreshedOnce && error.StatusCode == HttpStatusCode.Unauthorized && error.ErrorCode == "M_UNKNOWN_TOKEN"
+                && !string.IsNullOrEmpty(sentToken) && parameters.TokenRefresher is { } refresher)
+            {
+                refreshedOnce = true;
+                if (await refresher.TryRefreshAsync(parameters, sentToken, cancellationToken).ConfigureAwait(false))
+                    continue;
             }
 
             // Callers often expect "not found", for example for account data that isn't set.

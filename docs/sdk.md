@@ -6,13 +6,80 @@ A minimal bot example is in [src/RSMatrix.Console](https://github.com/rschili/RS
 
 ## Logging in
 
+Homeservers offer signing in with a password, in the browser (OAuth 2.0, like `matrix.org`), or both. `GetAuthOptionsAsync` tells which:
+
+```cs
+ServerAuthOptions auth = await MatrixClient.GetAuthOptionsAsync("matrix.org", cancellationToken: cancellationToken);
+// auth.Homeserver                      the homeserver's address, found through .well-known if needed
+// auth.SupportsBrowserLogin            StartBrowserLoginAsync
+// auth.SupportsBrowserAccountCreation  StartBrowserLoginAsync(createAccount: true)
+// auth.SupportsDeviceLogin             StartDeviceLoginAsync, for bots and command line tools
+// auth.SupportsPasswordLogin           LoginAsync
+// auth.PasswordAccountCreation         CreateAccountAsync, with what it asks for; null when not allowed
+```
+
+### In the browser
+
+`StartBrowserLoginAsync` returns the address to open in the browser. After signing in, the browser is sent back to `redirectUri`, and the app passes that address to `CompleteAsync`:
+
+- **Desktop apps** listen on a free local port, like `http://127.0.0.1:54321/callback`. `LoopbackCallback` in `src/RSMatrix.Desktop/Matrix/LoopbackCallback.cs` is a small listener for that.
+- **Web apps** pass their own `https://` address.
+- **Mobile apps** pass an address with their own scheme, like `com.example.app:/callback`.
+
+```cs
+var clientInfo = new OAuthClientInfo("MyApp", new Uri("https://example.org/myapp"));
+var redirectUri = new Uri("http://127.0.0.1:54321/callback");
+
+using BrowserLogin login = await MatrixClient.StartBrowserLoginAsync("matrix.org", redirectUri, clientInfo,
+    createAccount: false, loginHint: "@alice:matrix.org", cancellationToken: cancellationToken);
+OpenInBrowser(login.Url);
+Uri callbackUri = await WaitForRedirectAsync(cancellationToken);
+
+await using MatrixClient client = await login.CompleteAsync(callbackUri,
+    deviceDisplayName: "MyApp on Linux", storeDirectory: store, cancellationToken: cancellationToken);
+```
+
+### With a code, for bots
+
+Bots and command line tools show a code that the user confirms in a browser on any device:
+
+```cs
+var clientInfo = new OAuthClientInfo("MyBot", new Uri("https://example.org/mybot"));
+
+using DeviceLogin login = await MatrixClient.StartDeviceLoginAsync("matrix.org", clientInfo, cancellationToken: cancellationToken);
+Console.WriteLine($"Open {login.VerificationUri} and enter {login.UserCode}");
+
+// Waits until the user confirms, declines, or the code expires (login.ExpiresAt).
+await using MatrixClient client = await login.CompleteAsync(
+    deviceDisplayName: "MyBot", storeDirectory: store, cancellationToken: cancellationToken);
+```
+
+Sessions from the browser or a code renew their access token on their own and keep the new one in the store.
+
+### With a password
+
 ```cs
 await using MatrixClient client = await MatrixClient.LoginAsync(userId, password,
     deviceId: "MYBOT", cancellationToken: cancellationToken);
 ```
 
-Without a `homeserver` URL, the client looks it up through the `.well-known` file of the user ID's domain.
-`LoginAsync` and `ResumeAsync` return after the first sync, so `client.Rooms` is filled.
+Without a `homeserver` URL, `LoginAsync` looks it up through the `.well-known` file of the user ID's domain.
+
+`CreateAccountAsync` creates an account with a password when `auth.PasswordAccountCreation` is set:
+
+```cs
+if (auth.PasswordAccountCreation is { } creation)
+{
+    await using MatrixClient client = await MatrixClient.CreateAccountAsync("example.org", username, password,
+        registrationToken: creation.RequiresToken ? token : null,
+        acceptTerms: creation.Policies.Count > 0, // after the user accepted them
+        deviceDisplayName: "MyApp on Linux", storeDirectory: store, cancellationToken: cancellationToken);
+}
+```
+
+### After logging in
+
+`LoginAsync`, `CreateAccountAsync`, `BrowserLogin.CompleteAsync`, `DeviceLogin.CompleteAsync` and `ResumeAsync` return after the first sync, so `client.Rooms` is filled.
 A bot that doesn't need read receipts, typing or presence can pass `optionalUpdates: OptionalUpdates.None`, so the server leaves them out of the sync.
 
 Sync begins immediately after those methods return.
@@ -144,6 +211,15 @@ if (client.Capabilities.BlockInvites)
 ```
 
 `GetDevicesAsync` lists this device first, then the others by last activity. `DeleteDeviceAsync`, `ChangePasswordAsync`, `EmailVerification.CompleteAsync` and `DeactivateAccountAsync` need the current password and throw `ArgumentException` when it is wrong. `LogoutAsync` signs out this device; `DeactivateAccountAsync` permanently closes the account on the server and clears the local store. `SetInvitesBlockedAsync` writes `m.invite_permission_config`, and changes from other apps arrive as `InvitesBlockedChanged`.
+
+Servers with OAuth 2.0 manage accounts on their own web pages, also for devices that signed in with a password. There, `client.ManagesAccountInBrowser` is true, the methods above that need the password throw, and `GetAccountManagementUrl` gives the page to open instead:
+
+```cs
+if (client.ManagesAccountInBrowser)
+    OpenInBrowser(client.GetAccountManagementUrl(AccountManagementAction.DeviceDelete, device.DeviceId));
+else
+    await client.DeleteDeviceAsync(device.DeviceId, password, cancellationToken);
+```
 
 ## Diagnostics
 
