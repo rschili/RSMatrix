@@ -22,7 +22,7 @@ public class UserVerificationTests
         // "@bot:example.org" sorts before "@carol:example.org", so Bot's start counts even when Carol's device ID is smaller.
         using var server = await UserVerificationServer.StartAsync(otherUser: Carol, otherDevice: "AAA");
         var carolId = MatrixId.Parse(Carol);
-        server.SeedChangedVerifiedIdentityNotice(Carol);
+        server.SeedChangedIdentityNotice(Carol);
 
         await using var verification = await server.Client.VerifyUserAsync(carolId);
         var request = await server.NextRoomEventAsync("m.room.message");
@@ -353,6 +353,133 @@ public class UserVerificationTests
         await Assert.That(cancel.Content.GetProperty("code").GetString()).IsEqualTo("m.key_mismatch");
     }
 
+    [Test]
+    public async Task VerifiedUserChangedIdentity_RequiresAcceptBeforeReverifying()
+    {
+        using var server = await UserVerificationServer.StartAsync(otherUser: Carol, otherDevice: "CAROL");
+        var carolId = MatrixId.Parse(Carol);
+        server.SeedChangedVerifiedIdentityNotice(Carol);
+
+        // Starting verification directly fails until the identity change is accepted.
+        await Assert.That(async () => await server.Client.VerifyUserAsync(carolId))
+            .Throws<InvalidOperationException>()
+            .WithMessageMatching("*AcceptEncryptionChangeAsync*");
+
+        // Incoming verification requests from that user are also ignored until accepted.
+        await server.DeliverRoomEventAsync(DmRoom, Carol, "m.room.message", new JsonObject
+        {
+            ["msgtype"] = "m.key.verification.request",
+            ["body"] = "request",
+            ["from_device"] = "CAROL",
+            ["methods"] = new JsonArray("m.sas.v1"),
+            ["to"] = Bot,
+        });
+        await Assert.That(ReadUserVerificationRequests(server.Context)).IsEmpty();
+
+        // Accepting clears the warning and allows verifying again.
+        var carol = server.Client.GetOrAddUser(carolId);
+        await carol.AcceptEncryptionChangeAsync();
+        await Assert.That(carol.EncryptionNotice).IsNull();
+
+        await using var verification = await server.Client.VerifyUserAsync(carolId);
+        await server.NextRoomEventAsync("m.room.message");
+    }
+
+    [Test]
+    public async Task OtherUserMasterKeyChangesMidVerification_FailsOnReadyAndBeforeConfirm()
+    {
+        // Case 1: Carol's master key changes between request and ready.
+        using (var server = await UserVerificationServer.StartAsync(otherUser: Carol, otherDevice: "CAROL"))
+        {
+            await using var verification = await server.Client.VerifyUserAsync(MatrixId.Parse(Carol));
+            var requestEventId = (await server.NextRoomEventAsync("m.room.message")).EventId;
+            server.RotateOtherIdentity();
+            await server.DeliverRoomEventAsync(DmRoom, Carol, "m.key.verification.ready", new JsonObject
+            {
+                ["from_device"] = "CAROL",
+                ["methods"] = new JsonArray("m.sas.v1"),
+                ["m.relates_to"] = Reference(requestEventId),
+            });
+
+            var ex = await Assert.ThrowsAsync<VerificationCancelledException>(() => verification.GetEmojisAsync());
+            await Assert.That(ex!.Code).IsEqualTo("m.key_mismatch");
+            var cancel = await server.NextRoomEventAsync("m.key.verification.cancel");
+            await Assert.That(cancel.Content.GetProperty("code").GetString()).IsEqualTo("m.key_mismatch");
+        }
+
+        // Case 2: Carol's master key changes after emojis/MAC, before ApproveUserMasterKeyAsync signs it.
+        using (var server = await UserVerificationServer.StartAsync(otherUser: Carol, otherDevice: "CAROL"))
+        {
+            await using var verification = await server.Client.VerifyUserAsync(MatrixId.Parse(Carol));
+            var requestEventId = (await server.NextRoomEventAsync("m.room.message")).EventId;
+            await server.DeliverRoomEventAsync(DmRoom, Carol, "m.key.verification.ready", new JsonObject
+            {
+                ["from_device"] = "CAROL",
+                ["methods"] = new JsonArray("m.sas.v1"),
+                ["m.relates_to"] = Reference(requestEventId),
+            });
+            var start = await server.NextRoomEventAsync("m.key.verification.start");
+            var carolSas = new SasKeyAgreement();
+            await server.DeliverRoomEventAsync(DmRoom, Carol, "m.key.verification.accept", new JsonObject
+            {
+                ["key_agreement_protocol"] = "curve25519-hkdf-sha256",
+                ["hash"] = "sha256",
+                ["message_authentication_code"] = "hkdf-hmac-sha256.v2",
+                ["short_authentication_string"] = new JsonArray("emoji"),
+                ["commitment"] = SasKeyAgreement.CalculateCommitment(carolSas.PublicKey, start.Content),
+                ["m.relates_to"] = Reference(requestEventId),
+            });
+            var ourKey = (await server.NextRoomEventAsync("m.key.verification.key")).Content.GetProperty("key").GetString()!;
+            carolSas.SetTheirKey(ourKey);
+            await server.DeliverRoomEventAsync(DmRoom, Carol, "m.key.verification.key", new JsonObject
+            {
+                ["key"] = carolSas.PublicKey,
+                ["m.relates_to"] = Reference(requestEventId),
+            });
+            await verification.GetEmojisAsync();
+            var originalMac = server.OtherMac(carolSas, requestEventId);
+            server.RotateOtherIdentity();
+
+            var confirmTask = verification.ConfirmAsync();
+            await server.NextRoomEventAsync("m.key.verification.mac");
+            await server.DeliverRoomEventAsync(DmRoom, Carol, "m.key.verification.mac", originalMac);
+
+            await Assert.That(async () => await confirmTask)
+                .Throws<InvalidOperationException>()
+                .WithMessageMatching("*changed during the verification*");
+            await Assert.That(server.SignedOtherMasterKey).IsNull();
+        }
+    }
+
+    [Test]
+    public async Task UserVerification_RejectsNonCrossSignedDevice()
+    {
+        using var server = await UserVerificationServer.StartAsync(otherUser: Carol, otherDevice: "CAROL", otherDeviceCrossSigned: false);
+
+        // Incoming request from a non-cross-signed device is ignored.
+        await server.DeliverRoomEventAsync(DmRoom, Carol, "m.room.message", new JsonObject
+        {
+            ["msgtype"] = "m.key.verification.request",
+            ["body"] = "request",
+            ["from_device"] = "CAROL",
+            ["methods"] = new JsonArray("m.sas.v1"),
+            ["to"] = Bot,
+        });
+        await Assert.That(ReadUserVerificationRequests(server.Context)).IsEmpty();
+
+        // Outgoing request answered by a non-cross-signed device cancels with m.key_mismatch.
+        await using var verification = await server.Client.VerifyUserAsync(MatrixId.Parse(Carol));
+        var requestEventId = (await server.NextRoomEventAsync("m.room.message")).EventId;
+        await server.DeliverRoomEventAsync(DmRoom, Carol, "m.key.verification.ready", new JsonObject
+        {
+            ["from_device"] = "CAROL",
+            ["methods"] = new JsonArray("m.sas.v1"),
+            ["m.relates_to"] = Reference(requestEventId),
+        });
+        var ex = await Assert.ThrowsAsync<VerificationCancelledException>(() => verification.GetEmojisAsync());
+        await Assert.That(ex!.Code).IsEqualTo("m.key_mismatch");
+    }
+
     private static List<UserVerificationRequest> ReadUserVerificationRequests(MatrixTestContext context)
     {
         List<UserVerificationRequest> result = [];
@@ -386,14 +513,15 @@ public class UserVerificationTests
         private readonly string _otherUser;
         private readonly string _otherDeviceId;
         private readonly bool _otherHasEncryption;
+        private readonly bool _otherDeviceCrossSigned;
         private readonly bool _collideDeviceIdWithMasterKey;
         private readonly bool _otherUserLeftDm;
         private readonly Ed25519KeyPair _ownMaster = Ed25519KeyPair.Generate();
         private readonly Ed25519KeyPair _ownSelfSigning = Ed25519KeyPair.Generate();
         private readonly Ed25519KeyPair _ownUserSigning = Ed25519KeyPair.Generate();
         private readonly Curve25519KeyPair _backupKey = Curve25519KeyPair.Generate();
-        private readonly Ed25519KeyPair _otherMaster = Ed25519KeyPair.Generate();
-        private readonly Ed25519KeyPair _otherSelfSigning = Ed25519KeyPair.Generate();
+        private Ed25519KeyPair _otherMaster = Ed25519KeyPair.Generate();
+        private Ed25519KeyPair _otherSelfSigning = Ed25519KeyPair.Generate();
         private readonly OlmAccount _otherAccount = OlmAccount.Create();
         private readonly Dictionary<string, string> _accountData = [];
         private readonly Channel<(string RoomId, string Type, string EventId, JsonElement Content)> _sentRoomEvents =
@@ -412,21 +540,23 @@ public class UserVerificationTests
         public string OtherMasterKey => CryptoPrimitives.ToBase64(_otherMaster.PublicKey);
 
         private UserVerificationServer(string otherUser, string otherDeviceId, bool otherHasEncryption,
-            bool collideDeviceIdWithMasterKey, bool otherUserLeftDm)
+            bool otherDeviceCrossSigned, bool collideDeviceIdWithMasterKey, bool otherUserLeftDm)
         {
             _otherUser = otherUser;
             _otherDeviceId = otherDeviceId;
             _otherHasEncryption = otherHasEncryption;
+            _otherDeviceCrossSigned = otherDeviceCrossSigned;
             _collideDeviceIdWithMasterKey = collideDeviceIdWithMasterKey;
             _otherUserLeftDm = otherUserLeftDm;
             Context.Send = (request, _) => Task.FromResult(Respond(request));
         }
 
         public static async Task<UserVerificationServer> StartAsync(string otherUser, string otherDevice,
-            bool otherHasEncryption = true, bool collideDeviceIdWithMasterKey = false, bool otherUserLeftDm = false)
+            bool otherHasEncryption = true, bool otherDeviceCrossSigned = true, bool collideDeviceIdWithMasterKey = false,
+            bool otherUserLeftDm = false)
         {
             var server = new UserVerificationServer(otherUser, otherDevice, otherHasEncryption,
-                collideDeviceIdWithMasterKey, otherUserLeftDm);
+                otherDeviceCrossSigned, collideDeviceIdWithMasterKey, otherUserLeftDm);
             server.Store = EncryptionStore.Open(server._directory, Bot, "BOT");
             server.Client.Encryption = await EncryptionEngine.StartAsync(server.Store, server.Client, recoveryKey: null);
 
@@ -500,6 +630,23 @@ public class UserVerificationTests
             }.ToJsonString());
             server.Context.ReadUpdates();
             return server;
+        }
+
+        public void RotateOtherIdentity()
+        {
+            lock (_lock)
+            {
+                _otherMaster = Ed25519KeyPair.Generate();
+                _otherSelfSigning = Ed25519KeyPair.Generate();
+            }
+        }
+
+        public void SeedChangedIdentityNotice(string userId)
+        {
+            var user = Client.GetOrAddUser(MatrixId.Parse(userId));
+            user.EncryptionNotice = new UserEncryptionNotice(UserEncryptionNoticeKind.IdentityChanged, "Changed");
+            Store.Data.PinnedMasterKeys[userId] = "OLD_MASTER_KEY";
+            Store.Save();
         }
 
         public void SeedChangedVerifiedIdentityNotice(string userId)
@@ -745,8 +892,9 @@ public class UserVerificationTests
                     },
                 };
                 CanonicalJson.Sign(otherDeviceKeys, _otherUser, $"ed25519:{otherDeviceId}", data => _otherAccount.Sign(data));
-                CanonicalJson.Sign(otherDeviceKeys, _otherUser, $"ed25519:{CryptoPrimitives.ToBase64(_otherSelfSigning.PublicKey)}",
-                    data => _otherSelfSigning.Sign(data));
+                if (_otherDeviceCrossSigned)
+                    CanonicalJson.Sign(otherDeviceKeys, _otherUser, $"ed25519:{CryptoPrimitives.ToBase64(_otherSelfSigning.PublicKey)}",
+                        data => _otherSelfSigning.Sign(data));
                 deviceKeys[_otherUser] = new JsonObject { [otherDeviceId] = otherDeviceKeys };
                 masterKeys[_otherUser] = CrossSigning.CreateKey(_otherUser, CrossSigning.Master, _otherMaster, null);
                 selfSigningKeys[_otherUser] = CrossSigning.CreateKey(_otherUser, CrossSigning.SelfSigning, _otherSelfSigning, _otherMaster);

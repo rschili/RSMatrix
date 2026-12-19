@@ -77,33 +77,6 @@ public sealed partial class RoomViewModel : ConversationViewModel
     [RelayCommand]
     private void ReviewEncryptionWarning() => Chat.ReviewRoomEncryptionWarnings(this);
 
-    internal void UpdateFlaggedMember(string userId, ChatUserEncryption encryption, ChatUser? user = null)
-    {
-        if (!IsEncrypted)
-            return;
-        var list = FlaggedMembers.ToList();
-        var index = list.FindIndex(u => u.UserId == userId);
-        if (encryption.Notice == null)
-        {
-            if (index >= 0)
-            {
-                list.RemoveAt(index);
-                FlaggedMembers = list;
-                HasSevereEncryptionNotice = list.Any(u => Chat.GetUserEncryption(u.UserId)?.Notice?.Kind == ChatUserEncryptionNoticeKind.VerifiedIdentityChanged);
-            }
-        }
-        else
-        {
-            if (index < 0)
-                list.Add(user ?? new ChatUser(userId, userId));
-            FlaggedMembers = list;
-            if (encryption.Notice.Kind == ChatUserEncryptionNoticeKind.VerifiedIdentityChanged)
-                HasSevereEncryptionNotice = true;
-            else
-                HasSevereEncryptionNotice = list.Any(u => Chat.GetUserEncryption(u.UserId)?.Notice?.Kind == ChatUserEncryptionNoticeKind.VerifiedIdentityChanged);
-        }
-    }
-
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasTopic))]
     public partial string? Topic { get; private set; }

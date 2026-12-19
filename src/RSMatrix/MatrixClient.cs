@@ -590,7 +590,8 @@ public sealed class MatrixClient : IAsyncDisposable
 
     internal void ReportUserEncryptionChanged(User user) => _updates.Writer.TryWrite(new UserEncryptionChanged(user));
 
-    internal void AcceptUserEncryptionChange(User user) => Encryption?.AcceptUserEncryptionChange(user);
+    internal Task AcceptUserEncryptionChangeAsync(User user, CancellationToken cancellationToken)
+        => Encryption?.AcceptUserEncryptionChangeAsync(user, cancellationToken) ?? Task.CompletedTask;
 
     internal void ReportRequest(Request request) => _updates.Writer.TryWrite(request);
 

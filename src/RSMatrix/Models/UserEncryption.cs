@@ -11,15 +11,9 @@ public enum UserEncryptionNoticeKind
 
     /// <summary>
     /// A user you previously verified now publishes a different master cross-signing key, or none.
-    /// Re-verify them to confirm the new keys, or accept the change to treat them as unverified.
+    /// Outgoing room keys are withheld from their devices until you accept the change to treat them as unverified.
     /// </summary>
-    VerifiedIdentityChanged,
-
-    /// <summary>
-    /// One or more of the user's known devices reappeared with a different Ed25519 signing key.
-    /// Those devices are ignored for encrypted messages until accepted or replaced.
-    /// </summary>
-    DeviceKeyChanged
+    VerifiedIdentityChanged
 }
 
 /// <summary>An active encryption warning on a <see cref="User"/>, persisted until resolved or accepted.</summary>

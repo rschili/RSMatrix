@@ -174,52 +174,44 @@ internal sealed partial class EncryptionEngine
     /// </summary>
     private bool DeviceKeysPublished => _store.Data.DeviceKeysUploaded;
 
-    internal void AcceptUserEncryptionChange(User user)
+    internal async Task AcceptUserEncryptionChangeAsync(User user, CancellationToken cancellationToken = default)
     {
-        _lock.Wait();
+        using var linked = HttpClientHelper.Link(_http, cancellationToken);
+        await _lock.WaitAsync(linked?.Token ?? _http.CancellationToken).ConfigureAwait(false);
         try
         {
             var userId = user.UserId.Full;
+            if (userId == _userId)
+                return;
             var tracked = _store.Data.TrackedUsers.GetValueOrDefault(userId);
             var changed = false;
 
-            if (userId != _userId)
+            var currentMaster = tracked?.Identity?.MasterKey;
+            if (currentMaster != null)
             {
-                var currentMaster = tracked?.Identity?.MasterKey;
-                if (currentMaster != null)
+                if (_store.Data.PinnedMasterKeys.GetValueOrDefault(userId) != currentMaster)
                 {
-                    if (_store.Data.PinnedMasterKeys.GetValueOrDefault(userId) != currentMaster)
-                    {
-                        _store.Data.PinnedMasterKeys[userId] = currentMaster;
-                        changed = true;
-                    }
-                }
-                else if (_store.Data.PinnedMasterKeys.Remove(userId))
-                {
+                    _store.Data.PinnedMasterKeys[userId] = currentMaster;
                     changed = true;
                 }
-
-                if (tracked?.IsVerified != true && _store.Data.VerifiedUsers.Remove(userId))
-                    changed = true;
             }
-
-            if (tracked is { ChangedSigningKeys.Count: > 0 })
+            else if (_store.Data.PinnedMasterKeys.Remove(userId))
             {
-                foreach (var (deviceId, newEd25519) in tracked.ChangedSigningKeys)
-                {
-                    var key = $"{userId}|{deviceId}";
-                    _pinnedSigningKeys[key] = newEd25519;
-                    _store.Data.PinnedSigningKeys[key] = newEd25519;
-                }
-                tracked.ChangedSigningKeys.Clear();
-                tracked.Outdated = true;
-                _deviceListVersion++;
-                _devices.Remove(userId);
                 changed = true;
             }
 
+            if (tracked?.IsVerified != true && _store.Data.VerifiedUsers.Remove(userId))
+                changed = true;
+
             if (changed)
+            {
+                if (tracked != null)
+                    tracked.Outdated = true;
+                _devices.Remove(userId);
+                _identities.Remove(userId);
+                _deviceListVersion++;
                 _store.Save();
+            }
 
             SyncUserEncryptionState(userId, emitUpdate: _started);
         }
@@ -228,6 +220,15 @@ internal sealed partial class EncryptionEngine
             _lock.Release();
         }
     }
+
+    private bool HasUnacceptedVerifiedIdentityChange(string userId)
+        => HasUnacceptedVerifiedIdentityChange(userId, _store.Data.TrackedUsers.GetValueOrDefault(userId)?.Identity?.MasterKey);
+
+    private bool HasUnacceptedVerifiedIdentityChange(string userId, string? currentMasterKey)
+        => userId != _userId &&
+           _store.Data.VerifiedUsers.Contains(userId) &&
+           _store.Data.PinnedMasterKeys.TryGetValue(userId, out var pinned) &&
+           pinned != currentMasterKey;
 
     private void SyncAllUserEncryptionStates(bool emitUpdates)
     {
@@ -260,7 +261,7 @@ internal sealed partial class EncryptionEngine
     {
         var tracked = _store.Data.TrackedUsers.GetValueOrDefault(userId);
         if (userId == _userId)
-            return (State == EncryptionState.Operational, BuildDeviceKeyChangedNotice(tracked));
+            return (State == EncryptionState.Operational, null);
 
         if (tracked == null)
             return (false, null);
@@ -277,7 +278,7 @@ internal sealed partial class EncryptionEngine
                     UserEncryptionNoticeKind.VerifiedIdentityChanged,
                     currentMasterKey == null
                         ? "This previously verified user's encryption identity was removed."
-                        : "This previously verified user's encryption keys changed. Re-verify them or accept their new keys.");
+                        : "This previously verified user's encryption keys changed. Accept their new keys to continue as unverified, then verify them again when ready.");
             }
             else
             {
@@ -288,23 +289,8 @@ internal sealed partial class EncryptionEngine
                         : "This user's encryption keys changed. Usually this happens when someone resets encryption, though a server could also swap keys.");
             }
         }
-        else
-        {
-            notice = BuildDeviceKeyChangedNotice(tracked);
-        }
 
         return (isVerified, notice);
-    }
-
-    private static UserEncryptionNotice? BuildDeviceKeyChangedNotice(TrackedUserDevices? tracked)
-    {
-        if (tracked == null || tracked.ChangedSigningKeys.Count == 0)
-            return null;
-        var ids = tracked.ChangedSigningKeys.Keys.OrderBy(id => id, StringComparer.Ordinal).ToList();
-        var message = ids.Count == 1
-            ? $"Device {ids[0]} reappeared with a different signing key and is being ignored."
-            : $"Devices {string.Join(", ", ids)} reappeared with different signing keys and are being ignored.";
-        return new UserEncryptionNotice(UserEncryptionNoticeKind.DeviceKeyChanged, message);
     }
 
     /// <summary>Processes the encryption parts of a sync response. Runs before room events are handled.</summary>
@@ -337,7 +323,8 @@ internal sealed partial class EncryptionEngine
                 changed |= UntrackUser(user);
                 changedOtherUsers.Remove(user);
             }
-            if (ownKeysChanged || response.DeviceLists?.Changed?.Contains(_userId) == true)
+            var ownDevicesChanged = ownKeysChanged || response.DeviceLists?.Changed?.Contains(_userId) == true;
+            if (ownDevicesChanged)
                 await RecheckOwnKeysAsync().ConfigureAwait(false);
 
             foreach (var ev in response.ToDevice?.Events ?? [])
@@ -375,8 +362,9 @@ internal sealed partial class EncryptionEngine
                     Logger.LogWarning(ex, "Could not query updated device keys after device list changes.");
                 }
             }
-            if (changedOtherUsers.Count > 0)
-                changed |= await RecheckUntrustedSessionsAsync(changedOtherUsers.ToList()).ConfigureAwait(false);
+            var recheckUsers = ownDevicesChanged ? [.. changedOtherUsers, _userId] : changedOtherUsers.ToList();
+            if (recheckUsers.Count > 0)
+                changed |= await RecheckUntrustedSessionsAsync(recheckUsers).ConfigureAwait(false);
             changed |= await ReplenishKeysAsync(response.DeviceOneTimeKeysCount, response.DeviceUnusedFallbackKeyTypes).ConfigureAwait(false);
             if (changed)
             {
@@ -960,7 +948,7 @@ internal sealed partial class EncryptionEngine
             if (State != EncryptionState.Operational)
                 throw new InvalidOperationException($"Cannot send to encrypted room {room.RoomId.Full}: this device isn't verified yet. " +
                     "MatrixClient.SetUpEncryptionAsync, VerifyWithRecoveryKeyAsync or RequestDeviceVerificationAsync set it up.");
-            var trusted = devices.Where(d => d.IsCrossSigned).ToList();
+            var trusted = devices.Where(d => d.IsCrossSigned && !HasUnacceptedVerifiedIdentityChange(d.UserId)).ToList();
 
             var outbound = _outboundSessions.GetValueOrDefault(roomId);
             if (outbound == null || ShouldRotate(outbound, room, trusted))
@@ -983,9 +971,9 @@ internal sealed partial class EncryptionEngine
             var recipients = trusted.Where(d => !outbound.SharedWith.ContainsKey(d.Id)).ToList();
             if (recipients.Count > 0)
                 await ShareRoomKeyAsync(room, outbound, recipients).ConfigureAwait(false);
-            var notCrossSigned = devices.Where(d => !d.IsCrossSigned && outbound.NotSharedReported.Add(d.Id)).ToList();
-            if (notCrossSigned.Count > 0)
-                await WithholdRoomKeyAsync(room, outbound, notCrossSigned).ConfigureAwait(false);
+            var withheld = devices.Where(d => (!d.IsCrossSigned || HasUnacceptedVerifiedIdentityChange(d.UserId)) && outbound.NotSharedReported.Add(d.Id)).ToList();
+            if (withheld.Count > 0)
+                await WithholdRoomKeyAsync(room, outbound, withheld).ConfigureAwait(false);
 
             var relatesTo = content["m.relates_to"]?.DeepClone();
             var payloadContent = content.DeepClone().AsObject();
@@ -1264,14 +1252,15 @@ internal sealed partial class EncryptionEngine
                         _accountHasIdentity = identity != null;
                         _ownIdentityChanged = _store.Data.VerifiedMasterKey != null &&
                             (identity == null || identity.MasterKey != _store.Data.VerifiedMasterKey);
-                        ForgetStaleSecrets(identity);
                         Logger.LogWarning("The account's published master key changed from the one device {DeviceId} verified. " +
                             "Device {DeviceId} is no longer verified.", _deviceId, _deviceId);
-                        SyncUserEncryptionState(_userId, emitUpdate: _started);
+                        SyncAllUserEncryptionStates(emitUpdates: _started);
                         _client.ReportEncryptionChanged(State);
                     }
+                    var pinnedIdentityMatches = user == _userId
+                        ? trustedIdentity != null
+                        : identity != null && _store.Data.PinnedMasterKeys.GetValueOrDefault(user) == identity.MasterKey;
                     var devices = new Dictionary<string, DeviceKeys>();
-                    var changedSigningKeys = new Dictionary<string, string>();
                     foreach (var property in userDevices.EnumerateObject())
                     {
                         if (ParseDeviceKeys(property.Value, user, property.Name) is not { } device)
@@ -1279,19 +1268,18 @@ internal sealed partial class EncryptionEngine
                             Logger.LogWarning("Ignoring device {DeviceId} of {UserId}: invalid or unsigned device keys.", property.Name, user);
                             continue;
                         }
-                        // Device keys never change. A different key for a known device is flagged and ignored.
-                        if (_pinnedSigningKeys.TryGetValue(device.Id, out var pinned) && pinned != device.Ed25519)
+                        var isCrossSigned = CrossSigning.IsDeviceCrossSigned(property.Value, user, device.DeviceId, trustedIdentity);
+                        // Accept a changed device key only when cross-signed by the user's pinned identity; otherwise ignore it.
+                        if (_pinnedSigningKeys.TryGetValue(device.Id, out var pinned) && pinned != device.Ed25519 &&
+                            !(isCrossSigned && pinnedIdentityMatches))
                         {
-                            Logger.LogWarning("Ignoring device {DeviceId} of {UserId}: its signing key changed.", device.DeviceId, user);
-                            changedSigningKeys[device.DeviceId] = device.Ed25519;
+                            Logger.LogWarning("Ignoring device {DeviceId} of {UserId}: its signing key changed and is not cross-signed by the pinned identity.",
+                                device.DeviceId, user);
                             continue;
                         }
                         _pinnedSigningKeys[device.Id] = device.Ed25519;
                         _store.Data.PinnedSigningKeys[device.Id] = device.Ed25519;
-                        devices[device.DeviceId] = device with
-                        {
-                            IsCrossSigned = CrossSigning.IsDeviceCrossSigned(property.Value, user, device.DeviceId, trustedIdentity)
-                        };
+                        devices[device.DeviceId] = device with { IsCrossSigned = isCrossSigned };
                     }
                     // Guard against a concurrent invalidation while /keys/query was in flight.
                     if (_deviceListVersion == version)
@@ -1303,8 +1291,7 @@ internal sealed partial class EncryptionEngine
                             Outdated = false,
                             Identity = trustedIdentity,
                             IsVerified = isVerified,
-                            Devices = devices.Values.Select(d => new StoredDeviceKeys(d.DeviceId, d.Curve25519, d.Ed25519, d.IsCrossSigned, d.DisplayName)).ToList(),
-                            ChangedSigningKeys = changedSigningKeys
+                            Devices = devices.Values.Select(d => new StoredDeviceKeys(d.DeviceId, d.Curve25519, d.Ed25519, d.IsCrossSigned, d.DisplayName)).ToList()
                         };
                         updatedUsers.Add(user);
                     }

@@ -488,6 +488,8 @@ public sealed class EmojiVerification : IAsyncDisposable
         var deviceKeyId = $"ed25519:{other.DeviceId}";
         var expectedMasterKey = IsInRoom ? _otherIdentity!.MasterKey : _ownIdentity.MasterKey;
         var masterKeyId = $"ed25519:{expectedMasterKey}";
+        if (deviceKeyId == masterKeyId)
+            throw await CancelAsync("m.key_mismatch", "The other device's ID collides with a cross-signing key.").ConfigureAwait(false);
         var deviceVerified = false;
         var masterVerified = false;
         foreach (var mac in macs.EnumerateObject())
@@ -507,9 +509,12 @@ public sealed class EmojiVerification : IAsyncDisposable
             if (!masterVerified)
                 throw await CancelAsync("m.key_mismatch", "The other user didn't confirm their master key.").ConfigureAwait(false);
         }
-        else if (!deviceVerified)
+        else
         {
-            throw await CancelAsync("m.key_mismatch", "The other device didn't confirm its own key.").ConfigureAwait(false);
+            if (!deviceVerified)
+                throw await CancelAsync("m.key_mismatch", "The other device didn't confirm its own key.").ConfigureAwait(false);
+            if (_mode == VerificationMode.OwnDeviceInitiating && !masterVerified)
+                throw await CancelAsync("m.key_mismatch", "The other device didn't confirm the account's master key.").ConfigureAwait(false);
         }
     }
 

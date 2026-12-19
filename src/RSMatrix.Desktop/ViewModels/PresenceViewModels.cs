@@ -275,7 +275,7 @@ public sealed partial class MemberViewModel(ChatMember member, Func<DateTimeOffs
     // In a direct chat, the other person's direct chat is the one already open.
     public bool CanMessage => CanIgnore && !IsIgnored && room is { IsDirect: false };
 
-    public bool CanVerify => CanIgnore && !IsIgnored && (!IsVerified || HasEncryptionNotice);
+    public bool CanVerify => CanIgnore && !IsIgnored && !IsVerified && !IsSevereEncryptionNotice;
 
     public bool HasCardActions => CanMessage || CanVerify;
 
@@ -288,7 +288,8 @@ public sealed partial class MemberViewModel(ChatMember member, Func<DateTimeOffs
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsVerified), nameof(ShowVerifiedShield), nameof(EncryptionNotice), nameof(HasEncryptionNotice),
-        nameof(IsSevereEncryptionNotice), nameof(EncryptionNoticeMessage), nameof(CanVerify), nameof(HasCardActions), nameof(HasMenu))]
+        nameof(ShowEncryptionShield), nameof(IsSevereEncryptionNotice), nameof(EncryptionNoticeMessage), nameof(CanVerify),
+        nameof(HasCardActions), nameof(HasMenu))]
     public partial ChatUserEncryption? Encryption { get; set; } = member.Encryption ?? chat?.GetUserEncryption(member.User.UserId);
 
     public bool IsVerified => Encryption is { IsVerified: true, Notice: null };
@@ -298,6 +299,8 @@ public sealed partial class MemberViewModel(ChatMember member, Func<DateTimeOffs
     public ChatUserEncryptionNotice? EncryptionNotice => Encryption?.Notice;
 
     public bool HasEncryptionNotice => EncryptionNotice != null;
+
+    public bool ShowEncryptionShield => ShowVerifiedShield || HasEncryptionNotice;
 
     public bool IsSevereEncryptionNotice => EncryptionNotice?.Kind == ChatUserEncryptionNoticeKind.VerifiedIdentityChanged;
 
@@ -309,9 +312,6 @@ public sealed partial class MemberViewModel(ChatMember member, Func<DateTimeOffs
         if (EncryptionNotice != null)
             chat?.AskToReviewEncryptionNotice(User, EncryptionNotice);
     }
-
-    [RelayCommand]
-    private void AcceptEncryptionChange() => chat?.AcceptUserEncryptionChange(User.UserId);
 
     public string MuteText => IsMuted ? "Unmute notifications" : "Mute notifications";
 

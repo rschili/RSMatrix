@@ -221,6 +221,7 @@ public sealed partial class DevicesViewModel(ChatViewModel chat) : ObservableObj
         {
             IsLoading = false;
         }
+        chat.RefreshKeyBackupState();
         if (reloadDevices)
             await LoadAsync();
         chat.ShowRecoveryKey(recoveryKey);

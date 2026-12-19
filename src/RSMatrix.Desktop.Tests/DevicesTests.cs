@@ -110,6 +110,23 @@ public class DevicesTests
     }
 
     [Test]
+    public async Task New_Recovery_Key_Clears_Key_Backup_Mismatch_Warning()
+    {
+        var session = new DevicesSession { CurrentBackupState = ChatKeyBackupState.Mismatched };
+        await using var chat = new ChatViewModel(session, _ => { });
+        var devices = await OpenDevicesAsync(chat);
+
+        await Assert.That(chat.HasKeyBackupWarning).IsTrue();
+        await Assert.That(devices.IsKeyBackupMismatched).IsTrue();
+
+        devices.AskForNewRecoveryKeyCommand.Execute(null);
+        await chat.AnswerCommand.ExecuteAsync(chat.Question!.Choices.Single(c => c.IsAccent));
+
+        await Assert.That(chat.HasKeyBackupWarning).IsFalse();
+        await Assert.That(devices.IsKeyBackupMismatched).IsFalse();
+    }
+
+    [Test]
     public async Task Reset_Encryption_Asks_For_Password_Reloads_Devices_And_Shows_The_New_Key()
     {
         var session = new DevicesSession();
@@ -233,8 +250,14 @@ public class DevicesTests
             return Task.CompletedTask;
         }
 
+        public ChatKeyBackupState CurrentBackupState { get; set; } = ChatKeyBackupState.Active;
+        public override ChatKeyBackupState KeyBackupState => CurrentBackupState;
+
         public override Task<string> CreateRecoveryKeyAsync(CancellationToken cancellationToken)
-            => Task.FromResult("FRESH KEY");
+        {
+            CurrentBackupState = ChatKeyBackupState.Active;
+            return Task.FromResult("FRESH KEY");
+        }
 
         public override Task<string> ResetEncryptionAsync(string password, CancellationToken cancellationToken)
         {

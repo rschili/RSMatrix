@@ -755,7 +755,7 @@
                       <StackPanel Grid.Column="1" VerticalAlignment="Center">
                         <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4">
                           <TextBlock Text="{Binding User.DisplayName}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                          <Panel Grid.Column="1" VerticalAlignment="Center">
+                          <Panel Grid.Column="1" VerticalAlignment="Center" IsVisible="{Binding ShowEncryptionShield}">
                             <Path Classes="icon encrypted" Width="13" Height="13" Data="{StaticResource EncryptedIcon}"
                                   IsVisible="{Binding ShowVerifiedShield}" ToolTip.Tip="Verified" />
                             <Button Classes="shieldIcon" IsVisible="{Binding HasEncryptionNotice}"

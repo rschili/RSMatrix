@@ -24,8 +24,8 @@
       </Grid>
       <StackPanel Spacing="8" IsVisible="{Binding HasEncryptionNotice}">
         <controls:NoteView IsWarning="True" Text="{Binding EncryptionNoticeMessage}" />
-        <Button HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Content="Accept new keys"
-                Command="{Binding AcceptEncryptionChangeCommand}" />
+        <Button HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Content="Review…"
+                Command="{Binding ReviewEncryptionNoticeCommand}" />
       </StackPanel>
       <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
         <TextBlock Classes="caption secondary" Text="{Binding User.UserId}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"

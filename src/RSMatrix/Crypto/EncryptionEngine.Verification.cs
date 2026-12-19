@@ -91,8 +91,14 @@ internal sealed partial class EncryptionEngine
                 throw new InvalidOperationException("This device must be verified before it can verify other users.");
             if (_verification != null)
                 throw new InvalidOperationException("Another verification is running already.");
+            if (HasUnacceptedVerifiedIdentityChange(otherUserId.Full))
+                throw new InvalidOperationException(
+                    "This previously verified user's encryption keys changed. Call User.AcceptEncryptionChangeAsync before verifying them again.");
             ownIdentity = await RequireUserSigningIdentityAsync(token).ConfigureAwait(false);
             otherKeys = await QueryUserVerificationKeysAsync(otherUserId.Full, token).ConfigureAwait(false);
+            if (HasUnacceptedVerifiedIdentityChange(otherUserId.Full, otherKeys.Identity.MasterKey))
+                throw new InvalidOperationException(
+                    "This previously verified user's encryption keys changed. Call User.AcceptEncryptionChangeAsync before verifying them again.");
         }
         finally
         {
@@ -147,6 +153,9 @@ internal sealed partial class EncryptionEngine
             return result;
         foreach (var property in userDevices.EnumerateObject())
         {
+            if (property.Name == identity.MasterKey || property.Name == identity.SelfSigningKey || property.Name == identity.UserSigningKey)
+                throw new InvalidOperationException(
+                    "Refusing to verify: one of the account's device IDs matches a cross-signing key.");
             if (property.Name == _deviceId)
                 continue;
             if (ParseDeviceKeys(property.Value, _userId, property.Name) is not { } device)
@@ -172,10 +181,11 @@ internal sealed partial class EncryptionEngine
         return identity;
     }
 
-    private async Task<UserVerificationKeys> QueryUserVerificationKeysAsync(string otherUserId, CancellationToken cancellationToken)
+    private async Task<UserVerificationKeys> QueryUserVerificationKeysAsync(string otherUserId, CancellationToken cancellationToken,
+        bool retry = true)
     {
         var query = new JsonObject { ["device_keys"] = new JsonObject { [otherUserId] = new JsonArray() }, ["timeout"] = 10000 };
-        var response = await RequestAsync("Querying user encryption keys", "/_matrix/client/v3/keys/query", HttpMethod.Post, query, retry: true,
+        var response = await RequestAsync("Querying user encryption keys", "/_matrix/client/v3/keys/query", HttpMethod.Post, query, retry,
             cancellationToken).ConfigureAwait(false);
         var identity = CrossSigning.ReadIdentity(response, otherUserId)
             ?? throw new InvalidOperationException("This user hasn't set up encryption.");
@@ -187,7 +197,7 @@ internal sealed partial class EncryptionEngine
             foreach (var property in userDevices.EnumerateObject())
             {
                 // Spec security rule: refuse to verify when a device ID collides with a cross-signing key.
-                if (property.Name == identity.MasterKey || property.Name == identity.SelfSigningKey)
+                if (property.Name == identity.MasterKey || property.Name == identity.SelfSigningKey || property.Name == identity.UserSigningKey)
                     throw new InvalidOperationException(
                         "Refusing to verify this user: one of their device IDs matches a cross-signing key.");
                 if (ParseDeviceKeys(property.Value, otherUserId, property.Name) is not { } device)
@@ -212,7 +222,7 @@ internal sealed partial class EncryptionEngine
             var keys = await QueryUserVerificationKeysAsync(otherUserId, cancellationToken).ConfigureAwait(false);
             if (keys.Identity.MasterKey != expectedMasterKey)
                 return null;
-            return keys.Devices.FirstOrDefault(d => d.DeviceId == deviceId);
+            return keys.Devices.FirstOrDefault(d => d.DeviceId == deviceId && d.IsCrossSigned);
         }
         catch (InvalidOperationException ex)
         {
@@ -248,8 +258,9 @@ internal sealed partial class EncryptionEngine
                 {
                     SetVerifiedOwnMasterKey(identity.MasterKey, identity.UserSigningKey);
                     ForgetDevices(_userId);
+                    ForgetStaleSecrets(identity);
                     KeepSecrets(identity, secrets);
-                    SyncAllUserEncryptionStates(emitUpdates: false);
+                    SyncAllUserEncryptionStates(emitUpdates: _started);
                     await TryRestoreBackupAsync().ConfigureAwait(false);
                 }
             }
@@ -441,22 +452,32 @@ internal sealed partial class EncryptionEngine
                 Logger.LogInformation("{Sender} asks to verify, but this device doesn't hold the account's user-signing key.", senderId.Full);
                 return;
             }
+            if (HasUnacceptedVerifiedIdentityChange(senderId.Full))
+            {
+                Logger.LogInformation("Ignoring the verification request from {Sender}: accept their identity change first.", senderId.Full);
+                return;
+            }
 
             UserVerificationKeys keys;
             try
             {
-                keys = await QueryUserVerificationKeysAsync(senderId.Full, _http.CancellationToken).ConfigureAwait(false);
+                keys = await QueryUserVerificationKeysAsync(senderId.Full, _http.CancellationToken, retry: false).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is MatrixResponseException or HttpRequestException or InvalidOperationException)
             {
                 Logger.LogWarning(ex, "Ignoring the verification request from {Sender}: their keys couldn't be verified.", senderId.Full);
                 return;
             }
+            if (HasUnacceptedVerifiedIdentityChange(senderId.Full, keys.Identity.MasterKey))
+            {
+                Logger.LogInformation("Ignoring the verification request from {Sender}: accept their identity change first.", senderId.Full);
+                return;
+            }
 
-            var device = keys.Devices.FirstOrDefault(d => d.DeviceId == deviceId);
+            var device = keys.Devices.FirstOrDefault(d => d.DeviceId == deviceId && d.IsCrossSigned);
             if (device == null)
             {
-                Logger.LogWarning("Ignoring the verification request from {Sender} ({DeviceId}): no valid keys for that device.",
+                Logger.LogWarning("Ignoring the verification request from {Sender} ({DeviceId}): device is missing or not cross-signed.",
                     senderId.Full, deviceId);
                 return;
             }
@@ -666,8 +687,16 @@ internal sealed partial class EncryptionEngine
                 tracked = new TrackedUserDevices();
                 _store.Data.TrackedUsers[otherUserId] = tracked;
             }
+            var masterKeyChanged = tracked.Identity?.MasterKey != keys.Identity.MasterKey;
             tracked.Identity = keys.Identity;
             tracked.IsVerified = true;
+            if (masterKeyChanged)
+            {
+                tracked.Outdated = true;
+                _devices.Remove(otherUserId);
+                _identities.Remove(otherUserId);
+                _deviceListVersion++;
+            }
             _store.Save();
             SyncUserEncryptionState(otherUserId, emitUpdate: _started);
             Logger.LogInformation("Signed master key of {UserId} with the account's user-signing key.", otherUserId);

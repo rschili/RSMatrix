@@ -34,7 +34,7 @@ internal sealed partial class EncryptionEngine
     /// Creates a new Curve25519 backup key and registers a new backup version on the server, signed with the account's
     /// master key. Marks the backup enabled in <c>m.key_backup</c> account data.
     /// </summary>
-    private async Task<Curve25519KeyPair> CreateBackupAsync(Ed25519KeyPair master, CancellationToken cancellationToken = default)
+    private async Task<Curve25519KeyPair> CreateBackupAsync(Ed25519KeyPair master, CancellationToken cancellationToken = default, bool notify = false)
     {
         var backupKey = Curve25519KeyPair.Generate();
         var body = new JsonObject
@@ -56,7 +56,7 @@ internal sealed partial class EncryptionEngine
         _activeBackup = version != null ? (version, backupKey.PublicKey) : null;
         _backupDisabled = false;
         _backupChecked = true;
-        SetBackupState(version != null ? KeyBackupState.Active : KeyBackupState.None);
+        SetBackupState(version != null ? KeyBackupState.Active : KeyBackupState.None, notify);
 
         await PutAccountDataAsync(KeyBackup.PreferenceAccountDataType, new JsonObject { ["enabled"] = true }, cancellationToken)
             .ConfigureAwait(false);

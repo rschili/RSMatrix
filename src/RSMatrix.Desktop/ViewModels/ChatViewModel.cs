@@ -1661,13 +1661,22 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         }
     }
 
+    private WeakReference<MemberViewModel>? _standaloneUserCard;
+
     internal ChatUserEncryption? GetUserEncryption(string userId) => _session.GetUserEncryption(userId);
 
-    internal void AcceptUserEncryptionChange(string userId)
+    internal async Task AcceptUserEncryptionChangeAsync(string userId)
     {
-        _session.AcceptUserEncryptionChange(userId);
-        var updated = _session.GetUserEncryption(userId) ?? new ChatUserEncryption(IsVerified: false, Notice: null);
-        ApplyUserEncryption(userId, updated, _roomsById.Keys.ToList());
+        try
+        {
+            await _session.AcceptUserEncryptionChangeAsync(userId, _lifetimeToken);
+            var updated = _session.GetUserEncryption(userId) ?? new ChatUserEncryption(IsVerified: false, Notice: null);
+            ApplyUserEncryption(userId, updated);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            ReportIssue($"Accepting new encryption keys failed: {ex.Message}");
+        }
     }
 
     internal void AskToReviewEncryptionNotice(ChatUser user, ChatUserEncryptionNotice? notice, RoomViewModel? continueRoom = null)
@@ -1676,62 +1685,46 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         if (notice == null)
             return;
 
-        var title = notice.Kind switch
-        {
-            ChatUserEncryptionNoticeKind.VerifiedIdentityChanged => $"{user.DisplayName}'s verified keys changed",
-            ChatUserEncryptionNoticeKind.DeviceKeyChanged => $"Device key changed for {user.DisplayName}",
-            _ => $"{user.DisplayName}'s encryption keys changed",
-        };
-        var body = notice.Kind switch
-        {
-            ChatUserEncryptionNoticeKind.VerifiedIdentityChanged =>
-                $"{notice.Message}\n\nAccepting clears this warning and marks {user.DisplayName} as unverified on this device.",
-            ChatUserEncryptionNoticeKind.DeviceKeyChanged =>
-                $"{notice.Message}\n\nAccepting trusts the device's new signing key on this device.",
-            _ =>
-                $"{notice.Message}\n\nAccepting marks {user.DisplayName}'s new keys as expected on this device.",
-        };
+        var title = notice.Kind == ChatUserEncryptionNoticeKind.VerifiedIdentityChanged
+            ? $"{user.DisplayName}'s verified keys changed"
+            : $"{user.DisplayName}'s encryption keys changed";
+        var body = notice.Kind == ChatUserEncryptionNoticeKind.VerifiedIdentityChanged
+            ? $"{notice.Message}\n\nAccepting clears this warning and marks {user.DisplayName} as unverified on this device. You can verify them again afterwards."
+            : $"{notice.Message}\n\nAccepting marks {user.DisplayName}'s new keys as expected on this device.";
         List<QuestionChoice> choices = [QuestionChoice.Cancel()];
-        if (notice.Kind is ChatUserEncryptionNoticeKind.VerifiedIdentityChanged or ChatUserEncryptionNoticeKind.IdentityChanged &&
-            user.UserId != CurrentUser.UserId)
+        if (notice.Kind == ChatUserEncryptionNoticeKind.IdentityChanged && user.UserId != CurrentUser.UserId)
         {
-            choices.Add(new QuestionChoice("Verify…", () =>
+            choices.Add(new QuestionChoice("Verify", () =>
             {
                 StartUserVerification(user);
                 return Task.CompletedTask;
             }));
         }
-        choices.Add(new QuestionChoice("Accept new keys", () =>
+        choices.Add(new QuestionChoice("Accept new keys", async () =>
         {
-            AcceptUserEncryptionChange(user.UserId);
-            if (continueRoom is { FlaggedMembers.Count: > 0 })
-                ReviewRoomEncryptionWarnings(continueRoom);
-            return Task.CompletedTask;
+            await AcceptUserEncryptionChangeAsync(user.UserId);
+            if (continueRoom != null)
+                ReviewRoomEncryptionWarnings(continueRoom, skipUserId: user.UserId);
         }, IsAccent: true));
         Ask(new QuestionViewModel(title, body, choices));
     }
 
-    internal void ReviewRoomEncryptionWarnings(RoomViewModel room)
+    internal void ReviewRoomEncryptionWarnings(RoomViewModel room, string? skipUserId = null)
     {
-        if (room.FlaggedMembers.Count == 0)
+        var next = room.FlaggedMembers.FirstOrDefault(u => u.UserId != skipUserId);
+        if (next == null)
             return;
-        var next = room.FlaggedMembers[0];
         AskToReviewEncryptionNotice(next, _session.GetUserEncryption(next.UserId)?.Notice, continueRoom: room);
     }
 
-    private void ApplyUserEncryption(string userId, ChatUserEncryption encryption, IReadOnlyList<string> roomIds)
+    private void ApplyUserEncryption(string userId, ChatUserEncryption encryption)
     {
         foreach (var member in Members.Where(m => m.User.UserId == userId))
             member.Encryption = encryption;
+        if (_standaloneUserCard?.TryGetTarget(out var card) == true && card.User.UserId == userId)
+            card.Encryption = encryption;
         foreach (var room in _roomsById.Values)
             room.Timeline.Messages.ApplyUserEncryption(userId, encryption);
-        foreach (var roomId in roomIds)
-        {
-            if (!_roomsById.TryGetValue(roomId, out var room))
-                continue;
-            var user = Members.FirstOrDefault(m => m.User.UserId == userId)?.User;
-            room.UpdateFlaggedMember(userId, encryption, user);
-        }
     }
 
     /// <summary>Reads session events until the session ends. Runs on the UI thread.</summary>
@@ -1876,7 +1869,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
                 room.Timeline.Messages.ApplyReceipt(receipt.EventId, receipt.User, receipt.ThreadRootId);
                 break;
             case UserEncryptionChanged changed:
-                ApplyUserEncryption(changed.UserId, changed.Encryption, changed.RoomIds);
+                ApplyUserEncryption(changed.UserId, changed.Encryption);
                 break;
             case IssueReported issue:
                 ReportIssue(issue.Message, issue.RoomId is { } issueRoomId ? _roomsById.GetValueOrDefault(issueRoomId) : null);
@@ -2380,6 +2373,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         if (room == _membersRoom && Members.FirstOrDefault(m => m.User.UserId == user.UserId) is { } listed)
             return listed;
         var card = new MemberViewModel(new ChatMember(user, IsInvited: false), _getNow, this, room);
+        _standaloneUserCard = new WeakReference<MemberViewModel>(card);
         _ = LoadUserCardAsync(card, room);
         return card;
     }

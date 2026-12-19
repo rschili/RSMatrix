@@ -249,7 +249,7 @@ public interface IChatSession : IAsyncDisposable
     ChatUserEncryption? GetUserEncryption(string userId);
 
     /// <summary>Accepts the user's current encryption keys, clearing any active encryption warning across restarts.</summary>
-    void AcceptUserEncryptionChange(string userId);
+    Task AcceptUserEncryptionChangeAsync(string userId, CancellationToken cancellationToken);
 
     /// <summary>Whether the account has a recovery key stored on the server.</summary>
     bool HasRecoveryKey { get; }
@@ -513,7 +513,6 @@ public enum ChatUserEncryptionNoticeKind
 {
     IdentityChanged,
     VerifiedIdentityChanged,
-    DeviceKeyChanged,
 }
 
 public sealed record ChatUserEncryptionNotice(ChatUserEncryptionNoticeKind Kind, string Message);
@@ -962,8 +961,7 @@ public sealed record UserVerificationRequested(IUserVerificationRequest Request)
 public sealed record DeviceSecurityChanged(DeviceSecurity Security, ChatKeyBackupState KeyBackupState = ChatKeyBackupState.None) : ChatEvent;
 
 /// <summary>A user's encryption verification or warning state changed.</summary>
-/// <param name="RoomIds">Joined encrypted rooms where the user is a known member.</param>
-public sealed record UserEncryptionChanged(string UserId, ChatUserEncryption Encryption, IReadOnlyList<string> RoomIds) : ChatEvent;
+public sealed record UserEncryptionChanged(string UserId, ChatUserEncryption Encryption) : ChatEvent;
 
 /// <summary>A problem the session keeps running through, like a message that could not be decrypted.</summary>
 public sealed record IssueReported(string Message, string? RoomId) : ChatEvent;

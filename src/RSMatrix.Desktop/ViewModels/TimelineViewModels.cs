@@ -59,11 +59,9 @@ public sealed partial class MessageViewModel : TimelineItemViewModel
     }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ShowSenderVerifiedShield), nameof(ShowSenderEncryptionWarning),
+    [NotifyPropertyChangedFor(nameof(ShowSenderEncryptionWarning),
         nameof(IsSenderSevereEncryptionWarning), nameof(SenderEncryptionWarningToolTip))]
     public partial ChatUserEncryption? SenderEncryption { get; set; }
-
-    public bool ShowSenderVerifiedShield => IsEncrypted && !IsOwn && SenderEncryption is { IsVerified: true, Notice: null };
 
     public bool ShowSenderEncryptionWarning => IsEncrypted && SenderEncryption?.Notice != null;
 

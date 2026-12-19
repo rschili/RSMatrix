@@ -38,17 +38,19 @@ public sealed class User
     public bool IsVerified { get; internal set; }
 
     /// <summary>
-    /// Active encryption warning for this user (for example, their cross-signing identity or a device's signing key
-    /// changed), persisted across restarts until resolved or <see cref="AcceptEncryptionChange"/> is called. Null when
-    /// nothing needs attention. Changes come as <see cref="UserEncryptionChanged"/>.
+    /// Active encryption warning for this user (for example, their cross-signing identity changed), persisted across
+    /// restarts until resolved or <see cref="AcceptEncryptionChangeAsync"/> is called. Null when nothing needs
+    /// attention. Changes come as <see cref="UserEncryptionChanged"/>.
     /// </summary>
     public UserEncryptionNotice? EncryptionNotice { get; internal set; }
 
     /// <summary>
     /// Accepts the user's current encryption keys, clearing <see cref="EncryptionNotice"/> and persisting the new keys
-    /// so the notice stays cleared across restarts. Does nothing when there is no active notice.
+    /// so the notice stays cleared across restarts. For a previously verified user this drops them back to unverified
+    /// and resumes sharing room keys with their devices. Does nothing when there is no active notice.
     /// </summary>
-    public void AcceptEncryptionChange() => _client?.AcceptUserEncryptionChange(this);
+    public Task AcceptEncryptionChangeAsync(CancellationToken cancellationToken = default)
+        => _client?.AcceptUserEncryptionChangeAsync(this, cancellationToken) ?? Task.CompletedTask;
 
     public override string ToString() => DisplayName;
 }

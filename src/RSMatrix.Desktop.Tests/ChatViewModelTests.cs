@@ -390,7 +390,11 @@ public class ChatViewModelTests
         var notice = new ChatUserEncryptionNotice(ChatUserEncryptionNoticeKind.IdentityChanged, "Alice's keys changed.");
         var flagged = new ChatUserEncryption(IsVerified: false, notice);
         session.UserEncryption[Alice.UserId] = flagged;
-        chat.Apply(new UserEncryptionChanged(Alice.UserId, flagged, [encryptedRoom.RoomId, otherRoom.RoomId]));
+        var flaggedEncryptedRoom = encryptedRoom with { FlaggedMembers = [Alice] };
+        var flaggedOtherRoom = otherRoom with { FlaggedMembers = [Alice] };
+        chat.Apply(new RoomUpdated(flaggedEncryptedRoom));
+        chat.Apply(new RoomUpdated(flaggedOtherRoom));
+        chat.Apply(new UserEncryptionChanged(Alice.UserId, flagged));
 
         var roomVm = chat.Rooms.Single(r => r.RoomId == encryptedRoom.RoomId);
         var otherVm = chat.Rooms.Single(r => r.RoomId == otherRoom.RoomId);
@@ -403,6 +407,8 @@ public class ChatViewModelTests
         roomVm.ReviewEncryptionWarningCommand.Execute(null);
         await Assert.That(chat.Question).IsNotNull();
         await chat.AnswerCommand.ExecuteAsync(chat.Question!.Choices.Single(c => c.IsAccent));
+        chat.Apply(new RoomUpdated(encryptedRoom));
+        chat.Apply(new RoomUpdated(otherRoom));
 
         await Assert.That(session.AcceptedUserIds).Contains(Alice.UserId);
         await Assert.That(roomVm.HasEncryptionWarning).IsFalse();
@@ -412,7 +418,7 @@ public class ChatViewModelTests
     }
 
     [Test]
-    public async Task VerifiedUser_ShowsVerifiedShieldOnMemberAndEncryptedMessages()
+    public async Task VerifiedUser_ShowsVerifiedShieldOnMember_AndWarningsOnlyInTimeline()
     {
         var session = new EncryptionStatusSession();
         var encryptedRoom = Room with { IsEncrypted = true };
@@ -427,18 +433,54 @@ public class ChatViewModelTests
         chat.Apply(new MessageReceived(encryptedRoom, Message("$m1", Noon, "hello") with { IsEncrypted = true }));
 
         await Assert.That(chat.Members.Single().ShowVerifiedShield).IsTrue();
-        await Assert.That(chat.Rooms.Single().Timeline.Messages.Find("$m1")!.ShowSenderVerifiedShield).IsTrue();
+        await Assert.That(chat.Rooms.Single().Timeline.Messages.Find("$m1")!.ShowSenderEncryptionWarning).IsFalse();
 
         // Changing a verified user's keys drops the verified shield and marks the warning severe.
         var broken = new ChatUserEncryption(IsVerified: false,
             new ChatUserEncryptionNotice(ChatUserEncryptionNoticeKind.VerifiedIdentityChanged, "Verified keys changed."));
         session.UserEncryption[Alice.UserId] = broken;
-        chat.Apply(new UserEncryptionChanged(Alice.UserId, broken, [encryptedRoom.RoomId]));
+        chat.Apply(new RoomUpdated(encryptedRoom with { FlaggedMembers = [Alice], HasSevereEncryptionNotice = true }));
+        chat.Apply(new UserEncryptionChanged(Alice.UserId, broken));
 
         await Assert.That(chat.Members.Single().ShowVerifiedShield).IsFalse();
         await Assert.That(chat.Members.Single().IsSevereEncryptionNotice).IsTrue();
         await Assert.That(chat.Rooms.Single().HasSevereEncryptionNotice).IsTrue();
+        await Assert.That(chat.Rooms.Single().Timeline.Messages.Find("$m1")!.ShowSenderEncryptionWarning).IsTrue();
         await Assert.That(chat.Rooms.Single().Timeline.Messages.Find("$m1")!.IsSenderSevereEncryptionWarning).IsTrue();
+
+        // Reviewing a VerifiedIdentityChanged warning only offers Cancel and Accept new keys (no direct Verify).
+        chat.Members.Single().ReviewEncryptionNoticeCommand.Execute(null);
+        await Assert.That(chat.Question).IsNotNull();
+        await Assert.That(chat.Question!.Choices.Select(c => c.Text).ToList()).IsEquivalentTo(["Cancel", "Accept new keys"]);
+    }
+
+    [Test]
+    public async Task StandaloneUserCard_Refreshes_After_Review_And_Accept()
+    {
+        var session = new EncryptionStatusSession();
+        var encryptedRoom = Room with { IsEncrypted = true };
+        var notice = new ChatUserEncryptionNotice(ChatUserEncryptionNoticeKind.IdentityChanged, "Alice's keys changed.");
+        var flagged = new ChatUserEncryption(IsVerified: false, notice);
+        session.UserEncryption[Alice.UserId] = flagged;
+        session.MembersByRoom[encryptedRoom.RoomId] = [new ChatMember(Alice, IsInvited: false, Encryption: flagged)];
+
+        await using var chat = new ChatViewModel(session, _ => { }, getNow: () => Noon);
+        // Member sidebar is closed, so GetUserCard creates a standalone MemberViewModel.
+        chat.Apply(new RoomJoined(encryptedRoom, null));
+        chat.SelectedConversation = chat.Rooms.Single();
+
+        var card = chat.GetUserCard(Alice)!;
+        await Assert.That(card.HasEncryptionNotice).IsTrue();
+
+        // Clicking "Review…" on the card opens the explanation question rather than accepting immediately.
+        card.ReviewEncryptionNoticeCommand.Execute(null);
+        await Assert.That(chat.Question).IsNotNull();
+        await Assert.That(chat.Question!.Choices.Select(c => c.Text).ToList()).IsEquivalentTo(["Cancel", "Verify", "Accept new keys"]);
+        await Assert.That(session.AcceptedUserIds).IsEmpty();
+
+        await chat.AnswerCommand.ExecuteAsync(chat.Question.Choices.Single(c => c.IsAccent));
+        await Assert.That(session.AcceptedUserIds).Contains(Alice.UserId);
+        await Assert.That(card.HasEncryptionNotice).IsFalse();
     }
 
     [Test]
@@ -481,10 +523,11 @@ public class ChatViewModelTests
         public override DeviceSecurity Security => CurrentSecurity;
         public override ChatKeyBackupState KeyBackupState => CurrentBackupState;
         public override ChatUserEncryption? GetUserEncryption(string userId) => UserEncryption.GetValueOrDefault(userId);
-        public override void AcceptUserEncryptionChange(string userId)
+        public override Task AcceptUserEncryptionChangeAsync(string userId, CancellationToken cancellationToken)
         {
             AcceptedUserIds.Add(userId);
             UserEncryption[userId] = new ChatUserEncryption(IsVerified: false, Notice: null);
+            return Task.CompletedTask;
         }
         public override Task<IReadOnlyList<ChatMember>> GetMembersAsync(string roomId, CancellationToken cancellationToken)
             => Task.FromResult(MembersByRoom.GetValueOrDefault(roomId) ?? []);

@@ -55,8 +55,6 @@ internal sealed class TrackedUserDevices
     /// <summary>Whether our account's user-signing key signed <see cref="Identity"/>'s master key on the last query.</summary>
     public bool IsVerified { get; set; }
     public List<StoredDeviceKeys> Devices { get; set; } = [];
-    /// <summary>Device ID to newly observed Ed25519 key for devices whose signing key differed from <see cref="EncryptionStoreData.PinnedSigningKeys"/>.</summary>
-    public Dictionary<string, string> ChangedSigningKeys { get; set; } = [];
 }
 
 internal sealed record StoredDeviceKeys(string DeviceId, string Curve25519, string Ed25519, bool IsCrossSigned, string? DisplayName = null);

@@ -108,6 +108,7 @@ public sealed partial class UserVerificationViewModel : ObservableObject
     private readonly Func<CancellationToken, Task<IEmojiVerification>> _startVerification;
     private readonly Action _close;
     private readonly bool _isIncoming;
+    private readonly CancellationTokenSource _lifetime = new();
     private IEmojiVerification? _verification;
     private bool _closed;
 
@@ -195,13 +196,13 @@ public sealed partial class UserVerificationViewModel : ObservableObject
         Page = UserVerificationPage.Waiting;
         try
         {
-            _verification = await _startVerification(CancellationToken.None);
+            _verification = await _startVerification(_lifetime.Token);
             if (_closed)
             {
                 await StopAsync();
                 return;
             }
-            var emojis = await _verification.GetEmojisAsync(CancellationToken.None);
+            var emojis = await _verification.GetEmojisAsync(_lifetime.Token);
             if (_closed)
                 return;
             Emojis = emojis;
@@ -221,7 +222,7 @@ public sealed partial class UserVerificationViewModel : ObservableObject
         IsBusy = true;
         try
         {
-            await verification.ConfirmAsync(CancellationToken.None);
+            await verification.ConfirmAsync(_lifetime.Token);
             await StopAsync();
             if (!_closed)
                 Page = UserVerificationPage.Done;
@@ -276,6 +277,8 @@ public sealed partial class UserVerificationViewModel : ObservableObject
         if (_closed)
             return;
         _closed = true;
+        _lifetime.Cancel();
+        _lifetime.Dispose();
         _close();
     }
 }

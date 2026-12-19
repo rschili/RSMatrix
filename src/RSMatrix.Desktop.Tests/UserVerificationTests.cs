@@ -142,7 +142,42 @@ public class UserVerificationTests
 
         member.Encryption = new ChatUserEncryption(IsVerified: false,
             new ChatUserEncryptionNotice(ChatUserEncryptionNoticeKind.VerifiedIdentityChanged, "Keys changed"));
+        await Assert.That(member.CanVerify).IsFalse();
+
+        member.Encryption = new ChatUserEncryption(IsVerified: false,
+            new ChatUserEncryptionNotice(ChatUserEncryptionNoticeKind.IdentityChanged, "Keys changed"));
         await Assert.That(member.CanVerify).IsTrue();
+    }
+
+    [Test]
+    public async Task Dismissing_While_Start_Is_In_Flight_Cancels_Start_Token()
+    {
+        var startGate = new TaskCompletionSource<IEmojiVerification>(TaskCreationOptions.RunContinuationsAsynchronously);
+        CancellationToken observedToken = default;
+        var session = new BlockingStartSession(ct =>
+        {
+            observedToken = ct;
+            return startGate.Task.WaitAsync(ct);
+        });
+        await using var chat = new ChatViewModel(session, _ => { });
+
+        chat.StartUserVerification(Alice);
+        var dialog = chat.UserVerification!;
+        var startTask = dialog.StartCommand.ExecuteAsync(null);
+        await Assert.That(dialog.Page).IsEqualTo(UserVerificationPage.Waiting);
+        await Assert.That(observedToken.CanBeCanceled).IsTrue();
+        await Assert.That(observedToken.IsCancellationRequested).IsFalse();
+
+        await dialog.DismissCommand.ExecuteAsync(null);
+        await Assert.That(observedToken.IsCancellationRequested).IsTrue();
+        await Assert.That(chat.UserVerification).IsNull();
+        await startTask;
+    }
+
+    private sealed class BlockingStartSession(Func<CancellationToken, Task<IEmojiVerification>> start) : TestChatSession
+    {
+        public override Task<IEmojiVerification> VerifyUserAsync(string userId, CancellationToken cancellationToken)
+            => start(cancellationToken);
     }
 
     private sealed class VerifyingSession : TestChatSession

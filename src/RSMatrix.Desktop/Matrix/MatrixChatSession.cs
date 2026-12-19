@@ -450,11 +450,8 @@ public sealed class MatrixChatSession : IChatSession
     public ChatUserEncryption? GetUserEncryption(string userId)
         => TryFindUser(userId) is { } user ? ToChatUserEncryption(user) : null;
 
-    public void AcceptUserEncryptionChange(string userId)
-    {
-        if (TryFindUser(userId) is { } user)
-            user.AcceptEncryptionChange();
-    }
+    public Task AcceptUserEncryptionChangeAsync(string userId, CancellationToken cancellationToken)
+        => TryFindUser(userId) is { } user ? user.AcceptEncryptionChangeAsync(cancellationToken) : Task.CompletedTask;
 
     private User? TryFindUser(string userId)
     {
@@ -1263,7 +1260,6 @@ public sealed class MatrixChatSession : IChatSession
             ? new ChatUserEncryptionNotice(notice.Kind switch
             {
                 UserEncryptionNoticeKind.VerifiedIdentityChanged => ChatUserEncryptionNoticeKind.VerifiedIdentityChanged,
-                UserEncryptionNoticeKind.DeviceKeyChanged => ChatUserEncryptionNoticeKind.DeviceKeyChanged,
                 _ => ChatUserEncryptionNoticeKind.IdentityChanged,
             }, notice.Message)
             : null);
@@ -1477,17 +1473,13 @@ public sealed class MatrixChatSession : IChatSession
 
     private void ForwardUserEncryptionChanged(User user)
     {
-        var roomIds = new List<string>();
         foreach (var room in _rooms.Values)
         {
             if (room.IsEncrypted && room.Users.TryGetValue(user.UserId, out var member) &&
                 member.Membership is Membership.Join or Membership.Invite)
-            {
-                roomIds.Add(room.RoomId.Full);
                 _events.Writer.TryWrite(new RoomUpdated(ToRoomInfo(room)));
-            }
         }
-        _events.Writer.TryWrite(new Chat.UserEncryptionChanged(user.UserId.Full, ToChatUserEncryption(user), roomIds));
+        _events.Writer.TryWrite(new Chat.UserEncryptionChanged(user.UserId.Full, ToChatUserEncryption(user)));
     }
 
     private void AddRoom(Room room, bool includeLatestMessage = true)
