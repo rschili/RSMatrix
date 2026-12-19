@@ -174,6 +174,52 @@ public class UserVerificationTests
         await startTask;
     }
 
+    [Test]
+    public async Task DirectRoom_CanVerifyDirectPartner_Follows_Partner_Encryption_And_Starts_Verification()
+    {
+        var session = new DirectVerifySession();
+        await using var chat = new ChatViewModel(session, _ => { });
+
+        var groupRoom = new ChatRoomInfo("!group:example.org", "Group", IsEncrypted: true, IsDirect: false);
+        var dm = new ChatRoomInfo("!dm:example.org", "Alice", IsEncrypted: true, IsDirect: true) { DirectPartner = Alice };
+        chat.Apply(new RoomJoined(groupRoom, null));
+        chat.Apply(new RoomJoined(dm, null));
+
+        var groupVm = chat.Rooms.Single(r => r.RoomId == groupRoom.RoomId);
+        var dmVm = chat.Rooms.Single(r => r.RoomId == dm.RoomId);
+        await Assert.That(groupVm.CanVerifyDirectPartner).IsFalse();
+        await Assert.That(dmVm.CanVerifyDirectPartner).IsTrue();
+
+        // Verified partner hides Verify….
+        var verified = new ChatUserEncryption(IsVerified: true);
+        session.UserEncryption[Alice.UserId] = verified;
+        chat.Apply(new UserEncryptionChanged(Alice.UserId, verified));
+        await Assert.That(dmVm.CanVerifyDirectPartner).IsFalse();
+
+        // VerifiedIdentityChanged stays hidden until accepted.
+        var severe = new ChatUserEncryption(IsVerified: false,
+            new ChatUserEncryptionNotice(ChatUserEncryptionNoticeKind.VerifiedIdentityChanged, "Keys changed"));
+        session.UserEncryption[Alice.UserId] = severe;
+        chat.Apply(new UserEncryptionChanged(Alice.UserId, severe));
+        await Assert.That(dmVm.CanVerifyDirectPartner).IsFalse();
+
+        // Once accepted back to unverified, Verify… returns and starts verification.
+        var unverified = new ChatUserEncryption(IsVerified: false);
+        session.UserEncryption[Alice.UserId] = unverified;
+        chat.Apply(new UserEncryptionChanged(Alice.UserId, unverified));
+        await Assert.That(dmVm.CanVerifyDirectPartner).IsTrue();
+
+        dmVm.VerifyDirectPartnerCommand.Execute(null);
+        await Assert.That(chat.UserVerification).IsNotNull();
+        await Assert.That(chat.UserVerification!.User.UserId).IsEqualTo(Alice.UserId);
+    }
+
+    private sealed class DirectVerifySession : TestChatSession
+    {
+        public Dictionary<string, ChatUserEncryption> UserEncryption { get; } = new(StringComparer.Ordinal);
+        public override ChatUserEncryption? GetUserEncryption(string userId) => UserEncryption.GetValueOrDefault(userId);
+    }
+
     private sealed class BlockingStartSession(Func<CancellationToken, Task<IEmojiVerification>> start) : TestChatSession
     {
         public override Task<IEmojiVerification> VerifyUserAsync(string userId, CancellationToken cancellationToken)

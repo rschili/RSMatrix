@@ -663,6 +663,8 @@ public sealed record ChatRoomInfo(string RoomId, string Name, bool IsEncrypted, 
     public IReadOnlyList<ChatUser> FlaggedMembers { get; init; } = [];
     /// <summary>True when at least one flagged member in the room was previously verified.</summary>
     public bool HasSevereEncryptionNotice { get; init; }
+    /// <summary>The other person in a 1-on-1 direct chat, when known.</summary>
+    public ChatUser? DirectPartner { get; init; }
 }
 
 public sealed record ChatUnreadCount(int NotificationCount, int MentionCount);

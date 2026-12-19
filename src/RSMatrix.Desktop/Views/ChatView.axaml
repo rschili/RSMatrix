@@ -205,10 +205,12 @@
                                   Command="{Binding SetNotificationModeCommand}" CommandParameter="{x:Static chat:ChatNotificationMode.Mute}" />
                       </MenuItem>
                       <Separator />
-                      <MenuItem Header="Invite…" Command="{Binding AskToInviteCommand}" IsEnabled="{Binding Permissions.Invite}" />
+                      <MenuItem Header="Verify…" Command="{Binding VerifyDirectPartnerCommand}" IsVisible="{Binding CanVerifyDirectPartner}" />
+                      <MenuItem Header="Invite…" Command="{Binding AskToInviteCommand}"
+                                IsVisible="{Binding !IsDirect}" IsEnabled="{Binding Permissions.Invite}" />
                       <MenuItem Header="Enable encryption…" Command="{Binding AskToEnableEncryptionCommand}"
                                 IsVisible="{Binding ShowEnableEncryption}" IsEnabled="{Binding Permissions.EnableEncryption}" />
-                      <MenuItem Header="Room settings…" Command="{Binding OpenRoomSettingsCommand}" />
+                      <MenuItem Header="Room settings…" Command="{Binding OpenRoomSettingsCommand}" IsVisible="{Binding !IsDirect}" />
                       <MenuItem Header="Remove from space…"
                                 Command="{Binding $parent[views:ChatView].((vm:ChatViewModel)DataContext).RemoveRoomFromSelectedSpaceCommand}"
                                 CommandParameter="{Binding}"

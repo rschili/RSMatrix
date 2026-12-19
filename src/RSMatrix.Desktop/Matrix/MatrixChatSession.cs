@@ -1573,6 +1573,18 @@ public sealed class MatrixChatSession : IChatSession
                 }
             }
         }
+        ChatUser? directPartner = null;
+        if (room.IsDirect)
+        {
+            var others = room.Users.Values
+                .Where(u => u.Membership is Membership.Join or Membership.Invite && !u.User.UserId.Equals(_client.CurrentUser.UserId))
+                .ToList();
+            if (others.Count == 1)
+            {
+                _usersById[others[0].User.UserId.Full] = others[0].User;
+                directPartner = ToChatUser(others[0]);
+            }
+        }
         return new(room.RoomId.Full, room.DisplayName, room.IsEncrypted, room.IsDirect, GetRoomAvatarUrl(room),
             room.NotificationCount, room.MentionCount, room.HasUnread, room.JoinedMemberCount, room.InvitedMemberCount)
         {
@@ -1602,6 +1614,7 @@ public sealed class MatrixChatSession : IChatSession
             PendingJoinRequestCount = room.Users.Values.Count(u => u.Membership == Membership.Knock),
             FlaggedMembers = flaggedMembers,
             HasSevereEncryptionNotice = hasSevereNotice,
+            DirectPartner = directPartner,
         };
     }
 

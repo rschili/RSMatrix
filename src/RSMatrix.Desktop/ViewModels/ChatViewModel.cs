@@ -1536,11 +1536,15 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         {
             room.ReloadMessages();
             room.RefreshPreview();
+            if (room.IsDirect)
+                room.RefreshDirectPartnerVerification();
         }
         if (IsMemberListOpen)
             _ = LoadMembersAsync();
         AccountSettings?.RefreshIgnoredUsers();
     }
+
+    internal bool IsUserIgnored(string userId) => _session.IgnoredUsers.Any(u => u.UserId == userId);
 
     internal void AskToKick(RoomViewModel room, MemberViewModel member)
     {
@@ -1724,7 +1728,11 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         if (_standaloneUserCard?.TryGetTarget(out var card) == true && card.User.UserId == userId)
             card.Encryption = encryption;
         foreach (var room in _roomsById.Values)
+        {
             room.Timeline.Messages.ApplyUserEncryption(userId, encryption);
+            if (room.DirectPartner?.UserId == userId)
+                room.RefreshDirectPartnerVerification();
+        }
     }
 
     /// <summary>Reads session events until the session ends. Runs on the UI thread.</summary>

@@ -77,6 +77,31 @@ public sealed partial class RoomViewModel : ConversationViewModel
     [RelayCommand]
     private void ReviewEncryptionWarning() => Chat.ReviewRoomEncryptionWarnings(this);
 
+    /// <summary>The other person in a 1-on-1 direct chat, when known.</summary>
+    public ChatUser? DirectPartner { get; private set; }
+
+    public bool CanVerifyDirectPartner
+    {
+        get
+        {
+            if (!IsDirect || DirectPartner is not { } partner || Chat.IsUserIgnored(partner.UserId))
+                return false;
+            var encryption = Chat.GetUserEncryption(partner.UserId);
+            var isVerified = encryption is { IsVerified: true, Notice: null };
+            var isSevere = encryption?.Notice?.Kind == ChatUserEncryptionNoticeKind.VerifiedIdentityChanged;
+            return !isVerified && !isSevere;
+        }
+    }
+
+    internal void RefreshDirectPartnerVerification() => OnPropertyChanged(nameof(CanVerifyDirectPartner));
+
+    [RelayCommand]
+    private void VerifyDirectPartner()
+    {
+        if (DirectPartner is { } partner && CanVerifyDirectPartner)
+            Chat.StartUserVerification(partner);
+    }
+
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasTopic))]
     public partial string? Topic { get; private set; }
@@ -380,6 +405,7 @@ public sealed partial class RoomViewModel : ConversationViewModel
         RoomAvatarUrl = info.RoomAvatarUrl;
         RoomVersion = info.RoomVersion;
         IsDirect = info.IsDirect;
+        DirectPartner = info.DirectPartner;
         IsFavourite = info.IsFavourite;
         NotificationMode = info.NotificationMode;
         DefaultNotificationMode = info.DefaultNotificationMode;
@@ -408,6 +434,7 @@ public sealed partial class RoomViewModel : ConversationViewModel
         OnPropertyChanged(nameof(ThreadsButtonToolTip));
         OnPropertyChanged(nameof(CanMarkAsRead));
         OnPropertyChanged(nameof(ComposerPlaceholder));
+        OnPropertyChanged(nameof(CanVerifyDirectPartner));
     }
 
     /// <summary>
