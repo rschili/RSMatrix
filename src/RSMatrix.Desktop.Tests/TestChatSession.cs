@@ -17,6 +17,9 @@ internal class TestChatSession : IChatSession
     public virtual Uri? GetAccountManagementUrl(ChatAccountManagementAction? action = null, string? deviceId = null) => null;
     public virtual long? MaxUploadSize => null;
     public virtual DeviceSecurity Security => DeviceSecurity.Verified;
+    public virtual ChatKeyBackupState KeyBackupState => ChatKeyBackupState.None;
+    public virtual ChatUserEncryption? GetUserEncryption(string userId) => null;
+    public virtual Task AcceptUserEncryptionChangeAsync(string userId, CancellationToken cancellationToken) => Task.CompletedTask;
     public virtual IReadOnlyList<ChatUser> IgnoredUsers => [];
 
     public virtual IAsyncEnumerable<ChatEvent> ReadEventsAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
@@ -118,6 +121,7 @@ internal class TestChatSession : IChatSession
     public virtual Task<IEncryptionReset> StartEncryptionResetAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
     public virtual Task<string> CreateRecoveryKeyAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
     public virtual Task<IEmojiVerification> VerifyFromOtherDeviceAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
+    public virtual Task<IEmojiVerification> VerifyUserAsync(string userId, CancellationToken cancellationToken) => throw new NotSupportedException();
 
     public virtual ChatRoomLink? ReadRoomLink(string link) => null;
     public virtual IReadOnlyList<ChatKnockedRoom> KnockedRooms => [];

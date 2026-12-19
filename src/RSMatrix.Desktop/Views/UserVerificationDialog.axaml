@@ -1,0 +1,98 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:RSMatrix.Desktop.ViewModels"
+             xmlns:controls="using:RSMatrix.Desktop.Controls"
+             xmlns:chat="using:RSMatrix.Desktop.Chat"
+             x:Class="RSMatrix.Desktop.Views.UserVerificationDialog"
+             x:DataType="vm:UserVerificationViewModel" Focusable="True">
+  <UserControl.Styles>
+    <Style Selector="TextBlock">
+      <Setter Property="TextWrapping" Value="Wrap" />
+    </Style>
+  </UserControl.Styles>
+
+  <Panel Classes="dialogBackdrop">
+    <Border Classes="dialog" Width="480" Margin="24">
+      <StackPanel>
+        <StackPanel Margin="24,22,24,24" Spacing="14">
+          <TextBlock Classes="title" Text="{Binding Title}" />
+          <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+            <controls:AvatarView Width="36" Height="36" VerticalAlignment="Center"
+                                 DisplayName="{Binding User.DisplayName}" ColorSeed="{Binding User.UserId}"
+                                 AvatarUrl="{Binding User.AvatarUrl}" />
+            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+              <TextBlock FontWeight="SemiBold" Text="{Binding User.DisplayName}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4" HorizontalAlignment="Left">
+                <TextBlock Classes="caption secondary" Text="{Binding User.UserId}" TextTrimming="CharacterEllipsis"
+                           TextWrapping="NoWrap" VerticalAlignment="Center" ToolTip.Tip="{Binding User.UserId}" />
+                <controls:CopyButton Grid.Column="1" Text="{Binding User.UserId}" ToolTip.Tip="Copy Matrix ID" />
+              </Grid>
+            </StackPanel>
+          </Grid>
+
+          <!-- Intro -->
+          <TextBlock Classes="secondary" IsVisible="{Binding IsIntro}" Text="{Binding IntroText}" />
+
+          <!-- Waiting -->
+          <StackPanel Spacing="10" IsVisible="{Binding IsWaiting}">
+            <TextBlock Classes="secondary" Text="{Binding WaitingText}" />
+            <ProgressBar Classes="thin" />
+          </StackPanel>
+
+          <!-- Compare emojis -->
+          <StackPanel Spacing="14" IsVisible="{Binding IsComparingEmojis}">
+            <TextBlock Classes="secondary" Text="{Binding CompareText}" />
+            <ItemsControl ItemsSource="{Binding Emojis}">
+              <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                  <UniformGrid Columns="7" />
+                </ItemsPanelTemplate>
+              </ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="chat:VerificationEmoji">
+                  <StackPanel Spacing="4" Margin="2,0">
+                    <TextBlock Classes="emoji" Text="{Binding Symbol}" FontSize="{DynamicResource FontSizeEmojiVerification}"
+                               TextWrapping="NoWrap" HorizontalAlignment="Center" />
+                    <TextBlock Classes="caption" Text="{Binding Name}" TextAlignment="Center" HorizontalAlignment="Center" />
+                  </StackPanel>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            <StackPanel Spacing="10" IsVisible="{Binding IsBusy}">
+              <TextBlock Classes="secondary" Text="{Binding WaitingAfterConfirmText}" />
+              <ProgressBar Classes="thin" />
+            </StackPanel>
+          </StackPanel>
+
+          <!-- Done -->
+          <TextBlock IsVisible="{Binding IsDone}" Text="{Binding DoneText}" />
+
+          <!-- Failed -->
+          <StackPanel Spacing="10" IsVisible="{Binding IsFailed}">
+            <controls:NoteView IsWarning="True" Text="{Binding ErrorText}" IsVisible="{Binding IsMismatchWarning}" />
+            <TextBlock Classes="error" Text="{Binding ErrorText}" IsVisible="{Binding IsPlainError}" />
+          </StackPanel>
+        </StackPanel>
+
+        <Border Classes="dialogButtons">
+          <Panel>
+            <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right" IsVisible="{Binding IsIntro}">
+              <Button Classes="wide" Content="Cancel" Command="{Binding DismissCommand}" ToolTip.Tip="Esc" />
+              <Button Classes="wide accent" Content="Start verification" Command="{Binding StartCommand}" />
+            </StackPanel>
+            <Button Classes="wide" HorizontalAlignment="Right" Content="Cancel" Command="{Binding DismissCommand}" ToolTip.Tip="Esc"
+                    IsVisible="{Binding IsWaiting}" />
+            <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right" IsVisible="{Binding IsComparingEmojis}">
+              <Button Classes="wide" Content="They don't match" Command="{Binding EmojisDoNotMatchCommand}" />
+              <Button Classes="wide accent" Content="They match" Command="{Binding EmojisMatchCommand}" />
+            </StackPanel>
+            <Button Classes="wide" HorizontalAlignment="Right" Content="Close" Command="{Binding DismissCommand}" ToolTip.Tip="Esc"
+                    IsVisible="{Binding IsDone}" />
+            <Button Classes="wide" HorizontalAlignment="Right" Content="Close" Command="{Binding DismissCommand}" ToolTip.Tip="Esc"
+                    IsVisible="{Binding IsFailed}" />
+          </Panel>
+        </Border>
+      </StackPanel>
+    </Border>
+  </Panel>
+</UserControl>

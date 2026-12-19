@@ -8,7 +8,7 @@ namespace RSMatrix.Models;
 /// holds, like invites, come again with the first sync of the next session. Switch over the kinds in a method of its own;
 /// a switch expression over a request gets a compiler warning when a new kind is added.
 /// </summary>
-public union Request(RoomInvite, DeviceVerificationRequest, JoinRequest)
+public union Request(RoomInvite, DeviceVerificationRequest, UserVerificationRequest, JoinRequest)
 {
     public RoomUser From => Case.From;
 
@@ -120,7 +120,7 @@ public sealed class DeviceVerificationRequest : IRequest
     /// Tells the other device that this one takes part, and returns the verification to compare the emojis with.
     /// </summary>
     /// <exception cref="InvalidOperationException">The request expired, or another verification runs.</exception>
-    public Task<DeviceVerification> AcceptAsync(CancellationToken cancellationToken = default)
+    public Task<EmojiVerification> AcceptAsync(CancellationToken cancellationToken = default)
         => _engine.AcceptVerificationRequestAsync(this, cancellationToken);
 
     /// <summary>Tells the other device that the user declined.</summary>
@@ -133,6 +133,64 @@ public sealed class DeviceVerificationRequest : IRequest
     internal void StopExpiry() => _expiry.CancelAfter(Timeout.InfiniteTimeSpan);
 
     public override string ToString() => $"Verification request from device {DeviceId}";
+}
+
+/// <summary>
+/// Another user asks to confirm encryption identities by comparing emojis in a shared room. Once both users confirm
+/// that the emojis match, this device signs the other user's master key with the account's user-signing key.
+/// Only comes when this device holds that key and no other verification runs.
+/// </summary>
+public sealed class UserVerificationRequest : IRequest
+{
+    private readonly EncryptionEngine _engine;
+    private readonly CancellationTokenSource _expiry;
+
+    internal UserVerificationRequest(EncryptionEngine engine, Room room, RoomUser from, DeviceKeys device,
+        UserIdentity otherIdentity, string requestEventId, TimeSpan lifetime, CancellationToken clientLifetime)
+    {
+        _engine = engine;
+        Room = room;
+        From = from;
+        Device = device;
+        OtherIdentity = otherIdentity;
+        RequestEventId = requestEventId;
+        _expiry = CancellationTokenSource.CreateLinkedTokenSource(clientLifetime);
+        _expiry.CancelAfter(lifetime);
+    }
+
+    /// <summary>The user who requested verification.</summary>
+    public RoomUser From { get; }
+
+    /// <summary>The room where the verification request arrived.</summary>
+    public Room Room { get; }
+
+    /// <summary>
+    /// Fires when the request can no longer be accepted: the other user withdrew it, another device of this account
+    /// answered it, or nobody answered in time. Hide the prompt then. Doesn't fire after an answer.
+    /// </summary>
+    public CancellationToken Expired => _expiry.Token;
+
+    internal DeviceKeys Device { get; }
+    internal UserIdentity OtherIdentity { get; }
+    internal string RequestEventId { get; }
+
+    /// <summary>
+    /// Tells the other user that this device takes part, and returns the verification to compare emojis with.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The request expired, or another verification runs.</exception>
+    public Task<EmojiVerification> AcceptAsync(CancellationToken cancellationToken = default)
+        => _engine.AcceptUserVerificationRequestAsync(this, cancellationToken);
+
+    /// <summary>Tells the other user that the request was declined.</summary>
+    public Task DeclineAsync(string? reason = null, CancellationToken cancellationToken = default)
+        => _engine.DeclineUserVerificationRequestAsync(this, reason, cancellationToken);
+
+    internal void Expire() => _expiry.Cancel();
+
+    /// <summary>After an answer, the request no longer expires.</summary>
+    internal void StopExpiry() => _expiry.CancelAfter(Timeout.InfiniteTimeSpan);
+
+    public override string ToString() => $"Verification request from {From}";
 }
 
 /// <summary>

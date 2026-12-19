@@ -323,6 +323,56 @@ public class DeviceVerificationTests
         await httpCanceled.Task.WaitAsync(TimeSpan.FromSeconds(5));
     }
 
+    [Test]
+    [Arguments(false, false)]
+    [Arguments(true, true)]
+    public async Task OwnDeviceVerification_RejectsApprovingDevice_WhenMasterKeyMacIsOmittedOrMismatched(bool includeMasterKey, bool wrongMasterKey)
+    {
+        using var server = await OwnDevicesServer.StartAsync("PHONE");
+        await using var verification = await server.Client.RequestDeviceVerificationAsync();
+        var transactionId = (await server.NextAsync("m.key.verification.request")).Content.GetProperty("transaction_id").GetString()!;
+        await server.DeliverAsync("m.key.verification.ready",
+            new JsonObject { ["from_device"] = "PHONE", ["methods"] = new JsonArray("m.sas.v1"), ["transaction_id"] = transactionId });
+
+        var start = await server.NextAsync("m.key.verification.start");
+        var phone = new SasKeyAgreement();
+        await server.DeliverAsync("m.key.verification.accept", new JsonObject
+        {
+            ["transaction_id"] = transactionId,
+            ["key_agreement_protocol"] = "curve25519-hkdf-sha256",
+            ["hash"] = "sha256",
+            ["message_authentication_code"] = "hkdf-hmac-sha256.v2",
+            ["short_authentication_string"] = new JsonArray("emoji"),
+            ["commitment"] = SasKeyAgreement.CalculateCommitment(phone.PublicKey, start.Content)
+        });
+        var ourKey = (await server.NextAsync("m.key.verification.key")).Content.GetProperty("key").GetString()!;
+        phone.SetTheirKey(ourKey);
+        await server.DeliverAsync("m.key.verification.key", new JsonObject { ["transaction_id"] = transactionId, ["key"] = phone.PublicKey });
+
+        await verification.GetEmojisAsync();
+        var confirmed = verification.ConfirmAsync();
+        await server.NextAsync("m.key.verification.mac");
+        var macContent = server.PhoneMac(phone, transactionId, includeMasterKey: includeMasterKey,
+            masterKeyOverride: wrongMasterKey ? CryptoPrimitives.ToBase64(Ed25519KeyPair.Generate().PublicKey) : null);
+        await server.DeliverAsync("m.key.verification.mac", macContent);
+
+        var ex = await Assert.ThrowsAsync<VerificationCancelledException>(() => confirmed);
+        await Assert.That(ex!.Code).IsEqualTo("m.key_mismatch");
+        var cancel = await server.NextAsync("m.key.verification.cancel");
+        await Assert.That(cancel.Content.GetProperty("code").GetString()).IsEqualTo("m.key_mismatch");
+        await Assert.That(server.Client.EncryptionState).IsEqualTo(EncryptionState.DeviceNotVerified);
+        await Assert.That(server.Store.Data.VerifiedMasterKey).IsNull();
+    }
+
+    [Test]
+    public async Task OwnDeviceVerification_RefusesWhenDeviceIdCollidesWithCrossSigningKey()
+    {
+        using var server = await OwnDevicesServer.StartAsync("PHONE", collideDeviceIdWithMasterKey: true);
+        await Assert.That(async () => await server.Client.RequestDeviceVerificationAsync())
+            .Throws<InvalidOperationException>()
+            .WithMessageMatching("*matches a cross-signing key*");
+    }
+
     private static DeviceVerificationRequest ReadVerificationRequest(OwnDevicesServer server)
         => server.Context.ReadUpdates().Select(u => u.Value is Request { Value: DeviceVerificationRequest request } ? request : null)
             .OfType<DeviceVerificationRequest>().Single();
@@ -337,6 +387,7 @@ public class DeviceVerificationTests
         private readonly OlmAccount _phone = OlmAccount.Create();
         private readonly string _phoneId;
         private readonly bool _phoneCrossSigned;
+        private readonly bool _collideDeviceIdWithMasterKey;
         private readonly string _directory = Path.Combine(Path.GetTempPath(), $"rsmatrix-verification-{Guid.NewGuid():N}");
         private readonly Channel<(string Type, string Recipient, JsonElement Content)> _toDevice =
             Channel.CreateUnbounded<(string, string, JsonElement)>();
@@ -347,10 +398,11 @@ public class DeviceVerificationTests
         private JsonObject? _phoneSignedByUs;
         private readonly Dictionary<string, string> _accountData = [];
 
-        private OwnDevicesServer(string phoneId, bool phoneCrossSigned)
+        private OwnDevicesServer(string phoneId, bool phoneCrossSigned, bool collideDeviceIdWithMasterKey = false)
         {
             _phoneId = phoneId;
             _phoneCrossSigned = phoneCrossSigned;
+            _collideDeviceIdWithMasterKey = collideDeviceIdWithMasterKey;
             _phone.GenerateOneTimeKeys(1);
             Context.Send = (request, _) => Task.FromResult(Respond(request));
         }
@@ -450,9 +502,10 @@ public class DeviceVerificationTests
             }
         }
 
-        public static async Task<OwnDevicesServer> StartAsync(string phoneId, bool phoneCrossSigned = true)
+        public static async Task<OwnDevicesServer> StartAsync(string phoneId, bool phoneCrossSigned = true,
+            bool collideDeviceIdWithMasterKey = false)
         {
-            var server = new OwnDevicesServer(phoneId, phoneCrossSigned);
+            var server = new OwnDevicesServer(phoneId, phoneCrossSigned, collideDeviceIdWithMasterKey);
             server.Store = EncryptionStore.Open(server._directory, User, "BOT");
             server.Client.Encryption = await EncryptionEngine.StartAsync(server.Store, server.Client, recoveryKey: null);
             await Assert.That(server.Client.EncryptionState).IsEqualTo(EncryptionState.DeviceNotVerified);
@@ -477,21 +530,26 @@ public class DeviceVerificationTests
                 }
             }.ToJsonString());
 
-        public JsonObject PhoneMac(SasKeyAgreement phone, string transactionId)
+        public JsonObject PhoneMac(SasKeyAgreement phone, string transactionId, bool includeMasterKey = true,
+            string? masterKeyOverride = null)
         {
             var info = $"MATRIX_KEY_VERIFICATION_MAC{User}{_phoneId}{User}BOT{transactionId}";
             var deviceKeyId = $"ed25519:{_phoneId}";
-            var masterKey = CryptoPrimitives.ToBase64(_master.PublicKey);
-            var masterKeyId = $"ed25519:{masterKey}";
-            var keyIds = new[] { deviceKeyId, masterKeyId }.OrderBy(id => id, StringComparer.Ordinal);
+            var macs = new JsonObject
+            {
+                [deviceKeyId] = phone.CalculateMac(CryptoPrimitives.ToBase64(_phone.SigningKey), info + deviceKeyId),
+            };
+            if (includeMasterKey)
+            {
+                var masterKey = masterKeyOverride ?? CryptoPrimitives.ToBase64(_master.PublicKey);
+                var masterKeyId = $"ed25519:{masterKey}";
+                macs[masterKeyId] = phone.CalculateMac(masterKey, info + masterKeyId);
+            }
+            var keyIds = macs.Select(p => p.Key).OrderBy(id => id, StringComparer.Ordinal);
             return new JsonObject
             {
                 ["transaction_id"] = transactionId,
-                ["mac"] = new JsonObject
-                {
-                    [deviceKeyId] = phone.CalculateMac(CryptoPrimitives.ToBase64(_phone.SigningKey), info + deviceKeyId),
-                    [masterKeyId] = phone.CalculateMac(masterKey, info + masterKeyId)
-                },
+                ["mac"] = macs,
                 ["keys"] = phone.CalculateMac(string.Join(',', keyIds), info + "KEY_IDS")
             };
         }
@@ -589,18 +647,19 @@ public class DeviceVerificationTests
 
         private JsonObject QueryKeys()
         {
+            var phoneDeviceId = _collideDeviceIdWithMasterKey ? MasterKey : _phoneId;
             var phoneKeys = new JsonObject
             {
                 ["user_id"] = User,
-                ["device_id"] = _phoneId,
+                ["device_id"] = phoneDeviceId,
                 ["algorithms"] = new JsonArray(EncryptionEngine.OlmAlgorithm, EncryptionEngine.MegolmAlgorithm),
                 ["keys"] = new JsonObject
                 {
-                    [$"curve25519:{_phoneId}"] = CryptoPrimitives.ToBase64(_phone.IdentityKey),
-                    [$"ed25519:{_phoneId}"] = CryptoPrimitives.ToBase64(_phone.SigningKey)
+                    [$"curve25519:{phoneDeviceId}"] = CryptoPrimitives.ToBase64(_phone.IdentityKey),
+                    [$"ed25519:{phoneDeviceId}"] = CryptoPrimitives.ToBase64(_phone.SigningKey)
                 }
             };
-            CanonicalJson.Sign(phoneKeys, User, $"ed25519:{_phoneId}", data => _phone.Sign(data));
+            CanonicalJson.Sign(phoneKeys, User, $"ed25519:{phoneDeviceId}", data => _phone.Sign(data));
             if (_phoneCrossSigned)
                 CanonicalJson.Sign(phoneKeys, User, $"ed25519:{CryptoPrimitives.ToBase64(_selfSigning.PublicKey)}", data => _selfSigning.Sign(data));
             lock (_lock)
@@ -610,7 +669,7 @@ public class DeviceVerificationTests
             }
             phoneKeys["unsigned"] = new JsonObject { ["device_display_name"] = "Element X on Pixel" };
 
-            var devices = new JsonObject { [_phoneId] = phoneKeys };
+            var devices = new JsonObject { [phoneDeviceId] = phoneKeys };
             lock (_lock)
             {
                 if (_ownDeviceKeys != null)

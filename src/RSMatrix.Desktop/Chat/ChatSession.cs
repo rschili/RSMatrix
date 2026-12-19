@@ -242,6 +242,15 @@ public interface IChatSession : IAsyncDisposable
     /// <summary>Whether this device can take part in chats, or what the user has to do first. Changes come as <see cref="DeviceSecurityChanged"/>.</summary>
     DeviceSecurity Security { get; }
 
+    /// <summary>Health of the account's server-side room key backup. Changes come as <see cref="DeviceSecurityChanged"/>.</summary>
+    ChatKeyBackupState KeyBackupState { get; }
+
+    /// <summary>The user's current encryption verification and warning state, or null when nothing notable is known.</summary>
+    ChatUserEncryption? GetUserEncryption(string userId);
+
+    /// <summary>Accepts the user's current encryption keys, clearing any active encryption warning across restarts.</summary>
+    Task AcceptUserEncryptionChangeAsync(string userId, CancellationToken cancellationToken);
+
     /// <summary>Whether the account has a recovery key stored on the server.</summary>
     bool HasRecoveryKey { get; }
 
@@ -265,6 +274,12 @@ public interface IChatSession : IAsyncDisposable
     /// Failures throw with a message for the user.
     /// </summary>
     Task<IEmojiVerification> VerifyFromOtherDeviceAsync(CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Requests emoji verification with another user in a direct chat. Returns once the request is out.
+    /// Failures throw with a message for the user.
+    /// </summary>
+    Task<IEmojiVerification> VerifyUserAsync(string userId, CancellationToken cancellationToken);
 
     /// <summary>The room a link points at, or null when it isn't a link to a room.</summary>
     ChatRoomLink? ReadRoomLink(string link);
@@ -439,6 +454,28 @@ public interface IDeviceVerificationRequest
     Task DeclineAsync(CancellationToken cancellationToken);
 }
 
+/// <summary>
+/// Another user asks to confirm encryption identities by comparing emojis. Failures throw with a message for the user.
+/// </summary>
+public interface IUserVerificationRequest
+{
+    ChatUser From { get; }
+
+    string RoomId { get; }
+
+    /// <summary>
+    /// Fires when the request is gone before an answer: the other user cancelled, another device of this account
+    /// answered it, or nobody answered in time.
+    /// </summary>
+    CancellationToken Expired { get; }
+
+    /// <summary>Accepts the request and returns the emoji verification.</summary>
+    Task<IEmojiVerification> AcceptAsync(CancellationToken cancellationToken);
+
+    /// <summary>Tells the other user that the request was declined.</summary>
+    Task DeclineAsync(CancellationToken cancellationToken);
+}
+
 /// <summary>A device of the user's account. Each sign-in creates one.</summary>
 /// <param name="Name">The device's name, or null if it has none.</param>
 /// <param name="LastSeen">When it last talked to the server, if the server knows.</param>
@@ -457,7 +494,30 @@ public enum DeviceSecurity
 
     /// <summary>The account uses encryption, and this device isn't verified.</summary>
     NotVerified,
+
+    /// <summary>This device was previously verified, and the account's encryption keys on the server changed.</summary>
+    IdentityChanged,
 }
+
+/// <summary>Health of the account's server-side room key backup.</summary>
+public enum ChatKeyBackupState
+{
+    None,
+    Active,
+    Disabled,
+    Mismatched,
+}
+
+/// <summary>Why a user's encryption state needs attention.</summary>
+public enum ChatUserEncryptionNoticeKind
+{
+    IdentityChanged,
+    VerifiedIdentityChanged,
+}
+
+public sealed record ChatUserEncryptionNotice(ChatUserEncryptionNoticeKind Kind, string Message);
+
+public sealed record ChatUserEncryption(bool IsVerified, ChatUserEncryptionNotice? Notice = null);
 
 /// <summary>A file to send.</summary>
 /// <param name="OpenContent">Opens the content for reading; called again when sending is retried.</param>
@@ -476,7 +536,7 @@ public sealed record ChatServer(string Address, IReadOnlyList<string> SpecVersio
 /// <param name="Presence">Null while the server hasn't told.</param>
 /// <param name="CanKick">The current user may remove the member, or withdraw their invite.</param>
 public sealed record ChatMember(ChatUser User, bool IsInvited, ChatPresence? Presence = null, ChatRole Role = ChatRole.User,
-    bool IsIgnored = false, bool CanKick = false, bool CanBan = false, bool IsMuted = false);
+    bool IsIgnored = false, bool CanKick = false, bool CanBan = false, bool IsMuted = false, ChatUserEncryption? Encryption = null);
 
 /// <param name="BannedBy">Null when the session doesn't know.</param>
 public sealed record ChatBan(ChatUser User, ChatUser? BannedBy, string? Reason, bool CanUnban);
@@ -599,6 +659,12 @@ public sealed record ChatRoomInfo(string RoomId, string Name, bool IsEncrypted, 
         = new Dictionary<string, ChatUnreadCount>(StringComparer.Ordinal);
     /// <summary>Number of users currently waiting for approval to join this room.</summary>
     public int PendingJoinRequestCount { get; init; }
+    /// <summary>Members of an encrypted room who currently have an unaccepted encryption warning.</summary>
+    public IReadOnlyList<ChatUser> FlaggedMembers { get; init; } = [];
+    /// <summary>True when at least one flagged member in the room was previously verified.</summary>
+    public bool HasSevereEncryptionNotice { get; init; }
+    /// <summary>The other person in a 1-on-1 direct chat, when known.</summary>
+    public ChatUser? DirectPartner { get; init; }
 }
 
 public sealed record ChatUnreadCount(int NotificationCount, int MentionCount);
@@ -890,12 +956,14 @@ public sealed record PresenceChanged(string UserId, ChatPresence Presence) : Cha
 /// <summary>Another device of the user asks this one to verify it. Ignoring it is fine; it expires.</summary>
 public sealed record DeviceVerificationRequested(IDeviceVerificationRequest Request) : ChatEvent;
 
-/// <summary>Another app set up or reset the account's encryption, so this device needs to be verified again.</summary>
-public sealed record DeviceSecurityChanged(DeviceSecurity Security) : ChatEvent;
+/// <summary>Another user asks to confirm identities by comparing emojis. Ignoring it is fine; it expires.</summary>
+public sealed record UserVerificationRequested(IUserVerificationRequest Request) : ChatEvent;
 
-/// <summary>Another user's encryption keys changed, usually because they reset encryption.</summary>
-/// <param name="RoomIds">Joined encrypted rooms where the user is a known member; empty when none is known yet.</param>
-public sealed record IdentityChanged(ChatUser User, IReadOnlyList<string> RoomIds) : ChatEvent;
+/// <summary>The account's encryption state or key backup state changed.</summary>
+public sealed record DeviceSecurityChanged(DeviceSecurity Security, ChatKeyBackupState KeyBackupState = ChatKeyBackupState.None) : ChatEvent;
+
+/// <summary>A user's encryption verification or warning state changed.</summary>
+public sealed record UserEncryptionChanged(string UserId, ChatUserEncryption Encryption) : ChatEvent;
 
 /// <summary>A problem the session keeps running through, like a message that could not be decrypted.</summary>
 public sealed record IssueReported(string Message, string? RoomId) : ChatEvent;

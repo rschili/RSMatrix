@@ -43,6 +43,7 @@ public sealed class MatrixChatSession : IChatSession
     internal const int MaxCachedAttachments = 2000;
 
     private readonly ConcurrentDictionary<string, Room> _rooms = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, User> _usersById = new(StringComparer.Ordinal);
     private readonly HashSet<string> _joinedSpaceIds = new(StringComparer.Ordinal);
     // The UI refers to media by mxc:// URI. Files of messages download through their attachment, which can decrypt them.
     private readonly Lock _attachmentsLock = new();
@@ -335,15 +336,19 @@ public sealed class MatrixChatSession : IChatSession
         var members = await room.GetMembersAsync(cancellationToken).ConfigureAwait(false);
         var permissions = room.Permissions;
         return members
-            .Select(u => new ChatMember(ToChatUser(u), u.Membership == Membership.Invite,
-                ToChatPresence(u.User), u.Role switch
-                {
-                    RoomRole.Creator => ChatRole.Creator,
-                    RoomRole.Admin => ChatRole.Admin,
-                    RoomRole.Moderator => ChatRole.Moderator,
-                    _ => ChatRole.User,
-                }, _client.IgnoredUsers.Contains(u.User.UserId), permissions.CanKick(u.User.UserId), permissions.CanBan(u.User.UserId),
-                _client.NotificationSettings.MutedUsers.Contains(u.User.UserId)))
+            .Select(u =>
+            {
+                _usersById[u.User.UserId.Full] = u.User;
+                return new ChatMember(ToChatUser(u), u.Membership == Membership.Invite,
+                    ToChatPresence(u.User), u.Role switch
+                    {
+                        RoomRole.Creator => ChatRole.Creator,
+                        RoomRole.Admin => ChatRole.Admin,
+                        RoomRole.Moderator => ChatRole.Moderator,
+                        _ => ChatRole.User,
+                    }, _client.IgnoredUsers.Contains(u.User.UserId), permissions.CanKick(u.User.UserId), permissions.CanBan(u.User.UserId),
+                    _client.NotificationSettings.MutedUsers.Contains(u.User.UserId), ToChatUserEncryption(u.User));
+            })
             .ToList();
     }
 
@@ -440,6 +445,34 @@ public sealed class MatrixChatSession : IChatSession
 
     public DeviceSecurity Security => ToDeviceSecurity(_client.EncryptionState);
 
+    public ChatKeyBackupState KeyBackupState => ToChatKeyBackupState(_client.KeyBackupState);
+
+    public ChatUserEncryption? GetUserEncryption(string userId)
+        => TryFindUser(userId) is { } user ? ToChatUserEncryption(user) : null;
+
+    public Task AcceptUserEncryptionChangeAsync(string userId, CancellationToken cancellationToken)
+        => TryFindUser(userId) is { } user ? user.AcceptEncryptionChangeAsync(cancellationToken) : Task.CompletedTask;
+
+    private User? TryFindUser(string userId)
+    {
+        if (_client.CurrentUser.UserId.Full == userId)
+            return _client.CurrentUser;
+        if (_usersById.TryGetValue(userId, out var cached))
+            return cached;
+        if (UserId.TryParse(userId, out var id) && id != null)
+        {
+            foreach (var room in _rooms.Values)
+            {
+                if (room.Users.TryGetValue(id, out var member))
+                {
+                    _usersById[userId] = member.User;
+                    return member.User;
+                }
+            }
+        }
+        return null;
+    }
+
     public bool HasRecoveryKey => _client.HasRecoveryKey;
 
     public async Task<string> SetUpEncryptionAsync(CancellationToken cancellationToken)
@@ -472,7 +505,8 @@ public sealed class MatrixChatSession : IChatSession
     {
         try
         {
-            return new EmojiVerification(await _client.RequestDeviceVerificationAsync(cancellationToken).ConfigureAwait(false));
+            return new EmojiVerificationAdapter(await _client.RequestDeviceVerificationAsync(cancellationToken).ConfigureAwait(false),
+                isUserVerification: false);
         }
         catch (InvalidOperationException ex)
         {
@@ -481,8 +515,14 @@ public sealed class MatrixChatSession : IChatSession
         }
     }
 
-    /// <summary>Puts the SDK's device verification into the app's words.</summary>
-    private sealed class EmojiVerification(DeviceVerification verification) : IEmojiVerification
+    public async Task<IEmojiVerification> VerifyUserAsync(string userId, CancellationToken cancellationToken)
+    {
+        var verification = await _client.VerifyUserAsync(MatrixId.Parse(userId), cancellationToken).ConfigureAwait(false);
+        return new EmojiVerificationAdapter(verification, isUserVerification: true);
+    }
+
+    /// <summary>Puts the SDK's emoji verification into the app's words.</summary>
+    private sealed class EmojiVerificationAdapter(EmojiVerification verification, bool isUserVerification) : IEmojiVerification
     {
         public async Task<IReadOnlyList<VerificationEmoji>> GetEmojisAsync(CancellationToken cancellationToken)
         {
@@ -511,12 +551,14 @@ public sealed class MatrixChatSession : IChatSession
 
         public ValueTask DisposeAsync() => verification.DisposeAsync();
 
-        private static InvalidOperationException Describe(VerificationCancelledException ex) => new(ex.Code switch
+        private InvalidOperationException Describe(VerificationCancelledException ex) => new(ex.Code switch
         {
-            "m.user" => "The other device cancelled.",
-            "m.timeout" => "The other device didn't answer in time.",
-            "m.mismatched_sas" => "The other device reported that the emojis don't match.",
-            _ => $"The other device stopped: {ex.Message}",
+            "m.user" => isUserVerification ? "The other user cancelled." : "The other device cancelled.",
+            "m.timeout" => isUserVerification ? "The other user didn't answer in time." : "The other device didn't answer in time.",
+            "m.mismatched_sas" => isUserVerification
+                ? "The other user reported that the emojis didn't match."
+                : "The other device reported that the emojis don't match.",
+            _ => isUserVerification ? $"Verification stopped: {ex.Message}" : $"The other device stopped: {ex.Message}",
         }, ex);
     }
 
@@ -1122,6 +1164,7 @@ public sealed class MatrixChatSession : IChatSession
     {
         RoomInvite invite => KeepInvite(invite),
         DeviceVerificationRequest verification => new DeviceVerificationRequested(new VerificationRequest(verification)),
+        UserVerificationRequest userVerification => new UserVerificationRequested(new UserVerificationRequestAdapter(userVerification)),
         JoinRequest joinRequest => KeepJoinRequest(joinRequest),
     };
 
@@ -1145,11 +1188,36 @@ public sealed class MatrixChatSession : IChatSession
         {
             try
             {
-                return new EmojiVerification(await request.AcceptAsync(cancellationToken).ConfigureAwait(false));
+                return new EmojiVerificationAdapter(await request.AcceptAsync(cancellationToken).ConfigureAwait(false),
+                    isUserVerification: false);
             }
             catch (InvalidOperationException ex) when (request.Expired.IsCancellationRequested)
             {
                 throw new InvalidOperationException("The other device stopped asking.", ex);
+            }
+        }
+
+        public Task DeclineAsync(CancellationToken cancellationToken) => request.DeclineAsync(cancellationToken: cancellationToken);
+    }
+
+    private sealed class UserVerificationRequestAdapter(UserVerificationRequest request) : IUserVerificationRequest
+    {
+        public ChatUser From { get; } = ToChatUser(request.From);
+
+        public string RoomId => request.Room.RoomId.Full;
+
+        public CancellationToken Expired => request.Expired;
+
+        public async Task<IEmojiVerification> AcceptAsync(CancellationToken cancellationToken)
+        {
+            try
+            {
+                return new EmojiVerificationAdapter(await request.AcceptAsync(cancellationToken).ConfigureAwait(false),
+                    isUserVerification: true);
+            }
+            catch (InvalidOperationException ex) when (request.Expired.IsCancellationRequested)
+            {
+                throw new InvalidOperationException("The verification request expired.", ex);
             }
         }
 
@@ -1174,8 +1242,27 @@ public sealed class MatrixChatSession : IChatSession
     {
         EncryptionState.AccountNotSetUp => DeviceSecurity.EncryptionNotSetUp,
         EncryptionState.DeviceNotVerified => DeviceSecurity.NotVerified,
+        EncryptionState.IdentityChanged => DeviceSecurity.IdentityChanged,
         _ => DeviceSecurity.Verified,
     };
+
+    private static ChatKeyBackupState ToChatKeyBackupState(Models.KeyBackupState state) => state switch
+    {
+        Models.KeyBackupState.Active => ChatKeyBackupState.Active,
+        Models.KeyBackupState.Disabled => ChatKeyBackupState.Disabled,
+        Models.KeyBackupState.Mismatched => ChatKeyBackupState.Mismatched,
+        _ => ChatKeyBackupState.None,
+    };
+
+    private static ChatUserEncryption ToChatUserEncryption(User user) => new(
+        user.IsVerified,
+        user.EncryptionNotice is { } notice
+            ? new ChatUserEncryptionNotice(notice.Kind switch
+            {
+                UserEncryptionNoticeKind.VerifiedIdentityChanged => ChatUserEncryptionNoticeKind.VerifiedIdentityChanged,
+                _ => ChatUserEncryptionNoticeKind.IdentityChanged,
+            }, notice.Message)
+            : null);
 
     public async Task<byte[]?> DownloadMediaAsync(string mxcUri, CancellationToken cancellationToken)
         => TryGetAttachment(mxcUri, out var attachment)
@@ -1279,9 +1366,9 @@ public sealed class MatrixChatSession : IChatSession
             case Request request:
                 _events.Writer.TryWrite(ToChatEvent(request));
                 break;
-            case ClientIssue { Kind: ClientIssueKind.IdentityChanged, UserId: { } changedUserId } issue:
-                _logger.LogWarning("{Issue}", issue);
-                _events.Writer.TryWrite(ToIdentityChanged(changedUserId));
+            case Models.UserEncryptionChanged { User: var changedUser }:
+                _usersById[changedUser.UserId.Full] = changedUser;
+                ForwardUserEncryptionChanged(changedUser);
                 break;
             case ClientIssue issue:
                 _logger.LogWarning("{Issue}", issue);
@@ -1291,7 +1378,7 @@ public sealed class MatrixChatSession : IChatSession
                 _events.Writer.TryWrite(new IssueReported(issueText, issue.Room?.RoomId.Full));
                 break;
             case EncryptionChanged changed:
-                _events.Writer.TryWrite(new DeviceSecurityChanged(ToDeviceSecurity(changed.State)));
+                _events.Writer.TryWrite(new DeviceSecurityChanged(ToDeviceSecurity(changed.State), ToChatKeyBackupState(_client.KeyBackupState)));
                 break;
             case Models.IgnoredUsersChanged:
                 _events.Writer.TryWrite(new Chat.IgnoredUsersChanged());
@@ -1384,19 +1471,15 @@ public sealed class MatrixChatSession : IChatSession
     private ChatMessage? GetLatestMessage(Room room)
         => room.LatestMessage is { IsDeleted: false } message ? ToChatMessage(message) : null;
 
-    private IdentityChanged ToIdentityChanged(MatrixId userId)
+    private void ForwardUserEncryptionChanged(User user)
     {
-        ChatUser? user = null;
-        var roomIds = new List<string>();
         foreach (var room in _rooms.Values)
         {
-            if (!room.Users.TryGetValue(userId, out var member))
-                continue;
-            user ??= ToChatUser(member);
-            if (room.IsEncrypted && member.Membership is Membership.Join or Membership.Invite)
-                roomIds.Add(room.RoomId.Full);
+            if (room.IsEncrypted && room.Users.TryGetValue(user.UserId, out var member) &&
+                member.Membership is Membership.Join or Membership.Invite)
+                _events.Writer.TryWrite(new RoomUpdated(ToRoomInfo(room)));
         }
-        return new IdentityChanged(user ?? new ChatUser(userId.Full, userId.Full), roomIds);
+        _events.Writer.TryWrite(new Chat.UserEncryptionChanged(user.UserId.Full, ToChatUserEncryption(user)));
     }
 
     private void AddRoom(Room room, bool includeLatestMessage = true)
@@ -1475,6 +1558,33 @@ public sealed class MatrixChatSession : IChatSession
             pair => pair.Key,
             pair => new ChatUnreadCount(pair.Value.NotificationCount, pair.Value.MentionCount),
             StringComparer.Ordinal);
+        var flaggedMembers = new List<ChatUser>();
+        var hasSevereNotice = false;
+        if (room.IsEncrypted)
+        {
+            foreach (var member in room.Users.Values)
+            {
+                _usersById[member.User.UserId.Full] = member.User;
+                if (member.Membership is Membership.Join or Membership.Invite && member.User.EncryptionNotice is { } notice)
+                {
+                    flaggedMembers.Add(ToChatUser(member));
+                    if (notice.Kind == UserEncryptionNoticeKind.VerifiedIdentityChanged)
+                        hasSevereNotice = true;
+                }
+            }
+        }
+        ChatUser? directPartner = null;
+        if (room.IsDirect)
+        {
+            var others = room.Users.Values
+                .Where(u => u.Membership is Membership.Join or Membership.Invite && !u.User.UserId.Equals(_client.CurrentUser.UserId))
+                .ToList();
+            if (others.Count == 1)
+            {
+                _usersById[others[0].User.UserId.Full] = others[0].User;
+                directPartner = ToChatUser(others[0]);
+            }
+        }
         return new(room.RoomId.Full, room.DisplayName, room.IsEncrypted, room.IsDirect, GetRoomAvatarUrl(room),
             room.NotificationCount, room.MentionCount, room.HasUnread, room.JoinedMemberCount, room.InvitedMemberCount)
         {
@@ -1502,6 +1612,9 @@ public sealed class MatrixChatSession : IChatSession
             IsServerNoticeRoom = room.IsServerNoticeRoom,
             ThreadUnreadCounts = threadUnreads,
             PendingJoinRequestCount = room.Users.Values.Count(u => u.Membership == Membership.Knock),
+            FlaggedMembers = flaggedMembers,
+            HasSevereEncryptionNotice = hasSevereNotice,
+            DirectPartner = directPartner,
         };
     }
 

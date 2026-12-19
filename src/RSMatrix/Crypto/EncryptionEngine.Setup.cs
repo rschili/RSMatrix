@@ -66,31 +66,101 @@ internal sealed partial class EncryptionEngine
     /// <summary>Reads the account's keys from the server and whether they verify this device, and updates <see cref="State"/>.</summary>
     private async Task<OwnKeys> ReadOwnKeysAsync(CancellationToken cancellationToken = default)
     {
+        var wasOperational = _crossSignedDeviceKeys != null;
         var (identity, ownDevice, hasInvalidIdentity) = await QueryOwnIdentityAsync(cancellationToken).ConfigureAwait(false);
         _accountHasIdentity = identity != null || hasInvalidIdentity;
         _crossSignedDeviceKeys = null;
+        _ownUserSigningKey = null;
         if (hasInvalidIdentity)
         {
+            _ownIdentityChanged = _store.Data.VerifiedMasterKey != null;
             _hasRecoveryKey = false;
             Logger.LogWarning("The account's published master key is invalid, so device {DeviceId} can't be verified. " +
                 "MatrixClient.ResetEncryptionAsync replaces it.", _deviceId);
         }
         else if (identity == null)
         {
+            _ownIdentityChanged = _store.Data.VerifiedMasterKey != null;
             _hasRecoveryKey = false;
             Logger.LogInformation("The account has no encryption keys, so device {DeviceId} is not verified.", _deviceId);
         }
         else
         {
-            PinMasterKey(_userId, identity.MasterKey);
-            if (ownDevice is { } published && CrossSigning.IsDeviceCrossSigned(published, _userId, _deviceId, identity))
+            // Legacy store migration: stores saved before VerifiedMasterKey existed kept the own master key in PinnedMasterKeys.
+            if (_store.Data.VerifiedMasterKey == null && _store.Data.DeviceKeysUploaded &&
+                _store.Data.PinnedMasterKeys.TryGetValue(_userId, out var legacyPinned) &&
+                legacyPinned == identity.MasterKey &&
+                ownDevice is { } legacyPublished && CrossSigning.IsDeviceCrossSigned(legacyPublished, _userId, _deviceId, identity))
+                SetVerifiedOwnMasterKey(legacyPinned, identity.UserSigningKey);
+
+            if (_store.Data.VerifiedMasterKey == identity.MasterKey &&
+                ownDevice is { } published && CrossSigning.IsDeviceCrossSigned(published, _userId, _deviceId, identity))
+            {
+                _ownIdentityChanged = false;
+                _ownUserSigningKey = identity.UserSigningKey;
                 RememberCrossSignedDeviceKeys(published);
+                if (!wasOperational && _started)
+                    InvalidateTrackedOtherUsers(resetVerified: false);
+            }
+            else if (_store.Data.VerifiedMasterKey != null && _store.Data.VerifiedMasterKey != identity.MasterKey)
+            {
+                _ownIdentityChanged = true;
+                ForgetDevices(_userId);
+                Logger.LogWarning("The account's published master key changed from the one device {DeviceId} verified. " +
+                    "Device {DeviceId} is no longer verified.", _deviceId, _deviceId);
+            }
             else
+            {
+                _ownIdentityChanged = false;
                 Logger.LogInformation("Device {DeviceId} is not verified with the account's keys.", _deviceId);
+            }
             _hasRecoveryKey = await CheckHasRecoveryKeyAsync(cancellationToken).ConfigureAwait(false);
         }
-        ForgetStaleSecrets(identity);
+        if (State == EncryptionState.Operational && identity != null)
+            ForgetStaleSecrets(identity);
+        SyncAllUserEncryptionStates(emitUpdates: _started);
         return new OwnKeys(identity, ownDevice);
+    }
+
+    private void SetVerifiedOwnMasterKey(string masterKey, string? userSigningKey = null)
+    {
+        var masterChanged = _store.Data.VerifiedMasterKey != null && _store.Data.VerifiedMasterKey != masterKey;
+        var changed = _store.Data.VerifiedMasterKey != masterKey;
+        _store.Data.VerifiedMasterKey = masterKey;
+        _ownIdentityChanged = false;
+        if (userSigningKey != null)
+            _ownUserSigningKey = userSigningKey;
+        changed |= _store.Data.PinnedMasterKeys.Remove(_userId);
+        if (masterChanged)
+        {
+            _store.Data.VerifiedUsers.Clear();
+            InvalidateTrackedOtherUsers(resetVerified: true);
+            changed = true;
+        }
+        else if (changed)
+        {
+            InvalidateTrackedOtherUsers(resetVerified: false);
+        }
+        if (changed)
+            _store.Save();
+    }
+
+    private void InvalidateTrackedOtherUsers(bool resetVerified)
+    {
+        var any = false;
+        foreach (var (trackedUserId, tracked) in _store.Data.TrackedUsers)
+        {
+            if (trackedUserId == _userId)
+                continue;
+            if (resetVerified)
+                tracked.IsVerified = false;
+            tracked.Outdated = true;
+            _devices.Remove(trackedUserId);
+            _identities.Remove(trackedUserId);
+            any = true;
+        }
+        if (any)
+            _deviceListVersion++;
     }
 
     private async Task<bool> CheckHasRecoveryKeyAsync(CancellationToken cancellationToken)
@@ -242,7 +312,11 @@ internal sealed partial class EncryptionEngine
                 "keys. MatrixClient.ResetEncryptionAsync replaces them.");
         await EnsureDeviceKeysPublishedAsync(cancellationToken).ConfigureAwait(false);
         await SignOwnDeviceAsync(new Ed25519KeyPair(CryptoPrimitives.FromBase64(secrets[selfSigningName])), ownDevice, cancellationToken).ConfigureAwait(false);
+        SetVerifiedOwnMasterKey(identity.MasterKey, identity.UserSigningKey);
+        ForgetDevices(_userId);
+        ForgetStaleSecrets(identity);
         KeepSecrets(identity, secrets);
+        SyncAllUserEncryptionStates(emitUpdates: _started);
         await TryRestoreBackupAsync(cancellationToken).ConfigureAwait(false);
     }
 
@@ -267,7 +341,7 @@ internal sealed partial class EncryptionEngine
             var master = new Ed25519KeyPair(CryptoPrimitives.FromBase64(_store.Data.Secrets[CrossSigning.SecretName(CrossSigning.Master)]));
             var backupKey = KeyBackup.TryParsePrivateKey(_store.Data.Secrets.GetValueOrDefault(KeyBackup.SecretName));
             if (backupKey == null || await ResolveActiveBackupAsync(backupKey, token).ConfigureAwait(false) == null)
-                backupKey = await CreateBackupAsync(master, token).ConfigureAwait(false);
+                backupKey = await CreateBackupAsync(master, token, notify: true).ConfigureAwait(false);
 
             var recoveryKey = RandomNumberGenerator.GetBytes(32);
             await StoreSecretsAsync(recoveryKey, new Dictionary<string, string>
@@ -509,12 +583,16 @@ internal sealed partial class EncryptionEngine
     {
         var recoveryKey = RandomNumberGenerator.GetBytes(32);
         _accountHasIdentity = true;
+        _ownIdentityChanged = false;
+        _ownUserSigningKey = CryptoPrimitives.ToBase64(userSigning.PublicKey);
         _store.Data.Secrets.Clear();
         _store.Data.Secrets[CrossSigning.SecretName(CrossSigning.Master)] = CryptoPrimitives.ToBase64(master.Seed);
         _store.Data.Secrets[CrossSigning.SecretName(CrossSigning.SelfSigning)] = CryptoPrimitives.ToBase64(selfSigning.Seed);
         _store.Data.Secrets[CrossSigning.SecretName(CrossSigning.UserSigning)] = CryptoPrimitives.ToBase64(userSigning.Seed);
-        // We created this identity, so a change of the pinned key is expected and not reported.
-        _store.Data.PinnedMasterKeys[_userId] = CryptoPrimitives.ToBase64(master.PublicKey);
+        _store.Data.VerifiedMasterKey = CryptoPrimitives.ToBase64(master.PublicKey);
+        _store.Data.PinnedMasterKeys.Remove(_userId);
+        _store.Data.VerifiedUsers.Clear();
+        InvalidateTrackedOtherUsers(resetVerified: true);
         _store.Save();
         Logger.LogInformation("Created new cross-signing keys for {UserId}.", _userId);
 
@@ -530,6 +608,7 @@ internal sealed partial class EncryptionEngine
         _hasRecoveryKey = true;
 
         await SignOwnDeviceAsync(selfSigning, ownDevice, cancellationToken).ConfigureAwait(false);
+        SyncAllUserEncryptionStates(emitUpdates: _started);
         await TryUploadPendingBackupKeysAsync(cancellationToken).ConfigureAwait(false);
         return SecretStorage.EncodeRecoveryKey(recoveryKey);
     }

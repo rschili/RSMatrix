@@ -14,7 +14,7 @@
 
         <!-- Pages -->
         <Border DockPanel.Dock="Left" Width="190" Background="{DynamicResource SidebarBackgroundBrush}">
-          <ListBox x:Name="Pages" Classes="sidebar" Margin="0,12" SelectedIndex="0">
+          <ListBox x:Name="Pages" Classes="sidebar" Margin="0,12" SelectedIndex="{Binding SelectedPageIndex, Mode=TwoWay}">
             <ListBoxItem Content="Profile" />
             <ListBoxItem Content="Notifications" />
             <ListBoxItem Content="Ignored users" />

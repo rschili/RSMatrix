@@ -275,12 +275,43 @@ public sealed partial class MemberViewModel(ChatMember member, Func<DateTimeOffs
     // In a direct chat, the other person's direct chat is the one already open.
     public bool CanMessage => CanIgnore && !IsIgnored && room is { IsDirect: false };
 
+    public bool CanVerify => CanIgnore && !IsIgnored && !IsVerified && !IsSevereEncryptionNotice;
+
+    public bool HasCardActions => CanMessage || CanVerify;
+
     // Removing someone from a direct chat ends it; leaving does the same.
     public bool CanKick => _member.CanKick && room is { IsDirect: false };
 
     public bool CanBan => _member.CanBan && room is { IsDirect: false };
 
-    public bool HasMenu => CanMessage || CanMute || CanIgnore || CanKick || CanBan;
+    public bool HasMenu => CanMessage || CanVerify || CanMute || CanIgnore || CanKick || CanBan || HasEncryptionNotice;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsVerified), nameof(ShowVerifiedShield), nameof(EncryptionNotice), nameof(HasEncryptionNotice),
+        nameof(ShowEncryptionShield), nameof(IsSevereEncryptionNotice), nameof(EncryptionNoticeMessage), nameof(CanVerify),
+        nameof(HasCardActions), nameof(HasMenu))]
+    public partial ChatUserEncryption? Encryption { get; set; } = member.Encryption ?? chat?.GetUserEncryption(member.User.UserId);
+
+    public bool IsVerified => Encryption is { IsVerified: true, Notice: null };
+
+    public bool ShowVerifiedShield => IsVerified && !IsInvited && User.UserId != chat?.CurrentUser.UserId;
+
+    public ChatUserEncryptionNotice? EncryptionNotice => Encryption?.Notice;
+
+    public bool HasEncryptionNotice => EncryptionNotice != null;
+
+    public bool ShowEncryptionShield => ShowVerifiedShield || HasEncryptionNotice;
+
+    public bool IsSevereEncryptionNotice => EncryptionNotice?.Kind == ChatUserEncryptionNoticeKind.VerifiedIdentityChanged;
+
+    public string? EncryptionNoticeMessage => EncryptionNotice?.Message;
+
+    [RelayCommand]
+    private void ReviewEncryptionNotice()
+    {
+        if (EncryptionNotice != null)
+            chat?.AskToReviewEncryptionNotice(User, EncryptionNotice);
+    }
 
     public string MuteText => IsMuted ? "Unmute notifications" : "Mute notifications";
 
@@ -293,11 +324,19 @@ public sealed partial class MemberViewModel(ChatMember member, Func<DateTimeOffs
     {
         _member = member;
         Presence = member.Presence;
+        Encryption = member.Encryption ?? chat?.GetUserEncryption(member.User.UserId);
         OnPropertyChanged(string.Empty);
     }
 
     [RelayCommand]
     private Task Message() => CanMessage ? chat!.OpenDirectChatAsync(User.UserId) : Task.CompletedTask;
+
+    [RelayCommand]
+    private void Verify()
+    {
+        if (CanVerify)
+            chat!.StartUserVerification(User);
+    }
 
     [RelayCommand]
     private void ToggleMute()

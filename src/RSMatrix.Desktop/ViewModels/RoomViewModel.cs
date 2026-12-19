@@ -52,8 +52,55 @@ public sealed partial class RoomViewModel : ConversationViewModel
     public partial string Name { get; private set; } = "";
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(CardDetailText), nameof(CanEnableEncryption), nameof(ShowEnableEncryption))]
+    [NotifyPropertyChangedFor(nameof(CardDetailText), nameof(CanEnableEncryption), nameof(ShowEnableEncryption),
+        nameof(HasEncryptionWarning), nameof(ShowNormalEncryptedShield), nameof(EncryptionShieldToolTip))]
     public partial bool IsEncrypted { get; private set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasEncryptionWarning), nameof(ShowNormalEncryptedShield), nameof(EncryptionShieldToolTip))]
+    public partial IReadOnlyList<ChatUser> FlaggedMembers { get; private set; } = [];
+
+    [ObservableProperty]
+    public partial bool HasSevereEncryptionNotice { get; private set; }
+
+    public bool HasEncryptionWarning => IsEncrypted && FlaggedMembers.Count > 0;
+
+    public bool ShowNormalEncryptedShield => IsEncrypted && FlaggedMembers.Count == 0;
+
+    public string EncryptionShieldToolTip => FlaggedMembers.Count switch
+    {
+        0 => "End-to-end encrypted",
+        1 => $"Encryption warning for {FlaggedMembers[0].DisplayName}. Click to review.",
+        _ => $"Encryption warnings for {string.Join(", ", FlaggedMembers.Select(u => u.DisplayName))}. Click to review.",
+    };
+
+    [RelayCommand]
+    private void ReviewEncryptionWarning() => Chat.ReviewRoomEncryptionWarnings(this);
+
+    /// <summary>The other person in a 1-on-1 direct chat, when known.</summary>
+    public ChatUser? DirectPartner { get; private set; }
+
+    public bool CanVerifyDirectPartner
+    {
+        get
+        {
+            if (!IsDirect || DirectPartner is not { } partner || Chat.IsUserIgnored(partner.UserId))
+                return false;
+            var encryption = Chat.GetUserEncryption(partner.UserId);
+            var isVerified = encryption is { IsVerified: true, Notice: null };
+            var isSevere = encryption?.Notice?.Kind == ChatUserEncryptionNoticeKind.VerifiedIdentityChanged;
+            return !isVerified && !isSevere;
+        }
+    }
+
+    internal void RefreshDirectPartnerVerification() => OnPropertyChanged(nameof(CanVerifyDirectPartner));
+
+    [RelayCommand]
+    private void VerifyDirectPartner()
+    {
+        if (DirectPartner is { } partner && CanVerifyDirectPartner)
+            Chat.StartUserVerification(partner);
+    }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasTopic))]
@@ -327,19 +374,6 @@ public sealed partial class RoomViewModel : ConversationViewModel
     /// <summary>The latest problem with this room, shown while it is open, until dismissed.</summary>
     public string? Issue { get; internal set; }
 
-    private readonly List<IdentityChangeNotice> _identityChanges = [];
-
-    /// <summary>Notices about members whose encryption changed, shown until dismissed.</summary>
-    internal IReadOnlyList<IdentityChangeNotice> IdentityChanges => _identityChanges;
-
-    internal void AddIdentityChange(IdentityChangeNotice notice)
-    {
-        _identityChanges.RemoveAll(existing => existing.UserId == notice.UserId);
-        _identityChanges.Add(notice);
-    }
-
-    internal void DismissIdentityChange(string userId) => _identityChanges.RemoveAll(existing => existing.UserId == userId);
-
     /// <summary>Who else is typing, like "Alice is typing…", or null.</summary>
     [ObservableProperty]
     public partial string? TypingText { get; internal set; }
@@ -371,6 +405,7 @@ public sealed partial class RoomViewModel : ConversationViewModel
         RoomAvatarUrl = info.RoomAvatarUrl;
         RoomVersion = info.RoomVersion;
         IsDirect = info.IsDirect;
+        DirectPartner = info.DirectPartner;
         IsFavourite = info.IsFavourite;
         NotificationMode = info.NotificationMode;
         DefaultNotificationMode = info.DefaultNotificationMode;
@@ -378,6 +413,8 @@ public sealed partial class RoomViewModel : ConversationViewModel
         JoinedMemberCount = info.JoinedMemberCount;
         InvitedMemberCount = info.InvitedMemberCount;
         PendingJoinRequestCount = info.PendingJoinRequestCount;
+        FlaggedMembers = info.FlaggedMembers;
+        HasSevereEncryptionNotice = info.HasSevereEncryptionNotice;
         Permissions = info.Permissions;
         IsUpgraded = info.IsUpgraded;
         HistoryVisibility = info.HistoryVisibility;
@@ -397,6 +434,7 @@ public sealed partial class RoomViewModel : ConversationViewModel
         OnPropertyChanged(nameof(ThreadsButtonToolTip));
         OnPropertyChanged(nameof(CanMarkAsRead));
         OnPropertyChanged(nameof(ComposerPlaceholder));
+        OnPropertyChanged(nameof(CanVerifyDirectPartner));
     }
 
     /// <summary>

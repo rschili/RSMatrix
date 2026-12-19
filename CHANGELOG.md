@@ -2,6 +2,22 @@
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
+## [4.0.0] - 2026-12-19
+
+### Added
+- SDK: persistent encryption status on `User` (`IsVerified`, `EncryptionNotice`, `AcceptEncryptionChangeAsync`), `EncryptionState.IdentityChanged`, and `MatrixClient.KeyBackupState`.
+- Interactive user-to-user emoji verification (`MatrixClient.VerifyUserAsync`, `UserVerificationRequest`, and verification dialogs in the desktop app).
+- Desktop app: verified shields in member lists and user cards, amber/red encryption warning shields across rooms and timelines, and `Verify…` in direct message context menus.
+
+### Changed
+- SDK: renamed `DeviceVerification` to `EmojiVerification`, replaced `ClientIssueKind.IdentityChanged` with `User.EncryptionNotice` and `UserEncryptionChanged`, and query updated device keys immediately when `device_lists.changed` or `/keys/changes` reports changes.
+- SDK: outgoing room keys are withheld from a previously verified contact's new devices until their identity change is accepted.
+- Desktop app: replaced sticky identity-change banners with persistent shield indicators and review dialogs, and hid `Invite…` and `Room settings…` on direct messages.
+
+### Fixed
+- SDK: replacing the account's cross-signing identity on the server now moves this device to `EncryptionState.IdentityChanged` even if the server re-signs the device with the new key, keeping future encrypted messages from being shared with unverified devices while preserving stored secrets until recovery or reset.
+- SDK: messages from another of our own devices that was cross-signed later now become readable after our device list updates.
+
 ## [3.1.0] - 2026-12-19
 
 ### Added

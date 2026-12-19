@@ -13,7 +13,8 @@
 
   <ScrollViewer>
     <StackPanel Classes="screen">
-      <controls:NoteView Text="{Binding Notice}" IsVisible="{Binding Notice, Converter={x:Static ObjectConverters.IsNotNull}}" />
+      <controls:NoteView Text="{Binding Notice}" IsWarning="{Binding IsWarningNotice}"
+                         IsVisible="{Binding Notice, Converter={x:Static ObjectConverters.IsNotNull}}" />
 
       <!-- An account without encryption gets it during sign-in. -->
       <StackPanel Spacing="14" IsVisible="{Binding IsSettingUp}">

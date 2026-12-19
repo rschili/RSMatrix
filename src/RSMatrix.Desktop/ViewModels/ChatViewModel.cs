@@ -56,10 +56,23 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         Threads = new ThreadsPopupViewModel(this);
         _knockedRooms = session.KnockedRooms.ToList();
         _security = session.Security;
+        KeyBackupState = session.KeyBackupState;
         ShowSecurityScreen(null);
     }
 
     private DeviceSecurity _security;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasKeyBackupWarning))]
+    public partial ChatKeyBackupState KeyBackupState { get; private set; }
+
+    public bool HasKeyBackupWarning => KeyBackupState == ChatKeyBackupState.Mismatched;
+
+    internal void RefreshKeyBackupState()
+    {
+        KeyBackupState = _session.KeyBackupState;
+        AccountSettings?.Devices.RefreshKeyBackupState();
+    }
 
     /// <summary>Covers the chats until this device can take part in them. Null when it can.</summary>
     [ObservableProperty]
@@ -86,6 +99,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             if (SecurityScreen != screen)
                 return;
             _security = DeviceSecurity.Verified;
+            RefreshKeyBackupState();
             SecurityScreen = null;
         }, SignOutAsync, _openBrowser);
         SecurityScreen = screen;
@@ -170,7 +184,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
 
     /// <summary>The room or thread shown on the right.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(WindowTitle), nameof(SelectedSidebarEntry), nameof(Issue), nameof(IdentityChangeNotices), nameof(ServerNotices))]
+    [NotifyPropertyChangedFor(nameof(WindowTitle), nameof(SelectedSidebarEntry), nameof(Issue), nameof(ServerNotices))]
     public partial ConversationViewModel? SelectedConversation { get; set; }
 
     /// <summary>
@@ -489,7 +503,13 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
 
     /// <summary>Opens Account settings on the Profile page.</summary>
     [RelayCommand]
-    private void OpenAccountSettings()
+    private void OpenAccountSettings() => OpenAccountSettings(initialPageIndex: 0);
+
+    /// <summary>Opens Account settings directly on the Devices page.</summary>
+    [RelayCommand]
+    private void OpenDevicesSettings() => OpenAccountSettings(initialPageIndex: 3);
+
+    private void OpenAccountSettings(int initialPageIndex)
     {
         AccountSettingsViewModel? settings = null;
         settings = new AccountSettingsViewModel(this, () =>
@@ -497,7 +517,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             if (AccountSettings == settings)
                 AccountSettings = null;
             RequestComposerFocus();
-        });
+        }, initialPageIndex);
         AccountSettings = settings;
         _ = settings.Devices.LoadAsync();
     }
@@ -824,6 +844,14 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     [ObservableProperty]
     public partial DeviceVerificationRequestViewModel? DeviceVerificationRequest { get; private set; }
 
+    /// <summary>Non-modal top banner for an incoming user verification request, if any.</summary>
+    [ObservableProperty]
+    public partial UserVerificationBannerViewModel? IncomingUserVerification { get; private set; }
+
+    /// <summary>The open dialog for an interactive user-to-user emoji verification, if any.</summary>
+    [ObservableProperty]
+    public partial UserVerificationViewModel? UserVerification { get; private set; }
+
     /// <summary>Requests that come while one is open are ignored; the other device can ask again.</summary>
     private void AskAboutDeviceVerification(IDeviceVerificationRequest request)
     {
@@ -838,6 +866,49 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             RequestComposerFocus();
         });
         DeviceVerificationRequest = dialog;
+    }
+
+    private void OfferUserVerification(IUserVerificationRequest request)
+    {
+        if (IncomingUserVerification != null || UserVerification != null || request.Expired.IsCancellationRequested)
+            return;
+        UserVerificationBannerViewModel? banner = null;
+        banner = new UserVerificationBannerViewModel(request, AcceptUserVerification, () =>
+        {
+            if (IncomingUserVerification == banner)
+                IncomingUserVerification = null;
+        });
+        IncomingUserVerification = banner;
+    }
+
+    private void AcceptUserVerification(IUserVerificationRequest request)
+    {
+        UserVerificationViewModel? dialog = null;
+        dialog = new UserVerificationViewModel(request, () =>
+        {
+            if (UserVerification != dialog)
+                return;
+            UserVerification = null;
+            RequestComposerFocus();
+        });
+        UserVerification = dialog;
+    }
+
+    internal void StartUserVerification(ChatUser user)
+    {
+        if (user.UserId == CurrentUser.UserId)
+            return;
+        if (UserVerification is { IsDone: false, IsFailed: false, IsIntro: false })
+            return;
+        UserVerificationViewModel? dialog = null;
+        dialog = new UserVerificationViewModel(user, ct => _session.VerifyUserAsync(user.UserId, ct), () =>
+        {
+            if (UserVerification != dialog)
+                return;
+            UserVerification = null;
+            RequestComposerFocus();
+        });
+        UserVerification = dialog;
     }
 
     /// <summary>The dialog showing a new recovery key created or reset from settings, if any.</summary>
@@ -1465,11 +1536,15 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         {
             room.ReloadMessages();
             room.RefreshPreview();
+            if (room.IsDirect)
+                room.RefreshDirectPartnerVerification();
         }
         if (IsMemberListOpen)
             _ = LoadMembersAsync();
         AccountSettings?.RefreshIgnoredUsers();
     }
+
+    internal bool IsUserIgnored(string userId) => _session.IgnoredUsers.Any(u => u.UserId == userId);
 
     internal void AskToKick(RoomViewModel room, MemberViewModel member)
     {
@@ -1567,7 +1642,6 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     }
 
     private string? _generalIssue;
-    private readonly List<IdentityChangeNotice> _generalIdentityChanges = [];
     private readonly Dictionary<string, List<ServerNoticeBanner>> _serverNoticesByRoom = new(StringComparer.Ordinal);
     private readonly HashSet<string> _dismissedServerNoticeIds = new(StringComparer.Ordinal);
     private readonly Dictionary<string, int> _serverNoticeLoadGenerations = new(StringComparer.Ordinal);
@@ -1591,34 +1665,74 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         }
     }
 
-    /// <summary>
-    /// Active notices about other users whose encryption changed, separate from <see cref="Issue"/> so other messages
-    /// don't overwrite them.
-    /// </summary>
-    public IReadOnlyList<IdentityChangeNotice> IdentityChangeNotices => SelectedConversation?.Room is { } room
-        ? [.. room.IdentityChanges, .. _generalIdentityChanges.Where(n => !room.IdentityChanges.Any(r => r.UserId == n.UserId))]
-        : [.. _generalIdentityChanges];
+    private WeakReference<MemberViewModel>? _standaloneUserCard;
 
-    private void RecordIdentityChange(IdentityChanged changed)
+    internal ChatUserEncryption? GetUserEncryption(string userId) => _session.GetUserEncryption(userId);
+
+    internal async Task AcceptUserEncryptionChangeAsync(string userId)
     {
-        var name = changed.User.DisplayName == changed.User.UserId
-            ? changed.User.UserId
-            : $"{changed.User.DisplayName} ({changed.User.UserId})";
-        var text = $"{name}'s encryption changed. Only messages from their new devices are trusted now.";
-        var placedInRoom = false;
-        foreach (var roomId in changed.RoomIds)
+        try
         {
-            if (!_roomsById.TryGetValue(roomId, out var room))
-                continue;
-            room.AddIdentityChange(new IdentityChangeNotice(changed.User.UserId, roomId, text));
-            placedInRoom = true;
+            await _session.AcceptUserEncryptionChangeAsync(userId, _lifetimeToken);
+            var updated = _session.GetUserEncryption(userId) ?? new ChatUserEncryption(IsVerified: false, Notice: null);
+            ApplyUserEncryption(userId, updated);
         }
-        if (!placedInRoom)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            _generalIdentityChanges.RemoveAll(existing => existing.UserId == changed.User.UserId);
-            _generalIdentityChanges.Add(new IdentityChangeNotice(changed.User.UserId, null, text));
+            ReportIssue($"Accepting new encryption keys failed: {ex.Message}");
         }
-        OnPropertyChanged(nameof(IdentityChangeNotices));
+    }
+
+    internal void AskToReviewEncryptionNotice(ChatUser user, ChatUserEncryptionNotice? notice, RoomViewModel? continueRoom = null)
+    {
+        notice ??= _session.GetUserEncryption(user.UserId)?.Notice;
+        if (notice == null)
+            return;
+
+        var title = notice.Kind == ChatUserEncryptionNoticeKind.VerifiedIdentityChanged
+            ? $"{user.DisplayName}'s verified keys changed"
+            : $"{user.DisplayName}'s encryption keys changed";
+        var body = notice.Kind == ChatUserEncryptionNoticeKind.VerifiedIdentityChanged
+            ? $"{notice.Message}\n\nAccepting clears this warning and marks {user.DisplayName} as unverified on this device. You can verify them again afterwards."
+            : $"{notice.Message}\n\nAccepting marks {user.DisplayName}'s new keys as expected on this device.";
+        List<QuestionChoice> choices = [QuestionChoice.Cancel()];
+        if (notice.Kind == ChatUserEncryptionNoticeKind.IdentityChanged && user.UserId != CurrentUser.UserId)
+        {
+            choices.Add(new QuestionChoice("Verify", () =>
+            {
+                StartUserVerification(user);
+                return Task.CompletedTask;
+            }));
+        }
+        choices.Add(new QuestionChoice("Accept new keys", async () =>
+        {
+            await AcceptUserEncryptionChangeAsync(user.UserId);
+            if (continueRoom != null)
+                ReviewRoomEncryptionWarnings(continueRoom, skipUserId: user.UserId);
+        }, IsAccent: true));
+        Ask(new QuestionViewModel(title, body, choices));
+    }
+
+    internal void ReviewRoomEncryptionWarnings(RoomViewModel room, string? skipUserId = null)
+    {
+        var next = room.FlaggedMembers.FirstOrDefault(u => u.UserId != skipUserId);
+        if (next == null)
+            return;
+        AskToReviewEncryptionNotice(next, _session.GetUserEncryption(next.UserId)?.Notice, continueRoom: room);
+    }
+
+    private void ApplyUserEncryption(string userId, ChatUserEncryption encryption)
+    {
+        foreach (var member in Members.Where(m => m.User.UserId == userId))
+            member.Encryption = encryption;
+        if (_standaloneUserCard?.TryGetTarget(out var card) == true && card.User.UserId == userId)
+            card.Encryption = encryption;
+        foreach (var room in _roomsById.Values)
+        {
+            room.Timeline.Messages.ApplyUserEncryption(userId, encryption);
+            if (room.DirectPartner?.UserId == userId)
+                room.RefreshDirectPartnerVerification();
+        }
     }
 
     /// <summary>Reads session events until the session ends. Runs on the UI thread.</summary>
@@ -1655,6 +1769,9 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
                 break;
             case DeviceVerificationRequested requested:
                 AskAboutDeviceVerification(requested.Request);
+                break;
+            case UserVerificationRequested userRequested:
+                OfferUserVerification(userRequested.Request);
                 break;
             case RoomUpdated updated when _roomsById.TryGetValue(updated.Room.RoomId, out var room):
                 var (wasDirect, hadUnread, wasFavourite, wasMuted, wasEncrypted) = (room.IsDirect, room.HasUnread, room.IsFavourite, room.IsMuted, room.IsEncrypted);
@@ -1759,18 +1876,25 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             case ReceiptReceived receipt when _roomsById.TryGetValue(receipt.RoomId, out var room):
                 room.Timeline.Messages.ApplyReceipt(receipt.EventId, receipt.User, receipt.ThreadRootId);
                 break;
-            case IdentityChanged changed:
-                RecordIdentityChange(changed);
+            case UserEncryptionChanged changed:
+                ApplyUserEncryption(changed.UserId, changed.Encryption);
                 break;
             case IssueReported issue:
                 ReportIssue(issue.Message, issue.RoomId is { } issueRoomId ? _roomsById.GetValueOrDefault(issueRoomId) : null);
                 break;
             case DeviceSecurityChanged changed:
-                var notice = _security == DeviceSecurity.EncryptionNotSetUp
-                    ? "Encryption was set up for your account in another app."
-                    : "Your encryption was reset in another app.";
-                _security = changed.Security;
-                ShowSecurityScreen(notice);
+                KeyBackupState = changed.KeyBackupState;
+                AccountSettings?.Devices.RefreshKeyBackupState();
+                if (_security != changed.Security)
+                {
+                    var notice = changed.Security == DeviceSecurity.IdentityChanged
+                        ? null
+                        : _security == DeviceSecurity.EncryptionNotSetUp
+                            ? "Encryption was set up for your account in another app."
+                            : "Your encryption was reset in another app.";
+                    _security = changed.Security;
+                    ShowSecurityScreen(notice);
+                }
                 break;
             case PresenceChanged changed:
                 if (changed.UserId == CurrentUser.UserId)
@@ -2080,18 +2204,6 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     }
 
     [RelayCommand]
-    private void DismissIdentityChange(IdentityChangeNotice? notice)
-    {
-        if (notice == null)
-            return;
-        if (notice.RoomId is { } roomId && _roomsById.TryGetValue(roomId, out var room))
-            room.DismissIdentityChange(notice.UserId);
-        else
-            _generalIdentityChanges.RemoveAll(existing => existing.UserId == notice.UserId);
-        OnPropertyChanged(nameof(IdentityChangeNotices));
-    }
-
-    [RelayCommand]
     private void DismissServerNotice(ServerNoticeBanner? notice)
     {
         if (notice == null)
@@ -2269,6 +2381,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         if (room == _membersRoom && Members.FirstOrDefault(m => m.User.UserId == user.UserId) is { } listed)
             return listed;
         var card = new MemberViewModel(new ChatMember(user, IsInvited: false), _getNow, this, room);
+        _standaloneUserCard = new WeakReference<MemberViewModel>(card);
         _ = LoadUserCardAsync(card, room);
         return card;
     }
@@ -2430,9 +2543,6 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         }
     }
 }
-
-/// <summary>A banner telling the user that someone's encryption changed, shown until dismissed.</summary>
-public sealed record IdentityChangeNotice(string UserId, string? RoomId, string Text);
 
 /// <summary>An active server notice pinned in the server notices room, shown in a banner until unpinned or dismissed.</summary>
 public sealed record ServerNoticeBanner(string RoomId, string EventId, string Text, string? AdminContact, bool ShowOpenRoom = true)

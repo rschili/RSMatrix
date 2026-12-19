@@ -35,7 +35,7 @@ internal sealed class TimelineEventReader(MatrixClient client)
     /// Reads a room event that isn't state, decrypting it if needed. Returns null for events the cache doesn't keep.
     /// <paramref name="live"/> is true for events from the sync and false for history.
     /// </summary>
-    internal TimelineEntry? ReadEntry(Room room, RoomEvent e, bool live)
+    internal TimelineEntry? ReadEntry(Room room, RoomEvent e, bool live, List<(Room Room, RoomEvent Event)>? verificationEvents = null)
     {
         if (string.IsNullOrEmpty(e.EventId))
         {
@@ -70,6 +70,13 @@ internal sealed class TimelineEventReader(MatrixClient client)
         switch (e.Type)
         {
             case "m.room.message":
+                if (content.TryGetProperty("msgtype", out var msgType) && msgType.ValueKind == JsonValueKind.String &&
+                    msgType.GetString() == "m.key.verification.request")
+                {
+                    if (live)
+                        verificationEvents?.Add((room, e));
+                    return null;
+                }
                 // Decrypted content stays out of the logs.
                 var messageContent = client.ParseContent<RoomMessageContent>(content, withExamples: !isEncrypted);
                 if (messageContent == null)
@@ -85,6 +92,12 @@ internal sealed class TimelineEventReader(MatrixClient client)
             case "m.room.redaction" when !isEncrypted:
                 return ReadRedaction(room, e, client.ParseContent<RedactionContent>(content));
             default:
+                if (e.Type?.StartsWith("m.key.verification.", StringComparison.Ordinal) == true)
+                {
+                    if (live)
+                        verificationEvents?.Add((room, e));
+                    return null;
+                }
                 if (live)
                     Diagnostics.ReportUnhandled(client.Logger, UnhandledKind.TimelineEvent, e.Type, isEncrypted ? null : e);
                 return null;

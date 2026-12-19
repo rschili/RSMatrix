@@ -6,13 +6,7 @@ public enum ClientIssueKind
     DecryptionFailed,
 
     /// <summary>A device in the room did not receive the key for our encrypted messages and cannot read them.</summary>
-    RoomKeyNotShared,
-
-    /// <summary>
-    /// Another user's encryption keys changed, usually because they reset their encryption. Only devices signed by the
-    /// new keys are trusted. Changes to our own account come as <see cref="EncryptionChanged"/>.
-    /// </summary>
-    IdentityChanged
+    RoomKeyNotShared
 }
 
 /// <summary>Something went wrong that callers may want to know about. The client keeps running.</summary>

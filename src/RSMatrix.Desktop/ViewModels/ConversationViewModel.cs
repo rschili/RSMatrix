@@ -599,7 +599,14 @@ public abstract partial class ConversationViewModel : ObservableObject
     }
 
     internal MessageViewModel CreateMessageViewModel(ChatMessage message)
-        => new(message, Chat.CurrentUser.UserId, ToggleReactionAsync, Chat.MessageFilters);
+        => new(message, Chat.CurrentUser.UserId, ToggleReactionAsync, Chat.MessageFilters, Chat.GetUserEncryption(message.Sender.UserId));
+
+    [RelayCommand]
+    private void ReviewSenderEncryption(MessageViewModel? message)
+    {
+        if (message?.SenderEncryption?.Notice is { } notice)
+            Chat.AskToReviewEncryptionNotice(message.Sender, notice);
+    }
 
     // The change shows up once the session echoes it back.
     private async Task ToggleReactionAsync(MessageViewModel message, string key)
