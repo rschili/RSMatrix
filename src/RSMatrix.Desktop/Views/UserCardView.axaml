@@ -33,10 +33,12 @@
         <controls:CopyButton Grid.Column="1" Text="{Binding User.UserId}" ToolTip.Tip="Copy Matrix ID" />
       </Grid>
       <TextBlock Text="{Binding StatusMessage}" TextWrapping="Wrap" IsVisible="{Binding HasStatusMessage}" />
-      <StackPanel Spacing="10" IsVisible="{Binding CanMessage}">
+      <StackPanel Spacing="8" IsVisible="{Binding HasCardActions}">
         <Border Height="1" Background="{DynamicResource DividerBrush}" />
         <Button Classes="accent" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Content="Direct message"
-                Command="{Binding MessageCommand}" />
+                Command="{Binding MessageCommand}" IsVisible="{Binding CanMessage}" />
+        <Button HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Content="Verify…"
+                Command="{Binding VerifyCommand}" IsVisible="{Binding CanVerify}" />
       </StackPanel>
     </StackPanel>
   </Border>

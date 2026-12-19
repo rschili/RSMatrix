@@ -121,6 +121,7 @@ internal class TestChatSession : IChatSession
     public virtual Task<IEncryptionReset> StartEncryptionResetAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
     public virtual Task<string> CreateRecoveryKeyAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
     public virtual Task<IEmojiVerification> VerifyFromOtherDeviceAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
+    public virtual Task<IEmojiVerification> VerifyUserAsync(string userId, CancellationToken cancellationToken) => throw new NotSupportedException();
 
     public virtual ChatRoomLink? ReadRoomLink(string link) => null;
     public virtual IReadOnlyList<ChatKnockedRoom> KnockedRooms => [];

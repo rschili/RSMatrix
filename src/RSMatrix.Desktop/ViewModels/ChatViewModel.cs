@@ -844,6 +844,17 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     [ObservableProperty]
     public partial DeviceVerificationRequestViewModel? DeviceVerificationRequest { get; private set; }
 
+    /// <summary>Non-modal top banner for an incoming user verification request, if any.</summary>
+    [ObservableProperty]
+    public partial UserVerificationBannerViewModel? IncomingUserVerification { get; private set; }
+
+    /// <summary>Non-modal right-side panel for an active user verification, if any.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsUserVerificationOpen))]
+    public partial UserVerificationPanelViewModel? UserVerification { get; private set; }
+
+    public bool IsUserVerificationOpen => UserVerification != null;
+
     /// <summary>Requests that come while one is open are ignored; the other device can ask again.</summary>
     private void AskAboutDeviceVerification(IDeviceVerificationRequest request)
     {
@@ -858,6 +869,47 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             RequestComposerFocus();
         });
         DeviceVerificationRequest = dialog;
+    }
+
+    private void OfferUserVerification(IUserVerificationRequest request)
+    {
+        if (IncomingUserVerification != null || UserVerification != null || request.Expired.IsCancellationRequested)
+            return;
+        UserVerificationBannerViewModel? banner = null;
+        banner = new UserVerificationBannerViewModel(request, AcceptUserVerification, () =>
+        {
+            if (IncomingUserVerification == banner)
+                IncomingUserVerification = null;
+        });
+        IncomingUserVerification = banner;
+    }
+
+    private void AcceptUserVerification(IUserVerificationRequest request)
+    {
+        Search.Close();
+        UserVerificationPanelViewModel? panel = null;
+        panel = new UserVerificationPanelViewModel(request, () =>
+        {
+            if (UserVerification == panel)
+                UserVerification = null;
+        });
+        UserVerification = panel;
+    }
+
+    internal void StartUserVerification(ChatUser user)
+    {
+        if (user.UserId == CurrentUser.UserId)
+            return;
+        if (UserVerification is { IsDone: false, IsFailed: false, IsIntro: false })
+            return;
+        Search.Close();
+        UserVerificationPanelViewModel? panel = null;
+        panel = new UserVerificationPanelViewModel(user, ct => _session.VerifyUserAsync(user.UserId, ct), () =>
+        {
+            if (UserVerification == panel)
+                UserVerification = null;
+        });
+        UserVerification = panel;
     }
 
     /// <summary>The dialog showing a new recovery key created or reset from settings, if any.</summary>
@@ -1640,17 +1692,24 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             _ =>
                 $"{notice.Message}\n\nAccepting marks {user.DisplayName}'s new keys as expected on this device.",
         };
-        Ask(new QuestionViewModel(title, body,
-        [
-            QuestionChoice.Cancel(),
-            new QuestionChoice("Accept new keys", () =>
+        List<QuestionChoice> choices = [QuestionChoice.Cancel()];
+        if (notice.Kind is ChatUserEncryptionNoticeKind.VerifiedIdentityChanged or ChatUserEncryptionNoticeKind.IdentityChanged &&
+            user.UserId != CurrentUser.UserId)
+        {
+            choices.Add(new QuestionChoice("Verify…", () =>
             {
-                AcceptUserEncryptionChange(user.UserId);
-                if (continueRoom is { FlaggedMembers.Count: > 0 })
-                    ReviewRoomEncryptionWarnings(continueRoom);
+                StartUserVerification(user);
                 return Task.CompletedTask;
-            }, IsAccent: true),
-        ]));
+            }));
+        }
+        choices.Add(new QuestionChoice("Accept new keys", () =>
+        {
+            AcceptUserEncryptionChange(user.UserId);
+            if (continueRoom is { FlaggedMembers.Count: > 0 })
+                ReviewRoomEncryptionWarnings(continueRoom);
+            return Task.CompletedTask;
+        }, IsAccent: true));
+        Ask(new QuestionViewModel(title, body, choices));
     }
 
     internal void ReviewRoomEncryptionWarnings(RoomViewModel room)
@@ -1710,6 +1769,9 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
                 break;
             case DeviceVerificationRequested requested:
                 AskAboutDeviceVerification(requested.Request);
+                break;
+            case UserVerificationRequested userRequested:
+                OfferUserVerification(userRequested.Request);
                 break;
             case RoomUpdated updated when _roomsById.TryGetValue(updated.Room.RoomId, out var room):
                 var (wasDirect, hadUnread, wasFavourite, wasMuted, wasEncrypted) = (room.IsDirect, room.HasUnread, room.IsFavourite, room.IsMuted, room.IsEncrypted);

@@ -275,6 +275,12 @@ public interface IChatSession : IAsyncDisposable
     /// </summary>
     Task<IEmojiVerification> VerifyFromOtherDeviceAsync(CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Requests emoji verification with another user in a direct chat. Returns once the request is out.
+    /// Failures throw with a message for the user.
+    /// </summary>
+    Task<IEmojiVerification> VerifyUserAsync(string userId, CancellationToken cancellationToken);
+
     /// <summary>The room a link points at, or null when it isn't a link to a room.</summary>
     ChatRoomLink? ReadRoomLink(string link);
 
@@ -445,6 +451,28 @@ public interface IDeviceVerificationRequest
     Task<IEmojiVerification> AcceptAsync(CancellationToken cancellationToken);
 
     /// <summary>Tells the other device that the user declined.</summary>
+    Task DeclineAsync(CancellationToken cancellationToken);
+}
+
+/// <summary>
+/// Another user asks to confirm encryption identities by comparing emojis. Failures throw with a message for the user.
+/// </summary>
+public interface IUserVerificationRequest
+{
+    ChatUser From { get; }
+
+    string RoomId { get; }
+
+    /// <summary>
+    /// Fires when the request is gone before an answer: the other user cancelled, another device of this account
+    /// answered it, or nobody answered in time.
+    /// </summary>
+    CancellationToken Expired { get; }
+
+    /// <summary>Accepts the request and returns the emoji verification.</summary>
+    Task<IEmojiVerification> AcceptAsync(CancellationToken cancellationToken);
+
+    /// <summary>Tells the other user that the request was declined.</summary>
     Task DeclineAsync(CancellationToken cancellationToken);
 }
 
@@ -926,6 +954,9 @@ public sealed record PresenceChanged(string UserId, ChatPresence Presence) : Cha
 
 /// <summary>Another device of the user asks this one to verify it. Ignoring it is fine; it expires.</summary>
 public sealed record DeviceVerificationRequested(IDeviceVerificationRequest Request) : ChatEvent;
+
+/// <summary>Another user asks to confirm identities by comparing emojis. Ignoring it is fine; it expires.</summary>
+public sealed record UserVerificationRequested(IUserVerificationRequest Request) : ChatEvent;
 
 /// <summary>The account's encryption state or key backup state changed.</summary>
 public sealed record DeviceSecurityChanged(DeviceSecurity Security, ChatKeyBackupState KeyBackupState = ChatKeyBackupState.None) : ChatEvent;

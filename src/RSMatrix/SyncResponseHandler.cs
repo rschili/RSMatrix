@@ -43,6 +43,7 @@ internal sealed class SyncResponseHandler(MatrixClient client)
         List<Update> updates = [];
         HashSet<Room> joinedOrLeft = [];
         HashSet<(Room Room, MatrixId UserId)> knockCandidates = [];
+        List<(Room Room, RoomEvent Event)> verificationEvents = [];
         if (response.AccountData?.Events is { } accountData)
             HandleAccountDataReceived(null, accountData, updates);
         if (response.Presence?.Events is { } presence)
@@ -71,7 +72,7 @@ internal sealed class SyncResponseHandler(MatrixClient client)
                 if (roomEvents.State?.Events is { } state)
                     membersChanged |= HandleStateReceived(roomId, state, fromTimeline: false, knockCandidates);
                 if (roomEvents.Timeline != null)
-                    membersChanged |= HandleTimelineReceived(roomId, roomEvents.Timeline, messageUpdates, knockCandidates);
+                    membersChanged |= HandleTimelineReceived(roomId, roomEvents.Timeline, messageUpdates, knockCandidates, verificationEvents);
                 // After the timeline, so a receipt finds the event it points at.
                 if (roomEvents.Ephemeral?.Events is { } ephemeral)
                     HandleEphemeralReceived(room, ephemeral);
@@ -137,6 +138,9 @@ internal sealed class SyncResponseHandler(MatrixClient client)
         UpdateReplacedRooms(joinedOrLeft, updates);
         UpdateSpaceLinks(joinedOrLeft, updates);
         UpdateDirectRooms(joinedOrLeft, updates);
+
+        if (verificationEvents.Count > 0 && client.Encryption != null)
+            await client.Encryption.HandleRoomVerificationEventsAsync(verificationEvents).ConfigureAwait(false);
 
         // Stripped invite state can already tell us that a room is encrypted, so a send right after joining stays encrypted.
         if (response.Rooms?.Invites is { } invites)
@@ -1182,7 +1186,8 @@ internal sealed class SyncResponseHandler(MatrixClient client)
 
     /// <summary>Returns whether the room's members changed.</summary>
     private bool HandleTimelineReceived(MatrixId roomId, SyncTimeline timeline, List<Update> updates,
-        HashSet<(Room Room, MatrixId UserId)>? knockCandidates = null)
+        HashSet<(Room Room, MatrixId UserId)>? knockCandidates = null,
+        List<(Room Room, RoomEvent Event)>? verificationEvents = null)
     {
         ArgumentNullException.ThrowIfNull(roomId, nameof(roomId));
         var room = client.GetOrAddRoom(roomId);
@@ -1216,7 +1221,8 @@ internal sealed class SyncResponseHandler(MatrixClient client)
                     // a hardcoded list of event types. State precedes message dispatch.
                     if (e.StateKey != null)
                         membersChanged |= HandleStateReceived(roomId, [e], fromTimeline: true, knockCandidates);
-                    else if (!string.IsNullOrEmpty(e.EventId) && !cache.Contains(e.EventId) && client.EventReader.ReadEntry(room, e, live: true) is { } entry)
+                    else if (!string.IsNullOrEmpty(e.EventId) && !cache.Contains(e.EventId) &&
+                             client.EventReader.ReadEntry(room, e, live: true, verificationEvents) is { } entry)
                     {
                         if (entry is RedactionEntry redaction && RedactStateEvent(room, redaction.TargetId, out var stateMembersChanged))
                             membersChanged |= stateMembersChanged;

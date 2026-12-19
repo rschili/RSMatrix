@@ -275,16 +275,20 @@ public sealed partial class MemberViewModel(ChatMember member, Func<DateTimeOffs
     // In a direct chat, the other person's direct chat is the one already open.
     public bool CanMessage => CanIgnore && !IsIgnored && room is { IsDirect: false };
 
+    public bool CanVerify => CanIgnore && !IsIgnored && (!IsVerified || HasEncryptionNotice);
+
+    public bool HasCardActions => CanMessage || CanVerify;
+
     // Removing someone from a direct chat ends it; leaving does the same.
     public bool CanKick => _member.CanKick && room is { IsDirect: false };
 
     public bool CanBan => _member.CanBan && room is { IsDirect: false };
 
-    public bool HasMenu => CanMessage || CanMute || CanIgnore || CanKick || CanBan || HasEncryptionNotice;
+    public bool HasMenu => CanMessage || CanVerify || CanMute || CanIgnore || CanKick || CanBan || HasEncryptionNotice;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsVerified), nameof(ShowVerifiedShield), nameof(EncryptionNotice), nameof(HasEncryptionNotice),
-        nameof(IsSevereEncryptionNotice), nameof(EncryptionNoticeMessage))]
+        nameof(IsSevereEncryptionNotice), nameof(EncryptionNoticeMessage), nameof(CanVerify), nameof(HasCardActions), nameof(HasMenu))]
     public partial ChatUserEncryption? Encryption { get; set; } = member.Encryption ?? chat?.GetUserEncryption(member.User.UserId);
 
     public bool IsVerified => Encryption is { IsVerified: true, Notice: null };
@@ -326,6 +330,13 @@ public sealed partial class MemberViewModel(ChatMember member, Func<DateTimeOffs
 
     [RelayCommand]
     private Task Message() => CanMessage ? chat!.OpenDirectChatAsync(User.UserId) : Task.CompletedTask;
+
+    [RelayCommand]
+    private void Verify()
+    {
+        if (CanVerify)
+            chat!.StartUserVerification(User);
+    }
 
     [RelayCommand]
     private void ToggleMute()

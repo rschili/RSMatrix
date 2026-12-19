@@ -195,17 +195,36 @@ public sealed class MatrixClient : IAsyncDisposable
     /// <summary>
     /// Asks the account's other verified devices to verify this one by comparing emojis, for a device in
     /// <see cref="EncryptionState.DeviceNotVerified"/>. The first device to accept takes part. Returns once the request is
-    /// sent; <see cref="DeviceVerification.GetEmojisAsync"/> waits for the other device.
+    /// sent; <see cref="EmojiVerification.GetEmojisAsync"/> waits for the other device.
     /// </summary>
     /// <remarks>Only one verification runs at a time. Dispose the returned verification to cancel it.</remarks>
     /// <exception cref="InvalidOperationException">
     /// The client has no store directory, the device is verified already, the account has no keys, another verification
     /// is running, or the account has no other verified device.
     /// </exception>
-    public Task<DeviceVerification> RequestDeviceVerificationAsync(CancellationToken cancellationToken = default)
+    public Task<EmojiVerification> RequestDeviceVerificationAsync(CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(_disposed != 0, this);
         return RequireEncryption().RequestOwnDeviceVerificationAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// Requests emoji verification with another user in a direct chat (reusing an active direct chat or creating one
+    /// and inviting them). Once both sides confirm that the emojis match, this device signs the other user's master
+    /// key with the account's user-signing key and <see cref="User.IsVerified"/> becomes true.
+    /// </summary>
+    /// <remarks>Only one verification runs at a time. Dispose the returned verification to cancel it.</remarks>
+    /// <exception cref="InvalidOperationException">
+    /// This device isn't verified or doesn't hold the account's user-signing key, <paramref name="userId"/> is the
+    /// current user, the other user hasn't set up encryption, or another verification is already running.
+    /// </exception>
+    public Task<EmojiVerification> VerifyUserAsync(MatrixId userId, CancellationToken cancellationToken = default)
+    {
+        MatrixId.RequireKind(userId, IdKind.User);
+        ObjectDisposedException.ThrowIf(_disposed != 0, this);
+        if (userId.Equals(CurrentUser.UserId))
+            throw new InvalidOperationException("Cannot verify yourself as another user. Use RequestDeviceVerificationAsync for own devices.");
+        return RequireEncryption().RequestUserVerificationAsync(userId, cancellationToken);
     }
 
     /// <summary>
@@ -573,7 +592,7 @@ public sealed class MatrixClient : IAsyncDisposable
 
     internal void AcceptUserEncryptionChange(User user) => Encryption?.AcceptUserEncryptionChange(user);
 
-    internal void ReportRequest(DeviceVerificationRequest request) => _updates.Writer.TryWrite((Request)request);
+    internal void ReportRequest(Request request) => _updates.Writer.TryWrite(request);
 
     /// <summary>Every room the client has seen, joined or not, spaces included, by room ID.</summary>
     internal ConcurrentDictionary<string, Room> KnownRooms { get; } = new(StringComparer.Ordinal);
@@ -1607,20 +1626,7 @@ public sealed class MatrixClient : IAsyncDisposable
         MatrixId.RequireKind(userId, IdKind.User);
         if (FindDirectRoom(userId) is { } existing)
             return existing;
-
-        var content = new JsonObject
-        {
-            ["preset"] = "trusted_private_chat",
-            ["is_direct"] = true,
-            ["invite"] = new JsonArray(userId.Full),
-            ["initial_state"] = new JsonArray(InvitedHistoryState()),
-        };
-        var roomId = await PostCreateRoomAsync(content, cancellationToken).ConfigureAwait(false);
-        Logger.LogInformation("Created direct chat {RoomId} with {UserId}.", roomId.Full, userId.Full);
-        var isRecorded = await AddDirectRoomAsync(userId, roomId, cancellationToken).ConfigureAwait(false);
-        await WaitForSyncAsync(() => KnownRooms.TryGetValue(roomId.Full, out var room) && room.IsJoined && (room.IsDirect || !isRecorded),
-            cancellationToken).ConfigureAwait(false);
-        return KnownRooms[roomId.Full];
+        return await CreateDirectRoomAsync(userId, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -1850,6 +1856,46 @@ public sealed class MatrixClient : IAsyncDisposable
             throw new InvalidOperationException($"The server joined a room with an invalid ID: {joined.RoomId}");
         Logger.LogInformation("Joined room {RoomId}.", roomId.Full);
         await WaitForSyncAsync(() => KnownRooms.TryGetValue(roomId.Full, out var room) && room.IsJoined, cancellationToken).ConfigureAwait(false);
+        return KnownRooms[roomId.Full];
+    }
+
+    internal async Task<Room> GetOrCreateDirectRoomForVerificationAsync(MatrixId userId, CancellationToken cancellationToken)
+    {
+        if (_directRooms.TryGetValue(userId.Full, out var roomIds))
+        {
+            var candidates = roomIds
+                .Select(roomId => KnownRooms.GetValueOrDefault(roomId))
+                .OfType<Room>()
+                .Where(room => IsListed(room) && !HasLeft(room, userId))
+                .OrderByDescending(room => room.LatestMessage?.Timestamp)
+                .ToList();
+            foreach (var room in candidates)
+            {
+                var members = await room.GetMembersAsync(cancellationToken).ConfigureAwait(false);
+                if (members.Any(m => m.User.UserId.Equals(userId) && m.Membership is Membership.Join or Membership.Invite))
+                    return room;
+            }
+        }
+        return await CreateDirectRoomAsync(userId, cancellationToken).ConfigureAwait(false);
+
+        static bool HasLeft(Room room, MatrixId userId)
+            => room.Users.TryGetValue(userId, out var member) && member.Membership is Membership.Leave or Membership.Ban;
+    }
+
+    private async Task<Room> CreateDirectRoomAsync(MatrixId userId, CancellationToken cancellationToken)
+    {
+        var content = new JsonObject
+        {
+            ["preset"] = "trusted_private_chat",
+            ["is_direct"] = true,
+            ["invite"] = new JsonArray(userId.Full),
+            ["initial_state"] = new JsonArray(InvitedHistoryState()),
+        };
+        var roomId = await PostCreateRoomAsync(content, cancellationToken).ConfigureAwait(false);
+        Logger.LogInformation("Created direct chat {RoomId} with {UserId}.", roomId.Full, userId.Full);
+        var isRecorded = await AddDirectRoomAsync(userId, roomId, cancellationToken).ConfigureAwait(false);
+        await WaitForSyncAsync(() => KnownRooms.TryGetValue(roomId.Full, out var room) && room.IsJoined && (room.IsDirect || !isRecorded),
+            cancellationToken).ConfigureAwait(false);
         return KnownRooms[roomId.Full];
     }
 

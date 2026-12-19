@@ -508,7 +508,8 @@ public sealed class MatrixChatSession : IChatSession
     {
         try
         {
-            return new EmojiVerification(await _client.RequestDeviceVerificationAsync(cancellationToken).ConfigureAwait(false));
+            return new EmojiVerificationAdapter(await _client.RequestDeviceVerificationAsync(cancellationToken).ConfigureAwait(false),
+                isUserVerification: false);
         }
         catch (InvalidOperationException ex)
         {
@@ -517,8 +518,14 @@ public sealed class MatrixChatSession : IChatSession
         }
     }
 
-    /// <summary>Puts the SDK's device verification into the app's words.</summary>
-    private sealed class EmojiVerification(DeviceVerification verification) : IEmojiVerification
+    public async Task<IEmojiVerification> VerifyUserAsync(string userId, CancellationToken cancellationToken)
+    {
+        var verification = await _client.VerifyUserAsync(MatrixId.Parse(userId), cancellationToken).ConfigureAwait(false);
+        return new EmojiVerificationAdapter(verification, isUserVerification: true);
+    }
+
+    /// <summary>Puts the SDK's emoji verification into the app's words.</summary>
+    private sealed class EmojiVerificationAdapter(EmojiVerification verification, bool isUserVerification) : IEmojiVerification
     {
         public async Task<IReadOnlyList<VerificationEmoji>> GetEmojisAsync(CancellationToken cancellationToken)
         {
@@ -547,12 +554,14 @@ public sealed class MatrixChatSession : IChatSession
 
         public ValueTask DisposeAsync() => verification.DisposeAsync();
 
-        private static InvalidOperationException Describe(VerificationCancelledException ex) => new(ex.Code switch
+        private InvalidOperationException Describe(VerificationCancelledException ex) => new(ex.Code switch
         {
-            "m.user" => "The other device cancelled.",
-            "m.timeout" => "The other device didn't answer in time.",
-            "m.mismatched_sas" => "The other device reported that the emojis don't match.",
-            _ => $"The other device stopped: {ex.Message}",
+            "m.user" => isUserVerification ? "The other user cancelled." : "The other device cancelled.",
+            "m.timeout" => isUserVerification ? "The other user didn't answer in time." : "The other device didn't answer in time.",
+            "m.mismatched_sas" => isUserVerification
+                ? "The other user reported that the emojis didn't match."
+                : "The other device reported that the emojis don't match.",
+            _ => isUserVerification ? $"Verification stopped: {ex.Message}" : $"The other device stopped: {ex.Message}",
         }, ex);
     }
 
@@ -1158,6 +1167,7 @@ public sealed class MatrixChatSession : IChatSession
     {
         RoomInvite invite => KeepInvite(invite),
         DeviceVerificationRequest verification => new DeviceVerificationRequested(new VerificationRequest(verification)),
+        UserVerificationRequest userVerification => new UserVerificationRequested(new UserVerificationRequestAdapter(userVerification)),
         JoinRequest joinRequest => KeepJoinRequest(joinRequest),
     };
 
@@ -1181,11 +1191,36 @@ public sealed class MatrixChatSession : IChatSession
         {
             try
             {
-                return new EmojiVerification(await request.AcceptAsync(cancellationToken).ConfigureAwait(false));
+                return new EmojiVerificationAdapter(await request.AcceptAsync(cancellationToken).ConfigureAwait(false),
+                    isUserVerification: false);
             }
             catch (InvalidOperationException ex) when (request.Expired.IsCancellationRequested)
             {
                 throw new InvalidOperationException("The other device stopped asking.", ex);
+            }
+        }
+
+        public Task DeclineAsync(CancellationToken cancellationToken) => request.DeclineAsync(cancellationToken: cancellationToken);
+    }
+
+    private sealed class UserVerificationRequestAdapter(UserVerificationRequest request) : IUserVerificationRequest
+    {
+        public ChatUser From { get; } = ToChatUser(request.From);
+
+        public string RoomId => request.Room.RoomId.Full;
+
+        public CancellationToken Expired => request.Expired;
+
+        public async Task<IEmojiVerification> AcceptAsync(CancellationToken cancellationToken)
+        {
+            try
+            {
+                return new EmojiVerificationAdapter(await request.AcceptAsync(cancellationToken).ConfigureAwait(false),
+                    isUserVerification: true);
+            }
+            catch (InvalidOperationException ex) when (request.Expired.IsCancellationRequested)
+            {
+                throw new InvalidOperationException("The verification request expired.", ex);
             }
         }
 

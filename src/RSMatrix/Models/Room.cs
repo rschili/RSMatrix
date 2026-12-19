@@ -1921,16 +1921,20 @@ public sealed class Room
 
     private readonly SendQueue _sendQueue = new();
 
-    private async Task<string> SendRoomEventAsync(string eventType, object content, CancellationToken cancellationToken,
+    private Task<string> SendRoomEventAsync(string eventType, object content, CancellationToken cancellationToken,
+        string? transactionId = null)
+        => SendJsonEventAsync(eventType, JsonSerializer.SerializeToNode(content, HttpClientHelper.IgnoreNullsJsonOptions)!.AsObject(),
+            cancellationToken, transactionId);
+
+    internal async Task<string> SendJsonEventAsync(string eventType, JsonObject content, CancellationToken cancellationToken = default,
         string? transactionId = null)
     {
-        var json = JsonSerializer.SerializeToNode(content, HttpClientHelper.IgnoreNullsJsonOptions)!.AsObject();
         if (FindRoomForEncryption() is { } room)
         {
-            json = await Client.Encryption!.EncryptRoomEventAsync(room, eventType, json).ConfigureAwait(false);
+            content = await Client.Encryption!.EncryptRoomEventAsync(room, eventType, content).ConfigureAwait(false);
             eventType = "m.room.encrypted";
         }
-        var response = await MatrixHelper.PutRoomEventAsync(Client.HttpClientParameters, RoomId, eventType, json, transactionId, cancellationToken)
+        var response = await MatrixHelper.PutRoomEventAsync(Client.HttpClientParameters, RoomId, eventType, content, transactionId, cancellationToken)
             .ConfigureAwait(false);
         return string.IsNullOrEmpty(response.EventId)
             ? throw new InvalidOperationException("The server didn't return an event ID.")

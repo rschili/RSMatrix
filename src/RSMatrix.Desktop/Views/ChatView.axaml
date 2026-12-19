@@ -561,6 +561,17 @@
                     Command="{Binding SelectedConversation.Room.ReviewJoinRequestsCommand}" />
           </Grid>
         </Border>
+        <Border Classes="infoBanner" IsVisible="{Binding IncomingUserVerification, Converter={x:Static ObjectConverters.IsNotNull}}">
+          <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="10">
+            <Path Classes="icon encrypted" Data="{StaticResource EncryptedIcon}" VerticalAlignment="Center" />
+            <TextBlock Grid.Column="1" Text="{Binding IncomingUserVerification.PromptText, FallbackValue=''}"
+                       TextWrapping="Wrap" VerticalAlignment="Center" />
+            <Button Grid.Column="2" Classes="wide" Content="Decline" VerticalAlignment="Center"
+                    Command="{Binding IncomingUserVerification.DeclineCommand, FallbackValue={x:Null}}" />
+            <Button Grid.Column="3" Classes="wide accent" Content="Accept" VerticalAlignment="Center"
+                    Command="{Binding IncomingUserVerification.AcceptCommand, FallbackValue={x:Null}}" />
+          </Grid>
+        </Border>
         <controls:NoteView Margin="20,10,20,0" Text="{Binding SelectedConversation.Room.DirectChatNote, FallbackValue={x:Null}}"
                            IsVisible="{Binding SelectedConversation.Room.DirectChatNote, Converter={x:Static ObjectConverters.IsNotNull}, FallbackValue=False}" />
       </StackPanel>
@@ -647,9 +658,18 @@
     <GridSplitter Grid.Column="2" HorizontalAlignment="Left" Width="6" Background="Transparent" ResizeDirection="Columns"
                   DragCompleted="OnRoomListResized" />
 
+    <!-- Active user-to-user verification, in place of the member list until closed -->
+    <ContentControl Grid.Column="3" Content="{Binding UserVerification}" />
+
     <!-- Search results, in place of the member list until the search is closed -->
     <Border Grid.Column="3" Width="340" Background="{DynamicResource SidebarBackgroundBrush}"
-            BorderBrush="{DynamicResource DividerBrush}" BorderThickness="1,0,0,0" IsVisible="{Binding Search.IsOpen}">
+            BorderBrush="{DynamicResource DividerBrush}" BorderThickness="1,0,0,0">
+      <Border.IsVisible>
+        <MultiBinding Converter="{x:Static BoolConverters.And}">
+          <Binding Path="Search.IsOpen" />
+          <Binding Path="!IsUserVerificationOpen" />
+        </MultiBinding>
+      </Border.IsVisible>
       <DockPanel>
         <Border DockPanel.Dock="Top" Height="56" Padding="16,0,12,0" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,0,1">
           <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
@@ -712,6 +732,7 @@
           <MultiBinding Converter="{x:Static BoolConverters.And}">
             <Binding Path="IsMemberListOpen" />
             <Binding Path="!Search.IsOpen" />
+            <Binding Path="!IsUserVerificationOpen" />
           </MultiBinding>
         </Border.IsVisible>
         <DockPanel>
@@ -726,6 +747,7 @@
                     <Border.ContextMenu>
                       <ContextMenu Opening="OnMemberMenuOpening">
                         <MenuItem Header="Review encryption warning…" Command="{Binding ReviewEncryptionNoticeCommand}" IsVisible="{Binding HasEncryptionNotice}" />
+                        <MenuItem Header="Verify…" Command="{Binding VerifyCommand}" IsVisible="{Binding CanVerify}" />
                         <MenuItem Header="Direct message" Command="{Binding MessageCommand}" IsVisible="{Binding CanMessage}" />
                         <MenuItem Header="{Binding MuteText}" Command="{Binding ToggleMuteCommand}" IsVisible="{Binding CanMute}" />
                         <MenuItem Header="{Binding IgnoreText}" Command="{Binding ToggleIgnoreCommand}" IsVisible="{Binding CanIgnore}" />
