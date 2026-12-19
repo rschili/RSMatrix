@@ -48,8 +48,7 @@ internal sealed partial class EncryptionEngine
                 throw new InvalidOperationException("A verification of this device is running already.");
             // The other device checks our published keys.
             await EnsureDeviceKeysPublishedAsync(token).ConfigureAwait(false);
-            ForgetDevices(_userId);
-            var devices = (await GetDevicesAsync([_userId], retry: true, token).ConfigureAwait(false)).Where(d => d.IsCrossSigned).ToList();
+            var devices = await QueryOwnDevicesCrossSignedByAsync(ownKeys.Identity, token).ConfigureAwait(false);
             if (devices.Count == 0)
                 throw new InvalidOperationException("The account has no other verified device that could verify this one.");
             verification = new DeviceVerification(this, ownKeys.Identity, devices, _http.CancellationToken);
@@ -74,24 +73,57 @@ internal sealed partial class EncryptionEngine
     internal void EndVerification(DeviceVerification verification) => Interlocked.CompareExchange(ref _verification, null, verification);
 
     /// <summary>
+    /// Queries other own devices signed by <paramref name="identity"/> for emoji verification before this device has
+    /// verified that identity, without caching them as trusted in <see cref="_devices"/>.
+    /// </summary>
+    private async Task<List<DeviceKeys>> QueryOwnDevicesCrossSignedByAsync(UserIdentity identity, CancellationToken cancellationToken)
+    {
+        var query = new JsonObject { ["device_keys"] = new JsonObject { [_userId] = new JsonArray() }, ["timeout"] = 10000 };
+        var response = await RequestAsync("Querying own device keys", "/_matrix/client/v3/keys/query", HttpMethod.Post, query, retry: true,
+            cancellationToken).ConfigureAwait(false);
+        var result = new List<DeviceKeys>();
+        if (!response.TryGetProperty("device_keys", out var users) || users.ValueKind != JsonValueKind.Object ||
+            !users.TryGetProperty(_userId, out var userDevices) || userDevices.ValueKind != JsonValueKind.Object)
+            return result;
+        foreach (var property in userDevices.EnumerateObject())
+        {
+            if (property.Name == _deviceId)
+                continue;
+            if (ParseDeviceKeys(property.Value, _userId, property.Name) is not { } device)
+                continue;
+            if (_pinnedSigningKeys.TryGetValue(device.Id, out var pinned) && pinned != device.Ed25519)
+                continue;
+            if (CrossSigning.IsDeviceCrossSigned(property.Value, _userId, device.DeviceId, identity))
+                result.Add(device with { IsCrossSigned = true });
+        }
+        return result;
+    }
+
+    /// <summary>
     /// After an emoji verification: keeps the private cross-signing keys the other device sent, and signs this device with
     /// the self-signing key, unless the other device signed this one already.
     /// </summary>
-    internal async Task CompleteOwnVerificationAsync(IReadOnlyDictionary<string, string> secrets)
+    internal async Task CompleteOwnVerificationAsync(string verifiedMasterKey, IReadOnlyDictionary<string, string> secrets)
     {
         await _lock.WaitAsync(_http.CancellationToken).ConfigureAwait(false);
         try
         {
             var ownKeys = await ReadOwnKeysAsync().ConfigureAwait(false);
             var selfSigningName = CrossSigning.SecretName(CrossSigning.SelfSigning);
-            if (ownKeys.Identity is { } identity)
+            if (ownKeys.Identity is { } identity && identity.MasterKey == verifiedMasterKey)
             {
-                if (_crossSignedDeviceKeys == null && secrets.TryGetValue(selfSigningName, out var selfSigningKey) &&
+                if (_crossSignedDeviceKeys == null && ownKeys.OwnDevice is { } published &&
+                    CrossSigning.IsDeviceCrossSigned(published, _userId, _deviceId, identity))
+                    RememberCrossSignedDeviceKeys(published);
+                else if (_crossSignedDeviceKeys == null && secrets.TryGetValue(selfSigningName, out var selfSigningKey) &&
                     CrossSigning.MatchesIdentity(identity, selfSigningName, selfSigningKey))
                     await SignOwnDeviceAsync(new Ed25519KeyPair(CryptoPrimitives.FromBase64(selfSigningKey)), ownKeys.OwnDevice).ConfigureAwait(false);
                 if (_crossSignedDeviceKeys != null)
                 {
+                    SetVerifiedOwnMasterKey(identity.MasterKey, identity.UserSigningKey);
+                    ForgetDevices(_userId);
                     KeepSecrets(identity, secrets);
+                    SyncAllUserEncryptionStates(emitUpdates: false);
                     await TryRestoreBackupAsync().ConfigureAwait(false);
                 }
             }
@@ -213,7 +245,8 @@ internal sealed partial class EncryptionEngine
             if (_verification != null)
                 throw new InvalidOperationException("Another verification runs.");
             var (identity, _, _) = await QueryOwnIdentityAsync(cancellationToken).ConfigureAwait(false);
-            if (identity == null || !_store.Data.Secrets.TryGetValue(SelfSigningSecretName, out var selfSigningKey) ||
+            if (identity == null || identity.MasterKey != _store.Data.VerifiedMasterKey ||
+                !_store.Data.Secrets.TryGetValue(SelfSigningSecretName, out var selfSigningKey) ||
                 !CrossSigning.MatchesIdentity(identity, SelfSigningSecretName, selfSigningKey))
                 throw new InvalidOperationException("This device can no longer verify other devices: the account's keys changed.");
             request.StopExpiry();
@@ -300,6 +333,8 @@ internal sealed partial class EncryptionEngine
         if (sender != _userId || GetString(content, "action") != "request" || GetString(content, "name") is not { } name ||
             GetString(content, "request_id") is not { } requestId ||
             GetString(content, "requesting_device_id") is not { } deviceId || deviceId == _deviceId)
+            return;
+        if (State != EncryptionState.Operational)
             return;
         if (!_store.Data.Secrets.TryGetValue(name, out var secret))
         {

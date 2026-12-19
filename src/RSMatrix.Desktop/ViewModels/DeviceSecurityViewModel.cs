@@ -44,7 +44,10 @@ public sealed partial class DeviceSecurityViewModel : ObservableObject
         Action<Uri>? openBrowser = null)
     {
         _session = session;
-        Notice = notice;
+        IsWarningNotice = security == DeviceSecurity.IdentityChanged;
+        Notice = security == DeviceSecurity.IdentityChanged && notice == null
+            ? "Your account's encryption keys changed on the server since this device was verified. If you reset encryption in another app, verify this device with your new recovery key or another verified device. If you didn't reset encryption, someone or your server may have changed your keys."
+            : notice;
         _close = close;
         _signOut = signOut;
         _openBrowser = openBrowser;
@@ -76,6 +79,8 @@ public sealed partial class DeviceSecurityViewModel : ObservableObject
     private IEmojiVerification? _emojiVerification;
 
     public string? Notice { get; }
+
+    public bool IsWarningNotice { get; }
 
     public bool HasRecoveryKey => _session.HasRecoveryKey;
 

@@ -92,14 +92,14 @@ public class CrossSigningTests
 
         // The running first device notices, and the new key verifies it again.
         var changed = await ReceiveUpdateAsync<EncryptionChanged>(first, _ => true, server.CancellationToken);
-        await Assert.That(changed.State).IsEqualTo(EncryptionState.DeviceNotVerified);
-        await Assert.That(first.EncryptionState).IsEqualTo(EncryptionState.DeviceNotVerified);
+        await Assert.That(changed.State).IsEqualTo(EncryptionState.IdentityChanged);
+        await Assert.That(first.EncryptionState).IsEqualTo(EncryptionState.IdentityChanged);
         await first.VerifyWithRecoveryKeyAsync(server.RecoveryKeys[user]);
         await Assert.That(first.EncryptionState).IsEqualTo(EncryptionState.Operational);
         await Assert.That(await IsCrossSignedAsync(observer, userId, firstDevice)).IsTrue();
-        // Our own account's change is not reported as another user's changed identity.
-        await Assert.That(ReadIssues(first).Any(i => i.Kind == ClientIssueKind.IdentityChanged)).IsFalse();
-        await Assert.That(ReadIssues(second).Any(i => i.Kind == ClientIssueKind.IdentityChanged)).IsFalse();
+        // Our own account's change is handled via EncryptionState, not as a user encryption notice.
+        await Assert.That(first.CurrentUser.EncryptionNotice).IsNull();
+        await Assert.That(second.CurrentUser.EncryptionNotice).IsNull();
     }
 
     [Test]
@@ -117,7 +117,7 @@ public class CrossSigningTests
         var carolUnsigned = await server.LoginClientAsync(carolUser, Path.Combine(storeRoot, "carol-unsigned"));
         server.RecoveryKeys[carolUser] = await carol.ResetEncryptionAsync(LocalHomeserver.Password);
         await ReceiveUpdateAsync<EncryptionChanged>(carolUnsigned, _ => true, server.CancellationToken);
-        await Assert.That(carolUnsigned.EncryptionState).IsEqualTo(EncryptionState.DeviceNotVerified);
+        await Assert.That(carolUnsigned.EncryptionState).IsEqualTo(EncryptionState.IdentityChanged);
         var (roomPath, bobRoom) = await CreateEncryptedRoomAsync(alice, bob, [carol, carolUnsigned],
             new { algorithm = "m.megolm.v1.aes-sha2" }, server.CancellationToken);
 

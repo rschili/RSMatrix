@@ -56,6 +56,7 @@ internal sealed partial class EncryptionEngine
     private readonly HttpClientParameters _http;
     private readonly string _userId;
     private readonly string _deviceId;
+    private readonly string? _resumeSyncToken;
     internal ILogger Logger => _http.Logger;
     internal string UserId => _userId;
     internal string DeviceId => _deviceId;
@@ -84,19 +85,41 @@ internal sealed partial class EncryptionEngine
     /// <summary>Our published device keys including the cross-signature, once the device is cross-signed.</summary>
     private JsonObject? _crossSignedDeviceKeys;
     private bool _accountHasIdentity;
+    private bool _ownIdentityChanged;
+    private string? _ownUserSigningKey;
+    private bool _started;
 
-    private EncryptionEngine(EncryptionStore store, MatrixClient client)
+    private EncryptionEngine(EncryptionStore store, MatrixClient client, string? lastSyncToken)
     {
         _store = store;
         _client = client;
         _http = client.HttpClientParameters;
         _userId = store.Data.UserId;
         _deviceId = store.Data.DeviceId;
+        _resumeSyncToken = lastSyncToken;
+        if (store.Data.VerifiedMasterKey == null &&
+            store.Data.Secrets.TryGetValue(CrossSigning.SecretName(CrossSigning.Master), out var masterSeed))
+        {
+            try
+            {
+                var seed = CryptoPrimitives.FromBase64(masterSeed);
+                if (seed.Length == 32)
+                {
+                    store.Data.VerifiedMasterKey = CryptoPrimitives.ToBase64(new Ed25519KeyPair(seed).PublicKey);
+                    store.Data.PinnedMasterKeys.Remove(_userId);
+                }
+            }
+            catch (FormatException)
+            {
+            }
+        }
         foreach (var (key, value) in store.Data.PinnedSigningKeys)
             _pinnedSigningKeys[key] = value;
         foreach (var (userId, tracked) in store.Data.TrackedUsers)
         {
             if (tracked.Outdated)
+                continue;
+            if (userId == _userId && (store.Data.VerifiedMasterKey == null || tracked.Identity?.MasterKey != store.Data.VerifiedMasterKey))
                 continue;
             _identities[userId] = tracked.Identity;
             _devices[userId] = tracked.Devices.ToDictionary(
@@ -115,9 +138,10 @@ internal sealed partial class EncryptionEngine
     /// and publishes the device keys only to verify the device with the recovery key.
     /// A recovery key that doesn't belong to the account throws; other reasons the device can't be verified are logged.
     /// </summary>
-    public static async Task<EncryptionEngine> StartAsync(EncryptionStore store, MatrixClient client, string? recoveryKey)
+    public static async Task<EncryptionEngine> StartAsync(EncryptionStore store, MatrixClient client, string? recoveryKey,
+        string? lastSyncToken = null)
     {
-        var engine = new EncryptionEngine(store, client);
+        var engine = new EncryptionEngine(store, client, lastSyncToken);
         if (store.Data.DeviceKeysUploaded)
             await engine.PublishDeviceKeysAsync().ConfigureAwait(false);
         var ownKeys = await engine.ReadOwnKeysAsync().ConfigureAwait(false);
@@ -134,11 +158,15 @@ internal sealed partial class EncryptionEngine
         }
         if (engine.State == EncryptionState.Operational)
             await engine.TryRestoreBackupAsync().ConfigureAwait(false);
+        engine.SyncAllUserEncryptionStates(emitUpdates: false);
+        engine._started = true;
         return engine;
     }
 
     public EncryptionState State => _crossSignedDeviceKeys != null ? EncryptionState.Operational
-        : _accountHasIdentity ? EncryptionState.DeviceNotVerified : EncryptionState.AccountNotSetUp;
+        : _ownIdentityChanged ? EncryptionState.IdentityChanged
+        : _accountHasIdentity ? EncryptionState.DeviceNotVerified
+        : EncryptionState.AccountNotSetUp;
 
     /// <summary>
     /// Whether the server has our device keys. Until then, other clients don't see this device as one that takes part
@@ -146,23 +174,137 @@ internal sealed partial class EncryptionEngine
     /// </summary>
     private bool DeviceKeysPublished => _store.Data.DeviceKeysUploaded;
 
-    /// <summary>
-    /// Remembers the user's master key and reports when it differs from the one seen before. Our own account's changes
-    /// come as <see cref="EncryptionChanged"/> instead.
-    /// </summary>
-    private void PinMasterKey(string userId, string masterKey)
+    internal void AcceptUserEncryptionChange(User user)
     {
-        var pinned = _store.Data.PinnedMasterKeys.GetValueOrDefault(userId);
-        if (pinned == masterKey)
-            return;
-        _store.Data.PinnedMasterKeys[userId] = masterKey;
-        _store.Save();
-        if (pinned != null && userId != _userId)
+        _lock.Wait();
+        try
         {
-            Logger.LogWarning("The cross-signing identity of {UserId} changed. Only devices signed by the new identity are trusted now.", userId);
-            _client.ReportIssue(ClientIssueKind.IdentityChanged,
-                $"The cross-signing identity of {userId} changed. Only devices signed by the new identity are trusted now.", userId: userId);
+            var userId = user.UserId.Full;
+            var tracked = _store.Data.TrackedUsers.GetValueOrDefault(userId);
+            var changed = false;
+
+            if (userId != _userId)
+            {
+                var currentMaster = tracked?.Identity?.MasterKey;
+                if (currentMaster != null)
+                {
+                    if (_store.Data.PinnedMasterKeys.GetValueOrDefault(userId) != currentMaster)
+                    {
+                        _store.Data.PinnedMasterKeys[userId] = currentMaster;
+                        changed = true;
+                    }
+                }
+                else if (_store.Data.PinnedMasterKeys.Remove(userId))
+                {
+                    changed = true;
+                }
+
+                if (tracked?.IsVerified != true && _store.Data.VerifiedUsers.Remove(userId))
+                    changed = true;
+            }
+
+            if (tracked is { ChangedSigningKeys.Count: > 0 })
+            {
+                foreach (var (deviceId, newEd25519) in tracked.ChangedSigningKeys)
+                {
+                    var key = $"{userId}|{deviceId}";
+                    _pinnedSigningKeys[key] = newEd25519;
+                    _store.Data.PinnedSigningKeys[key] = newEd25519;
+                }
+                tracked.ChangedSigningKeys.Clear();
+                tracked.Outdated = true;
+                _deviceListVersion++;
+                _devices.Remove(userId);
+                changed = true;
+            }
+
+            if (changed)
+                _store.Save();
+
+            SyncUserEncryptionState(userId, emitUpdate: _started);
         }
+        finally
+        {
+            _lock.Release();
+        }
+    }
+
+    private void SyncAllUserEncryptionStates(bool emitUpdates)
+    {
+        var userIds = new HashSet<string>(StringComparer.Ordinal) { _userId };
+        foreach (var userId in _store.Data.TrackedUsers.Keys)
+            userIds.Add(userId);
+        foreach (var userId in _store.Data.PinnedMasterKeys.Keys)
+            userIds.Add(userId);
+        foreach (var userId in userIds)
+            SyncUserEncryptionState(userId, emitUpdates);
+    }
+
+    private void SyncUserEncryptionState(string userId, bool emitUpdate)
+    {
+        if (!Models.UserId.TryParse(userId, out var parsed) || parsed == null)
+            return;
+        var (isVerified, notice) = ComputeUserEncryptionState(userId);
+        var user = _client.GetUserIfExists(parsed) ?? (isVerified || notice != null ? _client.GetOrAddUser(parsed) : null);
+        if (user == null)
+            return;
+        if (user.IsVerified == isVerified && user.EncryptionNotice == notice)
+            return;
+        user.IsVerified = isVerified;
+        user.EncryptionNotice = notice;
+        if (emitUpdate)
+            _client.ReportUserEncryptionChanged(user);
+    }
+
+    private (bool IsVerified, UserEncryptionNotice? Notice) ComputeUserEncryptionState(string userId)
+    {
+        var tracked = _store.Data.TrackedUsers.GetValueOrDefault(userId);
+        if (userId == _userId)
+            return (State == EncryptionState.Operational, BuildDeviceKeyChangedNotice(tracked));
+
+        if (tracked == null)
+            return (false, null);
+
+        var currentMasterKey = tracked.Identity?.MasterKey;
+        var isVerified = tracked.IsVerified && State == EncryptionState.Operational;
+        UserEncryptionNotice? notice = null;
+
+        if (_store.Data.PinnedMasterKeys.TryGetValue(userId, out var pinned) && pinned != currentMasterKey)
+        {
+            if (_store.Data.VerifiedUsers.Contains(userId))
+            {
+                notice = new UserEncryptionNotice(
+                    UserEncryptionNoticeKind.VerifiedIdentityChanged,
+                    currentMasterKey == null
+                        ? "This previously verified user's encryption identity was removed."
+                        : "This previously verified user's encryption keys changed. Re-verify them or accept their new keys.");
+            }
+            else
+            {
+                notice = new UserEncryptionNotice(
+                    UserEncryptionNoticeKind.IdentityChanged,
+                    currentMasterKey == null
+                        ? "This user's encryption identity was removed."
+                        : "This user's encryption keys changed. Usually this happens when someone resets encryption, though a server could also swap keys.");
+            }
+        }
+        else
+        {
+            notice = BuildDeviceKeyChangedNotice(tracked);
+        }
+
+        return (isVerified, notice);
+    }
+
+    private static UserEncryptionNotice? BuildDeviceKeyChangedNotice(TrackedUserDevices? tracked)
+    {
+        if (tracked == null || tracked.ChangedSigningKeys.Count == 0)
+            return null;
+        var ids = tracked.ChangedSigningKeys.Keys.OrderBy(id => id, StringComparer.Ordinal).ToList();
+        var message = ids.Count == 1
+            ? $"Device {ids[0]} reappeared with a different signing key and is being ignored."
+            : $"Devices {string.Join(", ", ids)} reappeared with different signing keys and are being ignored.";
+        return new UserEncryptionNotice(UserEncryptionNoticeKind.DeviceKeyChanged, message);
     }
 
     /// <summary>Processes the encryption parts of a sync response. Runs before room events are handled.</summary>
@@ -173,18 +315,28 @@ internal sealed partial class EncryptionEngine
         {
             var changed = false;
             var ownKeysChanged = false;
+            var changedOtherUsers = new HashSet<string>(StringComparer.Ordinal);
             if (!_checkedOfflineDeviceChanges)
             {
                 _checkedOfflineDeviceChanges = true;
-                var (offlineChanged, offlineOwnChanged) = await CheckOfflineDeviceChangesAsync(response.NextBatch).ConfigureAwait(false);
+                var (offlineChanged, offlineOwnChanged, offlineUsers) = await CheckOfflineDeviceChangesAsync(response.NextBatch).ConfigureAwait(false);
                 changed |= offlineChanged;
                 ownKeysChanged |= offlineOwnChanged;
+                foreach (var u in offlineUsers)
+                    changedOtherUsers.Add(u);
             }
 
             foreach (var user in response.DeviceLists?.Changed ?? [])
+            {
                 changed |= MarkUserOutdated(user);
+                if (user != _userId)
+                    changedOtherUsers.Add(user);
+            }
             foreach (var user in response.DeviceLists?.Left ?? [])
+            {
                 changed |= UntrackUser(user);
+                changedOtherUsers.Remove(user);
+            }
             if (ownKeysChanged || response.DeviceLists?.Changed?.Contains(_userId) == true)
                 await RecheckOwnKeysAsync().ConfigureAwait(false);
 
@@ -212,22 +364,30 @@ internal sealed partial class EncryptionEngine
                     Logger.LogWarning(ex, "Could not handle the to-device event {Type} from {Sender}.", ev.Type, ev.Sender);
                 }
             }
-            if (response.DeviceLists?.Changed is { Count: > 0 } changedUsers)
-                changed |= await RecheckUntrustedSessionsAsync(changedUsers).ConfigureAwait(false);
-            changed |= await ReplenishKeysAsync(response.DeviceOneTimeKeysCount, response.DeviceUnusedFallbackKeyTypes).ConfigureAwait(false);
-            if (!string.IsNullOrEmpty(response.NextBatch) && response.NextBatch != _store.Data.LastSyncToken)
+            if (changedOtherUsers.Count > 0 && State == EncryptionState.Operational)
             {
-                _store.Data.LastSyncToken = response.NextBatch;
-                if (_store.Data.TrackedUsers.Count > 0)
-                    changed = true;
+                try
+                {
+                    await GetDevicesAsync(changedOtherUsers, retry: false).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is MatrixResponseException or HttpRequestException)
+                {
+                    Logger.LogWarning(ex, "Could not query updated device keys after device list changes.");
+                }
             }
+            if (changedOtherUsers.Count > 0)
+                changed |= await RecheckUntrustedSessionsAsync(changedOtherUsers.ToList()).ConfigureAwait(false);
+            changed |= await ReplenishKeysAsync(response.DeviceOneTimeKeysCount, response.DeviceUnusedFallbackKeyTypes).ConfigureAwait(false);
             if (changed)
+            {
+                _store.Data.LastSyncToken = null;
                 _store.Save();
+            }
             if (State == EncryptionState.Operational)
             {
                 if (_store.Data.BackupRestoredVersion == null)
-                    await TryRestoreBackupAsync().ConfigureAwait(false);
-                await TryUploadPendingBackupKeysAsync().ConfigureAwait(false);
+                    await TryRestoreBackupAsync(notify: true).ConfigureAwait(false);
+                await TryUploadPendingBackupKeysAsync(notify: true).ConfigureAwait(false);
             }
         }
         finally
@@ -240,11 +400,11 @@ internal sealed partial class EncryptionEngine
     /// On the first sync of a resumed session, asks <c>/keys/changes</c> which tracked users updated or left while we
     /// were offline. Falls back to marking all tracked users outdated if the query fails.
     /// </summary>
-    private async Task<(bool StoreChanged, bool OwnKeysChanged)> CheckOfflineDeviceChangesAsync(string? toToken)
+    private async Task<(bool StoreChanged, bool OwnKeysChanged, List<string> ChangedOtherUsers)> CheckOfflineDeviceChangesAsync(string? toToken)
     {
-        var fromToken = _store.Data.LastSyncToken;
+        var fromToken = _resumeSyncToken ?? _store.Data.LastSyncToken;
         if (string.IsNullOrEmpty(fromToken) || string.IsNullOrEmpty(toToken) || fromToken == toToken || _store.Data.TrackedUsers.Count == 0)
-            return (false, false);
+            return (false, false, []);
 
         try
         {
@@ -252,6 +412,7 @@ internal sealed partial class EncryptionEngine
             var response = await RequestAsync("Checking offline device list changes", path, HttpMethod.Get, null, retry: false).ConfigureAwait(false);
             var changed = false;
             var ownChanged = false;
+            var changedOther = new List<string>();
             if (response.TryGetProperty("changed", out var changedUsers) && changedUsers.ValueKind == JsonValueKind.Array)
             {
                 foreach (var entry in changedUsers.EnumerateArray())
@@ -260,6 +421,8 @@ internal sealed partial class EncryptionEngine
                         continue;
                     if (userId == _userId)
                         ownChanged = true;
+                    else
+                        changedOther.Add(userId);
                     changed |= MarkUserOutdated(userId);
                 }
             }
@@ -268,10 +431,13 @@ internal sealed partial class EncryptionEngine
                 foreach (var entry in leftUsers.EnumerateArray())
                 {
                     if (entry.ValueKind == JsonValueKind.String && entry.GetString() is { } userId)
+                    {
+                        changedOther.Remove(userId);
                         changed |= UntrackUser(userId);
+                    }
                 }
             }
-            return (changed, ownChanged);
+            return (changed, ownChanged, changedOther);
         }
         catch (Exception ex) when (ex is MatrixResponseException or HttpRequestException)
         {
@@ -279,7 +445,7 @@ internal sealed partial class EncryptionEngine
             var any = false;
             foreach (var userId in _store.Data.TrackedUsers.Keys.ToList())
                 any |= MarkUserOutdated(userId);
-            return (any, false);
+            return (any, false, []);
         }
     }
 
@@ -310,7 +476,9 @@ internal sealed partial class EncryptionEngine
         _deviceListVersion++;
         _devices.Remove(userId);
         _identities.Remove(userId);
-        return _store.Data.TrackedUsers.Remove(userId);
+        var removed = _store.Data.TrackedUsers.Remove(userId);
+        SyncUserEncryptionState(userId, emitUpdate: _started);
+        return removed;
     }
 
     /// <summary>Remembers why a device didn't share a key with us, to explain the undecryptable messages.</summary>
@@ -789,6 +957,9 @@ internal sealed partial class EncryptionEngine
             var roomId = room.RoomId.Full;
             var members = await GetRoomMembersAsync(roomId).ConfigureAwait(false);
             var devices = await GetDevicesAsync(members, retry: false).ConfigureAwait(false);
+            if (State != EncryptionState.Operational)
+                throw new InvalidOperationException($"Cannot send to encrypted room {room.RoomId.Full}: this device isn't verified yet. " +
+                    "MatrixClient.SetUpEncryptionAsync, VerifyWithRecoveryKeyAsync or RequestDeviceVerificationAsync set it up.");
             var trusted = devices.Where(d => d.IsCrossSigned).ToList();
 
             var outbound = _outboundSessions.GetValueOrDefault(roomId);
@@ -1063,15 +1234,44 @@ internal sealed partial class EncryptionEngine
                 new JsonObject { ["device_keys"] = query, ["timeout"] = 10000 }, retry, cancellationToken).ConfigureAwait(false);
             if (response.TryGetProperty("device_keys", out var deviceKeys) && deviceKeys.ValueKind == JsonValueKind.Object)
             {
-                var updatedAny = false;
+                var updatedUsers = new List<string>();
                 foreach (var user in missing)
                 {
                     if (!deviceKeys.TryGetProperty(user, out var userDevices) || userDevices.ValueKind != JsonValueKind.Object)
                         continue; // Unreachable server: query again next time.
                     var identity = CrossSigning.ReadIdentity(response, user);
-                    if (identity != null)
-                        PinMasterKey(user, identity.MasterKey);
+                    var isVerified = user != _userId && _ownUserSigningKey != null && identity != null &&
+                        CrossSigning.IsMasterKeySignedBy(response, user, _userId, _ownUserSigningKey);
+                    if (user != _userId && identity != null)
+                    {
+                        if (!_store.Data.PinnedMasterKeys.TryGetValue(user, out var pinned))
+                            _store.Data.PinnedMasterKeys[user] = identity.MasterKey;
+                        else if (isVerified && pinned != identity.MasterKey)
+                            _store.Data.PinnedMasterKeys[user] = identity.MasterKey;
+                        else if (pinned != identity.MasterKey)
+                            Logger.LogWarning("The cross-signing identity of {UserId} changed from the pinned key.", user);
+                    }
+                    if (isVerified)
+                        _store.Data.VerifiedUsers.Add(user);
+
+                    var trustedIdentity = user == _userId
+                        ? (_store.Data.VerifiedMasterKey != null && identity?.MasterKey == _store.Data.VerifiedMasterKey ? identity : null)
+                        : identity;
+                    if (user == _userId && trustedIdentity == null && _crossSignedDeviceKeys != null)
+                    {
+                        _crossSignedDeviceKeys = null;
+                        _ownUserSigningKey = null;
+                        _accountHasIdentity = identity != null;
+                        _ownIdentityChanged = _store.Data.VerifiedMasterKey != null &&
+                            (identity == null || identity.MasterKey != _store.Data.VerifiedMasterKey);
+                        ForgetStaleSecrets(identity);
+                        Logger.LogWarning("The account's published master key changed from the one device {DeviceId} verified. " +
+                            "Device {DeviceId} is no longer verified.", _deviceId, _deviceId);
+                        SyncUserEncryptionState(_userId, emitUpdate: _started);
+                        _client.ReportEncryptionChanged(State);
+                    }
                     var devices = new Dictionary<string, DeviceKeys>();
+                    var changedSigningKeys = new Dictionary<string, string>();
                     foreach (var property in userDevices.EnumerateObject())
                     {
                         if (ParseDeviceKeys(property.Value, user, property.Name) is not { } device)
@@ -1079,35 +1279,42 @@ internal sealed partial class EncryptionEngine
                             Logger.LogWarning("Ignoring device {DeviceId} of {UserId}: invalid or unsigned device keys.", property.Name, user);
                             continue;
                         }
-                        // Device keys never change. A different key for a known device is suspicious.
+                        // Device keys never change. A different key for a known device is flagged and ignored.
                         if (_pinnedSigningKeys.TryGetValue(device.Id, out var pinned) && pinned != device.Ed25519)
                         {
                             Logger.LogWarning("Ignoring device {DeviceId} of {UserId}: its signing key changed.", device.DeviceId, user);
+                            changedSigningKeys[device.DeviceId] = device.Ed25519;
                             continue;
                         }
                         _pinnedSigningKeys[device.Id] = device.Ed25519;
                         _store.Data.PinnedSigningKeys[device.Id] = device.Ed25519;
                         devices[device.DeviceId] = device with
                         {
-                            IsCrossSigned = CrossSigning.IsDeviceCrossSigned(property.Value, user, device.DeviceId, identity)
+                            IsCrossSigned = CrossSigning.IsDeviceCrossSigned(property.Value, user, device.DeviceId, trustedIdentity)
                         };
                     }
                     // Guard against a concurrent invalidation while /keys/query was in flight.
                     if (_deviceListVersion == version)
                     {
-                        _identities[user] = identity;
+                        _identities[user] = trustedIdentity;
                         _devices[user] = devices;
                         _store.Data.TrackedUsers[user] = new TrackedUserDevices
                         {
                             Outdated = false,
-                            Identity = identity,
-                            Devices = devices.Values.Select(d => new StoredDeviceKeys(d.DeviceId, d.Curve25519, d.Ed25519, d.IsCrossSigned, d.DisplayName)).ToList()
+                            Identity = trustedIdentity,
+                            IsVerified = isVerified,
+                            Devices = devices.Values.Select(d => new StoredDeviceKeys(d.DeviceId, d.Curve25519, d.Ed25519, d.IsCrossSigned, d.DisplayName)).ToList(),
+                            ChangedSigningKeys = changedSigningKeys
                         };
-                        updatedAny = true;
+                        updatedUsers.Add(user);
                     }
                 }
-                if (updatedAny)
+                if (updatedUsers.Count > 0)
+                {
                     _store.Save();
+                    foreach (var user in updatedUsers)
+                        SyncUserEncryptionState(user, emitUpdate: _started);
+                }
             }
         }
 

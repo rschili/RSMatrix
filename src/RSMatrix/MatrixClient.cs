@@ -97,6 +97,11 @@ public sealed class MatrixClient : IAsyncDisposable
     public EncryptionState EncryptionState => Encryption?.State ?? EncryptionState.NoStore;
 
     /// <summary>
+    /// Health of the account's server-side room key backup. Changes come as <see cref="EncryptionChanged"/>.
+    /// </summary>
+    public KeyBackupState KeyBackupState => Encryption?.KeyBackupState ?? KeyBackupState.None;
+
+    /// <summary>
     /// Whether the account has a recovery key stored on the server (secret storage default key). False when encryption
     /// has no store, is not set up, or another client created encryption keys without a recovery key.
     /// </summary>
@@ -563,6 +568,10 @@ public sealed class MatrixClient : IAsyncDisposable
         => Encryption ?? throw new InvalidOperationException("Encryption needs a store directory; log in with one.");
 
     internal void ReportEncryptionChanged(EncryptionState state) => _updates.Writer.TryWrite(new EncryptionChanged(state));
+
+    internal void ReportUserEncryptionChanged(User user) => _updates.Writer.TryWrite(new UserEncryptionChanged(user));
+
+    internal void AcceptUserEncryptionChange(User user) => Encryption?.AcceptUserEncryptionChange(user);
 
     internal void ReportRequest(DeviceVerificationRequest request) => _updates.Writer.TryWrite((Request)request);
 
@@ -1162,7 +1171,7 @@ public sealed class MatrixClient : IAsyncDisposable
             _optionalUpdates = optionalUpdates,
         };
         if (encryptionStore != null)
-            client.Encryption = await EncryptionEngine.StartAsync(encryptionStore, client, recoveryKey).ConfigureAwait(false);
+            client.Encryption = await EncryptionEngine.StartAsync(encryptionStore, client, recoveryKey, syncToken).ConfigureAwait(false);
         await MatrixRetry.ExecuteAsync(http, "Initializing Matrix", client.InitAsync).ConfigureAwait(false);
         client._syncTask = client.SyncAsync();
         if (await client._firstSyncHandled.Task.ConfigureAwait(false) is { } failure)
@@ -1555,8 +1564,10 @@ public sealed class MatrixClient : IAsyncDisposable
 
     internal User GetOrAddUser(MatrixId id)
     {
-        return _users.GetOrAdd(id.Full, (_) => new User(id));
+        return _users.GetOrAdd(id.Full, (_) => new User(id, this));
     }
+
+    internal User? GetUserIfExists(MatrixId id) => _users.GetValueOrDefault(id.Full);
 
     internal Room GetOrAddRoom(MatrixId id)
     {

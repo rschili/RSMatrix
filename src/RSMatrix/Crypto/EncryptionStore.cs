@@ -18,8 +18,15 @@ internal sealed class EncryptionStoreData
     public Dictionary<string, List<OlmSession>> OlmSessions { get; init; } = [];
     /// <summary>Megolm sessions for decrypting room messages, keyed by session ID.</summary>
     public ConcurrentDictionary<string, InboundGroupSession> InboundGroupSessions { get; init; } = new();
-    /// <summary>The master cross-signing key we last saw for each user, so we notice when it changes.</summary>
+    /// <summary>The master cross-signing key we last accepted for each other user, so we notice when it changes.</summary>
     public Dictionary<string, string> PinnedMasterKeys { get; init; } = [];
+    /// <summary>Other users whose pinned master key was previously verified by our user-signing key.</summary>
+    public HashSet<string> VerifiedUsers { get; init; } = [];
+    /// <summary>
+    /// The account's master cross-signing key that this device verified (by setting up or resetting encryption,
+    /// unlocking secret storage with the recovery key, or verifying with another verified device).
+    /// </summary>
+    public string? VerifiedMasterKey { get; set; }
     /// <summary>
     /// The account's secrets this device holds, by secret name, as secret storage and secret sharing carry them: the
     /// private cross-signing keys (<c>m.cross_signing.*</c>) and the key backup private key
@@ -30,7 +37,8 @@ internal sealed class EncryptionStoreData
     public string? BackupVersion { get; set; }
     /// <summary>The server-side key backup version whose keys this device has already restored.</summary>
     public string? BackupRestoredVersion { get; set; }
-    /// <summary>The last sync <c>next_batch</c> token processed by encryption, used to query <c>/keys/changes</c> on resume.</summary>
+    /// <summary>Legacy sync token kept only for migrating older stores; new saves leave it out and reuse <c>session.json</c>.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? LastSyncToken { get; set; }
     /// <summary>Tracked users' device lists and cross-signing identities, persisted across restarts.</summary>
     public Dictionary<string, TrackedUserDevices> TrackedUsers { get; init; } = [];
@@ -44,7 +52,11 @@ internal sealed class TrackedUserDevices
     /// <summary>True when the user's devices changed and must be queried again before use.</summary>
     public bool Outdated { get; set; } = true;
     public UserIdentity? Identity { get; set; }
+    /// <summary>Whether our account's user-signing key signed <see cref="Identity"/>'s master key on the last query.</summary>
+    public bool IsVerified { get; set; }
     public List<StoredDeviceKeys> Devices { get; set; } = [];
+    /// <summary>Device ID to newly observed Ed25519 key for devices whose signing key differed from <see cref="EncryptionStoreData.PinnedSigningKeys"/>.</summary>
+    public Dictionary<string, string> ChangedSigningKeys { get; set; } = [];
 }
 
 internal sealed record StoredDeviceKeys(string DeviceId, string Curve25519, string Ed25519, bool IsCrossSigned, string? DisplayName = null);
@@ -82,7 +94,6 @@ internal sealed class EncryptionStore
     private const string StoreFileName = "encryption.json";
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
-        WriteIndented = true,
         PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower
     };
 

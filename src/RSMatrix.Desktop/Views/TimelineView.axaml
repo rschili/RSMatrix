@@ -149,10 +149,21 @@
             <TextBlock Opacity="0" IsHitTestVisible="False" FontFeatures="tnum" Text="{x:Static vm:MessageViewModel.WidestTimeText}" />
             <TextBlock Classes="tertiary" FontFeatures="tnum" Text="{Binding TimeText}" ToolTip.Tip="{Binding FullTimeText}" />
           </Panel>
-          <TextBlock Grid.Row="1" Grid.Column="1" Width="{DynamicResource ClassicNameWidth}" Margin="0,2,10,0"
-                     FontWeight="SemiBold" TextAlignment="Right" TextTrimming="CharacterEllipsis"
-                     Foreground="{Binding Sender.UserId, Converter={x:Static controls:AvatarView.ColorBrushConverter}}"
-                     Text="{Binding Sender.DisplayName}" controls:HoverCard.Content="{Binding Sender}" />
+          <Grid Grid.Row="1" Grid.Column="1" Width="{DynamicResource ClassicNameWidth}" Margin="0,2,10,0" ColumnDefinitions="*,Auto" ColumnSpacing="4">
+            <TextBlock FontWeight="SemiBold" TextAlignment="Right" TextTrimming="CharacterEllipsis" VerticalAlignment="Top"
+                       Foreground="{Binding Sender.UserId, Converter={x:Static controls:AvatarView.ColorBrushConverter}}"
+                       Text="{Binding Sender.DisplayName}" controls:HoverCard.Content="{Binding Sender}" />
+            <Panel Grid.Column="1" VerticalAlignment="Top" Margin="0,1,0,0">
+              <Path Classes="icon encrypted" Width="12" Height="12" Data="{StaticResource EncryptedIcon}"
+                    IsVisible="{Binding ShowSenderVerifiedShield}" ToolTip.Tip="Verified" />
+              <Button Classes="shieldIcon" IsVisible="{Binding ShowSenderEncryptionWarning}"
+                      Command="{Binding $parent[views:TimelineView].((vm:ConversationViewModel)DataContext).ReviewSenderEncryptionCommand}"
+                      CommandParameter="{Binding}" ToolTip.Tip="{Binding SenderEncryptionWarningToolTip}">
+                <Path Classes="icon shieldWarning" Classes.severe="{Binding IsSenderSevereEncryptionWarning}"
+                      Width="12" Height="12" Data="{StaticResource ShieldWarningIcon}" />
+              </Button>
+            </Panel>
+          </Grid>
           <Border Grid.Column="2" Grid.RowSpan="2" Classes="classicDivider" />
 
           <!-- The message this one replies to -->
@@ -193,9 +204,17 @@
                                    DisplayName="{Binding Sender.DisplayName}" ColorSeed="{Binding Sender.UserId}" AvatarUrl="{Binding Sender.AvatarUrl}"
                                        controls:HoverCard.Content="{Binding Sender}" />
               <StackPanel Grid.Column="1" Spacing="2">
-                <StackPanel Orientation="Horizontal" Spacing="8">
-                  <TextBlock FontWeight="SemiBold" Text="{Binding Sender.DisplayName}" controls:HoverCard.Content="{Binding Sender}" />
-                  <TextBlock Classes="caption tertiary" VerticalAlignment="Bottom" Margin="0,0,0,1"
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                  <TextBlock FontWeight="SemiBold" Text="{Binding Sender.DisplayName}" controls:HoverCard.Content="{Binding Sender}" VerticalAlignment="Center" />
+                  <Path Classes="icon encrypted" Width="13" Height="13" VerticalAlignment="Center" Data="{StaticResource EncryptedIcon}"
+                        IsVisible="{Binding ShowSenderVerifiedShield}" ToolTip.Tip="Verified" />
+                  <Button Classes="shieldIcon" IsVisible="{Binding ShowSenderEncryptionWarning}"
+                          Command="{Binding $parent[views:TimelineView].((vm:ConversationViewModel)DataContext).ReviewSenderEncryptionCommand}"
+                          CommandParameter="{Binding}" ToolTip.Tip="{Binding SenderEncryptionWarningToolTip}">
+                    <Path Classes="icon shieldWarning" Classes.severe="{Binding IsSenderSevereEncryptionWarning}"
+                          Width="13" Height="13" Data="{StaticResource ShieldWarningIcon}" />
+                  </Button>
+                  <TextBlock Classes="caption tertiary" VerticalAlignment="Bottom" Margin="2,0,0,1"
                              Text="{Binding TimeText}" ToolTip.Tip="{Binding FullTimeText}" />
                 </StackPanel>
                 <ContentControl Content="{Binding}" ContentTemplate="{StaticResource MessageBody}" />
@@ -262,9 +281,17 @@
                   <TextBlock Grid.Row="1" Classes="hoverTime tertiary" FontSize="{DynamicResource FontSizeSmall}" VerticalAlignment="Top" Margin="0,3,0,0"
                              IsVisible="{Binding !IsGroupStart}" Text="{Binding TimeText}" ToolTip.Tip="{Binding FullTimeText}" />
                   <StackPanel Grid.Row="1" Grid.Column="1" Spacing="2">
-                    <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding IsGroupStart}">
-                      <TextBlock FontWeight="SemiBold" Text="{Binding Sender.DisplayName}" controls:HoverCard.Content="{Binding Sender}" />
-                      <TextBlock Classes="caption tertiary" VerticalAlignment="Bottom" Margin="0,0,0,1"
+                    <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding IsGroupStart}">
+                      <TextBlock FontWeight="SemiBold" Text="{Binding Sender.DisplayName}" controls:HoverCard.Content="{Binding Sender}" VerticalAlignment="Center" />
+                      <Path Classes="icon encrypted" Width="13" Height="13" VerticalAlignment="Center" Data="{StaticResource EncryptedIcon}"
+                            IsVisible="{Binding ShowSenderVerifiedShield}" ToolTip.Tip="Verified" />
+                      <Button Classes="shieldIcon" IsVisible="{Binding ShowSenderEncryptionWarning}"
+                              Command="{Binding $parent[views:TimelineView].((vm:ConversationViewModel)DataContext).ReviewSenderEncryptionCommand}"
+                              CommandParameter="{Binding}" ToolTip.Tip="{Binding SenderEncryptionWarningToolTip}">
+                        <Path Classes="icon shieldWarning" Classes.severe="{Binding IsSenderSevereEncryptionWarning}"
+                              Width="13" Height="13" Data="{StaticResource ShieldWarningIcon}" />
+                      </Button>
+                      <TextBlock Classes="caption tertiary" VerticalAlignment="Bottom" Margin="2,0,0,1"
                                  Text="{Binding TimeText}" ToolTip.Tip="{Binding FullTimeText}" />
                     </StackPanel>
                     <ContentControl Content="{Binding}" ContentTemplate="{StaticResource MessageBody}" />

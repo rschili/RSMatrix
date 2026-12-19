@@ -61,6 +61,8 @@
 
     <StackPanel Spacing="8" Margin="0,8,0,0">
       <TextBlock Classes="caption secondary" Text="Encryption" />
+      <controls:NoteView IsWarning="True" IsVisible="{Binding IsKeyBackupMismatched}"
+                         Text="The server's key backup doesn't match this device's recovery key, so new message keys aren't being backed up. Create a new recovery key below to replace the backup, or check whether another app changed it." />
       <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding !IsWaitingForBrowserApproval}">
         <Button Content="New recovery key…" Command="{Binding AskForNewRecoveryKeyCommand}" IsEnabled="{Binding !IsLoading}" />
         <Button Content="Reset encryption…" Command="{Binding AskToResetEncryptionCommand}" IsEnabled="{Binding !IsLoading}" />

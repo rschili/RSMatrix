@@ -280,7 +280,34 @@ public sealed partial class MemberViewModel(ChatMember member, Func<DateTimeOffs
 
     public bool CanBan => _member.CanBan && room is { IsDirect: false };
 
-    public bool HasMenu => CanMessage || CanMute || CanIgnore || CanKick || CanBan;
+    public bool HasMenu => CanMessage || CanMute || CanIgnore || CanKick || CanBan || HasEncryptionNotice;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsVerified), nameof(ShowVerifiedShield), nameof(EncryptionNotice), nameof(HasEncryptionNotice),
+        nameof(IsSevereEncryptionNotice), nameof(EncryptionNoticeMessage))]
+    public partial ChatUserEncryption? Encryption { get; set; } = member.Encryption ?? chat?.GetUserEncryption(member.User.UserId);
+
+    public bool IsVerified => Encryption is { IsVerified: true, Notice: null };
+
+    public bool ShowVerifiedShield => IsVerified && !IsInvited && User.UserId != chat?.CurrentUser.UserId;
+
+    public ChatUserEncryptionNotice? EncryptionNotice => Encryption?.Notice;
+
+    public bool HasEncryptionNotice => EncryptionNotice != null;
+
+    public bool IsSevereEncryptionNotice => EncryptionNotice?.Kind == ChatUserEncryptionNoticeKind.VerifiedIdentityChanged;
+
+    public string? EncryptionNoticeMessage => EncryptionNotice?.Message;
+
+    [RelayCommand]
+    private void ReviewEncryptionNotice()
+    {
+        if (EncryptionNotice != null)
+            chat?.AskToReviewEncryptionNotice(User, EncryptionNotice);
+    }
+
+    [RelayCommand]
+    private void AcceptEncryptionChange() => chat?.AcceptUserEncryptionChange(User.UserId);
 
     public string MuteText => IsMuted ? "Unmute notifications" : "Mute notifications";
 
@@ -293,6 +320,7 @@ public sealed partial class MemberViewModel(ChatMember member, Func<DateTimeOffs
     {
         _member = member;
         Presence = member.Presence;
+        Encryption = member.Encryption ?? chat?.GetUserEncryption(member.User.UserId);
         OnPropertyChanged(string.Empty);
     }
 

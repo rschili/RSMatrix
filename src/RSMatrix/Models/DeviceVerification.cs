@@ -313,7 +313,7 @@ public sealed class DeviceVerification : IAsyncDisposable
 
         // Sent after our done, so the other device trusts this one when it handles the requests.
         var secrets = await RequestSecretsAsync(other).ConfigureAwait(false);
-        await _engine.CompleteOwnVerificationAsync(secrets).ConfigureAwait(false);
+        await _engine.CompleteOwnVerificationAsync(_identity.MasterKey, secrets).ConfigureAwait(false);
     }
 
     /// <summary>Asks the candidates to verify this device and returns the one that accepted.</summary>

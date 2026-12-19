@@ -78,6 +78,15 @@ internal static class CrossSigning
         return IsSignedBy(deviceKeys, userId, selfSigningKey);
     }
 
+    /// <summary>Whether <paramref name="signerUserId"/>'s user-signing key signed <paramref name="targetUserId"/>'s master key.</summary>
+    public static bool IsMasterKeySignedBy(JsonElement queryResponse, string targetUserId, string signerUserId, string userSigningPublicKey)
+    {
+        if (!queryResponse.TryGetProperty("master_keys", out var masterKeys) || masterKeys.ValueKind != JsonValueKind.Object ||
+            !masterKeys.TryGetProperty(targetUserId, out var masterKey))
+            return false;
+        return IsSignedBy(masterKey, signerUserId, userSigningPublicKey);
+    }
+
     public static bool IsSignedBy(JsonElement value, string userId, string publicKey)
     {
         try

@@ -17,6 +17,18 @@ internal sealed partial class EncryptionEngine
     private (string Version, byte[] PublicKey)? _activeBackup;
     private bool _backupDisabled;
     private bool _backupChecked;
+    private KeyBackupState _backupState = KeyBackupState.None;
+
+    public KeyBackupState KeyBackupState => State == EncryptionState.Operational ? _backupState : KeyBackupState.None;
+
+    private void SetBackupState(KeyBackupState state, bool notify = false)
+    {
+        if (_backupState == state)
+            return;
+        _backupState = state;
+        if (notify && _started)
+            _client.ReportEncryptionChanged(State);
+    }
 
     /// <summary>
     /// Creates a new Curve25519 backup key and registers a new backup version on the server, signed with the account's
@@ -44,6 +56,7 @@ internal sealed partial class EncryptionEngine
         _activeBackup = version != null ? (version, backupKey.PublicKey) : null;
         _backupDisabled = false;
         _backupChecked = true;
+        SetBackupState(version != null ? KeyBackupState.Active : KeyBackupState.None);
 
         await PutAccountDataAsync(KeyBackup.PreferenceAccountDataType, new JsonObject { ["enabled"] = true }, cancellationToken)
             .ConfigureAwait(false);
@@ -56,7 +69,7 @@ internal sealed partial class EncryptionEngine
     /// Downloads and imports Megolm sessions from the server key backup when this device holds the matching backup key
     /// and has not restored the current backup version yet. Transient errors are logged and retried later.
     /// </summary>
-    private async Task TryRestoreBackupAsync(CancellationToken cancellationToken = default)
+    private async Task TryRestoreBackupAsync(CancellationToken cancellationToken = default, bool notify = false)
     {
         if (State != EncryptionState.Operational)
             return;
@@ -64,7 +77,7 @@ internal sealed partial class EncryptionEngine
             return;
         try
         {
-            var resolved = await ResolveActiveBackupAsync(backupKey, cancellationToken).ConfigureAwait(false);
+            var resolved = await ResolveActiveBackupAsync(backupKey, cancellationToken, notify).ConfigureAwait(false);
             if (resolved == null)
                 return;
             var (version, _) = resolved.Value;
@@ -125,7 +138,7 @@ internal sealed partial class EncryptionEngine
     }
 
     /// <summary>Uploads local cross-signed Megolm sessions that haven't been backed up to the active backup version yet.</summary>
-    private async Task TryUploadPendingBackupKeysAsync(CancellationToken cancellationToken = default)
+    private async Task TryUploadPendingBackupKeysAsync(CancellationToken cancellationToken = default, bool notify = false)
     {
         if (State != EncryptionState.Operational || _backupDisabled)
             return;
@@ -138,7 +151,7 @@ internal sealed partial class EncryptionEngine
             {
                 if (_backupChecked)
                     return;
-                await ResolveActiveBackupAsync(backupKey, cancellationToken).ConfigureAwait(false);
+                await ResolveActiveBackupAsync(backupKey, cancellationToken, notify).ConfigureAwait(false);
                 if (_activeBackup == null || _backupDisabled)
                     return;
             }
@@ -190,7 +203,7 @@ internal sealed partial class EncryptionEngine
     /// Also reads the <c>m.key_backup</c> preference (v1.19).
     /// </summary>
     private async Task<(string Version, byte[] PublicKey)?> ResolveActiveBackupAsync(Curve25519KeyPair backupKey,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, bool notify = false)
     {
         _backupChecked = true;
         _backupDisabled = await IsBackupDisabledAsync(cancellationToken).ConfigureAwait(false);
@@ -204,6 +217,7 @@ internal sealed partial class EncryptionEngine
         catch (MatrixResponseException ex) when (ex.IsNotFound)
         {
             _activeBackup = null;
+            SetBackupState(_backupDisabled ? KeyBackupState.Disabled : KeyBackupState.None, notify);
             return null;
         }
 
@@ -214,11 +228,13 @@ internal sealed partial class EncryptionEngine
         {
             Logger.LogWarning("The server's key backup does not match this device's backup key.");
             _activeBackup = null;
+            SetBackupState(KeyBackupState.Mismatched, notify);
             return null;
         }
 
         _store.Data.BackupVersion = version;
         _activeBackup = (version, backupKey.PublicKey);
+        SetBackupState(_backupDisabled ? KeyBackupState.Disabled : KeyBackupState.Active, notify);
         return _activeBackup;
     }
 
@@ -235,5 +251,6 @@ internal sealed partial class EncryptionEngine
         _activeBackup = null;
         _backupChecked = false;
         _backupDisabled = false;
+        SetBackupState(KeyBackupState.None);
     }
 }

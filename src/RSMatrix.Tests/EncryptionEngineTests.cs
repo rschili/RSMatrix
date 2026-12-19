@@ -77,7 +77,7 @@ public class EncryptionEngineTests
         await Assert.That(Verify(upload["user_signing_key"]!, master)).IsTrue();
         var signatures = JsonNode.Parse(fixture.Context.Requests.Single(r => r.Path.EndsWith("/keys/signatures/upload")).Body)!;
         await Assert.That(Verify(signatures[BotUser]!["BOT"]!, selfSigning)).IsTrue();
-        await Assert.That(fixture.Store.Data.PinnedMasterKeys[BotUser]).IsEqualTo(master);
+        await Assert.That(fixture.Store.Data.VerifiedMasterKey).IsEqualTo(master);
 
         // The private keys are in secret storage, under the saved recovery key.
         var keyId = JsonNode.Parse(fixture.AccountData[SecretStorage.DefaultKeyType])!["key"]!.GetValue<string>();
@@ -113,7 +113,7 @@ public class EncryptionEngineTests
         // Another client replaces the account's cross-signing identity, making this device unverified while its keys stay published.
         fixture.OwnIdentity = new TestIdentity();
         await fixture.Context.Process("""{"next_batch":"reset","device_lists":{"changed":["@bot:example.org"]}}""");
-        await Assert.That(fixture.Context.Client.EncryptionState).IsEqualTo(EncryptionState.DeviceNotVerified);
+        await Assert.That(fixture.Context.Client.EncryptionState).IsEqualTo(EncryptionState.IdentityChanged);
 
         await Assert.That(async () => await fixture.Context.Room().SendMessageAsync("still unverified"))
             .Throws<InvalidOperationException>().WithMessageContaining("not verified").Or.WithMessageContaining("isn't verified");
@@ -225,17 +225,111 @@ public class EncryptionEngineTests
         await Assert.That(fixture.Context.Client.EncryptionState).IsEqualTo(EncryptionState.Operational);
         await Assert.That(fixture.Store.Data.Secrets.Count).IsEqualTo(4);
 
+        var originalMaster = fixture.Store.Data.VerifiedMasterKey;
         fixture.OwnIdentity = new TestIdentity();
         await fixture.Context.Process("""{"next_batch":"next2","device_lists":{"changed":["@bot:example.org"]}}""");
 
         var updates = fixture.Context.ReadUpdates().Select(update => update.Value).ToList();
-        await Assert.That(updates.OfType<EncryptionChanged>().Single().State).IsEqualTo(EncryptionState.DeviceNotVerified);
+        await Assert.That(updates.OfType<EncryptionChanged>().Single().State).IsEqualTo(EncryptionState.IdentityChanged);
         await Assert.That(updates.OfType<ClientIssue>()).IsEmpty();
-        await Assert.That(fixture.Context.Client.EncryptionState).IsEqualTo(EncryptionState.DeviceNotVerified);
-        await Assert.That(fixture.Store.Data.PinnedMasterKeys[BotUser])
-            .IsEqualTo(CryptoPrimitives.ToBase64(fixture.OwnIdentity.Master.PublicKey));
+        await Assert.That(fixture.Context.Client.EncryptionState).IsEqualTo(EncryptionState.IdentityChanged);
+        await Assert.That(fixture.Store.Data.VerifiedMasterKey).IsEqualTo(originalMaster);
         // The kept private keys belong to the replaced identity.
         await Assert.That(fixture.Store.Data.Secrets).IsEmpty();
+    }
+
+    [Test]
+    public async Task ServerSwappingOwnMasterKey_AndResigningOurDevice_MakesDeviceUnverified_AndBlocksSendingToRogueDevice()
+    {
+        using var fixture = await EncryptedRoomFixture.StartAsync();
+        var originalMaster = fixture.Store.Data.VerifiedMasterKey;
+        var attacker = new TestIdentity();
+        fixture.OwnIdentity = attacker;
+        fixture.SignOwnDeviceWith(attacker);
+        fixture.AddExtraOwnDevice("EVIL", attacker);
+
+        await fixture.Context.Process("""{"next_batch":"swap1","device_lists":{"changed":["@bot:example.org"]}}""");
+
+        var updates = fixture.Context.ReadUpdates().Select(update => update.Value).ToList();
+        await Assert.That(updates.OfType<EncryptionChanged>().Single().State).IsEqualTo(EncryptionState.IdentityChanged);
+        await Assert.That(fixture.Context.Client.EncryptionState).IsEqualTo(EncryptionState.IdentityChanged);
+        await Assert.That(fixture.Store.Data.VerifiedMasterKey).IsEqualTo(originalMaster);
+        await Assert.That(fixture.Store.Data.Secrets).IsEmpty();
+
+        var toDeviceBefore = fixture.Context.Requests.Count(r => r.Path.Contains("/sendToDevice/"));
+        await Assert.That(async () => await fixture.Context.Room().SendMessageAsync("secret"))
+            .Throws<InvalidOperationException>();
+        await Assert.That(fixture.Context.Requests.Count(r => r.Path.Contains("/sendToDevice/"))).IsEqualTo(toDeviceBefore);
+
+        // Explicitly verifying the new identity with its recovery key restores Operational state.
+        var newRecoveryKey = SecretStorage.CreateRecoveryKey();
+        fixture.AccountData.Clear();
+        attacker.StoreAllSecrets(fixture, newRecoveryKey);
+        await fixture.Context.Client.VerifyWithRecoveryKeyAsync(newRecoveryKey);
+        await Assert.That(fixture.Context.Client.EncryptionState).IsEqualTo(EncryptionState.Operational);
+        await Assert.That(fixture.Store.Data.VerifiedMasterKey).IsEqualTo(CryptoPrimitives.ToBase64(attacker.Master.PublicKey));
+    }
+
+    [Test]
+    public async Task ServerSwappingOwnMasterKey_WithoutSyncNotification_BlocksSending_AndIsCaughtOnResume()
+    {
+        using var fixture = await EncryptedRoomFixture.StartAsync();
+        var attacker = new TestIdentity();
+        fixture.OwnIdentity = attacker;
+        fixture.SignOwnDeviceWith(attacker);
+        fixture.AddExtraOwnDevice("EVIL", attacker);
+
+        // No device_lists.changed arrives, yet sending queries own devices and catches the swapped master key.
+        var toDeviceBefore = fixture.Context.Requests.Count(r => r.Path.Contains("/sendToDevice/"));
+        await Assert.That(async () => await fixture.Context.Room().SendMessageAsync("secret"))
+            .Throws<InvalidOperationException>();
+        await Assert.That(fixture.Context.Client.EncryptionState).IsEqualTo(EncryptionState.IdentityChanged);
+        await Assert.That(fixture.Context.ReadUpdates().Select(u => u.Value).OfType<EncryptionChanged>().Single().State)
+            .IsEqualTo(EncryptionState.IdentityChanged);
+        await Assert.That(fixture.Context.Requests.Count(r => r.Path.Contains("/sendToDevice/"))).IsEqualTo(toDeviceBefore);
+
+        // Reopening the store against the swapped server identity stays in IdentityChanged.
+        using var resumed = await fixture.ReopenAsync("swap2");
+        await Assert.That(resumed.Client.EncryptionState).IsEqualTo(EncryptionState.IdentityChanged);
+    }
+
+    [Test]
+    public async Task LegacyStoreWithoutVerifiedMasterKey_MigratesOwnIdentity_AndRejectsSwappedIdentity()
+    {
+        using var fixture = await EncryptedRoomFixture.StartAsync();
+        var originalMaster = fixture.Store.Data.VerifiedMasterKey!;
+
+        // Legacy store with private master key secret migrates directly from Secrets.
+        fixture.Store.Data.VerifiedMasterKey = null;
+        fixture.Store.Data.PinnedMasterKeys[BotUser] = originalMaster;
+        fixture.Store.Save();
+
+        using (var resumedFromSecret = await fixture.ReopenAsync("mig0"))
+            await Assert.That(resumedFromSecret.Client.EncryptionState).IsEqualTo(EncryptionState.Operational);
+
+        // Legacy store without secrets migrates from PinnedMasterKeys when matching the server.
+        fixture.Store.Data.VerifiedMasterKey = null;
+        fixture.Store.Data.Secrets.Clear();
+        fixture.Store.Data.PinnedMasterKeys[BotUser] = originalMaster;
+        fixture.Store.Save();
+
+        using (var resumed = await fixture.ReopenAsync("mig1"))
+            await Assert.That(resumed.Client.EncryptionState).IsEqualTo(EncryptionState.Operational);
+
+        var migrated = EncryptionStore.Open(fixture.StoreDirectory, BotUser, "BOT");
+        await Assert.That(migrated.Data.VerifiedMasterKey).IsEqualTo(originalMaster);
+        await Assert.That(migrated.Data.PinnedMasterKeys.ContainsKey(BotUser)).IsFalse();
+
+        // Simulate the same legacy store when the server swapped the identity before upgrading.
+        migrated.Data.VerifiedMasterKey = null;
+        migrated.Data.PinnedMasterKeys[BotUser] = originalMaster;
+        migrated.Save();
+
+        var attacker = new TestIdentity();
+        fixture.OwnIdentity = attacker;
+        fixture.SignOwnDeviceWith(attacker);
+        using (var resumedSwapped = await fixture.ReopenAsync("mig2"))
+            await Assert.That(resumedSwapped.Client.EncryptionState).IsEqualTo(EncryptionState.DeviceNotVerified);
     }
 
     [Test]
@@ -461,20 +555,137 @@ public class EncryptionEngineTests
     }
 
     [Test]
-    public async Task ChangedMasterKey_IsReported()
+    public async Task ChangedMasterKey_FlagsUserAcrossRestarts_AndAcceptClearsIt()
+    {
+        using var fixture = await EncryptedRoomFixture.StartAsync();
+        var originalAliceMaster = CryptoPrimitives.ToBase64(fixture.AliceIdentity!.Master.PublicKey);
+        await fixture.Context.Room().SendMessageAsync("first");
+        fixture.Context.ReadUpdates();
+
+        fixture.AliceIdentity = new TestIdentity();
+        var newAliceMaster = CryptoPrimitives.ToBase64(fixture.AliceIdentity.Master.PublicKey);
+        await fixture.Context.Process("""{"next_batch":"next","device_lists":{"changed":["@alice:example.org"]}}""");
+
+        var changed = fixture.Context.ReadUpdates().Select(u => u.Value).OfType<UserEncryptionChanged>().Single();
+        var alice = changed.User;
+        await Assert.That(alice.UserId.Full).IsEqualTo("@alice:example.org");
+        await Assert.That(alice.IsVerified).IsFalse();
+        await Assert.That(alice.EncryptionNotice?.Kind).IsEqualTo(UserEncryptionNoticeKind.IdentityChanged);
+        // The old key stays pinned until the user explicitly accepts the new one.
+        await Assert.That(fixture.Store.Data.PinnedMasterKeys["@alice:example.org"]).IsEqualTo(originalAliceMaster);
+
+        // Sending still works immediately with the new keys.
+        await fixture.Context.Room().SendMessageAsync("second");
+
+        // The notice survives restarts until accepted.
+        using (var resumed = await fixture.ReopenAsync("next2"))
+        {
+            var resumedAlice = resumed.Client.GetOrAddUser(UserId.Parse("@alice:example.org"));
+            await Assert.That(resumedAlice.EncryptionNotice?.Kind).IsEqualTo(UserEncryptionNoticeKind.IdentityChanged);
+            resumedAlice.AcceptEncryptionChange();
+            await Assert.That(resumedAlice.EncryptionNotice).IsNull();
+            var cleared = resumed.ReadUpdates().Select(u => u.Value).OfType<UserEncryptionChanged>().Single();
+            await Assert.That(cleared.User).IsSameReferenceAs(resumedAlice);
+        }
+
+        // Accepting persisted the new master key so a further restart stays clear.
+        using (var resumedAgain = await fixture.ReopenAsync("next3"))
+        {
+            var reloadedStore = EncryptionStore.Open(fixture.StoreDirectory, BotUser, "BOT");
+            await Assert.That(reloadedStore.Data.PinnedMasterKeys["@alice:example.org"]).IsEqualTo(newAliceMaster);
+            var aliceAgain = resumedAgain.Client.GetOrAddUser(UserId.Parse("@alice:example.org"));
+            await Assert.That(aliceAgain.EncryptionNotice).IsNull();
+        }
+    }
+
+    [Test]
+    public async Task VerifiedUser_IsMarkedVerified_AndIdentityChangeBecomesVerifiedIdentityChanged()
+    {
+        using var fixture = await EncryptedRoomFixture.StartAsync();
+        fixture.SignAliceMasterKeyWithOwnUserSigningKey = true;
+        await fixture.Context.Room().SendMessageAsync("first");
+
+        var alice = fixture.Context.Client.GetOrAddUser(UserId.Parse("@alice:example.org"));
+        await Assert.That(alice.IsVerified).IsTrue();
+        await Assert.That(alice.EncryptionNotice).IsNull();
+        fixture.Context.ReadUpdates();
+
+        // Verified status persists across restarts.
+        using (var resumed = await fixture.ReopenAsync("v1"))
+        {
+            var resumedAlice = resumed.Client.GetOrAddUser(UserId.Parse("@alice:example.org"));
+            await Assert.That(resumedAlice.IsVerified).IsTrue();
+            await Assert.That(resumedAlice.EncryptionNotice).IsNull();
+        }
+
+        // Alice resets her encryption; our user-signing key no longer signs her new master key.
+        fixture.SignAliceMasterKeyWithOwnUserSigningKey = false;
+        fixture.AliceIdentity = new TestIdentity();
+        await fixture.Context.Process("""{"next_batch":"v2","device_lists":{"changed":["@alice:example.org"]}}""");
+
+        await Assert.That(alice.IsVerified).IsFalse();
+        await Assert.That(alice.EncryptionNotice?.Kind).IsEqualTo(UserEncryptionNoticeKind.VerifiedIdentityChanged);
+        await Assert.That(fixture.Context.ReadUpdates().Select(u => u.Value).OfType<UserEncryptionChanged>().Single().User)
+            .IsSameReferenceAs(alice);
+
+        // If another device verifies Alice's new key with our user-signing key, the warning clears and IsVerified returns.
+        fixture.SignAliceMasterKeyWithOwnUserSigningKey = true;
+        await fixture.Context.Process("""{"next_batch":"v3","device_lists":{"changed":["@alice:example.org"]}}""");
+        await Assert.That(alice.IsVerified).IsTrue();
+        await Assert.That(alice.EncryptionNotice).IsNull();
+
+        // If Alice resets again and we accept without re-verifying, the notice clears and she stays unverified.
+        fixture.SignAliceMasterKeyWithOwnUserSigningKey = false;
+        fixture.AliceIdentity = new TestIdentity();
+        await fixture.Context.Process("""{"next_batch":"v4","device_lists":{"changed":["@alice:example.org"]}}""");
+        await Assert.That(alice.EncryptionNotice?.Kind).IsEqualTo(UserEncryptionNoticeKind.VerifiedIdentityChanged);
+        alice.AcceptEncryptionChange();
+        await Assert.That(alice.IsVerified).IsFalse();
+        await Assert.That(alice.EncryptionNotice).IsNull();
+    }
+
+    [Test]
+    public async Task DeviceWithChangedSigningKey_FlagsUserAcrossRestarts_AndAcceptClearsIt()
     {
         using var fixture = await EncryptedRoomFixture.StartAsync();
         await fixture.Context.Room().SendMessageAsync("first");
+        fixture.Context.ReadUpdates();
 
-        fixture.AliceIdentity = new TestIdentity();
-        await fixture.Context.Process("""{"next_batch":"next","device_lists":{"changed":["@alice:example.org"]}}""");
-        await fixture.Context.Room().SendMessageAsync("second");
+        fixture.RotateAliceDeviceSigningKey();
+        await fixture.Context.Process("""{"next_batch":"d1","device_lists":{"changed":["@alice:example.org"]}}""");
 
-        var issue = ClientIssueTests.ReadAll(fixture.Context.Client).Single(i => i.Kind == ClientIssueKind.IdentityChanged);
-        await Assert.That(issue.UserId?.Full).IsEqualTo("@alice:example.org");
-        await Assert.That(issue.Message.Contains("@alice:example.org")).IsTrue();
-        await Assert.That(fixture.Store.Data.PinnedMasterKeys["@alice:example.org"])
-            .IsEqualTo(CryptoPrimitives.ToBase64(fixture.AliceIdentity.Master.PublicKey));
+        var alice = fixture.Context.Client.GetOrAddUser(UserId.Parse("@alice:example.org"));
+        await Assert.That(alice.EncryptionNotice?.Kind).IsEqualTo(UserEncryptionNoticeKind.DeviceKeyChanged);
+        await Assert.That(alice.EncryptionNotice!.Message.Contains("ALICE")).IsTrue();
+
+        using (var resumed = await fixture.ReopenAsync("d2"))
+        {
+            var resumedAlice = resumed.Client.GetOrAddUser(UserId.Parse("@alice:example.org"));
+            await Assert.That(resumedAlice.EncryptionNotice?.Kind).IsEqualTo(UserEncryptionNoticeKind.DeviceKeyChanged);
+            resumedAlice.AcceptEncryptionChange();
+            await Assert.That(resumedAlice.EncryptionNotice).IsNull();
+        }
+    }
+
+    [Test]
+    public async Task ServerKeyBackupMismatch_UpdatesKeyBackupState_WhileStayingOperational()
+    {
+        using var fixture = await EncryptedRoomFixture.StartAsync();
+        await Assert.That(fixture.Context.Client.EncryptionState).IsEqualTo(EncryptionState.Operational);
+        await Assert.That(fixture.Context.Client.KeyBackupState).IsEqualTo(KeyBackupState.Active);
+
+        // Server replaces the backup version with one encrypted to an attacker's key.
+        fixture.ServerBackupVersion = "2";
+        fixture.ServerBackupPublicKey = CryptoPrimitives.ToBase64(Curve25519KeyPair.Generate().PublicKey);
+        using (var resumed = await fixture.ReopenAsync("b1"))
+        {
+            await Assert.That(resumed.Client.EncryptionState).IsEqualTo(EncryptionState.Operational);
+            await Assert.That(resumed.Client.KeyBackupState).IsEqualTo(KeyBackupState.Mismatched);
+
+            // Creating a new recovery key creates a matching backup and restores Active state.
+            await resumed.Client.CreateRecoveryKeyAsync();
+            await Assert.That(resumed.Client.KeyBackupState).IsEqualTo(KeyBackupState.Active);
+        }
     }
 
     [Test]
@@ -547,11 +758,10 @@ public class EncryptionEngineTests
 
         await Assert.That(fixture.Store.Data.TrackedUsers.ContainsKey("@alice:example.org")).IsTrue();
         await Assert.That(fixture.Store.Data.TrackedUsers["@alice:example.org"].Outdated).IsFalse();
-        await Assert.That(fixture.Store.Data.LastSyncToken).IsEqualTo("s1");
 
         // Reopen the store with no changes reported by /keys/changes: sending needs no /keys/query.
         fixture.KeysChangesResponse = """{"changed":[],"left":[]}""";
-        using (var resumed = await fixture.ReopenAsync("s2"))
+        using (var resumed = await fixture.ReopenAsync("s2", lastSyncToken: "s1"))
         {
             await Assert.That(resumed.Requests.Any(r => r.Path == "/_matrix/client/v3/keys/changes?from=s1&to=s2")).IsTrue();
             var queriesBefore = resumed.Requests.Count(r => r.Path.EndsWith("/keys/query"));
@@ -559,15 +769,34 @@ public class EncryptionEngineTests
             await Assert.That(resumed.Requests.Count(r => r.Path.EndsWith("/keys/query"))).IsEqualTo(queriesBefore);
         }
 
-        // Reopen again when /keys/changes reports Alice changed: she is re-queried before sending.
+        // Reopen again when /keys/changes reports Alice changed: she is re-queried immediately during resume sync.
         fixture.KeysChangesResponse = """{"changed":["@alice:example.org"],"left":[]}""";
-        using (var resumed2 = await fixture.ReopenAsync("s3"))
+        using (var resumed2 = await fixture.ReopenAsync("s3", lastSyncToken: "s2"))
         {
             await Assert.That(resumed2.Requests.Any(r => r.Path == "/_matrix/client/v3/keys/changes?from=s2&to=s3")).IsTrue();
+            await Assert.That(resumed2.Requests.Any(r => r.Path.EndsWith("/keys/query") && r.Body.Contains("@alice:example.org"))).IsTrue();
             var queriesBefore = resumed2.Requests.Count(r => r.Path.EndsWith("/keys/query"));
             await resumed2.Room().SendMessageAsync("third");
-            await Assert.That(resumed2.Requests.Count(r => r.Path.EndsWith("/keys/query"))).IsEqualTo(queriesBefore + 1);
+            await Assert.That(resumed2.Requests.Count(r => r.Path.EndsWith("/keys/query"))).IsEqualTo(queriesBefore);
         }
+    }
+
+    [Test]
+    public async Task SyncWithoutEncryptionChanges_DoesNotRewriteEncryptionStore()
+    {
+        using var fixture = await EncryptedRoomFixture.StartAsync();
+        await fixture.Context.Room().SendMessageAsync("first");
+        await fixture.Context.Process("""{"next_batch":"t0","device_one_time_keys_count":{"signed_curve25519":50}}""");
+        await Assert.That(fixture.Store.Data.TrackedUsers.Count).IsGreaterThan(0);
+
+        var storePath = Path.Combine(fixture.StoreDirectory, "encryption.json");
+        var sentinelTime = new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        File.SetLastWriteTimeUtc(storePath, sentinelTime);
+
+        await fixture.Context.Process("""{"next_batch":"t1","device_one_time_keys_count":{"signed_curve25519":50},"rooms":{"join":{"!room:example.org":{"ephemeral":{"events":[{"type":"m.typing","content":{"user_ids":["@alice:example.org"]}}]}}}}}""");
+        await fixture.Context.Process("""{"next_batch":"t2","device_one_time_keys_count":{"signed_curve25519":50}}""");
+
+        await Assert.That(File.GetLastWriteTimeUtc(storePath)).IsEqualTo(sentinelTime);
     }
 
     [Test]
@@ -602,12 +831,12 @@ public class EncryptionEngineTests
 
         // Another undecryptable message 10 minutes later is rate-limited.
         now = now.AddMinutes(10);
-        await fixture.Context.Process(undecryptable.Replace("u1", "u2"));
+        await fixture.Context.Process(undecryptable.Replace("\"u1\"", "\"u2\""));
         await Assert.That(fixture.Context.Requests.Count(r => r.Path.Contains("/sendToDevice/m.room.encrypted/"))).IsEqualTo(1);
 
         // After an hour, a fresh unwedge is allowed again.
         now = now.AddHours(1);
-        await fixture.Context.Process(undecryptable.Replace("u1", "u3"));
+        await fixture.Context.Process(undecryptable.Replace("\"u1\"", "\"u3\""));
         await Assert.That(fixture.Context.Requests.Count(r => r.Path.Contains("/sendToDevice/m.room.encrypted/"))).IsEqualTo(2);
     }
 
@@ -741,11 +970,16 @@ public class EncryptionEngineTests
         public TestIdentity? AliceIdentity { get; set; } = new();
         private readonly string _directory = Path.Combine(Path.GetTempPath(), $"rsmatrix-engine-{Guid.NewGuid():N}");
         public string StoreDirectory => _directory;
-        private readonly Ed25519KeyPair _aliceSigningKey = Ed25519KeyPair.Generate();
+        private Ed25519KeyPair _aliceSigningKey = Ed25519KeyPair.Generate();
         private OlmAccount? _aliceAccount;
         public string AliceIdentityKey { get; private set; } = CryptoPrimitives.ToBase64(Curve25519KeyPair.Generate().PublicKey);
+        public bool SignAliceMasterKeyWithOwnUserSigningKey { get; set; }
+        public string? ServerBackupVersion { get; set; }
+        public string? ServerBackupPublicKey { get; set; }
         public string? KeysChangesResponse { get; set; }
         private int _sentCount;
+
+        public void RotateAliceDeviceSigningKey() => _aliceSigningKey = Ed25519KeyPair.Generate();
 
         public void SetAliceAccount(OlmAccount account)
         {
@@ -753,18 +987,45 @@ public class EncryptionEngineTests
             AliceIdentityKey = CryptoPrimitives.ToBase64(account.IdentityKey);
         }
 
-        public async Task<MatrixTestContext> ReopenAsync(string nextBatch)
+        public async Task<MatrixTestContext> ReopenAsync(string nextBatch, string? lastSyncToken = null)
         {
             var context = new MatrixTestContext();
             context.Send = (request, _) => Task.FromResult(Respond(request, context.Requests[^1].Body));
             var store = EncryptionStore.Open(_directory, BotUser, "BOT");
-            context.Client.Encryption = await EncryptionEngine.StartAsync(store, context.Client, GivenRecoveryKey);
+            context.Client.Encryption = await EncryptionEngine.StartAsync(store, context.Client, GivenRecoveryKey, lastSyncToken);
             await context.Process($$"""
                 {"next_batch":"{{nextBatch}}","rooms":{"join":{"!room:example.org":{"state":{"events":[
                   {"type":"m.room.encryption","state_key":"","sender":"@alice:example.org","event_id":"$enc",
                    "origin_server_ts":1700000000000,"content":{"algorithm":"m.megolm.v1.aes-sha2"} } ] } } } } }
                 """);
             return context;
+        }
+
+        public void SignOwnDeviceWith(TestIdentity identity)
+        {
+            CanonicalJson.Sign(_ownDeviceKeys!, BotUser, $"ed25519:{CryptoPrimitives.ToBase64(identity.SelfSigning.PublicKey)}",
+                data => identity.SelfSigning.Sign(data));
+        }
+
+        public void AddExtraOwnDevice(string deviceId, TestIdentity? signedBy = null)
+        {
+            var account = OlmAccount.Create();
+            var keys = new JsonObject
+            {
+                ["user_id"] = BotUser,
+                ["device_id"] = deviceId,
+                ["algorithms"] = new JsonArray(EncryptionEngine.OlmAlgorithm, EncryptionEngine.MegolmAlgorithm),
+                ["keys"] = new JsonObject
+                {
+                    [$"curve25519:{deviceId}"] = CryptoPrimitives.ToBase64(account.IdentityKey),
+                    [$"ed25519:{deviceId}"] = CryptoPrimitives.ToBase64(account.SigningKey)
+                }
+            };
+            CanonicalJson.Sign(keys, BotUser, $"ed25519:{deviceId}", data => account.Sign(data));
+            if (signedBy != null)
+                CanonicalJson.Sign(keys, BotUser, $"ed25519:{CryptoPrimitives.ToBase64(signedBy.SelfSigning.PublicKey)}",
+                    data => signedBy.SelfSigning.Sign(data));
+            _extraOwnDevices[deviceId] = keys;
         }
 
         public const string Password = "bot-password";
@@ -775,6 +1036,7 @@ public class EncryptionEngineTests
         /// <summary>Our cross-signing keys and device keys as uploaded, so the server returns them like a real one.</summary>
         private JsonObject? _uploadedSigningKeys;
         private JsonObject? _ownDeviceKeys;
+        private readonly Dictionary<string, JsonObject> _extraOwnDevices = [];
         private readonly List<string> _ownOneTimeKeys = [];
         /// <summary>Alice's device publishes an ed25519 key that isn't a point on the curve.</summary>
         public bool AliceSigningKeyOffCurve { get; set; }
@@ -865,6 +1127,24 @@ public class EncryptionEngineTests
         private HttpResponseMessage Respond(HttpRequestMessage request, string body)
         {
             var path = request.RequestUri!.AbsolutePath;
+            if (path.EndsWith("/room_keys/version"))
+            {
+                if (request.Method == HttpMethod.Post)
+                {
+                    var parsed = JsonNode.Parse(body)!;
+                    ServerBackupVersion = ((int.TryParse(ServerBackupVersion, out var v) ? v : 0) + 1).ToString();
+                    ServerBackupPublicKey = parsed["auth_data"]!["public_key"]!.GetValue<string>();
+                    return MatrixTestContext.Json($$"""{"version":"{{ServerBackupVersion}}"}""");
+                }
+                if (ServerBackupVersion == null || ServerBackupPublicKey == null)
+                    return MatrixTestContext.Json("""{"errcode":"M_NOT_FOUND","error":"No backup"}""", System.Net.HttpStatusCode.NotFound);
+                return MatrixTestContext.Json(new JsonObject
+                {
+                    ["algorithm"] = KeyBackup.Algorithm,
+                    ["version"] = ServerBackupVersion,
+                    ["auth_data"] = new JsonObject { ["public_key"] = ServerBackupPublicKey }
+                }.ToJsonString());
+            }
             if (path.EndsWith("/keys/changes"))
                 return MatrixTestContext.Json(KeysChangesResponse ?? """{"changed":[],"left":[]}""");
             if (path.EndsWith("/keys/query"))
@@ -939,10 +1219,23 @@ public class EncryptionEngineTests
             {
                 devices["@alice:example.org"] = new JsonObject { ["ALICE"] = CreateAliceDeviceKeys() };
                 AliceIdentity?.AddTo(response, "@alice:example.org");
+                if (SignAliceMasterKeyWithOwnUserSigningKey && AliceIdentity != null &&
+                    Store.Data.Secrets.TryGetValue(CrossSigning.SecretName(CrossSigning.UserSigning), out var uskSeed))
+                {
+                    var usk = new Ed25519KeyPair(CryptoPrimitives.FromBase64(uskSeed));
+                    var aliceMasterObj = response["master_keys"]!["@alice:example.org"]!.AsObject();
+                    CanonicalJson.Sign(aliceMasterObj, BotUser, $"ed25519:{CryptoPrimitives.ToBase64(usk.PublicKey)}",
+                        data => usk.Sign(data));
+                }
             }
             if (body.Contains(BotUser))
             {
-                devices[BotUser] = _ownDeviceKeys == null ? new JsonObject() : new JsonObject { ["BOT"] = _ownDeviceKeys.DeepClone() };
+                var ownDevices = new JsonObject();
+                if (_ownDeviceKeys != null)
+                    ownDevices["BOT"] = _ownDeviceKeys.DeepClone();
+                foreach (var (id, keys) in _extraOwnDevices)
+                    ownDevices[id] = keys.DeepClone();
+                devices[BotUser] = ownDevices;
                 if (OwnIdentity != null)
                     OwnIdentity.AddTo(response, BotUser);
                 else if (_uploadedSigningKeys != null)

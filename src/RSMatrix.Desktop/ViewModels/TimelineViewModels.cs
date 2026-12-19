@@ -40,11 +40,12 @@ public sealed partial class MessageViewModel : TimelineItemViewModel
 
     /// <param name="toggleReaction">Adds or takes back the current user's reaction with the given key.</param>
     public MessageViewModel(ChatMessage message, string currentUserId, Func<MessageViewModel, string, Task>? toggleReaction = null,
-        MessageFilterSettings? filters = null)
+        MessageFilterSettings? filters = null, ChatUserEncryption? senderEncryption = null)
     {
         _toggleReaction = toggleReaction;
         EventId = message.EventId;
         Sender = message.Sender;
+        SenderEncryption = senderEncryption;
         Timestamp = message.Timestamp;
         IsOwn = message.Sender.UserId == currentUserId;
         ApplyContent(message);
@@ -56,6 +57,19 @@ public sealed partial class MessageViewModel : TimelineItemViewModel
         TransactionId = message.TransactionId;
         SetReactions(message.Reactions ?? [], currentUserId);
     }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowSenderVerifiedShield), nameof(ShowSenderEncryptionWarning),
+        nameof(IsSenderSevereEncryptionWarning), nameof(SenderEncryptionWarningToolTip))]
+    public partial ChatUserEncryption? SenderEncryption { get; set; }
+
+    public bool ShowSenderVerifiedShield => IsEncrypted && !IsOwn && SenderEncryption is { IsVerified: true, Notice: null };
+
+    public bool ShowSenderEncryptionWarning => IsEncrypted && SenderEncryption?.Notice != null;
+
+    public bool IsSenderSevereEncryptionWarning => SenderEncryption?.Notice?.Kind == ChatUserEncryptionNoticeKind.VerifiedIdentityChanged;
+
+    public string? SenderEncryptionWarningToolTip => SenderEncryption?.Notice?.Message;
 
     /// <summary>Empty while a sent message waits for the server.</summary>
     [ObservableProperty]
@@ -447,6 +461,21 @@ public sealed class RoomMessages(string currentUserId)
         foreach (var reply in _messagesByEventId.Values.Where(m => m.ReplyToEventId == message.EventId))
             reply.RefreshReplyPreview();
         return visibilityChanged;
+    }
+
+    /// <summary>Updates sender encryption badges on every loaded message from the user.</summary>
+    internal void ApplyUserEncryption(string userId, ChatUserEncryption encryption)
+    {
+        foreach (var message in _messagesByEventId.Values)
+        {
+            if (message.Sender.UserId == userId)
+                message.SenderEncryption = encryption;
+        }
+        foreach (var message in _loadedTargetsByEventId.Values)
+        {
+            if (message.Sender.UserId == userId)
+                message.SenderEncryption = encryption;
+        }
     }
 
     /// <summary>Updates filter state on reply targets loaded outside the timeline and refreshes replies pointing to them.</summary>

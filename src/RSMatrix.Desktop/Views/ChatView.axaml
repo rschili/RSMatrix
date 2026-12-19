@@ -108,8 +108,15 @@
                        Classes.online="{Binding Presence.IsOnline}" Classes.away="{Binding Presence.IsAway}" />
             </Panel>
             <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
-              <TextBlock Text="{Binding CurrentUser.DisplayName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" HorizontalAlignment="Left"
-                         controls:HoverCard.Content="{Binding}" controls:HoverCard.PlacementMode="TopEdgeAlignedLeft" />
+              <Grid ColumnDefinitions="*,Auto" HorizontalAlignment="Left">
+                <TextBlock Text="{Binding CurrentUser.DisplayName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" HorizontalAlignment="Left"
+                           controls:HoverCard.Content="{Binding}" controls:HoverCard.PlacementMode="TopEdgeAlignedLeft" />
+                <Button Grid.Column="1" Classes="shieldIcon" Margin="4,0,0,0" IsVisible="{Binding HasKeyBackupWarning}"
+                        Command="{Binding OpenDevicesSettingsCommand}"
+                        ToolTip.Tip="Server key backup doesn't match this device's recovery key. Click to review.">
+                  <Path Classes="icon shieldWarning" Width="13" Height="13" Data="{StaticResource ShieldWarningIcon}" />
+                </Button>
+              </Grid>
               <!-- While the connection is down, the line shows that instead of the presence. -->
               <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding !IsOnline}">
                 <Ellipse Width="7" Height="7" VerticalAlignment="Center" Classes="status" />
@@ -223,8 +230,12 @@
                     <!-- Left aligned, so the shield follows the name and the name gets trimmed first. -->
                     <Grid ColumnDefinitions="*,Auto,Auto" HorizontalAlignment="Left">
                       <TextBlock Classes="roomName" Classes.unread="{Binding HasUnread}" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
-                      <Path Grid.Column="1" Classes="icon encrypted" Width="12" Height="12" Margin="5,0,0,0" VerticalAlignment="Center"
-                            Data="{StaticResource EncryptedIcon}" IsVisible="{Binding IsEncrypted}" ToolTip.Tip="End-to-end encrypted" />
+                      <Panel Grid.Column="1" Margin="5,0,0,0" VerticalAlignment="Center" IsVisible="{Binding IsEncrypted}">
+                        <Path Classes="icon encrypted" Width="12" Height="12"
+                              Data="{StaticResource EncryptedIcon}" IsVisible="{Binding ShowNormalEncryptedShield}" ToolTip.Tip="End-to-end encrypted" />
+                        <Path Classes="icon shieldWarning" Classes.severe="{Binding HasSevereEncryptionNotice}" Width="12" Height="12"
+                              Data="{StaticResource ShieldWarningIcon}" IsVisible="{Binding HasEncryptionWarning}" ToolTip.Tip="{Binding EncryptionShieldToolTip}" />
+                      </Panel>
                       <!-- Without room icons, the star follows the name. -->
                       <Panel Grid.Column="2" IsVisible="{DynamicResource ShowRoomBadgeBesideName}">
                         <Path Classes="favouriteStar" Data="{StaticResource StarIcon}" IsVisible="{Binding IsFavourite}" ToolTip.Tip="Favourite" />
@@ -299,8 +310,18 @@
           <Grid Grid.Column="1" ColumnDefinitions="*,Auto" HorizontalAlignment="Left">
             <TextBlock Classes="title" Text="{Binding SelectedConversation.Title}" TextTrimming="CharacterEllipsis"
                        Background="Transparent" controls:HoverCard.Content="{Binding SelectedConversation}" />
-            <Path Grid.Column="1" Classes="icon encrypted" Width="16" Height="16" Margin="8,0,0,0" Data="{StaticResource EncryptedIcon}"
-                  IsVisible="{Binding SelectedConversation.Room.IsEncrypted}" ToolTip.Tip="End-to-end encrypted" VerticalAlignment="Center" />
+            <Panel Grid.Column="1" Margin="8,0,0,0" VerticalAlignment="Center"
+                   IsVisible="{Binding SelectedConversation.Room.IsEncrypted, FallbackValue=False}">
+              <Path Classes="icon encrypted" Width="16" Height="16" Data="{StaticResource EncryptedIcon}"
+                    IsVisible="{Binding SelectedConversation.Room.ShowNormalEncryptedShield, FallbackValue=False}"
+                    ToolTip.Tip="End-to-end encrypted" />
+              <Button Classes="shieldIcon" IsVisible="{Binding SelectedConversation.Room.HasEncryptionWarning, FallbackValue=False}"
+                      Command="{Binding SelectedConversation.Room.ReviewEncryptionWarningCommand, FallbackValue={x:Null}}"
+                      ToolTip.Tip="{Binding SelectedConversation.Room.EncryptionShieldToolTip, FallbackValue={x:Null}}">
+                <Path Classes="icon shieldWarning" Classes.severe="{Binding SelectedConversation.Room.HasSevereEncryptionNotice, FallbackValue=False}"
+                      Width="16" Height="16" Data="{StaticResource ShieldWarningIcon}" />
+              </Button>
+            </Panel>
           </Grid>
           <Button x:Name="ThreadsButton" Grid.Column="2" Classes="icon" Classes.active="{Binding Threads.IsOpen}" Margin="12,0,0,0"
                   Command="{Binding Threads.ToggleCommand}" ToolTip.Tip="{Binding SelectedConversation.Room.ThreadsButtonToolTip}">
@@ -531,23 +552,6 @@
             </Button>
           </Grid>
         </Border>
-        <ItemsControl ItemsSource="{Binding IdentityChangeNotices}">
-          <ItemsControl.ItemTemplate>
-            <DataTemplate DataType="vm:IdentityChangeNotice">
-              <Border Classes="banner">
-                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
-                  <Path Classes="icon warning" Data="{StaticResource WarningIcon}" />
-                  <TextBlock Grid.Column="1" Text="{Binding Text}" TextWrapping="Wrap" VerticalAlignment="Center" />
-                  <Button Grid.Column="2" Classes="icon" Padding="4" ToolTip.Tip="Dismiss"
-                          Command="{Binding $parent[views:ChatView].((vm:ChatViewModel)DataContext).DismissIdentityChangeCommand}"
-                          CommandParameter="{Binding}">
-                    <Path Classes="icon" Width="12" Height="12" Data="{StaticResource CloseIcon}" />
-                  </Button>
-                </Grid>
-              </Border>
-            </DataTemplate>
-          </ItemsControl.ItemTemplate>
-        </ItemsControl>
         <Border Classes="infoBanner" IsVisible="{Binding SelectedConversation.Room.ShowJoinRequestBanner, FallbackValue=False}">
           <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
             <Path Classes="icon" Data="{StaticResource MembersIcon}" VerticalAlignment="Center" />
@@ -721,6 +725,7 @@
                   <Border Classes="memberRow" controls:HoverCard.Content="{Binding User}" controls:HoverCard.PlacementMode="LeftEdgeAlignedTop">
                     <Border.ContextMenu>
                       <ContextMenu Opening="OnMemberMenuOpening">
+                        <MenuItem Header="Review encryption warning…" Command="{Binding ReviewEncryptionNoticeCommand}" IsVisible="{Binding HasEncryptionNotice}" />
                         <MenuItem Header="Direct message" Command="{Binding MessageCommand}" IsVisible="{Binding CanMessage}" />
                         <MenuItem Header="{Binding MuteText}" Command="{Binding ToggleMuteCommand}" IsVisible="{Binding CanMute}" />
                         <MenuItem Header="{Binding IgnoreText}" Command="{Binding ToggleIgnoreCommand}" IsVisible="{Binding CanIgnore}" />
@@ -736,9 +741,18 @@
                                  Classes.online="{Binding IsOnline}" Classes.away="{Binding IsAway}" />
                       </Panel>
                       <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
-                          <TextBlock Text="{Binding User.DisplayName}" TextTrimming="CharacterEllipsis" />
-                          <TextBlock Grid.Column="1" Classes="caption tertiary" Text="{Binding RoleText}" VerticalAlignment="Center"
+                        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4">
+                          <TextBlock Text="{Binding User.DisplayName}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                          <Panel Grid.Column="1" VerticalAlignment="Center">
+                            <Path Classes="icon encrypted" Width="13" Height="13" Data="{StaticResource EncryptedIcon}"
+                                  IsVisible="{Binding ShowVerifiedShield}" ToolTip.Tip="Verified" />
+                            <Button Classes="shieldIcon" IsVisible="{Binding HasEncryptionNotice}"
+                                    Command="{Binding ReviewEncryptionNoticeCommand}" ToolTip.Tip="{Binding EncryptionNoticeMessage}">
+                              <Path Classes="icon shieldWarning" Classes.severe="{Binding IsSevereEncryptionNotice}"
+                                    Width="13" Height="13" Data="{StaticResource ShieldWarningIcon}" />
+                            </Button>
+                          </Panel>
+                          <TextBlock Grid.Column="2" Classes="caption tertiary" Text="{Binding RoleText}" VerticalAlignment="Center"
                                      IsVisible="{Binding RoleText, Converter={x:Static ObjectConverters.IsNotNull}}" />
                         </Grid>
                         <TextBlock Classes="caption tertiary" Text="Invited" IsVisible="{Binding IsInvited}" />

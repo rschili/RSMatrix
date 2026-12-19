@@ -2,6 +2,19 @@
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
+## [Unreleased]
+
+### Added
+- SDK: persistent encryption status on `User` (`IsVerified` from user-signing signatures, `EncryptionNotice` for identity and device signing-key changes across restarts, `AcceptEncryptionChange()`, and `UserEncryptionChanged` updates), plus `EncryptionState.IdentityChanged` and `MatrixClient.KeyBackupState`.
+- Desktop app: green verified shields and amber/red encryption warning shields on users (member list, user card, encrypted message headers) and encrypted rooms, with a review dialog to accept new keys, a warning on the verification screen when your own keys changed, and a warning in Account settings → Devices when the server's key backup doesn't match.
+
+### Changed
+- SDK: replaced `ClientIssueKind.IdentityChanged` with `User.EncryptionNotice` and `UserEncryptionChanged`, and query updated device keys immediately when `device_lists.changed` or `/keys/changes` reports changes.
+- Desktop app: replaced sticky identity-change banners with persistent shield indicators.
+
+### Fixed
+- SDK: replacing the account's cross-signing identity on the server now marks this device unverified even if the server re-signs the device with the new key, keeping future encrypted messages from being shared with unverified devices.
+
 ## [3.1.0] - 2026-12-19
 
 ### Added

@@ -56,10 +56,23 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         Threads = new ThreadsPopupViewModel(this);
         _knockedRooms = session.KnockedRooms.ToList();
         _security = session.Security;
+        KeyBackupState = session.KeyBackupState;
         ShowSecurityScreen(null);
     }
 
     private DeviceSecurity _security;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasKeyBackupWarning))]
+    public partial ChatKeyBackupState KeyBackupState { get; private set; }
+
+    public bool HasKeyBackupWarning => KeyBackupState == ChatKeyBackupState.Mismatched;
+
+    internal void RefreshKeyBackupState()
+    {
+        KeyBackupState = _session.KeyBackupState;
+        AccountSettings?.Devices.RefreshKeyBackupState();
+    }
 
     /// <summary>Covers the chats until this device can take part in them. Null when it can.</summary>
     [ObservableProperty]
@@ -86,6 +99,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             if (SecurityScreen != screen)
                 return;
             _security = DeviceSecurity.Verified;
+            RefreshKeyBackupState();
             SecurityScreen = null;
         }, SignOutAsync, _openBrowser);
         SecurityScreen = screen;
@@ -170,7 +184,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
 
     /// <summary>The room or thread shown on the right.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(WindowTitle), nameof(SelectedSidebarEntry), nameof(Issue), nameof(IdentityChangeNotices), nameof(ServerNotices))]
+    [NotifyPropertyChangedFor(nameof(WindowTitle), nameof(SelectedSidebarEntry), nameof(Issue), nameof(ServerNotices))]
     public partial ConversationViewModel? SelectedConversation { get; set; }
 
     /// <summary>
@@ -489,7 +503,13 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
 
     /// <summary>Opens Account settings on the Profile page.</summary>
     [RelayCommand]
-    private void OpenAccountSettings()
+    private void OpenAccountSettings() => OpenAccountSettings(initialPageIndex: 0);
+
+    /// <summary>Opens Account settings directly on the Devices page.</summary>
+    [RelayCommand]
+    private void OpenDevicesSettings() => OpenAccountSettings(initialPageIndex: 3);
+
+    private void OpenAccountSettings(int initialPageIndex)
     {
         AccountSettingsViewModel? settings = null;
         settings = new AccountSettingsViewModel(this, () =>
@@ -497,7 +517,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             if (AccountSettings == settings)
                 AccountSettings = null;
             RequestComposerFocus();
-        });
+        }, initialPageIndex);
         AccountSettings = settings;
         _ = settings.Devices.LoadAsync();
     }
@@ -1567,7 +1587,6 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     }
 
     private string? _generalIssue;
-    private readonly List<IdentityChangeNotice> _generalIdentityChanges = [];
     private readonly Dictionary<string, List<ServerNoticeBanner>> _serverNoticesByRoom = new(StringComparer.Ordinal);
     private readonly HashSet<string> _dismissedServerNoticeIds = new(StringComparer.Ordinal);
     private readonly Dictionary<string, int> _serverNoticeLoadGenerations = new(StringComparer.Ordinal);
@@ -1591,34 +1610,70 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         }
     }
 
-    /// <summary>
-    /// Active notices about other users whose encryption changed, separate from <see cref="Issue"/> so other messages
-    /// don't overwrite them.
-    /// </summary>
-    public IReadOnlyList<IdentityChangeNotice> IdentityChangeNotices => SelectedConversation?.Room is { } room
-        ? [.. room.IdentityChanges, .. _generalIdentityChanges.Where(n => !room.IdentityChanges.Any(r => r.UserId == n.UserId))]
-        : [.. _generalIdentityChanges];
+    internal ChatUserEncryption? GetUserEncryption(string userId) => _session.GetUserEncryption(userId);
 
-    private void RecordIdentityChange(IdentityChanged changed)
+    internal void AcceptUserEncryptionChange(string userId)
     {
-        var name = changed.User.DisplayName == changed.User.UserId
-            ? changed.User.UserId
-            : $"{changed.User.DisplayName} ({changed.User.UserId})";
-        var text = $"{name}'s encryption changed. Only messages from their new devices are trusted now.";
-        var placedInRoom = false;
-        foreach (var roomId in changed.RoomIds)
+        _session.AcceptUserEncryptionChange(userId);
+        var updated = _session.GetUserEncryption(userId) ?? new ChatUserEncryption(IsVerified: false, Notice: null);
+        ApplyUserEncryption(userId, updated, _roomsById.Keys.ToList());
+    }
+
+    internal void AskToReviewEncryptionNotice(ChatUser user, ChatUserEncryptionNotice? notice, RoomViewModel? continueRoom = null)
+    {
+        notice ??= _session.GetUserEncryption(user.UserId)?.Notice;
+        if (notice == null)
+            return;
+
+        var title = notice.Kind switch
+        {
+            ChatUserEncryptionNoticeKind.VerifiedIdentityChanged => $"{user.DisplayName}'s verified keys changed",
+            ChatUserEncryptionNoticeKind.DeviceKeyChanged => $"Device key changed for {user.DisplayName}",
+            _ => $"{user.DisplayName}'s encryption keys changed",
+        };
+        var body = notice.Kind switch
+        {
+            ChatUserEncryptionNoticeKind.VerifiedIdentityChanged =>
+                $"{notice.Message}\n\nAccepting clears this warning and marks {user.DisplayName} as unverified on this device.",
+            ChatUserEncryptionNoticeKind.DeviceKeyChanged =>
+                $"{notice.Message}\n\nAccepting trusts the device's new signing key on this device.",
+            _ =>
+                $"{notice.Message}\n\nAccepting marks {user.DisplayName}'s new keys as expected on this device.",
+        };
+        Ask(new QuestionViewModel(title, body,
+        [
+            QuestionChoice.Cancel(),
+            new QuestionChoice("Accept new keys", () =>
+            {
+                AcceptUserEncryptionChange(user.UserId);
+                if (continueRoom is { FlaggedMembers.Count: > 0 })
+                    ReviewRoomEncryptionWarnings(continueRoom);
+                return Task.CompletedTask;
+            }, IsAccent: true),
+        ]));
+    }
+
+    internal void ReviewRoomEncryptionWarnings(RoomViewModel room)
+    {
+        if (room.FlaggedMembers.Count == 0)
+            return;
+        var next = room.FlaggedMembers[0];
+        AskToReviewEncryptionNotice(next, _session.GetUserEncryption(next.UserId)?.Notice, continueRoom: room);
+    }
+
+    private void ApplyUserEncryption(string userId, ChatUserEncryption encryption, IReadOnlyList<string> roomIds)
+    {
+        foreach (var member in Members.Where(m => m.User.UserId == userId))
+            member.Encryption = encryption;
+        foreach (var room in _roomsById.Values)
+            room.Timeline.Messages.ApplyUserEncryption(userId, encryption);
+        foreach (var roomId in roomIds)
         {
             if (!_roomsById.TryGetValue(roomId, out var room))
                 continue;
-            room.AddIdentityChange(new IdentityChangeNotice(changed.User.UserId, roomId, text));
-            placedInRoom = true;
+            var user = Members.FirstOrDefault(m => m.User.UserId == userId)?.User;
+            room.UpdateFlaggedMember(userId, encryption, user);
         }
-        if (!placedInRoom)
-        {
-            _generalIdentityChanges.RemoveAll(existing => existing.UserId == changed.User.UserId);
-            _generalIdentityChanges.Add(new IdentityChangeNotice(changed.User.UserId, null, text));
-        }
-        OnPropertyChanged(nameof(IdentityChangeNotices));
     }
 
     /// <summary>Reads session events until the session ends. Runs on the UI thread.</summary>
@@ -1759,18 +1814,25 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             case ReceiptReceived receipt when _roomsById.TryGetValue(receipt.RoomId, out var room):
                 room.Timeline.Messages.ApplyReceipt(receipt.EventId, receipt.User, receipt.ThreadRootId);
                 break;
-            case IdentityChanged changed:
-                RecordIdentityChange(changed);
+            case UserEncryptionChanged changed:
+                ApplyUserEncryption(changed.UserId, changed.Encryption, changed.RoomIds);
                 break;
             case IssueReported issue:
                 ReportIssue(issue.Message, issue.RoomId is { } issueRoomId ? _roomsById.GetValueOrDefault(issueRoomId) : null);
                 break;
             case DeviceSecurityChanged changed:
-                var notice = _security == DeviceSecurity.EncryptionNotSetUp
-                    ? "Encryption was set up for your account in another app."
-                    : "Your encryption was reset in another app.";
-                _security = changed.Security;
-                ShowSecurityScreen(notice);
+                KeyBackupState = changed.KeyBackupState;
+                AccountSettings?.Devices.RefreshKeyBackupState();
+                if (_security != changed.Security)
+                {
+                    var notice = changed.Security == DeviceSecurity.IdentityChanged
+                        ? null
+                        : _security == DeviceSecurity.EncryptionNotSetUp
+                            ? "Encryption was set up for your account in another app."
+                            : "Your encryption was reset in another app.";
+                    _security = changed.Security;
+                    ShowSecurityScreen(notice);
+                }
                 break;
             case PresenceChanged changed:
                 if (changed.UserId == CurrentUser.UserId)
@@ -2077,18 +2139,6 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         else
             _generalIssue = null;
         OnPropertyChanged(nameof(Issue));
-    }
-
-    [RelayCommand]
-    private void DismissIdentityChange(IdentityChangeNotice? notice)
-    {
-        if (notice == null)
-            return;
-        if (notice.RoomId is { } roomId && _roomsById.TryGetValue(roomId, out var room))
-            room.DismissIdentityChange(notice.UserId);
-        else
-            _generalIdentityChanges.RemoveAll(existing => existing.UserId == notice.UserId);
-        OnPropertyChanged(nameof(IdentityChangeNotices));
     }
 
     [RelayCommand]
@@ -2430,9 +2480,6 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         }
     }
 }
-
-/// <summary>A banner telling the user that someone's encryption changed, shown until dismissed.</summary>
-public sealed record IdentityChangeNotice(string UserId, string? RoomId, string Text);
 
 /// <summary>An active server notice pinned in the server notices room, shown in a banner until unpinned or dismissed.</summary>
 public sealed record ServerNoticeBanner(string RoomId, string EventId, string Text, string? AdminContact, bool ShowOpenRoom = true)

@@ -26,6 +26,32 @@ public enum EncryptionState
     /// </summary>
     DeviceNotVerified,
 
+    /// <summary>
+    /// This device was previously verified, and the account's published cross-signing identity on the server changed.
+    /// Verify this device with the new recovery key or another verified device if you reset encryption elsewhere, or
+    /// reset encryption if not.
+    /// </summary>
+    IdentityChanged,
+
     /// <summary>This device is verified: encrypted rooms work.</summary>
     Operational
+}
+
+/// <summary>Health of the account's server-side room key backup from this device's point of view.</summary>
+public enum KeyBackupState
+{
+    /// <summary>No server key backup is active (no store, device not verified, no backup key, or no backup on the server).</summary>
+    None,
+
+    /// <summary>The server's key backup matches this device's backup key and is in use.</summary>
+    Active,
+
+    /// <summary>The account's <c>m.key_backup</c> preference turned server key backup off.</summary>
+    Disabled,
+
+    /// <summary>
+    /// The server advertises a key backup whose public key doesn't match this device's backup key. This device will not
+    /// upload keys to it or restore keys from it.
+    /// </summary>
+    Mismatched
 }

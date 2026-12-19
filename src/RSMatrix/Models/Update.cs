@@ -1,7 +1,7 @@
 namespace RSMatrix.Models;
 
 /// <summary>Everything the client receives, as one of a few small records.</summary>
-public union Update(NewMessage, MessageChanged, RoomChanged, PresenceChanged, ProfileChanged, IgnoredUsersChanged, InvitesBlockedChanged, NotificationSettingsChanged, KnockedRoomsChanged, Request, ConnectionChanged, EncryptionChanged, ClientIssue);
+public union Update(NewMessage, MessageChanged, RoomChanged, PresenceChanged, ProfileChanged, IgnoredUsersChanged, InvitesBlockedChanged, NotificationSettingsChanged, KnockedRoomsChanged, UserEncryptionChanged, Request, ConnectionChanged, EncryptionChanged, ClientIssue);
 
 public sealed record NewMessage(Message Message);
 
@@ -24,11 +24,17 @@ public sealed record MessageChanged(MessageReference Reference, Message? Message
 public sealed record ConnectionChanged(bool IsOnline, Exception? Error);
 
 /// <summary>
-/// Another client changed the account's encryption keys: it set up encryption or reset it. This device is usually
-/// <see cref="EncryptionState.DeviceNotVerified"/> afterwards. <see cref="MatrixClient.EncryptionState"/> holds the new state.
-/// Calls on this client, like <see cref="MatrixClient.SetUpEncryptionAsync"/>, don't report it.
+/// The account's encryption state or key backup state changed: another client set up or reset encryption, the server
+/// published different keys, or the server's key backup no longer matches. <see cref="MatrixClient.EncryptionState"/>
+/// and <see cref="MatrixClient.KeyBackupState"/> hold the new values.
 /// </summary>
 public sealed record EncryptionChanged(EncryptionState State);
+
+/// <summary>
+/// A user's <see cref="User.IsVerified"/> or <see cref="User.EncryptionNotice"/> changed. <see cref="User"/> already
+/// holds the new values.
+/// </summary>
+public sealed record UserEncryptionChanged(User User);
 
 public enum MessageChange
 {

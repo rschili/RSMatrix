@@ -9,10 +9,11 @@ public sealed partial class AccountSettingsViewModel : ObservableObject
     private readonly ChatViewModel _chat;
     private readonly Action _close;
 
-    public AccountSettingsViewModel(ChatViewModel chat, Action close)
+    public AccountSettingsViewModel(ChatViewModel chat, Action close, int initialPageIndex = 0)
     {
         _chat = chat;
         _close = close;
+        SelectedPageIndex = initialPageIndex;
         Profile = CreateProfile();
         RefreshIgnoredUsers();
         RefreshMutedUsers();
@@ -27,6 +28,9 @@ public sealed partial class AccountSettingsViewModel : ObservableObject
 
     // Set while the checkboxes take the session's values, which aren't changes of the user.
     private bool _isLoading;
+
+    [ObservableProperty]
+    public partial int SelectedPageIndex { get; set; }
 
     public bool CanBlockInvites => _chat.Session.CanBlockInvites;
 

@@ -17,6 +17,9 @@ internal class TestChatSession : IChatSession
     public virtual Uri? GetAccountManagementUrl(ChatAccountManagementAction? action = null, string? deviceId = null) => null;
     public virtual long? MaxUploadSize => null;
     public virtual DeviceSecurity Security => DeviceSecurity.Verified;
+    public virtual ChatKeyBackupState KeyBackupState => ChatKeyBackupState.None;
+    public virtual ChatUserEncryption? GetUserEncryption(string userId) => null;
+    public virtual void AcceptUserEncryptionChange(string userId) { }
     public virtual IReadOnlyList<ChatUser> IgnoredUsers => [];
 
     public virtual IAsyncEnumerable<ChatEvent> ReadEventsAsync(CancellationToken cancellationToken) => throw new NotSupportedException();

@@ -2,9 +2,12 @@ namespace RSMatrix.Models;
 
 public sealed class User
 {
-    internal User(MatrixId userId)
+    private readonly MatrixClient? _client;
+
+    internal User(MatrixId userId, MatrixClient? client = null)
     {
         UserId = userId;
+        _client = client;
     }
 
     public MatrixId UserId { get; }
@@ -26,6 +29,26 @@ public sealed class User
     public bool? CurrentlyActive { get; internal set; }
     /// <summary>When the user was last active, as of the last presence the client received. Not updated in between.</summary>
     public DateTimeOffset? LastActiveAt { get; internal set; }
+
+    /// <summary>
+    /// Whether this account's user-signing key has signed the user's current cross-signing master key (or, for
+    /// <see cref="MatrixClient.CurrentUser"/>, whether this device is <see cref="EncryptionState.Operational"/>).
+    /// Changes come as <see cref="UserEncryptionChanged"/>.
+    /// </summary>
+    public bool IsVerified { get; internal set; }
+
+    /// <summary>
+    /// Active encryption warning for this user (for example, their cross-signing identity or a device's signing key
+    /// changed), persisted across restarts until resolved or <see cref="AcceptEncryptionChange"/> is called. Null when
+    /// nothing needs attention. Changes come as <see cref="UserEncryptionChanged"/>.
+    /// </summary>
+    public UserEncryptionNotice? EncryptionNotice { get; internal set; }
+
+    /// <summary>
+    /// Accepts the user's current encryption keys, clearing <see cref="EncryptionNotice"/> and persisting the new keys
+    /// so the notice stays cleared across restarts. Does nothing when there is no active notice.
+    /// </summary>
+    public void AcceptEncryptionChange() => _client?.AcceptUserEncryptionChange(this);
 
     public override string ToString() => DisplayName;
 }

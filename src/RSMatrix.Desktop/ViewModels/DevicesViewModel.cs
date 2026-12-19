@@ -30,12 +30,17 @@ public sealed partial class DevicesViewModel(ChatViewModel chat) : ObservableObj
 
     public bool IsWaitingForBrowserApproval => ApprovalUrl != null;
 
+    public bool IsKeyBackupMismatched => chat.HasKeyBackupWarning;
+
+    internal void RefreshKeyBackupState() => OnPropertyChanged(nameof(IsKeyBackupMismatched));
+
     [ObservableProperty]
     public partial string? ErrorText { get; private set; }
 
     /// <summary>Loads the list, when the page opens and after each change.</summary>
     internal async Task LoadAsync()
     {
+        chat.RefreshKeyBackupState();
         IsLoading = true;
         try
         {
