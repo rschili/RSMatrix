@@ -848,12 +848,9 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     [ObservableProperty]
     public partial UserVerificationBannerViewModel? IncomingUserVerification { get; private set; }
 
-    /// <summary>Non-modal right-side panel for an active user verification, if any.</summary>
+    /// <summary>The open dialog for an interactive user-to-user emoji verification, if any.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsUserVerificationOpen))]
-    public partial UserVerificationPanelViewModel? UserVerification { get; private set; }
-
-    public bool IsUserVerificationOpen => UserVerification != null;
+    public partial UserVerificationViewModel? UserVerification { get; private set; }
 
     /// <summary>Requests that come while one is open are ignored; the other device can ask again.</summary>
     private void AskAboutDeviceVerification(IDeviceVerificationRequest request)
@@ -886,14 +883,15 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
 
     private void AcceptUserVerification(IUserVerificationRequest request)
     {
-        Search.Close();
-        UserVerificationPanelViewModel? panel = null;
-        panel = new UserVerificationPanelViewModel(request, () =>
+        UserVerificationViewModel? dialog = null;
+        dialog = new UserVerificationViewModel(request, () =>
         {
-            if (UserVerification == panel)
-                UserVerification = null;
+            if (UserVerification != dialog)
+                return;
+            UserVerification = null;
+            RequestComposerFocus();
         });
-        UserVerification = panel;
+        UserVerification = dialog;
     }
 
     internal void StartUserVerification(ChatUser user)
@@ -902,14 +900,15 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             return;
         if (UserVerification is { IsDone: false, IsFailed: false, IsIntro: false })
             return;
-        Search.Close();
-        UserVerificationPanelViewModel? panel = null;
-        panel = new UserVerificationPanelViewModel(user, ct => _session.VerifyUserAsync(user.UserId, ct), () =>
+        UserVerificationViewModel? dialog = null;
+        dialog = new UserVerificationViewModel(user, ct => _session.VerifyUserAsync(user.UserId, ct), () =>
         {
-            if (UserVerification == panel)
-                UserVerification = null;
+            if (UserVerification != dialog)
+                return;
+            UserVerification = null;
+            RequestComposerFocus();
         });
-        UserVerification = panel;
+        UserVerification = dialog;
     }
 
     /// <summary>The dialog showing a new recovery key created or reset from settings, if any.</summary>

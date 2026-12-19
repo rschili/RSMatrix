@@ -47,8 +47,8 @@
     <DataTemplate DataType="vm:DeviceVerificationRequestViewModel">
       <views:DeviceVerificationRequestDialog />
     </DataTemplate>
-    <DataTemplate DataType="vm:UserVerificationPanelViewModel">
-      <views:UserVerificationPanel />
+    <DataTemplate DataType="vm:UserVerificationViewModel">
+      <views:UserVerificationDialog />
     </DataTemplate>
     <DataTemplate DataType="vm:RecoveryKeyViewModel">
       <views:RecoveryKeyDialog />

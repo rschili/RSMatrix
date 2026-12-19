@@ -658,18 +658,9 @@
     <GridSplitter Grid.Column="2" HorizontalAlignment="Left" Width="6" Background="Transparent" ResizeDirection="Columns"
                   DragCompleted="OnRoomListResized" />
 
-    <!-- Active user-to-user verification, in place of the member list until closed -->
-    <ContentControl Grid.Column="3" Content="{Binding UserVerification}" />
-
     <!-- Search results, in place of the member list until the search is closed -->
     <Border Grid.Column="3" Width="340" Background="{DynamicResource SidebarBackgroundBrush}"
-            BorderBrush="{DynamicResource DividerBrush}" BorderThickness="1,0,0,0">
-      <Border.IsVisible>
-        <MultiBinding Converter="{x:Static BoolConverters.And}">
-          <Binding Path="Search.IsOpen" />
-          <Binding Path="!IsUserVerificationOpen" />
-        </MultiBinding>
-      </Border.IsVisible>
+            BorderBrush="{DynamicResource DividerBrush}" BorderThickness="1,0,0,0" IsVisible="{Binding Search.IsOpen}">
       <DockPanel>
         <Border DockPanel.Dock="Top" Height="56" Padding="16,0,12,0" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,0,1">
           <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
@@ -732,7 +723,6 @@
           <MultiBinding Converter="{x:Static BoolConverters.And}">
             <Binding Path="IsMemberListOpen" />
             <Binding Path="!Search.IsOpen" />
-            <Binding Path="!IsUserVerificationOpen" />
           </MultiBinding>
         </Border.IsVisible>
         <DockPanel>
@@ -819,6 +809,7 @@
       <ContentControl Content="{Binding ServerInfo}" />
       <ContentControl Content="{Binding MessageSource}" />
       <ContentControl Content="{Binding DeviceVerificationRequest}" />
+      <ContentControl Content="{Binding UserVerification}" />
       <ContentControl Content="{Binding RecoveryKey}" />
       <ContentControl Content="{Binding ChangePassword}" />
       <ContentControl Content="{Binding AddEmail}" />

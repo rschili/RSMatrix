@@ -15,31 +15,29 @@ public class UserVerificationTests
         await using var chat = new ChatViewModel(session, _ => { });
 
         chat.StartUserVerification(Alice);
-        var panel = chat.UserVerification!;
-        await Assert.That(panel.Page).IsEqualTo(UserVerificationPage.Intro);
-        await Assert.That(chat.IsUserVerificationOpen).IsTrue();
+        var dialog = chat.UserVerification!;
+        await Assert.That(dialog.Page).IsEqualTo(UserVerificationPage.Intro);
         await Assert.That(session.StartedUserId).IsNull();
 
-        var started = panel.StartCommand.ExecuteAsync(null);
-        await Assert.That(panel.Page).IsEqualTo(UserVerificationPage.Waiting);
+        var started = dialog.StartCommand.ExecuteAsync(null);
+        await Assert.That(dialog.Page).IsEqualTo(UserVerificationPage.Waiting);
         await Assert.That(session.StartedUserId).IsEqualTo(Alice.UserId);
 
         session.Verification.Emojis.SetResult(SomeEmojis);
         await started;
-        await Assert.That(panel.Page).IsEqualTo(UserVerificationPage.CompareEmojis);
-        await Assert.That(panel.Emojis).IsEquivalentTo(SomeEmojis);
+        await Assert.That(dialog.Page).IsEqualTo(UserVerificationPage.CompareEmojis);
+        await Assert.That(dialog.Emojis).IsEquivalentTo(SomeEmojis);
 
-        await panel.ConfirmMatchCommand.ExecuteAsync(null);
+        await dialog.EmojisMatchCommand.ExecuteAsync(null);
         await Assert.That(session.Verification.Confirmed).IsTrue();
-        await Assert.That(panel.Page).IsEqualTo(UserVerificationPage.Done);
+        await Assert.That(dialog.Page).IsEqualTo(UserVerificationPage.Done);
 
-        await panel.CancelCommand.ExecuteAsync(null);
+        await dialog.DismissCommand.ExecuteAsync(null);
         await Assert.That(chat.UserVerification).IsNull();
-        await Assert.That(chat.IsUserVerificationOpen).IsFalse();
     }
 
     [Test]
-    public async Task Cancelling_From_Emojis_Disposes_Verification_And_Closes_Panel()
+    public async Task Rejecting_Emojis_Disposes_Verification_And_Closes_Dialog()
     {
         var session = new VerifyingSession();
         session.Verification.Emojis.SetResult(SomeEmojis);
@@ -47,7 +45,7 @@ public class UserVerificationTests
 
         chat.StartUserVerification(Alice);
         await chat.UserVerification!.StartCommand.ExecuteAsync(null);
-        await chat.UserVerification!.CancelCommand.ExecuteAsync(null);
+        await chat.UserVerification!.EmojisDoNotMatchCommand.ExecuteAsync(null);
 
         await Assert.That(session.Verification.Confirmed).IsFalse();
         await Assert.That(session.Verification.Disposed).IsTrue();
@@ -55,7 +53,7 @@ public class UserVerificationTests
     }
 
     [Test]
-    public async Task Incoming_Request_Shows_Banner_And_Accepting_Opens_Side_Panel()
+    public async Task Incoming_Request_Shows_Banner_And_Accepting_Opens_Dialog()
     {
         await using var chat = new ChatViewModel(new TestChatSession(), _ => { });
         var request = new FakeUserVerificationRequest(Alice);
@@ -67,17 +65,17 @@ public class UserVerificationTests
 
         banner.AcceptCommand.Execute(null);
         await Assert.That(chat.IncomingUserVerification).IsNull();
-        var panel = chat.UserVerification!;
-        await Assert.That(panel.Page).IsEqualTo(UserVerificationPage.Waiting);
+        var dialog = chat.UserVerification!;
+        await Assert.That(dialog.Page).IsEqualTo(UserVerificationPage.Waiting);
 
         request.Verification.Emojis.SetResult(SomeEmojis);
-        for (var i = 0; i < 100 && panel.Page != UserVerificationPage.CompareEmojis; i++)
+        for (var i = 0; i < 100 && dialog.Page != UserVerificationPage.CompareEmojis; i++)
             await Task.Delay(10);
-        await Assert.That(panel.Page).IsEqualTo(UserVerificationPage.CompareEmojis);
+        await Assert.That(dialog.Page).IsEqualTo(UserVerificationPage.CompareEmojis);
 
-        await panel.ConfirmMatchCommand.ExecuteAsync(null);
+        await dialog.EmojisMatchCommand.ExecuteAsync(null);
         await Assert.That(request.Verification.Confirmed).IsTrue();
-        await Assert.That(panel.Page).IsEqualTo(UserVerificationPage.Done);
+        await Assert.That(dialog.Page).IsEqualTo(UserVerificationPage.Done);
     }
 
     [Test]

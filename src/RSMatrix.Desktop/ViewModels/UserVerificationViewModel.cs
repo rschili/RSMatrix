@@ -99,11 +99,11 @@ public sealed partial class UserVerificationBannerViewModel : ObservableObject
 }
 
 /// <summary>
-/// Non-modal right-side panel for an interactive user-to-user emoji verification, keeping chat visible and usable
-/// alongside it. Supports both initiating a new request (starting at <see cref="UserVerificationPage.Intro"/>) and
-/// continuing an accepted incoming request (starting at <see cref="UserVerificationPage.Waiting"/>).
+/// Dialog for an interactive user-to-user emoji verification. Supports both initiating a new request (starting at
+/// <see cref="UserVerificationPage.Intro"/>) and continuing an accepted incoming request (starting at
+/// <see cref="UserVerificationPage.Waiting"/>).
 /// </summary>
-public sealed partial class UserVerificationPanelViewModel : ObservableObject
+public sealed partial class UserVerificationViewModel : ObservableObject
 {
     private readonly Func<CancellationToken, Task<IEmojiVerification>> _startVerification;
     private readonly Action _close;
@@ -111,8 +111,8 @@ public sealed partial class UserVerificationPanelViewModel : ObservableObject
     private IEmojiVerification? _verification;
     private bool _closed;
 
-    /// <summary>Opens the panel on the intro step to verify <paramref name="user"/>.</summary>
-    public UserVerificationPanelViewModel(ChatUser user, Func<CancellationToken, Task<IEmojiVerification>> startVerification, Action close)
+    /// <summary>Opens the dialog on the intro step to verify <paramref name="user"/>.</summary>
+    public UserVerificationViewModel(ChatUser user, Func<CancellationToken, Task<IEmojiVerification>> startVerification, Action close)
     {
         User = user;
         _startVerification = startVerification;
@@ -121,8 +121,8 @@ public sealed partial class UserVerificationPanelViewModel : ObservableObject
         Page = UserVerificationPage.Intro;
     }
 
-    /// <summary>Opens the panel straight into the waiting step for an accepted incoming request.</summary>
-    public UserVerificationPanelViewModel(IUserVerificationRequest request, Action close)
+    /// <summary>Opens the dialog straight into the waiting step for an accepted incoming request.</summary>
+    public UserVerificationViewModel(IUserVerificationRequest request, Action close)
     {
         User = request.From;
         _startVerification = request.AcceptAsync;
@@ -182,7 +182,7 @@ public sealed partial class UserVerificationPanelViewModel : ObservableObject
     public bool IsPlainError => IsFailed && !IsMismatch;
 
     [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(StartCommand), nameof(ConfirmMatchCommand), nameof(CancelCommand))]
+    [NotifyCanExecuteChangedFor(nameof(StartCommand), nameof(EmojisMatchCommand), nameof(EmojisDoNotMatchCommand))]
     public partial bool IsBusy { get; private set; }
 
     private bool IsIdle() => !IsBusy;
@@ -214,7 +214,7 @@ public sealed partial class UserVerificationPanelViewModel : ObservableObject
     }
 
     [RelayCommand(CanExecute = nameof(IsIdle))]
-    private async Task ConfirmMatchAsync()
+    private async Task EmojisMatchAsync()
     {
         if (_verification is not { } verification)
             return;
@@ -236,9 +236,17 @@ public sealed partial class UserVerificationPanelViewModel : ObservableObject
         }
     }
 
-    /// <summary>Cancels an active verification or closes the panel.</summary>
+    /// <summary>Cancels the comparison; the other user hears that the emojis didn't match.</summary>
+    [RelayCommand(CanExecute = nameof(IsIdle))]
+    private async Task EmojisDoNotMatchAsync()
+    {
+        Close();
+        await StopAsync();
+    }
+
+    /// <summary>Esc, Cancel, and Close: closes the dialog and cancels any active verification.</summary>
     [RelayCommand]
-    public async Task CancelAsync()
+    public async Task DismissAsync()
     {
         Close();
         await StopAsync();
