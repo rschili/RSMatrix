@@ -2,6 +2,11 @@
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
+## [Unreleased]
+
+### Fixed
+- Desktop app: playing a video now only passes known video file extensions to the system launcher, falling back to the MIME type or refusing unknown formats.
+
 ## [4.0.0] - 2026-12-19
 
 ### Added

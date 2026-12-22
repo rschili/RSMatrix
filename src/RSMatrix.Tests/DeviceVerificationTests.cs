@@ -297,6 +297,7 @@ public class DeviceVerificationTests
         var acceptRequest = ReadVerificationRequest(server);
 
         var originalSend = server.Context.Send!;
+        var httpStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var httpCanceled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         server.Context.Send = async (request, token) =>
         {
@@ -304,21 +305,29 @@ public class DeviceVerificationTests
                 request.RequestUri.AbsolutePath.Contains("/sendToDevice/m.key.verification.cancel/", StringComparison.Ordinal))
             {
                 using var _ = token.Register(() => httpCanceled.TrySetResult());
+                httpStarted.TrySetResult();
                 await Task.Delay(Timeout.InfiniteTimeSpan, token);
             }
             return await originalSend(request, token);
         };
 
-        using (var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(50)))
+        using (var cts = new CancellationTokenSource())
         {
-            await Assert.ThrowsAsync<OperationCanceledException>(() => acceptRequest.AcceptAsync(cts.Token));
+            var accept = acceptRequest.AcceptAsync(cts.Token);
+            await httpStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            cts.Cancel();
+            await Assert.ThrowsAsync<OperationCanceledException>(() => accept);
         }
         await httpCanceled.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
+        httpStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         httpCanceled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        using (var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(50)))
+        using (var cts = new CancellationTokenSource())
         {
-            await Assert.ThrowsAsync<OperationCanceledException>(() => acceptRequest.DeclineAsync(cancellationToken: cts.Token));
+            var decline = acceptRequest.DeclineAsync(cancellationToken: cts.Token);
+            await httpStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            cts.Cancel();
+            await Assert.ThrowsAsync<OperationCanceledException>(() => decline);
         }
         await httpCanceled.Task.WaitAsync(TimeSpan.FromSeconds(5));
     }

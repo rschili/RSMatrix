@@ -156,8 +156,10 @@ public sealed class FileRowView : Border
         var name = System.IO.Path.GetFileName(fileName.Replace('\\', '/'));
         foreach (var invalid in System.IO.Path.GetInvalidFileNameChars())
             name = name.Replace(invalid, '_');
-        name = name.Trim().Trim('.');
-        return name.Length > 0 ? name : "download";
+        var trimmed = name.Trim();
+        while (trimmed.Length > 0 && (trimmed[0] == '.' || trimmed[^1] == '.' || char.IsWhiteSpace(trimmed[0]) || char.IsWhiteSpace(trimmed[^1])))
+            trimmed = trimmed.Trim().Trim('.');
+        return trimmed.Length > 0 ? trimmed : "download";
     }
 
     internal static string FormatSize(long bytes)

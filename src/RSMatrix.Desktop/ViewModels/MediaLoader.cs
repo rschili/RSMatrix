@@ -202,7 +202,7 @@ public sealed class MediaLoader : IDisposable
     public string? TryGetTempFile(string mxcUri, string fileName, string? mimeType)
     {
         var path = GetTempFilePath(mxcUri, fileName, mimeType);
-        return File.Exists(path) ? path : null;
+        return path != null && File.Exists(path) ? path : null;
     }
 
     /// <summary>
@@ -213,7 +213,8 @@ public sealed class MediaLoader : IDisposable
         IProgress<long> progress, CancellationToken cancellationToken)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        var targetPath = GetTempFilePath(mxcUri, fileName, mimeType);
+        var targetPath = GetTempFilePath(mxcUri, fileName, mimeType)
+            ?? throw new NotSupportedException("Unsupported video format.");
         if (File.Exists(targetPath))
             return targetPath;
 
@@ -240,19 +241,41 @@ public sealed class MediaLoader : IDisposable
         }
     }
 
-    private string GetTempFilePath(string mxcUri, string fileName, string? mimeType)
+    private string? GetTempFilePath(string mxcUri, string fileName, string? mimeType)
     {
+        var tempFileName = ToTempFileName(fileName, mimeType);
+        if (tempFileName == null)
+            return null;
         var key = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(mxcUri)))[..16];
-        return Path.Combine(_tempDirectory, key, ToTempFileName(fileName, mimeType));
+        return Path.Combine(_tempDirectory, key, tempFileName);
     }
 
-    internal static string ToTempFileName(string fileName, string? mimeType)
+    private static readonly HashSet<string> AllowedVideoExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".mp4", ".m4v", ".webm", ".mov", ".mkv", ".ogv", ".avi", ".mpeg", ".mpg", ".3gp",
+    };
+
+    /// <summary>
+    /// Returns a temp file name with a known video extension, or null when neither the sender's file name nor the MIME
+    /// type identifies a video format safe to hand to the OS launcher.
+    /// </summary>
+    internal static string? ToTempFileName(string fileName, string? mimeType)
     {
         var safeName = FileRowView.ToSafeFileName(fileName);
-        if (Path.HasExtension(safeName))
+        var extension = Path.GetExtension(safeName);
+        if (AllowedVideoExtensions.Contains(extension))
             return safeName;
-        var extension = ExtensionForMimeType(mimeType);
-        return extension != null ? safeName + extension : safeName;
+
+        var mimeExtension = ExtensionForMimeType(mimeType);
+        if (mimeExtension == null)
+            return null;
+
+        var stem = extension.Length > 0 ? Path.GetFileNameWithoutExtension(safeName) : safeName;
+        if (string.IsNullOrEmpty(stem))
+            stem = "video";
+        return stem.EndsWith(mimeExtension, StringComparison.OrdinalIgnoreCase)
+            ? stem
+            : stem + mimeExtension;
     }
 
     private static string? ExtensionForMimeType(string? mimeType)
@@ -261,12 +284,14 @@ public sealed class MediaLoader : IDisposable
         return normalized switch
         {
             "video/mp4" => ".mp4",
+            "video/x-m4v" => ".m4v",
             "video/webm" => ".webm",
             "video/quicktime" => ".mov",
             "video/x-matroska" => ".mkv",
             "video/ogg" => ".ogv",
             "video/x-msvideo" => ".avi",
             "video/mpeg" => ".mpeg",
+            "video/3gpp" => ".3gp",
             _ => null,
         };
     }

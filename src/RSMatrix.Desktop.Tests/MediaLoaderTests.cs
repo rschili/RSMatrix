@@ -232,6 +232,22 @@ public class MediaLoaderTests
         }
     }
 
+    [Test]
+    public async Task DownloadToTempAsync_RejectsUnsupportedVideoFormat_WithoutDownloading()
+    {
+        var tempDirectory = NewDirectory();
+        var session = new VideoMediaSession();
+        using var loader = new MediaLoader(session, tempDirectory: tempDirectory);
+
+        await Assert.ThrowsAsync<NotSupportedException>(() =>
+            loader.DownloadToTempAsync("mxc://example.org/evil", "holiday.mp4.exe", "application/octet-stream",
+                new Progress<long>(_ => { }), CancellationToken.None));
+
+        await Assert.That(loader.TryGetTempFile("mxc://example.org/evil", "holiday.mp4.exe", "application/octet-stream")).IsNull();
+        await Assert.That(session.StreamDownloads).IsEqualTo(0);
+        await Assert.That(Directory.Exists(tempDirectory)).IsFalse();
+    }
+
     private sealed class VideoMediaSession : TestChatSession
     {
         public int Thumbnails { get; private set; }
