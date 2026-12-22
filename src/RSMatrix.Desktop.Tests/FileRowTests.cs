@@ -12,6 +12,7 @@ public class FileRowTests
     [Arguments("..\\..\\windows\\evil.exe", "evil.exe")]
     [Arguments("/etc/passwd", "passwd")]
     [Arguments("a\0b.txt", "a_b.txt")]
+    [Arguments("payload.exe. .", "payload.exe")]
     [Arguments("..", "download")]
     [Arguments("", "download")]
     public async Task FileNames_FromOtherUsers_LoseTheirDirectories(string fileName, string expected)

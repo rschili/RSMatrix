@@ -53,7 +53,7 @@ public class VideoViewTests
     [Arguments("holiday.mov.exe", "video/mp4", "holiday.mov.mp4")]
     [Arguments("payload.bat", "video/webm", "payload.webm")]
     [Arguments("payload.desktop", "video/mp4", "payload.mp4")]
-    [Arguments("clip.mp4. .", "video/mp4", "clip.mp4")]
+    [Arguments("clip.mp4. .", null, "clip.mp4")]
     [Arguments("holiday.mp4.exe", "application/octet-stream", null)]
     [Arguments("holiday.mp4.exe", null, null)]
     [Arguments("payload.exe. .", "application/octet-stream", null)]
