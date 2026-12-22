@@ -19,7 +19,7 @@ Grew to like it so much, I decided to evolve the SDK into a full client library 
 The SDK changes needed a major rework which is why I went with version 2.0 which is quite different in shape than 1.x but still uses the same core.
 The avalonia based desktop app has become my daily driver since then, its code is completely written by AI, but I guided it very closely throughout the development process.
 
-I published an AppImage for linux and a zip for Windows. I consider Mac/Flathub next when I feel it's stable enough.
+I published an AppImage for linux and a zip for Windows, plus a package for Mac which nobody tested yet. I consider Flathub next when I feel it's stable enough.
 As of today the SDK supports the vast majority of the [Matrix Client-Server API spec version **1.19**](https://spec.matrix.org/v1.19/client-server-api/).
 
 **I am a huge advocate of simple APIs and YAGNI**, so I tried to simplify wherever I saw a chance.
