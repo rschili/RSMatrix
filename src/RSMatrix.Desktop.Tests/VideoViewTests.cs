@@ -44,12 +44,22 @@ public class VideoViewTests
     [Test]
     [Arguments("clip.mp4", "video/mp4", "clip.mp4")]
     [Arguments("clip.mkv", "video/mp4", "clip.mkv")]
+    [Arguments("clip.MP4", "application/octet-stream", "clip.MP4")]
     [Arguments("clip", "video/mp4", "clip.mp4")]
     [Arguments("clip", "video/mp4; codecs=\"avc1.42E01E\"", "clip.mp4")]
     [Arguments("clip", "video/quicktime", "clip.mov")]
     [Arguments("../../clip", "video/webm", "clip.webm")]
-    [Arguments("clip", "application/octet-stream", "clip")]
-    public async Task TempFileName_AddsExtensionFromMimeTypeOnlyWhenMissing(string fileName, string mimeType, string expected)
+    [Arguments("holiday.mp4.exe", "video/mp4", "holiday.mp4")]
+    [Arguments("holiday.mov.exe", "video/mp4", "holiday.mov.mp4")]
+    [Arguments("payload.bat", "video/webm", "payload.webm")]
+    [Arguments("payload.desktop", "video/mp4", "payload.mp4")]
+    [Arguments("clip.mp4. .", "video/mp4", "clip.mp4")]
+    [Arguments("holiday.mp4.exe", "application/octet-stream", null)]
+    [Arguments("holiday.mp4.exe", null, null)]
+    [Arguments("payload.exe. .", "application/octet-stream", null)]
+    [Arguments("clip", "application/octet-stream", null)]
+    [Arguments("clip", null, null)]
+    public async Task TempFileName_AllowsOnlyKnownVideoExtensions(string fileName, string? mimeType, string? expected)
         => await Assert.That(MediaLoader.ToTempFileName(fileName, mimeType)).IsEqualTo(expected);
 
     [Test]

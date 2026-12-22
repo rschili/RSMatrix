@@ -6,6 +6,7 @@ using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
 using RSMatrix.Desktop.Content;
+using RSMatrix.Desktop.ViewModels;
 using Path = Avalonia.Controls.Shapes.Path;
 
 namespace RSMatrix.Desktop.Controls;
@@ -202,6 +203,11 @@ public sealed class VideoView : Border
             return;
         if (MediaImageView.GetLoader(this) is not { } loader || TopLevel.GetTopLevel(this) is not { } topLevel)
             return;
+        if (MediaLoader.ToTempFileName(_video.FileName, _video.MimeType) == null)
+        {
+            ShowIdle("Unsupported video format");
+            return;
+        }
 
         using var transfer = _transfer = new CancellationTokenSource();
         _transferKind = TransferKind.Play;
@@ -226,7 +232,12 @@ public sealed class VideoView : Border
         }
         catch (Exception ex)
         {
-            failure = ex is OperationCanceledException ? "Canceled" : "Download failed";
+            failure = ex switch
+            {
+                OperationCanceledException => "Canceled",
+                NotSupportedException => "Unsupported video format",
+                _ => "Download failed",
+            };
         }
         finally
         {
