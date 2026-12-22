@@ -219,7 +219,8 @@ public class SpaceAndThreadTests
 
         chat.OpenLeaveSpace("!space:example.org");
         var dialog = chat.LeaveSpace!;
-        await Task.Delay(50);
+        await WaitUntilAsync(() => session.CheckedMemberRooms.Count == 2 &&
+            dialog.Items.Single(i => i.RoomId == "!r1:example.org").IsLastOwner);
         await Assert.That(dialog.Items.Single(i => i.RoomId == "!r1:example.org").IsLastOwner).IsTrue();
         await Assert.That(dialog.Items.Single(i => i.RoomId == "!r2:example.org").IsLastOwner).IsFalse();
 
@@ -256,7 +257,7 @@ public class SpaceAndThreadTests
         await Assert.That(room.UnreadThreadCount).IsEqualTo(1);
 
         chat.Threads.ToggleCommand.Execute(null);
-        await Task.Delay(50);
+        await WaitUntilAsync(() => chat.Threads.Items.Count == 1);
         await Assert.That(chat.Threads.IsOpen).IsTrue();
         await Assert.That(chat.Threads.Items.Count).IsEqualTo(1);
         var item = chat.Threads.Items[0];
@@ -265,7 +266,7 @@ public class SpaceAndThreadTests
         await Assert.That(item.ReplyCountText).IsEqualTo("2 replies");
 
         chat.Threads.OpenThreadCommand.Execute(item);
-        await Task.Delay(50);
+        await WaitUntilAsync(() => session.Log.Contains("mark-thread-read !room:example.org $root1"));
         await Assert.That(chat.Threads.IsOpen).IsFalse();
         await Assert.That(chat.SelectedConversation).IsTypeOf<ThreadViewModel>();
         await Assert.That(((ThreadViewModel)chat.SelectedConversation!).RootEventId).IsEqualTo("$root1");
@@ -350,8 +351,13 @@ public class SpaceAndThreadTests
             return Task.CompletedTask;
         }
 
+        public List<string> CheckedMemberRooms { get; } = [];
+
         public override Task<IReadOnlyList<ChatMember>> GetMembersAsync(string roomId, CancellationToken cancellationToken)
-            => Task.FromResult(MembersByRoom.GetValueOrDefault(roomId) ?? []);
+        {
+            CheckedMemberRooms.Add(roomId);
+            return Task.FromResult(MembersByRoom.GetValueOrDefault(roomId) ?? []);
+        }
 
         public override Task<ChatSpaceDirectoryPage> BrowseSpaceAsync(string spaceId, int? maxDepth, bool suggestedOnly, int limit,
             CancellationToken cancellationToken)
@@ -372,5 +378,12 @@ public class SpaceAndThreadTests
             Log.Add($"mark-thread-read {roomId} {threadRootId}");
             return Task.CompletedTask;
         }
+    }
+
+    private static async Task WaitUntilAsync(Func<bool> condition)
+    {
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(5);
+        while (!condition() && DateTime.UtcNow < deadline)
+            await Task.Delay(10);
     }
 }
