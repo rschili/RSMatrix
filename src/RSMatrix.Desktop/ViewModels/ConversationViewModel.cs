@@ -32,6 +32,8 @@ public abstract partial class ConversationViewModel : ObservableObject
 
     public abstract string Title { get; }
 
+    public virtual string? TitleColorUserId => null;
+
     public abstract string ComposerPlaceholder { get; }
 
     public RecentReactions RecentReactions => Chat.RecentReactions;

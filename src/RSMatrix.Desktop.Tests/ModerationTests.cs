@@ -56,6 +56,39 @@ public class ModerationTests
     }
 
     [Test]
+    public async Task Direct_Room_Colors_Follow_And_Update_The_Other_Person()
+    {
+        var alice = new ChatUser("@alice:example.org", "Alice");
+        var directWithAlice = AliceDirect with { DirectPartner = alice };
+        await using var chat = await OpenMemberListAsync(directWithAlice);
+        chat.Apply(new RoomJoined(General, null));
+        chat.Apply(new RoomJoined(DaveDirect, null));
+
+        var directRoom = chat.Rooms.Single(r => r.RoomId == directWithAlice.RoomId);
+        var generalRoom = chat.Rooms.Single(r => r.RoomId == General.RoomId);
+        var groupOrEmptyDirect = chat.Rooms.Single(r => r.RoomId == DaveDirect.RoomId);
+
+        await Assert.That(directRoom.DirectPartnerUserId).IsEqualTo(alice.UserId);
+        await Assert.That(directRoom.TitleColorUserId).IsEqualTo(alice.UserId);
+        await Assert.That(directRoom.CanSetDirectPartnerColor).IsTrue();
+        await Assert.That(directRoom.HasCustomDirectPartnerColor).IsFalse();
+        await Assert.That(generalRoom.DirectPartnerUserId).IsNull();
+        await Assert.That(generalRoom.CanSetDirectPartnerColor).IsFalse();
+        await Assert.That(groupOrEmptyDirect.DirectPartnerUserId).IsNull();
+        await Assert.That(groupOrEmptyDirect.CanSetDirectPartnerColor).IsFalse();
+
+        directRoom.SetDirectPartnerColorCommand.Execute(null);
+        chat.UserColorDialog!.ApplyCommand.Execute(null);
+        await Assert.That(directRoom.HasCustomDirectPartnerColor).IsTrue();
+        await Assert.That(Member(chat, "Alice").HasCustomColor).IsTrue();
+
+        directRoom.ResetDirectPartnerColorCommand.Execute(null);
+        await Assert.That(directRoom.HasCustomDirectPartnerColor).IsFalse();
+        await Assert.That(Member(chat, "Alice").HasCustomColor).IsFalse();
+        await Assert.That(chat.UserColors.Count).IsEqualTo(0);
+    }
+
+    [Test]
     public async Task Message_Opens_The_Direct_Chat_With_The_Member()
     {
         var session = new ModerationSession();

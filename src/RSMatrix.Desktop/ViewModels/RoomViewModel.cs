@@ -45,6 +45,8 @@ public sealed partial class RoomViewModel : ConversationViewModel
 
     public override string Title => Name;
 
+    public override string? TitleColorUserId => DirectPartnerUserId;
+
     public override string ComposerPlaceholder => IsDirect ? $"Message {Name}" : $"Message #{Name}";
 
     [ObservableProperty]
@@ -78,7 +80,32 @@ public sealed partial class RoomViewModel : ConversationViewModel
     private void ReviewEncryptionWarning() => Chat.ReviewRoomEncryptionWarnings(this);
 
     /// <summary>The other person in a 1-on-1 direct chat, when known.</summary>
-    public ChatUser? DirectPartner { get; private set; }
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DirectPartnerUserId), nameof(TitleColorUserId), nameof(CanSetDirectPartnerColor),
+        nameof(HasCustomDirectPartnerColor))]
+    public partial ChatUser? DirectPartner { get; private set; }
+
+    public string? DirectPartnerUserId => IsDirect ? DirectPartner?.UserId : null;
+
+    public bool CanSetDirectPartnerColor => IsDirect && DirectPartner != null;
+
+    public bool HasCustomDirectPartnerColor => DirectPartnerUserId is { } userId && Chat.UserColors.ContainsKey(userId);
+
+    internal void RefreshDirectPartnerColor() => OnPropertyChanged(nameof(HasCustomDirectPartnerColor));
+
+    [RelayCommand]
+    private void SetDirectPartnerColor()
+    {
+        if (IsDirect && DirectPartner is { } partner)
+            Chat.OpenUserColorDialog(partner);
+    }
+
+    [RelayCommand]
+    private void ResetDirectPartnerColor()
+    {
+        if (DirectPartnerUserId is { } userId)
+            Chat.SetUserColor(userId, null);
+    }
 
     public bool CanVerifyDirectPartner
     {
@@ -142,7 +169,8 @@ public sealed partial class RoomViewModel : ConversationViewModel
     }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(DirectChatNote))]
+    [NotifyPropertyChangedFor(nameof(DirectChatNote), nameof(DirectPartnerUserId), nameof(TitleColorUserId),
+        nameof(CanSetDirectPartnerColor), nameof(HasCustomDirectPartnerColor))]
     public partial bool IsDirect { get; private set; }
 
     [ObservableProperty]

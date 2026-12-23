@@ -1511,6 +1511,11 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             updated[userId] = color;
         UserColors = updated;
         Members.FirstOrDefault(m => m.User.UserId == userId)?.RefreshColor();
+        foreach (var room in _roomsById.Values)
+        {
+            if (room.DirectPartner?.UserId == userId)
+                room.RefreshDirectPartnerColor();
+        }
     }
 
     internal async Task SetMutedAsync(ChatUser user, bool mute)

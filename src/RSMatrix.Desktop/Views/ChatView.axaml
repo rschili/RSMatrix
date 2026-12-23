@@ -207,6 +207,8 @@
                       </MenuItem>
                       <Separator />
                       <MenuItem Header="Verify…" Command="{Binding VerifyDirectPartnerCommand}" IsVisible="{Binding CanVerifyDirectPartner}" />
+                      <MenuItem Header="Set color…" Command="{Binding SetDirectPartnerColorCommand}" IsVisible="{Binding CanSetDirectPartnerColor}" />
+                      <MenuItem Header="Reset color" Command="{Binding ResetDirectPartnerColorCommand}" IsVisible="{Binding HasCustomDirectPartnerColor}" />
                       <MenuItem Header="Invite…" Command="{Binding AskToInviteCommand}"
                                 IsVisible="{Binding !IsDirect}" IsEnabled="{Binding Permissions.Invite}" />
                       <MenuItem Header="Enable encryption…" Command="{Binding AskToEnableEncryptionCommand}"
@@ -232,7 +234,8 @@
                   <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
                     <!-- Left aligned, so the shield follows the name and the name gets trimmed first. -->
                     <Grid ColumnDefinitions="*,Auto,Auto" HorizontalAlignment="Left">
-                      <TextBlock Classes="roomName" Classes.unread="{Binding HasUnread}" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                      <TextBlock Classes="roomName" Classes.unread="{Binding HasUnread}" Text="{Binding Name}"
+                                 controls:NameColor.UserId="{Binding DirectPartnerUserId}" TextTrimming="CharacterEllipsis" />
                       <Panel Grid.Column="1" Margin="5,0,0,0" VerticalAlignment="Center" IsVisible="{Binding IsEncrypted}">
                         <Path Classes="icon encrypted" Width="12" Height="12"
                               Data="{StaticResource EncryptedIcon}" IsVisible="{Binding ShowNormalEncryptedShield}" ToolTip.Tip="End-to-end encrypted" />
@@ -312,6 +315,7 @@
           </StackPanel>
           <Grid Grid.Column="1" ColumnDefinitions="*,Auto" HorizontalAlignment="Left">
             <TextBlock Classes="title" Text="{Binding SelectedConversation.Title}" TextTrimming="CharacterEllipsis"
+                       controls:NameColor.UserId="{Binding SelectedConversation.TitleColorUserId, FallbackValue={x:Null}}"
                        Background="Transparent" controls:HoverCard.Content="{Binding SelectedConversation}" />
             <Panel Grid.Column="1" Margin="8,0,0,0" VerticalAlignment="Center"
                    IsVisible="{Binding SelectedConversation.Room.IsEncrypted, FallbackValue=False}">
