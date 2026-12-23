@@ -1377,7 +1377,7 @@ internal sealed partial class EncryptionEngine
 
     private static string DescribeWithheldCode(string code) => code switch
     {
-        UnverifiedCode => "m.unverified: the sender only shares keys with devices that their owner cross-signed",
+        UnverifiedCode => "m.unverified: the sender requires verification of this device or its owner",
         _ => code
     };
 

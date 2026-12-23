@@ -12,53 +12,8 @@
 
   <Panel Classes="dialogBackdrop">
     <Border Classes="dialog">
-      <StackPanel>
-        <StackPanel Classes="dialogContent" Spacing="14">
-          <TextBlock Classes="title" Text="{Binding Title}" />
-          <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
-            <controls:AvatarView Width="36" Height="36" VerticalAlignment="Center"
-                                 DisplayName="{Binding User.DisplayName}" ColorSeed="{Binding User.UserId}"
-                                 AvatarUrl="{Binding User.AvatarUrl}" />
-            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-              <TextBlock FontWeight="SemiBold" Text="{Binding User.DisplayName}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
-              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4" HorizontalAlignment="Left">
-                <TextBlock Classes="caption secondary" Text="{Binding User.UserId}" TextTrimming="CharacterEllipsis"
-                           TextWrapping="NoWrap" VerticalAlignment="Center" ToolTip.Tip="{Binding User.UserId}" />
-                <controls:CopyButton Grid.Column="1" Text="{Binding User.UserId}" ToolTip.Tip="Copy Matrix ID" />
-              </Grid>
-            </StackPanel>
-          </Grid>
-
-          <!-- Intro -->
-          <TextBlock Classes="secondary" IsVisible="{Binding IsIntro}" Text="{Binding IntroText}" />
-
-          <!-- Waiting -->
-          <StackPanel Spacing="10" IsVisible="{Binding IsWaiting}">
-            <TextBlock Classes="secondary" Text="{Binding WaitingText}" />
-            <ProgressBar Classes="thin" />
-          </StackPanel>
-
-          <!-- Compare emojis -->
-          <StackPanel Spacing="14" IsVisible="{Binding IsComparingEmojis}">
-            <TextBlock Classes="secondary" Text="{Binding CompareText}" />
-            <ItemsControl Classes="verificationEmojis" ItemsSource="{Binding Emojis}" />
-            <StackPanel Spacing="10" IsVisible="{Binding IsBusy}">
-              <TextBlock Classes="secondary" Text="{Binding WaitingAfterConfirmText}" />
-              <ProgressBar Classes="thin" />
-            </StackPanel>
-          </StackPanel>
-
-          <!-- Done -->
-          <TextBlock IsVisible="{Binding IsDone}" Text="{Binding DoneText}" />
-
-          <!-- Failed -->
-          <StackPanel Spacing="10" IsVisible="{Binding IsFailed}">
-            <controls:NoteView IsWarning="True" Text="{Binding ErrorText}" IsVisible="{Binding IsMismatchWarning}" />
-            <TextBlock Classes="error" Text="{Binding ErrorText}" IsVisible="{Binding IsPlainError}" />
-          </StackPanel>
-        </StackPanel>
-
-        <Border Classes="dialogButtons">
+      <DockPanel>
+        <Border DockPanel.Dock="Bottom" Classes="dialogButtons">
           <Panel>
             <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right" IsVisible="{Binding IsIntro}">
               <Button Classes="wide" Content="Cancel" Command="{Binding DismissCommand}" ToolTip.Tip="Esc" />
@@ -76,7 +31,54 @@
                     IsVisible="{Binding IsFailed}" />
           </Panel>
         </Border>
-      </StackPanel>
+
+        <ScrollViewer>
+          <StackPanel Classes="dialogContent" Spacing="14">
+            <TextBlock Classes="title" Text="{Binding Title}" />
+            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+              <controls:AvatarView Width="36" Height="36" VerticalAlignment="Center"
+                                   DisplayName="{Binding User.DisplayName}" ColorSeed="{Binding User.UserId}"
+                                   AvatarUrl="{Binding User.AvatarUrl}" />
+              <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                <TextBlock FontWeight="SemiBold" Text="{Binding User.DisplayName}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4" HorizontalAlignment="Left">
+                  <TextBlock Classes="caption secondary" Text="{Binding User.UserId}" TextTrimming="CharacterEllipsis"
+                             TextWrapping="NoWrap" VerticalAlignment="Center" ToolTip.Tip="{Binding User.UserId}" />
+                  <controls:CopyButton Grid.Column="1" Text="{Binding User.UserId}" ToolTip.Tip="Copy Matrix ID" />
+                </Grid>
+              </StackPanel>
+            </Grid>
+
+            <!-- Intro -->
+            <TextBlock Classes="secondary" IsVisible="{Binding IsIntro}" Text="{Binding IntroText}" />
+
+            <!-- Waiting -->
+            <StackPanel Spacing="10" IsVisible="{Binding IsWaiting}">
+              <TextBlock Classes="secondary" Text="{Binding WaitingText}" />
+              <ProgressBar Classes="thin" />
+            </StackPanel>
+
+            <!-- Compare emojis -->
+            <StackPanel Spacing="14" IsVisible="{Binding IsComparingEmojis}">
+              <TextBlock Classes="secondary" Text="{Binding CompareText}" />
+              <ItemsControl Classes="verificationEmojis" ItemsSource="{Binding Emojis}" />
+              <StackPanel Spacing="10" IsVisible="{Binding IsBusy}">
+                <TextBlock Classes="secondary" Text="{Binding WaitingAfterConfirmText}" />
+                <ProgressBar Classes="thin" />
+              </StackPanel>
+            </StackPanel>
+
+            <!-- Done -->
+            <TextBlock IsVisible="{Binding IsDone}" Text="{Binding DoneText}" />
+
+            <!-- Failed -->
+            <StackPanel Spacing="10" IsVisible="{Binding IsFailed}">
+              <controls:NoteView IsWarning="True" Text="{Binding ErrorText}" IsVisible="{Binding IsMismatchWarning}" />
+              <TextBlock Classes="error" Text="{Binding ErrorText}" IsVisible="{Binding IsPlainError}" />
+            </StackPanel>
+          </StackPanel>
+        </ScrollViewer>
+      </DockPanel>
     </Border>
   </Panel>
 </UserControl>

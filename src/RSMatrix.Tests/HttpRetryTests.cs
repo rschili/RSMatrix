@@ -150,6 +150,7 @@ public class HttpRetryTests
     }
 
     [Test]
+    [NotInParallel] // Other tests can delay the simulated reads past the idle timeout.
     public async Task Upload_MayTakeLongerThanTheTimeout_WhileDataFlows()
     {
         using var handler = new Handler(async (request, token) =>

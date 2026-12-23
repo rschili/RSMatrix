@@ -11,7 +11,9 @@
           <Button Classes="wide accent" HorizontalAlignment="Right"
                   Content="Done" Command="{Binding CloseCommand}" />
         </Border>
-        <views:RecoveryKeyPanel Classes="dialogContent" RecoveryKey="{Binding RecoveryKey}" />
+        <ScrollViewer>
+          <views:RecoveryKeyPanel Classes="dialogContent" RecoveryKey="{Binding RecoveryKey}" />
+        </ScrollViewer>
       </DockPanel>
     </Border>
   </Panel>

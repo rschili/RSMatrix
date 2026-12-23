@@ -550,7 +550,7 @@ public class EncryptionEngineTests
 
         var issue = ClientIssueTests.ReadAll(fixture.Context.Client).Single();
         await Assert.That(issue.Message.Contains("withheld the key")).IsTrue();
-        await Assert.That(issue.Message.Contains("m.unverified")).IsTrue();
+        await Assert.That(issue.Message).Contains("m.unverified").And.Contains("this device or its owner");
         await Assert.That(issue.Message.Contains("SetUpEncryptionAsync")).IsEqualTo(!hasIdentity);
     }
 
