@@ -30,9 +30,29 @@ public class ModerationTests
 
         await Assert.That((Member(chat, "Dave").CanIgnore, Member(chat, "Dave").CanKick, Member(chat, "Dave").CanBan)).IsEqualTo((true, true, true));
         await Assert.That((Member(chat, "Alice").CanKick, Member(chat, "Alice").CanBan)).IsEqualTo((false, false));
-        await Assert.That(Member(chat, "Me").HasMenu).IsFalse();
+        await Assert.That(Member(chat, "Me").CanIgnore).IsFalse();
         await Assert.That(Member(chat, "Frank").KickText).IsEqualTo("Cancel invite…");
         await Assert.That(Member(chat, "Dave").CanMessage).IsTrue();
+    }
+
+    [Test]
+    public async Task Member_Colors_Apply_Only_On_Confirmation_And_Can_Be_Reset()
+    {
+        await using var chat = await OpenMemberListAsync(General);
+        var member = Member(chat, "Me");
+        member.SetColorCommand.Execute(null);
+        chat.UserColorDialog!.Close();
+        await Assert.That(member.HasCustomColor).IsFalse();
+
+        member.SetColorCommand.Execute(null);
+        chat.UserColorDialog!.ApplyCommand.Execute(null);
+        await Assert.That(chat.UserColorDialog).IsNull();
+        await Assert.That(member.HasCustomColor).IsTrue();
+        await Assert.That(Member(chat, "Dave").HasCustomColor).IsFalse();
+
+        member.ResetColorCommand.Execute(null);
+        await Assert.That(member.HasCustomColor).IsFalse();
+        await Assert.That(chat.UserColors.Count).IsEqualTo(0);
     }
 
     [Test]
@@ -67,7 +87,7 @@ public class ModerationTests
 
         var own = chat.GetOwnCard();
         await Assert.That(own.User).IsEqualTo(chat.CurrentUser);
-        await Assert.That(own.HasMenu).IsFalse();
+        await Assert.That(own.HasCardActions).IsFalse();
     }
 
     [Test]

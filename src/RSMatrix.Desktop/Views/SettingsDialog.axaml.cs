@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -9,6 +10,8 @@ namespace RSMatrix.Desktop.Views;
 /// <summary>Esc cancels.</summary>
 public partial class SettingsDialog : UserControl
 {
+    private SettingsViewModel? _attachedSettings;
+
     public SettingsDialog()
     {
         InitializeComponent();
@@ -17,8 +20,33 @@ public partial class SettingsDialog : UserControl
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
+        if (DataContext is SettingsViewModel settings)
+        {
+            _attachedSettings = settings;
+            settings.PropertyChanged += OnSettingsPropertyChanged;
+            PreviewTheme(settings);
+        }
         Dispatcher.UIThread.Post(() => Focus());
     }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        if (_attachedSettings is { } settings)
+            settings.PropertyChanged -= OnSettingsPropertyChanged;
+        _attachedSettings = null;
+        AppThemes.EndPreview();
+        base.OnDetachedFromVisualTree(e);
+    }
+
+    private void OnSettingsPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (sender is SettingsViewModel settings
+            && (e.PropertyName is nameof(SettingsViewModel.WhenSystemIsLight) or nameof(SettingsViewModel.WhenSystemIsDark)))
+            PreviewTheme(settings);
+    }
+
+    private static void PreviewTheme(SettingsViewModel settings)
+        => AppThemes.Preview(settings.WhenSystemIsLight.Value, settings.WhenSystemIsDark.Value);
 
     protected override void OnKeyDown(KeyEventArgs e)
     {

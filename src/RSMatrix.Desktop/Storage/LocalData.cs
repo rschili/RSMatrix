@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace RSMatrix.Desktop.Storage;
 
@@ -38,6 +39,7 @@ public sealed class LocalData
         {
         }
         settings ??= new();
+        settings.UserColors ??= [];
         settings.Appearance = settings.Appearance?.Normalized() ?? new();
         settings.Presence = settings.Presence?.Normalized() ?? new();
         settings.Filters = settings.Filters?.Normalized() ?? new();
@@ -82,6 +84,9 @@ public sealed class AppSettings
     public string? LastRoomId { get; set; }
 
     public AppearanceSettings Appearance { get; set; } = new();
+
+    [JsonConverter(typeof(UserColorsConverter))]
+    public Dictionary<string, string> UserColors { get; set; } = [];
 
     public PresenceSettings Presence { get; set; } = new();
 

@@ -10,7 +10,20 @@ public sealed record AppearanceSettings
 
     public static IReadOnlyList<double> FontSizes { get; } = [10, 11, 12, 13, 14, 15, 16, 17, 18, 20, 22, 24];
 
-    public ThemePreference Theme { get; init; } = ThemePreference.System;
+    public AppTheme WhenSystemIsLight { get; init; } = AppTheme.Light;
+
+    public AppTheme WhenSystemIsDark { get; init; } = AppTheme.WarmGrey;
+
+    // Older settings have one choice for both system modes.
+    [JsonInclude]
+    internal AppTheme Theme
+    {
+        init
+        {
+            if (value is AppTheme.Light or AppTheme.Dark)
+                WhenSystemIsLight = WhenSystemIsDark = value;
+        }
+    }
 
     public MessageLayout MessageLayout { get; init; } = MessageLayout.Comfortable;
 
@@ -27,19 +40,24 @@ public sealed record AppearanceSettings
     /// <summary>Replaces values the app can't use, for example from a damaged file or another app version, with defaults.</summary>
     public AppearanceSettings Normalized() => this with
     {
-        Theme = Enum.IsDefined(Theme) ? Theme : ThemePreference.System,
+        WhenSystemIsLight = ValidTheme(WhenSystemIsLight) ? WhenSystemIsLight : AppTheme.Light,
+        WhenSystemIsDark = ValidTheme(WhenSystemIsDark) ? WhenSystemIsDark : AppTheme.WarmGrey,
         MessageLayout = Enum.IsDefined(MessageLayout) ? MessageLayout : MessageLayout.Comfortable,
         FontFamily = string.IsNullOrWhiteSpace(FontFamily) ? DefaultFontFamily : FontFamily,
         FontSize = FontSizes.Contains(FontSize) ? FontSize : DefaultFontSize,
     };
+
+    private static bool ValidTheme(AppTheme theme) => theme != AppTheme.Unspecified && Enum.IsDefined(theme);
 }
 
-[JsonConverter(typeof(LenientEnumConverter<ThemePreference>))]
-public enum ThemePreference
+[JsonConverter(typeof(LenientEnumConverter<AppTheme>))]
+public enum AppTheme
 {
-    System,
-    Light,
+    Unspecified,
     Dark,
+    WarmGrey,
+    LightGrey,
+    Light,
 }
 
 [JsonConverter(typeof(LenientEnumConverter<MessageLayout>))]

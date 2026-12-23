@@ -20,8 +20,80 @@
     </ResourceDictionary>
   </UserControl.Resources>
 
+  <UserControl.Styles>
+    <Style Selector="ListBox.themes">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="ItemsPanel">
+        <ItemsPanelTemplate>
+          <StackPanel Orientation="Horizontal" Spacing="10" />
+        </ItemsPanelTemplate>
+      </Setter>
+      <Setter Property="ItemTemplate">
+        <DataTemplate x:DataType="vm:ThemeOption">
+          <ThemeVariantScope Width="100" Height="72" ToolTip.Tip="{Binding Label}" RequestedThemeVariant="{Binding PreviewVariant}">
+            <Border Background="{DynamicResource WindowBackgroundBrush}" CornerRadius="6" ClipToBounds="True">
+              <Grid ColumnDefinitions="26,*" RowDefinitions="*,18">
+                <StackPanel Grid.RowSpan="2" Background="{DynamicResource SidebarBackgroundBrush}" Spacing="5">
+                  <Border Width="15" Height="3" Margin="0,10,0,0" CornerRadius="2" Background="{DynamicResource TextSecondaryBrush}" />
+                  <Border Width="15" Height="3" CornerRadius="2" Background="{DynamicResource TextSecondaryBrush}" />
+                  <Border Width="15" Height="3" CornerRadius="2" Background="{DynamicResource TextSecondaryBrush}" />
+                </StackPanel>
+                <Grid Grid.Column="1" Margin="6,8" ColumnDefinitions="Auto,*" RowDefinitions="*,*" ColumnSpacing="5" RowSpacing="5">
+                  <Ellipse Width="10" Height="10" Fill="{DynamicResource MentionForegroundBrush}" />
+                  <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center" HorizontalAlignment="Left">
+                    <Border Width="20" Height="3" HorizontalAlignment="Left" CornerRadius="2" Background="{DynamicResource TextPrimaryBrush}" />
+                    <Border Width="38" Height="2" CornerRadius="2" Background="{DynamicResource TextSecondaryBrush}" />
+                  </StackPanel>
+                  <Ellipse Grid.Row="1" Width="10" Height="10" Fill="{DynamicResource WarningBrush}" />
+                  <StackPanel Grid.Row="1" Grid.Column="1" Spacing="3" VerticalAlignment="Center" HorizontalAlignment="Left">
+                    <Border Width="20" Height="3" HorizontalAlignment="Left" CornerRadius="2" Background="{DynamicResource TextPrimaryBrush}" />
+                    <Border Width="30" Height="2" CornerRadius="2" Background="{DynamicResource TextSecondaryBrush}" />
+                  </StackPanel>
+                </Grid>
+                <Border Grid.Row="1" Grid.Column="1" Margin="6,0,6,6" CornerRadius="3" Background="{DynamicResource ComposerBackgroundBrush}" />
+              </Grid>
+            </Border>
+          </ThemeVariantScope>
+        </DataTemplate>
+      </Setter>
+    </Style>
+    <Style Selector="ListBox.themes ListBoxItem">
+      <Setter Property="AutomationProperties.Name" Value="{Binding Label, DataType=vm:ThemeOption}" />
+      <Setter Property="Template">
+        <ControlTemplate>
+          <Panel Margin="0,6,6,0">
+            <Border Name="Tile" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="2" CornerRadius="10" Padding="3">
+              <ContentPresenter Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}" />
+            </Border>
+            <Border Width="20" Height="20" CornerRadius="10" HorizontalAlignment="Right" VerticalAlignment="Top"
+                    Margin="0,-5,-5,0" Background="{DynamicResource AccentFillColorDefaultBrush}" IsVisible="{TemplateBinding IsSelected}">
+              <Path Width="11" Height="11" Stretch="Uniform" StrokeThickness="2" StrokeLineCap="Round"
+                    Stroke="{DynamicResource TextOnAccentFillColorPrimaryBrush}" Data="{StaticResource CheckIcon}" />
+            </Border>
+          </Panel>
+        </ControlTemplate>
+      </Setter>
+    </Style>
+    <Style Selector="ListBox.themes ListBoxItem:pointerover /template/ Border#Tile">
+      <Setter Property="BorderBrush" Value="{DynamicResource TextTertiaryBrush}" />
+    </Style>
+    <Style Selector="ListBox.themes ListBoxItem:selected /template/ Border#Tile">
+      <Setter Property="BorderBrush" Value="{DynamicResource AccentFillColorDefaultBrush}" />
+    </Style>
+    <Style Selector="Border.activeThemeBadge">
+      <Setter Property="Background" Value="{DynamicResource MentionBackgroundBrush}" />
+      <Setter Property="CornerRadius" Value="12" />
+      <Setter Property="Padding" Value="10,3" />
+    </Style>
+    <Style Selector="Border.activeThemeBadge TextBlock">
+      <Setter Property="Foreground" Value="{DynamicResource MentionForegroundBrush}" />
+      <Setter Property="FontSize" Value="{DynamicResource FontSizeCompact}" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+  </UserControl.Styles>
+
   <Panel Classes="dialogBackdrop">
-    <!-- Fills the window up to 760 by 500, so switching pages keeps its size. -->
     <Border Classes="dialog settingsDialog">
       <DockPanel>
         <Border DockPanel.Dock="Bottom" Classes="dialogButtons">
@@ -50,16 +122,31 @@
           <ScrollViewer>
             <StackPanel Classes="settingsPage">
               <TextBlock Classes="title" Text="Appearance" />
-              <StackPanel Spacing="6">
-                <TextBlock Text="Theme" />
-                <ComboBox Width="240" ItemsSource="{Binding Themes}" SelectedItem="{Binding Theme}">
-                  <ComboBox.ItemTemplate>
-                    <DataTemplate x:DataType="vm:ThemeOption">
-                      <TextBlock Text="{Binding Label}" />
-                    </DataTemplate>
-                  </ComboBox.ItemTemplate>
-                </ComboBox>
+              <StackPanel Spacing="8">
+                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                  <TextBlock Text="When the system is light" VerticalAlignment="Center" />
+                  <Border Grid.Column="1" HorizontalAlignment="Left" Classes="activeThemeBadge" IsVisible="{DynamicResource IsSystemLight}">
+                    <TextBlock Text="Active now" />
+                  </Border>
+                </Grid>
+                <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left">
+                  <ListBox Classes="themes" ItemsSource="{Binding Themes}" SelectedItem="{Binding WhenSystemIsLight}"
+                           SelectionMode="AlwaysSelected" AutomationProperties.Name="When the system is light" />
+                </Viewbox>
               </StackPanel>
+              <StackPanel Spacing="8">
+                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                  <TextBlock Text="When the system is dark" VerticalAlignment="Center" />
+                  <Border Grid.Column="1" HorizontalAlignment="Left" Classes="activeThemeBadge" IsVisible="{DynamicResource IsSystemDark}">
+                    <TextBlock Text="Active now" />
+                  </Border>
+                </Grid>
+                <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left">
+                  <ListBox Classes="themes" ItemsSource="{Binding Themes}" SelectedItem="{Binding WhenSystemIsDark}"
+                           SelectionMode="AlwaysSelected" AutomationProperties.Name="When the system is dark" />
+                </Viewbox>
+              </StackPanel>
+              <TextBlock Classes="secondary" Text="Choose the same theme twice to always use it." TextWrapping="Wrap" />
               <StackPanel Spacing="6">
                 <TextBlock Text="Message layout" />
                 <StackPanel Orientation="Horizontal" Spacing="16">

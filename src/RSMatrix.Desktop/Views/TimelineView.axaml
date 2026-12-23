@@ -151,7 +151,7 @@
           </Panel>
           <Grid Grid.Row="1" Grid.Column="1" Width="{DynamicResource ClassicNameWidth}" Margin="0,2,10,0" ColumnDefinitions="*,Auto" ColumnSpacing="4">
             <TextBlock FontWeight="SemiBold" TextAlignment="Right" TextTrimming="CharacterEllipsis" VerticalAlignment="Top"
-                       Foreground="{Binding Sender.UserId, Converter={x:Static controls:AvatarView.ColorBrushConverter}}"
+                       controls:NameColor.AvatarUserId="{Binding Sender.UserId}"
                        Text="{Binding Sender.DisplayName}" controls:HoverCard.Content="{Binding Sender}" />
             <Button Grid.Column="1" Classes="shieldIcon" VerticalAlignment="Top" Margin="0,1,0,0"
                     IsVisible="{Binding ShowSenderEncryptionWarning}"
@@ -171,7 +171,7 @@
                   controls:HoverCard.Content="{Binding ReplyTo}" controls:HoverCard.OpensOnClick="False">
             <TextBlock Classes="caption secondary" TextTrimming="CharacterEllipsis">
               <Run Text="↳" />
-              <Run FontWeight="SemiBold" Text="{Binding ReplyToName}" />
+              <Run FontWeight="SemiBold" Text="{Binding ReplyToName}" controls:NameColor.UserId="{Binding ReplyTo.Sender.UserId}" />
               <Run Text="{Binding ReplyToPreview}" />
             </TextBlock>
           </Button>
@@ -202,7 +202,7 @@
                                        controls:HoverCard.Content="{Binding Sender}" />
               <StackPanel Grid.Column="1" Spacing="2">
                 <StackPanel Orientation="Horizontal" Spacing="6">
-                  <TextBlock FontWeight="SemiBold" Text="{Binding Sender.DisplayName}" controls:HoverCard.Content="{Binding Sender}" VerticalAlignment="Center" />
+                  <TextBlock FontWeight="SemiBold" Text="{Binding Sender.DisplayName}" controls:NameColor.UserId="{Binding Sender.UserId}" controls:HoverCard.Content="{Binding Sender}" VerticalAlignment="Center" />
                   <Button Classes="shieldIcon" IsVisible="{Binding ShowSenderEncryptionWarning}"
                           Command="{Binding $parent[views:TimelineView].((vm:ConversationViewModel)DataContext).ReviewSenderEncryptionCommand}"
                           CommandParameter="{Binding}" ToolTip.Tip="{Binding SenderEncryptionWarningToolTip}">
@@ -264,7 +264,7 @@
                           CommandParameter="{Binding}"
                           controls:HoverCard.Content="{Binding ReplyTo}" controls:HoverCard.OpensOnClick="False">
                     <TextBlock Classes="caption secondary" TextTrimming="CharacterEllipsis">
-                      <Run FontWeight="SemiBold" Text="{Binding ReplyToName}" />
+                      <Run FontWeight="SemiBold" Text="{Binding ReplyToName}" controls:NameColor.UserId="{Binding ReplyTo.Sender.UserId}" />
                       <Run Text="{Binding ReplyToPreview}" />
                     </TextBlock>
                   </Button>
@@ -277,7 +277,7 @@
                              IsVisible="{Binding !IsGroupStart}" Text="{Binding TimeText}" ToolTip.Tip="{Binding FullTimeText}" />
                   <StackPanel Grid.Row="1" Grid.Column="1" Spacing="2">
                     <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding IsGroupStart}">
-                      <TextBlock FontWeight="SemiBold" Text="{Binding Sender.DisplayName}" controls:HoverCard.Content="{Binding Sender}" VerticalAlignment="Center" />
+                      <TextBlock FontWeight="SemiBold" Text="{Binding Sender.DisplayName}" controls:NameColor.UserId="{Binding Sender.UserId}" controls:HoverCard.Content="{Binding Sender}" VerticalAlignment="Center" />
                       <Button Classes="shieldIcon" IsVisible="{Binding ShowSenderEncryptionWarning}"
                               Command="{Binding $parent[views:TimelineView].((vm:ConversationViewModel)DataContext).ReviewSenderEncryptionCommand}"
                               CommandParameter="{Binding}" ToolTip.Tip="{Binding SenderEncryptionWarningToolTip}">

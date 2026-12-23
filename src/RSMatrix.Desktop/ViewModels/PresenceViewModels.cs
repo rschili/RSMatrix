@@ -284,12 +284,20 @@ public sealed partial class MemberViewModel(ChatMember member, Func<DateTimeOffs
 
     public bool CanBan => _member.CanBan && room is { IsDirect: false };
 
-    public bool HasMenu => CanMessage || CanVerify || CanMute || CanIgnore || CanKick || CanBan || HasEncryptionNotice;
+    public bool HasCustomColor => chat?.UserColors.ContainsKey(User.UserId) == true;
+
+    internal void RefreshColor() => OnPropertyChanged(nameof(HasCustomColor));
+
+    [RelayCommand]
+    private void SetColor() => chat?.OpenUserColorDialog(User);
+
+    [RelayCommand]
+    private void ResetColor() => chat?.SetUserColor(User.UserId, null);
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsVerified), nameof(ShowVerifiedShield), nameof(EncryptionNotice), nameof(HasEncryptionNotice),
         nameof(ShowEncryptionShield), nameof(IsSevereEncryptionNotice), nameof(EncryptionNoticeMessage), nameof(CanVerify),
-        nameof(HasCardActions), nameof(HasMenu))]
+        nameof(HasCardActions))]
     public partial ChatUserEncryption? Encryption { get; set; } = member.Encryption ?? chat?.GetUserEncryption(member.User.UserId);
 
     public bool IsVerified => Encryption is { IsVerified: true, Notice: null };

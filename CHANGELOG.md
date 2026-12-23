@@ -4,6 +4,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+- Desktop app: Warm Grey and Light Grey themes.
+- Desktop app: set a name color from the member list. Colors stored on local device.
+
 ### Fixed
 - Desktop app: playing a video now only passes known video file extensions to the system launcher, falling back to the MIME type or refusing unknown formats.
 

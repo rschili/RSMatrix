@@ -107,6 +107,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             PlaySound = settings.PlaySound,
             OpenRoomsAtFirstUnread = settings.OpenRoomsAtFirstUnread,
             IsMemberListOpen = settings.IsMemberListOpen,
+            UserColors = settings.UserColors,
             RoomListWidth = settings.RoomListWidth,
             RoomIdToOpenAtStart = settings.LastRoomId,
         };
@@ -199,6 +200,12 @@ public sealed partial class MainWindowViewModel : ObservableObject
         if (e.PropertyName == nameof(ChatViewModel.WindowTitle))
         {
             OnPropertyChanged(nameof(WindowTitle));
+        }
+        else if (e.PropertyName == nameof(ChatViewModel.UserColors) && sender is ChatViewModel updated)
+        {
+            var settings = _localData.LoadSettings();
+            settings.UserColors = updated.UserColors;
+            _localData.SaveSettings(settings);
         }
         else if (e.PropertyName == nameof(ChatViewModel.IsMemberListOpen) && sender is ChatViewModel chat)
         {

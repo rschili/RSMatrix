@@ -14,7 +14,7 @@
         </Panel>
         <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
           <Grid ColumnDefinitions="*,Auto" ColumnSpacing="5" HorizontalAlignment="Left">
-            <TextBlock FontWeight="SemiBold" Text="{Binding User.DisplayName}" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
+            <TextBlock FontWeight="SemiBold" Text="{Binding User.DisplayName}" controls:NameColor.UserId="{Binding User.UserId}" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
             <Path Grid.Column="1" Classes="icon encrypted" Width="14" Height="14" VerticalAlignment="Center" Data="{StaticResource EncryptedIcon}"
                   IsVisible="{Binding ShowVerifiedShield}" ToolTip.Tip="Verified" />
           </Grid>

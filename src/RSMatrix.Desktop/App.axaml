@@ -47,6 +47,9 @@
     <DataTemplate DataType="vm:DeviceVerificationRequestViewModel">
       <views:DeviceVerificationRequestDialog />
     </DataTemplate>
+    <DataTemplate DataType="vm:UserColorViewModel">
+      <views:UserColorDialog />
+    </DataTemplate>
     <DataTemplate DataType="vm:UserVerificationViewModel">
       <views:UserVerificationDialog />
     </DataTemplate>
@@ -102,6 +105,7 @@
 
   <Application.Styles>
     <Fluent2Theme />
+    <StyleInclude Source="avares://Avalonia.Controls.ColorPicker/Themes/Fluent2.axaml" />
     <StyleInclude Source="/Styles/AppStyles.axaml" />
   </Application.Styles>
 </Application>

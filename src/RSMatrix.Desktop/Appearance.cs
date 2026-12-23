@@ -1,6 +1,5 @@
 using Avalonia;
 using Avalonia.Media;
-using Avalonia.Styling;
 using RSMatrix.Desktop.Storage;
 
 namespace RSMatrix.Desktop;
@@ -36,12 +35,7 @@ internal static class Appearance
 
     public static void Apply(Application application, AppearanceSettings appearance)
     {
-        application.RequestedThemeVariant = appearance.Theme switch
-        {
-            ThemePreference.Light => ThemeVariant.Light,
-            ThemePreference.Dark => ThemeVariant.Dark,
-            _ => ThemeVariant.Default,
-        };
+        AppThemes.Apply(appearance);
 
         var resources = application.Resources;
         resources["ContentControlThemeFontFamily"] = ToFontFamily(appearance.FontFamily);

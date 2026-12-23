@@ -16,7 +16,14 @@ public class SettingsTests
             var settings = localData.LoadSettings();
             await Assert.That(settings.Appearance).IsEqualTo(new AppearanceSettings());
 
-            settings.Appearance = new AppearanceSettings { Theme = ThemePreference.Dark, FontFamily = "Hack", FontSize = 16, ShowRoomIcons = false };
+            settings.Appearance = new AppearanceSettings
+            {
+                WhenSystemIsLight = AppTheme.Dark,
+                WhenSystemIsDark = AppTheme.Dark,
+                FontFamily = "Hack",
+                FontSize = 16,
+                ShowRoomIcons = false,
+            };
             localData.SaveSettings(settings);
 
             await Assert.That(File.ReadAllText(Path.Combine(directory, "settings.json"))).Contains("\"Dark\"");
@@ -50,6 +57,27 @@ public class SettingsTests
             new AppearanceSettings { FontFamily = "Hack", ShowRoomPreviews = false, MessageLayout = MessageLayout.Classic }, 0,
             PlaySound: false, OpenRoomsAtFirstUnread: true, Filters: new MessageFilterSettings()));
         await Assert.That(settings.IsComfortableLayout).IsFalse();
+    }
+
+    [Test]
+    public async Task Theme_Selections_Are_Independent_And_Saved()
+    {
+        var results = new List<SettingsDialogResult?>();
+        var settings = new SettingsViewModel(new AppearanceSettings(), 5, playSound: true, openRoomsAtFirstUnread: false,
+            ["Inter"], results.Add);
+
+        await Assert.That(settings.WhenSystemIsLight.Value).IsEqualTo(AppTheme.Light);
+        await Assert.That(settings.WhenSystemIsDark.Value).IsEqualTo(AppTheme.WarmGrey);
+
+        settings.WhenSystemIsLight = settings.Themes.Single(t => t.Value == AppTheme.Dark);
+        settings.WhenSystemIsDark = settings.Themes.Single(t => t.Value == AppTheme.LightGrey);
+        settings.SaveCommand.Execute(null);
+
+        await Assert.That(results.Single()!.Appearance).IsEqualTo(new AppearanceSettings
+        {
+            WhenSystemIsLight = AppTheme.Dark,
+            WhenSystemIsDark = AppTheme.LightGrey,
+        });
     }
 
     [Test]

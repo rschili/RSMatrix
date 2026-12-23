@@ -401,13 +401,6 @@ public partial class ChatView : UserControl
         ApplyRoomListWidth();
     }
 
-    /// <summary>The own entry in the member list has nothing to offer.</summary>
-    private void OnMemberMenuOpening(object? sender, CancelEventArgs e)
-    {
-        if (sender is ContextMenu { DataContext: MemberViewModel { HasMenu: false } })
-            e.Cancel = true;
-    }
-
     internal void FocusOnWindowActivated(IInputElement? previousFocus)
     {
         if (FindTopDialog() is { } dialog)

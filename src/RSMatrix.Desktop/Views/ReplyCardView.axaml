@@ -14,7 +14,7 @@
           <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
             <TextBlock FontWeight="SemiBold" Text="{Binding Message.Sender.DisplayName}" MaxWidth="200"
                        TextTrimming="CharacterEllipsis"
-                       Foreground="{Binding Message.Sender.UserId, Converter={x:Static controls:AvatarView.ColorBrushConverter}}" />
+                       controls:NameColor.AvatarUserId="{Binding Message.Sender.UserId}" />
             <TextBlock Classes="caption tertiary" VerticalAlignment="Center"
                        Text="{Binding TimeText}" ToolTip.Tip="{Binding Message.FullTimeText}" />
           </StackPanel>

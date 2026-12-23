@@ -1485,6 +1485,34 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         }
     }
 
+    [ObservableProperty]
+    public partial Dictionary<string, string> UserColors { get; internal set; } = [];
+
+    [ObservableProperty]
+    public partial UserColorViewModel? UserColorDialog { get; private set; }
+
+    internal void OpenUserColorDialog(ChatUser user)
+    {
+        UserColorDialog = new UserColorViewModel(user.DisplayName, UserColors.GetValueOrDefault(user.UserId),
+            AppThemes.Saved, color => SetUserColor(user.UserId, color),
+            () =>
+            {
+                UserColorDialog = null;
+                RequestComposerFocus();
+            });
+    }
+
+    internal void SetUserColor(string userId, string? color)
+    {
+        var updated = new Dictionary<string, string>(UserColors);
+        if (color == null)
+            updated.Remove(userId);
+        else
+            updated[userId] = color;
+        UserColors = updated;
+        Members.FirstOrDefault(m => m.User.UserId == userId)?.RefreshColor();
+    }
+
     internal async Task SetMutedAsync(ChatUser user, bool mute)
     {
         try

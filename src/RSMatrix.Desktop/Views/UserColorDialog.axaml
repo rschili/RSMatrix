@@ -1,0 +1,104 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:RSMatrix.Desktop.ViewModels"
+             x:Class="RSMatrix.Desktop.Views.UserColorDialog"
+             x:DataType="vm:UserColorViewModel" Focusable="True">
+  <UserControl.Styles>
+    <Style Selector="Button.colorSwatch">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="Cursor" Value="Hand" />
+    </Style>
+    <Style Selector="Button.colorSwatch:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="Transparent" />
+    </Style>
+    <Style Selector="Border.colorSwatchRing">
+      <Setter Property="Width" Value="40" />
+      <Setter Property="Height" Value="40" />
+      <Setter Property="CornerRadius" Value="20" />
+      <Setter Property="BorderBrush" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="2" />
+      <Setter Property="Padding" Value="2" />
+    </Style>
+    <Style Selector="Border.colorSwatchRing.selected">
+      <Setter Property="BorderBrush" Value="{DynamicResource AccentFillColorDefaultBrush}" />
+    </Style>
+  </UserControl.Styles>
+
+  <Panel Classes="dialogBackdrop">
+    <Border Classes="dialog" Width="460">
+      <DockPanel>
+        <Border DockPanel.Dock="Bottom" Classes="dialogButtons">
+          <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+            <Button Classes="wide" Content="Cancel" Command="{Binding CloseCommand}" ToolTip.Tip="Esc" />
+            <Button Classes="wide accent" Content="Apply" Command="{Binding ApplyCommand}" />
+          </StackPanel>
+        </Border>
+
+        <ScrollViewer>
+          <StackPanel Margin="20,16,20,18" Spacing="16">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+              <TextBlock Classes="title" Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
+              <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" IsVisible="{Binding HasLowContrastWarning}"
+                          ToolTip.Tip="This name may be hard to read. Try adjusting the brightness under Custom color.">
+                <Path Classes="icon" Data="{StaticResource WarningIcon}" Stroke="{DynamicResource WarningBrush}" />
+                <TextBlock Classes="caption" Text="Low contrast" Foreground="{DynamicResource WarningBrush}" VerticalAlignment="Center" />
+              </StackPanel>
+            </Grid>
+
+            <ItemsControl ItemsSource="{Binding Previews}">
+              <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                  <UniformGrid Rows="1" />
+                </ItemsPanelTemplate>
+              </ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:ThemeOption">
+                  <ThemeVariantScope RequestedThemeVariant="{Binding PreviewVariant}" Margin="4,0">
+                    <Border Background="{DynamicResource WindowBackgroundBrush}" CornerRadius="6" Padding="14"
+                            BorderBrush="{DynamicResource DividerBrush}" BorderThickness="1">
+                      <StackPanel Spacing="6">
+                        <TextBlock Classes="secondary" Text="{Binding Label}" />
+                        <TextBlock Classes="title" TextTrimming="CharacterEllipsis"
+                                   Text="{Binding $parent[ItemsControl].((vm:UserColorViewModel)DataContext).DisplayName}"
+                                   Foreground="{Binding $parent[ItemsControl].((vm:UserColorViewModel)DataContext).SelectedBrush}" />
+                      </StackPanel>
+                    </Border>
+                  </ThemeVariantScope>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+
+            <ItemsControl ItemsSource="{Binding Swatches}" HorizontalAlignment="Center">
+              <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                  <StackPanel Orientation="Horizontal" Spacing="8" />
+                </ItemsPanelTemplate>
+              </ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:UserColorSwatch">
+                  <Button Classes="colorSwatch" AutomationProperties.Name="{Binding Hex}" ToolTip.Tip="{Binding Hex}"
+                          Command="{Binding $parent[ItemsControl].((vm:UserColorViewModel)DataContext).SelectColorCommand}"
+                          CommandParameter="{Binding}">
+                    <Border Classes="colorSwatchRing" Classes.selected="{Binding IsSelected}">
+                      <Border Background="{Binding Brush}" CornerRadius="16">
+                        <Path Classes="icon" Data="{StaticResource CheckIcon}" Stroke="White"
+                              IsVisible="{Binding IsSelected}" />
+                      </Border>
+                    </Border>
+                  </Button>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+
+            <Expander Header="Custom color" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center">
+              <ColorView Color="{Binding SelectedColor, Mode=TwoWay}" IsAlphaEnabled="False" IsAlphaVisible="False"
+                         IsColorPaletteVisible="False" IsAccentColorsVisible="False" IsColorPreviewVisible="False" />
+            </Expander>
+          </StackPanel>
+        </ScrollViewer>
+      </DockPanel>
+    </Border>
+  </Panel>
+</UserControl>

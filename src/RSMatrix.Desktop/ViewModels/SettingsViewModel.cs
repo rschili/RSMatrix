@@ -1,12 +1,13 @@
 using System.Collections.ObjectModel;
 using Avalonia.Media;
+using Avalonia.Styling;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using RSMatrix.Desktop.Storage;
 
 namespace RSMatrix.Desktop.ViewModels;
 
-/// <summary>The settings dialog. Changes apply only when the user saves them.</summary>
+/// <summary>The settings dialog. Theme changes preview while it is open.</summary>
 public sealed partial class SettingsViewModel : ObservableObject
 {
     private readonly Action<SettingsDialogResult?> _onClosed;
@@ -20,7 +21,8 @@ public sealed partial class SettingsViewModel : ObservableObject
         OpenRoomsAtFirstUnread = openRoomsAtFirstUnread;
         IdleTime = IdleTimes.FirstOrDefault(t => t.Minutes == idleMinutes) ?? IdleTimes.First(t => t.Minutes == PresenceSettings.DefaultIdleMinutes);
         FontFamilies = fontFamilies.Contains(appearance.FontFamily) ? fontFamilies : [.. fontFamilies, appearance.FontFamily];
-        Theme = Themes.FirstOrDefault(t => t.Value == appearance.Theme) ?? Themes[0];
+        WhenSystemIsLight = Themes.Single(t => t.Value == appearance.WhenSystemIsLight);
+        WhenSystemIsDark = Themes.Single(t => t.Value == appearance.WhenSystemIsDark);
         MessageLayout = appearance.MessageLayout;
         FontFamily = appearance.FontFamily;
         FontSize = appearance.FontSize;
@@ -33,12 +35,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         FilterRules.CollectionChanged += (_, _) => OnPropertyChanged(nameof(HasNoFilterRules));
     }
 
-    public IReadOnlyList<ThemeOption> Themes { get; } =
-    [
-        new(ThemePreference.System, "Same as the system"),
-        new(ThemePreference.Light, "Light"),
-        new(ThemePreference.Dark, "Dark"),
-    ];
+    public IReadOnlyList<ThemeOption> Themes => ThemeOption.All;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsComfortableLayout), nameof(IsClassicLayout))]
@@ -70,7 +67,10 @@ public sealed partial class SettingsViewModel : ObservableObject
     public IReadOnlyList<double> FontSizes => AppearanceSettings.FontSizes;
 
     [ObservableProperty]
-    public partial ThemeOption Theme { get; set; }
+    public partial ThemeOption WhenSystemIsLight { get; set; }
+
+    [ObservableProperty]
+    public partial ThemeOption WhenSystemIsDark { get; set; }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(PreviewFontFamily))]
@@ -178,7 +178,8 @@ public sealed partial class SettingsViewModel : ObservableObject
     [RelayCommand]
     private void Save() => _onClosed(new SettingsDialogResult(new AppearanceSettings
     {
-        Theme = Theme.Value,
+        WhenSystemIsLight = WhenSystemIsLight.Value,
+        WhenSystemIsDark = WhenSystemIsDark.Value,
         MessageLayout = MessageLayout,
         FontFamily = FontFamily,
         FontSize = FontSize,
@@ -194,7 +195,19 @@ public sealed partial class SettingsViewModel : ObservableObject
     private void Cancel() => _onClosed(null);
 }
 
-public sealed record ThemeOption(ThemePreference Value, string Label);
+public sealed record ThemeOption(AppTheme Value, string Label)
+{
+    public static IReadOnlyList<ThemeOption> All { get; } =
+    [
+        new(AppTheme.Dark, "Dark"),
+        new(AppTheme.WarmGrey, "Warm Grey"),
+        new(AppTheme.LightGrey, "Light Grey"),
+        new(AppTheme.Light, "Light"),
+    ];
+
+    // A distinct variant makes the scope refresh resources even when previewing the current theme.
+    public ThemeVariant PreviewVariant { get; } = new($"{Value}Preview", AppThemes.Variant(Value));
+}
 
 public sealed record IdleTimeOption(int Minutes, string Label);
 

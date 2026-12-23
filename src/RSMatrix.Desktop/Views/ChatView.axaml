@@ -6,6 +6,7 @@
              xmlns:chat="using:RSMatrix.Desktop.Chat"
              x:Class="RSMatrix.Desktop.Views.ChatView"
              x:DataType="vm:ChatViewModel"
+             controls:NameColor.Overrides="{Binding UserColors}"
              controls:MediaImageView.Loader="{Binding Media}">
   <UserControl.Styles>
     <!-- Narrow windows keep their width for the timeline: no member list, wherever it was left open. -->
@@ -109,7 +110,7 @@
             </Panel>
             <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
               <Grid ColumnDefinitions="*,Auto" HorizontalAlignment="Left">
-                <TextBlock Text="{Binding CurrentUser.DisplayName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" HorizontalAlignment="Left"
+                <TextBlock Text="{Binding CurrentUser.DisplayName}" controls:NameColor.UserId="{Binding CurrentUser.UserId}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" HorizontalAlignment="Left"
                            controls:HoverCard.Content="{Binding}" controls:HoverCard.PlacementMode="TopEdgeAlignedLeft" />
                 <Button Grid.Column="1" Classes="shieldIcon" Margin="4,0,0,0" IsVisible="{Binding HasKeyBackupWarning}"
                         Command="{Binding OpenDevicesSettingsCommand}"
@@ -375,7 +376,7 @@
                                 <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
                                   <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                     <TextBlock FontWeight="SemiBold" Text="{Binding Sender.DisplayName}" TextTrimming="CharacterEllipsis"
-                                               Foreground="{Binding Sender.UserId, Converter={x:Static controls:AvatarView.ColorBrushConverter}}" />
+                                               controls:NameColor.AvatarUserId="{Binding Sender.UserId}" />
                                     <TextBlock Classes="caption tertiary" VerticalAlignment="Center"
                                                Text="{Binding TimeText}" ToolTip.Tip="{Binding FullTimeText}" />
                                   </StackPanel>
@@ -454,7 +455,7 @@
                                 <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
                                   <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                     <TextBlock FontWeight="SemiBold" Text="{Binding Sender.DisplayName}" TextTrimming="CharacterEllipsis"
-                                               Foreground="{Binding Sender.UserId, Converter={x:Static controls:AvatarView.ColorBrushConverter}}" />
+                                               controls:NameColor.AvatarUserId="{Binding Sender.UserId}" />
                                     <TextBlock Classes="caption tertiary" VerticalAlignment="Center"
                                                Text="{Binding TimeText}" ToolTip.Tip="{Binding FullTimeText}" />
                                   </StackPanel>
@@ -611,7 +612,7 @@
               <Path Classes="icon" Width="13" Height="13" Data="{StaticResource ReplyIcon}" VerticalAlignment="Center" />
               <TextBlock Grid.Column="1" Classes="caption secondary" VerticalAlignment="Center" TextTrimming="CharacterEllipsis">
                 <Run Text="Replying to" />
-                <Run FontWeight="SemiBold" Text="{Binding SelectedConversation.ReplyingTo.Sender.DisplayName}" />
+                <Run FontWeight="SemiBold" Text="{Binding SelectedConversation.ReplyingTo.Sender.DisplayName}" controls:NameColor.UserId="{Binding SelectedConversation.ReplyingTo.Sender.UserId}" />
                 <Run Text="{Binding SelectedConversation.ReplyingTo.PreviewText}" />
               </TextBlock>
               <Button Grid.Column="2" Classes="icon" Padding="4" Command="{Binding SelectedConversation.CancelReplyCommand}"
@@ -695,7 +696,7 @@
                                            DisplayName="{Binding Sender.DisplayName}" ColorSeed="{Binding Sender.UserId}" AvatarUrl="{Binding Sender.AvatarUrl}" />
                       <StackPanel Grid.Column="1" Spacing="2">
                         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                          <TextBlock FontWeight="SemiBold" Text="{Binding Sender.DisplayName}" TextTrimming="CharacterEllipsis" />
+                          <TextBlock FontWeight="SemiBold" Text="{Binding Sender.DisplayName}" controls:NameColor.UserId="{Binding Sender.UserId}" TextTrimming="CharacterEllipsis" />
                           <TextBlock Grid.Column="1" Classes="caption tertiary" VerticalAlignment="Center"
                                      Text="{Binding TimeText}" ToolTip.Tip="{Binding FullTimeText}" />
                         </Grid>
@@ -737,10 +738,12 @@
                 <DataTemplate x:DataType="vm:MemberViewModel">
                   <Border Classes="memberRow" controls:HoverCard.Content="{Binding User}" controls:HoverCard.PlacementMode="LeftEdgeAlignedTop">
                     <Border.ContextMenu>
-                      <ContextMenu Opening="OnMemberMenuOpening">
+                      <ContextMenu>
                         <MenuItem Header="Review encryption warning…" Command="{Binding ReviewEncryptionNoticeCommand}" IsVisible="{Binding HasEncryptionNotice}" />
                         <MenuItem Header="Verify…" Command="{Binding VerifyCommand}" IsVisible="{Binding CanVerify}" />
                         <MenuItem Header="Direct message" Command="{Binding MessageCommand}" IsVisible="{Binding CanMessage}" />
+                        <MenuItem Header="Set color…" Command="{Binding SetColorCommand}" />
+                        <MenuItem Header="Reset color" Command="{Binding ResetColorCommand}" IsVisible="{Binding HasCustomColor}" />
                         <MenuItem Header="{Binding MuteText}" Command="{Binding ToggleMuteCommand}" IsVisible="{Binding CanMute}" />
                         <MenuItem Header="{Binding IgnoreText}" Command="{Binding ToggleIgnoreCommand}" IsVisible="{Binding CanIgnore}" />
                         <MenuItem Header="{Binding KickText}" Command="{Binding AskToKickCommand}" IsVisible="{Binding CanKick}" />
@@ -756,7 +759,7 @@
                       </Panel>
                       <StackPanel Grid.Column="1" VerticalAlignment="Center">
                         <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4">
-                          <TextBlock Text="{Binding User.DisplayName}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                          <TextBlock Text="{Binding User.DisplayName}" controls:NameColor.UserId="{Binding User.UserId}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                           <Panel Grid.Column="1" VerticalAlignment="Center" IsVisible="{Binding ShowEncryptionShield}">
                             <Path Classes="icon encrypted" Width="13" Height="13" Data="{StaticResource EncryptedIcon}"
                                   IsVisible="{Binding ShowVerifiedShield}" ToolTip.Tip="Verified" />
@@ -811,6 +814,7 @@
       <ContentControl Content="{Binding ServerInfo}" />
       <ContentControl Content="{Binding MessageSource}" />
       <ContentControl Content="{Binding DeviceVerificationRequest}" />
+      <ContentControl Content="{Binding UserColorDialog}" />
       <ContentControl Content="{Binding UserVerification}" />
       <ContentControl Content="{Binding RecoveryKey}" />
       <ContentControl Content="{Binding ChangePassword}" />

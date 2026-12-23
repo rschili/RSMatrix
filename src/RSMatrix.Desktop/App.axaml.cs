@@ -16,6 +16,7 @@ public sealed class App : Application
     public override void Initialize()
     {
         AvaloniaXamlLoader.Load(this);
+        AppThemes.Initialize(this);
         Appearance.Apply(this, new AppearanceSettings());
     }
 

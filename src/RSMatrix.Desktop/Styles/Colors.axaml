@@ -1,7 +1,16 @@
 <ResourceDictionary xmlns="https://github.com/avaloniaui"
+                    xmlns:app="using:RSMatrix.Desktop"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
   <!-- App brush names mapped to Fluent 2's theme resources, plus the few chat-specific colors Fluent 2 doesn't define. -->
   <ResourceDictionary.ThemeDictionaries>
+    <ResourceDictionary x:Key="{x:Static app:AppThemes.WarmGrey}">
+      <SolidColorBrush x:Key="WindowBackgroundBrush" Color="#323031" />
+      <SolidColorBrush x:Key="SidebarBackgroundBrush" Color="#2C2A2B" />
+    </ResourceDictionary>
+    <ResourceDictionary x:Key="{x:Static app:AppThemes.LightGrey}">
+      <SolidColorBrush x:Key="WindowBackgroundBrush" Color="#EAE8E6" />
+      <SolidColorBrush x:Key="SidebarBackgroundBrush" Color="#DFDDDB" />
+    </ResourceDictionary>
     <ResourceDictionary x:Key="Light">
       <StaticResource x:Key="WindowBackgroundBrush" ResourceKey="SolidBackgroundFillColorBaseBrush" />
       <StaticResource x:Key="SidebarBackgroundBrush" ResourceKey="SolidBackgroundFillColorSecondaryBrush" />
