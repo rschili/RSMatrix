@@ -261,7 +261,7 @@ public sealed class MediaLoader : IDisposable
     /// </summary>
     internal static string? ToTempFileName(string fileName, string? mimeType)
     {
-        var safeName = FileRowView.ToSafeFileName(fileName);
+        var safeName = MediaSaving.ToSafeFileName(fileName);
         var extension = Path.GetExtension(safeName);
         if (AllowedVideoExtensions.Contains(extension))
             return safeName;

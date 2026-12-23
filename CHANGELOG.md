@@ -2,7 +2,7 @@
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
-## [Unreleased]
+## [4.1.0] - 2026-12-23
 
 ### Added
 - Desktop app: Warm Grey and Light Grey themes.
@@ -10,6 +10,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 - Desktop app: playing a video now only passes known video file extensions to the system launcher, falling back to the MIME type or refusing unknown formats.
+- SDK: encrypted rooms are remembered across restarts, so a server can't make the client send plaintext by leaving out the room's encryption state.
+- SDK: a request that times out no longer ends the session or makes login fail.
+- SDK: uploads can take longer than 100 seconds as long as data keeps flowing.
+- SDK: the issue about a device that can't read our messages now says when changed encryption keys are the reason.
 
 ## [4.0.0] - 2026-12-19
 

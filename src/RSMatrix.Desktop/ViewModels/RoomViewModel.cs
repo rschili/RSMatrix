@@ -225,7 +225,7 @@ public sealed partial class RoomViewModel : ConversationViewModel
         }
         catch (Exception ex)
         {
-            Chat.ReportIssue($"The message could not be pinned: {ex.Message}", this);
+            Chat.ReportIssue($"Couldn't pin the message: {ex.Message}", this);
         }
     }
 
@@ -240,7 +240,7 @@ public sealed partial class RoomViewModel : ConversationViewModel
         }
         catch (Exception ex)
         {
-            Chat.ReportIssue($"The message could not be unpinned: {ex.Message}", this);
+            Chat.ReportIssue($"Couldn't unpin the message: {ex.Message}", this);
         }
     }
 
@@ -703,7 +703,7 @@ public sealed partial class RoomViewModel : ConversationViewModel
         }
         catch (Exception ex)
         {
-            Chat.ReportIssue($"The message could not be loaded: {ex.Message}", this);
+            Chat.ReportIssue($"Couldn't load the message: {ex.Message}", this);
             return;
         }
         if (request != _jumpRequest)

@@ -1115,7 +1115,11 @@ public sealed class MatrixClient : IAsyncDisposable
             session, password, recoveryKey, optionalUpdates));
 
     private static HttpClient CreateHttpClient()
-        => new(new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(2) });
+        => new(new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(2) })
+        {
+            // HttpClientHelper applies HttpClientParameters.RequestTimeout.
+            Timeout = Timeout.InfiniteTimeSpan
+        };
 
     private static async Task<MatrixClient> StartAsync(HttpClient httpClient, Func<TimeSpan, CancellationToken, Task> retryDelayAsync,
         ILogger? logger, CancellationToken cancellationToken,
@@ -1591,7 +1595,7 @@ public sealed class MatrixClient : IAsyncDisposable
 
     internal Room GetOrAddRoom(MatrixId id)
     {
-        return KnownRooms.GetOrAdd(id.Full, (_) => new Room(id, this));
+        return KnownRooms.GetOrAdd(id.Full, (_) => new Room(id, this) { HasEncryptionState = Encryption?.WasEncrypted(id) == true });
     }
 
     internal bool IsRoomEncrypted(MatrixId id)

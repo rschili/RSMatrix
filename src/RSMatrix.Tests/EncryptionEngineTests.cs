@@ -670,6 +670,42 @@ public class EncryptionEngineTests
     }
 
     [Test]
+    public async Task EncryptedRoom_StaysEncryptedAfterRestart_WhenTheServerOmitsItsEncryption()
+    {
+        using var fixture = await EncryptedRoomFixture.StartAsync();
+
+        using var resumed = await fixture.ReopenAsync("resumed", omitRoomEncryption: true);
+
+        var room = resumed.Room();
+        await Assert.That(room.Encryption).IsNull();
+        await Assert.That(room.IsEncrypted).IsTrue();
+        await Assert.ThrowsAsync<NotSupportedException>(() => room.SendMessageAsync("secret"));
+        await Assert.That(resumed.Requests.Any(r => r.Path.Contains("/send/"))).IsFalse();
+        await Assert.That(resumed.Room("!plain:example.org").IsEncrypted).IsFalse();
+    }
+
+    [Test]
+    public async Task TimeoutWhileQueryingKeys_DoesNotStopTheSync()
+    {
+        using var fixture = await EncryptedRoomFixture.StartAsync();
+        await fixture.Context.Room().SendMessageAsync("first");
+        var respond = fixture.Context.Send!;
+        var timeouts = 0;
+        fixture.Context.Send = (request, token) =>
+        {
+            if (!request.RequestUri!.AbsolutePath.EndsWith("/keys/query"))
+                return respond(request, token);
+            timeouts++;
+            throw new TaskCanceledException("The request timed out.");
+        };
+
+        await fixture.Context.Process("""{"next_batch":"slow","device_lists":{"changed":["@alice:example.org"]}}""");
+
+        await Assert.That(timeouts).IsGreaterThan(0);
+        await Assert.That(fixture.Context.Client.EncryptionState).IsEqualTo(EncryptionState.Operational);
+    }
+
+    [Test]
     public async Task VerifiedUserChangedIdentity_WithholdsRoomKeys_UntilAccepted()
     {
         using var fixture = await EncryptedRoomFixture.StartAsync();
@@ -697,6 +733,11 @@ public class EncryptionEngineTests
         await fixture.Context.Room().SendMessageAsync("secret while unapproved");
         await Assert.That(fixture.Context.Requests.Count(r => r.Path.Contains("/sendToDevice/m.room.encrypted/"))).IsEqualTo(roomKeySharesBefore);
         await Assert.That(fixture.Context.Requests.Count(r => r.Path.Contains("/sendToDevice/m.room_key.withheld/"))).IsEqualTo(withheldBefore + 1);
+        var issue = ClientIssueTests.ReadAll(fixture.Context.Client).Single();
+        await Assert.That(issue.Kind).IsEqualTo(ClientIssueKind.RoomKeyNotShared);
+        await Assert.That(issue.Message).Contains("encryption keys changed");
+        await Assert.That(fixture.Context.Requests.Last(r => r.Path.Contains("/sendToDevice/m.room_key.withheld/")).Body)
+            .Contains("before their encryption keys changed");
 
         // Accepting drops Alice to unverified and resumes sharing room keys on the next message.
         await alice.AcceptEncryptionChangeAsync();
@@ -1150,12 +1191,17 @@ public class EncryptionEngineTests
             AliceIdentityKey = CryptoPrimitives.ToBase64(account.IdentityKey);
         }
 
-        public async Task<MatrixTestContext> ReopenAsync(string nextBatch, string? lastSyncToken = null)
+        public async Task<MatrixTestContext> ReopenAsync(string nextBatch, string? lastSyncToken = null, bool omitRoomEncryption = false)
         {
             var context = new MatrixTestContext();
             context.Send = (request, _) => Task.FromResult(Respond(request, context.Requests[^1].Body));
             var store = EncryptionStore.Open(_directory, BotUser, "BOT");
             context.Client.Encryption = await EncryptionEngine.StartAsync(store, context.Client, GivenRecoveryKey, lastSyncToken);
+            if (omitRoomEncryption)
+            {
+                await context.Process("""{"next_batch":"NEXT","rooms":{"join":{"!room:example.org":{}}}}""".Replace("NEXT", nextBatch));
+                return context;
+            }
             await context.Process($$"""
                 {"next_batch":"{{nextBatch}}","rooms":{"join":{"!room:example.org":{"state":{"events":[
                   {"type":"m.room.encryption","state_key":"","sender":"@alice:example.org","event_id":"$enc",

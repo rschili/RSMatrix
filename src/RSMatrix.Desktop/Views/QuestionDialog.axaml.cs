@@ -6,7 +6,7 @@ using RSMatrix.Desktop.ViewModels;
 
 namespace RSMatrix.Desktop.Views;
 
-/// <summary>Shows a <see cref="QuestionViewModel"/>. Enter picks the accent choice, Esc the first one.</summary>
+/// <summary>Shows a <see cref="QuestionViewModel"/>. Enter picks its <see cref="QuestionViewModel.EnterChoice"/>, Esc the first choice.</summary>
 public partial class QuestionDialog : UserControl
 {
     public QuestionDialog()
@@ -44,7 +44,7 @@ public partial class QuestionDialog : UserControl
         var choice = e.Key switch
         {
             Key.Escape => question.Choices[0],
-            Key.Enter => question.Choices.FirstOrDefault(c => c.IsAccent),
+            Key.Enter => question.EnterChoice,
             _ => null,
         };
         if (choice == null)

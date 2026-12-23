@@ -121,7 +121,7 @@ public sealed partial class DeviceSecurityViewModel : ObservableObject
     /// <summary>Sets up encryption on the first page; runs right away and again when the user retries.</summary>
     [RelayCommand(CanExecute = nameof(IsIdle))]
     private Task SetUpAsync() => RunAsync(async () => ShowRecoveryKey(await _session.SetUpEncryptionAsync(CancellationToken.None)),
-        "Encryption couldn't be set up");
+        "Couldn't set up encryption");
 
     private bool CanVerify() => !IsBusy && !string.IsNullOrWhiteSpace(EnteredRecoveryKey);
 
@@ -138,7 +138,7 @@ public sealed partial class DeviceSecurityViewModel : ObservableObject
             return;
         }
         _close();
-    }, "This device couldn't be verified");
+    }, "Couldn't verify this device");
 
     /// <summary>Asks the other devices, waits for one to accept and shows the emojis.</summary>
     [RelayCommand(CanExecute = nameof(IsIdle))]
@@ -195,7 +195,7 @@ public sealed partial class DeviceSecurityViewModel : ObservableObject
         catch (Exception ex)
         {
             await StopEmojiVerificationAsync();
-            ShowVerifyPage($"This device couldn't be verified: {ex.Message}");
+            ShowVerifyPage($"Couldn't verify this device: {ex.Message}");
             return;
         }
         finally
@@ -291,7 +291,7 @@ public sealed partial class DeviceSecurityViewModel : ObservableObject
                 var recoveryKey = await _session.ResetEncryptionAsync(Password, CancellationToken.None);
                 Password = "";
                 ShowRecoveryKey(recoveryKey);
-            }, "Encryption couldn't be reset");
+            }, "Couldn't reset encryption");
             return;
         }
 
@@ -320,7 +320,7 @@ public sealed partial class DeviceSecurityViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            ErrorText = $"Encryption couldn't be reset: {ex.Message}";
+            ErrorText = $"Couldn't reset encryption: {ex.Message}";
         }
         finally
         {
@@ -333,8 +333,6 @@ public sealed partial class DeviceSecurityViewModel : ObservableObject
 
     [RelayCommand]
     private void Continue() => _close();
-
-    public void ShowError(string message) => ErrorText = message;
 
     private bool IsIdle() => !IsBusy;
 

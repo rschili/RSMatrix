@@ -161,6 +161,8 @@ internal sealed class SyncResponseHandler(MatrixClient client)
         }
 
         UpdateKnockedRooms(response.Rooms, updates);
+        if (client.Encryption != null)
+            await client.Encryption.RememberEncryptedRoomsAsync(client.KnownRooms.Values).ConfigureAwait(false);
         if (!_hasSynced)
             await LoadPendingKnockRequestsAsync(knockCandidates, cancellationToken).ConfigureAwait(false);
         AddJoinRequests(knockCandidates, updates);

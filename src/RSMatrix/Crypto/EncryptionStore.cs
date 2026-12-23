@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Collections.Immutable;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -44,6 +45,8 @@ internal sealed class EncryptionStoreData
     public Dictionary<string, TrackedUserDevices> TrackedUsers { get; init; } = [];
     /// <summary>Ed25519 signing keys pinned per device (<c>userId|deviceId</c>), persisted so a changed device key is rejected across restarts.</summary>
     public Dictionary<string, string> PinnedSigningKeys { get; init; } = [];
+    /// <summary>IDs of all rooms we saw encrypted. They stay encrypted, even if the server stops saying so.</summary>
+    public ImmutableHashSet<string> EncryptedRooms { get; set; } = [];
 }
 
 /// <summary>Persisted device list and cross-signing identity for one tracked user.</summary>

@@ -53,7 +53,7 @@ public class EditAndDeleteTests
 
         await Assert.That(mine.Body).IsEqualTo("Hello");
         await Assert.That(mine.IsEdited).IsFalse();
-        await Assert.That(room.Issue).IsEqualTo("The message could not be edited: Refused.");
+        await Assert.That(room.Issue).IsEqualTo("Couldn't edit the message: Refused.");
     }
 
     [Test]
@@ -128,7 +128,7 @@ public class EditAndDeleteTests
 
         await Assert.That(mine.IsDeleted).IsFalse();
         await Assert.That(mine.Body).IsEqualTo("Hello");
-        await Assert.That(room.Issue).IsEqualTo("The message could not be deleted: Refused.");
+        await Assert.That(room.Issue).IsEqualTo("Couldn't delete the message: Refused.");
     }
 
     [Test]

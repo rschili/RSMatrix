@@ -282,7 +282,7 @@ internal static class OAuthHelper
         };
         request.Headers.Accept.Add(new System.Net.Http.Headers.MediaTypeWithQualityHeaderValue(MediaTypeNames.Application.Json));
 
-        using var response = await http.HttpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        using var response = await HttpClientHelper.SendOnceAsync(http, request, cancellationToken).ConfigureAwait(false);
         var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)
             throw CreateOAuthException("Dynamic client registration failed", response.StatusCode, body);
@@ -380,7 +380,7 @@ internal static class OAuthHelper
         };
         request.Headers.Accept.Add(new System.Net.Http.Headers.MediaTypeWithQualityHeaderValue(MediaTypeNames.Application.Json));
 
-        using var response = await http.HttpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        using var response = await HttpClientHelper.SendOnceAsync(http, request, cancellationToken).ConfigureAwait(false);
         var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)
             throw CreateOAuthException("Device authorization request failed", response.StatusCode, body);
@@ -424,16 +424,11 @@ internal static class OAuthHelper
             HttpResponseMessage response;
             try
             {
-                response = await http.HttpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
+                response = await HttpClientHelper.SendOnceAsync(http, request, cancellationToken).ConfigureAwait(false);
             }
             catch (HttpRequestException ex)
             {
                 http.Logger.LogWarning(ex, "Transient network error while polling OAuth device token; will retry.");
-                continue;
-            }
-            catch (TaskCanceledException ex) when (!cancellationToken.IsCancellationRequested)
-            {
-                http.Logger.LogWarning(ex, "HTTP timeout while polling OAuth device token; will retry.");
                 continue;
             }
 
@@ -488,7 +483,7 @@ internal static class OAuthHelper
         };
         request.Headers.Accept.Add(new System.Net.Http.Headers.MediaTypeWithQualityHeaderValue(MediaTypeNames.Application.Json));
 
-        using var response = await http.HttpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        using var response = await HttpClientHelper.SendOnceAsync(http, request, cancellationToken).ConfigureAwait(false);
         var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
         if (response.IsSuccessStatusCode)
         {
@@ -545,7 +540,7 @@ internal static class OAuthHelper
             Content = new FormUrlEncodedContent(form),
         };
 
-        using var response = await http.HttpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        using var response = await HttpClientHelper.SendOnceAsync(http, request, cancellationToken).ConfigureAwait(false);
         if (response.IsSuccessStatusCode)
             return;
 
@@ -620,7 +615,7 @@ internal static class OAuthHelper
         };
         request.Headers.Accept.Add(new System.Net.Http.Headers.MediaTypeWithQualityHeaderValue(MediaTypeNames.Application.Json));
 
-        using var response = await http.HttpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        using var response = await HttpClientHelper.SendOnceAsync(http, request, cancellationToken).ConfigureAwait(false);
         var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)
             throw CreateOAuthException(context, response.StatusCode, body);

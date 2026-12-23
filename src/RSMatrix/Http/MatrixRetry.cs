@@ -15,7 +15,6 @@ internal static class MatrixRetry
         {
             MatrixResponseException response => response.IsTransient,
             HttpRequestException http => http.StatusCode == null || IsTransientStatus(http.StatusCode),
-            OperationCanceledException => true, // HTTP timeout, not caller cancellation
             _ => false
         };
     }

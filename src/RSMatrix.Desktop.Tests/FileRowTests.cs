@@ -16,7 +16,7 @@ public class FileRowTests
     [Arguments("..", "download")]
     [Arguments("", "download")]
     public async Task FileNames_FromOtherUsers_LoseTheirDirectories(string fileName, string expected)
-        => await Assert.That(FileRowView.ToSafeFileName(fileName)).IsEqualTo(expected);
+        => await Assert.That(MediaSaving.ToSafeFileName(fileName)).IsEqualTo(expected);
 
     [Test]
     [Arguments(1L, "1 byte")]

@@ -210,7 +210,7 @@ public sealed partial class RoomPreviewViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            ErrorText = $"Cancelling the request failed: {ex.Message}";
+            ErrorText = $"Canceling the request failed: {ex.Message}";
         }
         finally
         {

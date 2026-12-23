@@ -311,7 +311,7 @@ internal sealed class TimelineEventReader(MatrixClient client)
         if (client.ReportsMessages && !IsAnnotation(e))
         {
             client.ReportIssue(ClientIssueKind.DecryptionFailed,
-                $"Could not decrypt event {e.EventId} from {e.Sender} in room {room.RoomId.Full}: {failure}.",
+                $"Could not decrypt event {e.EventId} from {e.Sender}: {failure}.",
                 room, e.Sender, e.EventId);
         }
         return null;

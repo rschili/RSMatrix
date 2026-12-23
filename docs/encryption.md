@@ -21,6 +21,7 @@ Encrypted rooms only work between devices verified with the account's encryption
 - `NoStore`: no store directory, no encryption (we have to store the keys somewhere).
 - `AccountNotSetUp`: the account has no encryption keys yet. `SetUpEncryptionAsync()` creates them along with a server-side key backup and returns the generated recovery key.
 - `DeviceNotVerified`: the account has keys, but this device isn't verified with them.
+- `IdentityChanged`: this device was verified, but the account's keys on the server were replaced. If you did that on another device, verify this one again. If not, reset encryption.
 - `Operational`: encrypted rooms work.
 
 ## Key backup and recovery keys
@@ -61,7 +62,7 @@ await client.VerifyWithRecoveryKeyAsync(recoveryKey);
 Or from another verified device of the account, like Element, by comparing emojis:
 
 ```cs
-await using DeviceVerification verification = await client.RequestDeviceVerificationAsync(cancellationToken);
+await using EmojiVerification verification = await client.RequestDeviceVerificationAsync(cancellationToken);
 IReadOnlyList<VerificationEmoji> emojis = await verification.GetEmojisAsync(cancellationToken);
 // Show the emojis; if the user says they match the other device's:
 await verification.ConfirmAsync(cancellationToken);
@@ -72,7 +73,7 @@ await verification.ConfirmAsync(cancellationToken);
 ```cs
 case Request { Value: DeviceVerificationRequest request }:
     // request.DeviceId, request.DeviceName; request.Expired fires when the question goes away unanswered
-    await using (DeviceVerification verification = await request.AcceptAsync(cancellationToken))
+    await using (EmojiVerification verification = await request.AcceptAsync(cancellationToken))
     {
         IReadOnlyList<VerificationEmoji> emojis = await verification.GetEmojisAsync(cancellationToken);
         // Show the emojis; if the user says they match the other device's:
@@ -81,12 +82,25 @@ case Request { Value: DeviceVerificationRequest request }:
     break;
 ```
 
+## Verifying other users
+
+Comparing emojis with someone else confirms that their encryption keys really belong to them. It works like verifying a device:
+
+```cs
+await using EmojiVerification verification = await client.VerifyUserAsync(user.UserId, cancellationToken);
+```
+
+Their requests arrive as `UserVerificationRequest` in `client.Updates`. `user.IsVerified` tells whether someone is verified.
+
+When someone's keys change, `user.EncryptionNotice` describes it and `client.Updates` reports `UserEncryptionChanged`. If the user was verified before, their devices can't read our new messages until you verify them again or call `user.AcceptEncryptionChangeAsync()`.
+
+## Updates
+
 When another client sets up or resets the account's encryption, `client.Updates` reports `EncryptionChanged` with the new state.
 
-`ClientIssue` updates report what goes wrong while the client keeps running: messages it could not decrypt, devices that can't read our encrypted messages, and changed identities of other users.
+`ClientIssue` updates report what goes wrong while the client keeps running: messages it could not decrypt and devices that can't read our encrypted messages.
 
 ## Not supported
 
 - Asking other devices for missing message keys.
 - Sharing room history with newly invited users (`m.room_key_bundle`).
-- Verifying other users. When someone's keys change, we report an issue through the Updates channel once.

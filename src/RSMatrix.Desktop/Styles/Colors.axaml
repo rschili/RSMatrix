@@ -86,4 +86,12 @@
       <SolidColorBrush x:Key="VideoLetterboxBrush" Color="#FF14161A" />
     </ResourceDictionary>
   </ResourceDictionary.ThemeDictionaries>
+  <!-- Same in all themes -->
+  <SolidColorBrush x:Key="DialogBackdropBrush" Color="#80000000" />
+  <SolidColorBrush x:Key="ImageViewerBackdropBrush" Color="#E6101114" />
+  <SolidColorBrush x:Key="ImageViewerForegroundBrush" Color="White" />
+  <SolidColorBrush x:Key="ImageViewerSecondaryBrush" Color="#A0A4AC" />
+  <SolidColorBrush x:Key="ImageViewerIconBrush" Color="#D8DADF" />
+  <SolidColorBrush x:Key="ImageViewerIconDisabledBrush" Color="#6B6F78" />
+  <SolidColorBrush x:Key="ImageViewerButtonHoverBrush" Color="#33FFFFFF" />
 </ResourceDictionary>

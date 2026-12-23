@@ -51,7 +51,7 @@ Coverage against [Matrix Client-Server API v1.19](https://spec.matrix.org/v1.19/
 | Read state & presence | Presence, status text, typing, room and thread receipts, unread counts | Private receipts, mark unread |
 | Notifications & moderation | Push-rule notification modes, bot toggle, muting and ignoring users, invite blocking | Keyword rules, mobile pushers, content reporting |
 | Profiles & devices | Own profile, listing, renaming and deleting devices | Per-room profiles, user search |
-| End-to-end encryption | Pure C# Olm/Megolm, cross-signing, recovery key, server key backup, emoji verification ([details](docs/encryption.md)) | Verifying others, history sharing on invite, key export |
+| End-to-end encryption | Pure C# Olm/Megolm, cross-signing, recovery key, server key backup, emoji verification of devices and other users ([details](docs/encryption.md)) | History sharing on invite, key export |
 | Voice & video | — | VoIP, MatrixRTC |
 
 ### Spec feature profiles

@@ -82,7 +82,7 @@ public sealed partial class PinnedMessagesViewModel(ChatViewModel chat) : Observ
         catch (Exception ex)
         {
             if (_room == room && IsOpen)
-                ErrorText = $"Could not unpin the message: {ex.Message}";
+                ErrorText = $"Couldn't unpin the message: {ex.Message}";
         }
     }
 
@@ -162,7 +162,7 @@ public sealed partial class PinnedMessagesViewModel(ChatViewModel chat) : Observ
             if (load == _load)
             {
                 ReplaceItems([]);
-                ErrorText = $"Could not load pinned messages: {ex.Message}";
+                ErrorText = $"Couldn't load pinned messages: {ex.Message}";
             }
         }
         finally

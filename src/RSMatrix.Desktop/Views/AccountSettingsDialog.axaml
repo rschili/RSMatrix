@@ -8,7 +8,7 @@
     <Border Classes="dialog settingsDialog">
       <DockPanel>
         <Border DockPanel.Dock="Bottom" Classes="dialogButtons">
-          <Button MinWidth="88" HorizontalAlignment="Right" HorizontalContentAlignment="Center" Content="Close"
+          <Button Classes="wide" HorizontalAlignment="Right" Content="Close"
                   Command="{Binding CloseCommand}" ToolTip.Tip="Esc" />
         </Border>
 
@@ -43,7 +43,7 @@
               </StackPanel>
               <TextBlock Classes="error" TextWrapping="Wrap" Text="{Binding NotificationsError}" IsVisible="{Binding NotificationsError, Converter={x:Static ObjectConverters.IsNotNull}}" />
               <StackPanel Spacing="6" Margin="0,12,0,0">
-                <TextBlock Classes="caption secondary" Text="Muted users" />
+                <TextBlock Text="Muted users" FontWeight="SemiBold" />
                 <TextBlock Classes="caption secondary" TextWrapping="Wrap" MaxWidth="460" HorizontalAlignment="Left"
                            Text="Messages from muted users still appear in chat, without sounds, unread counts or mentions." />
                 <TextBlock Classes="secondary" TextWrapping="Wrap" IsVisible="{Binding HasNoMutedUsers}"
@@ -61,7 +61,7 @@
                          Text="You don't see their messages, reactions or invites in any room." />
               <ItemsControl ItemsSource="{Binding IgnoredUsers}" />
               <StackPanel Spacing="6" Margin="0,8,0,0" IsVisible="{Binding CanBlockInvites}">
-                <TextBlock Classes="caption secondary" Text="Invites" />
+                <TextBlock Text="Invites" FontWeight="SemiBold" />
                 <CheckBox IsChecked="{Binding InvitesBlocked}" IsEnabled="{Binding !IsSavingInvitesBlocked}"
                           Content="Block all invites" />
                 <TextBlock Classes="caption secondary" TextWrapping="Wrap" MaxWidth="460" HorizontalAlignment="Left"

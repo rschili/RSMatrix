@@ -190,7 +190,7 @@ public abstract partial class ConversationViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            Chat.ReportIssue($"The members of this room could not be loaded: {ex.Message}", Room);
+            Chat.ReportIssue($"Couldn't load the members of this room: {ex.Message}", Room);
             return [];
         }
     }
@@ -457,7 +457,7 @@ public abstract partial class ConversationViewModel : ObservableObject
         catch (Exception ex)
         {
             Room.ApplyMessageUpdate(original with { EventId = message.EventId });
-            Chat.ReportIssue($"The message could not be edited: {ex.Message}", Room);
+            Chat.ReportIssue($"Couldn't edit the message: {ex.Message}", Room);
         }
     }
 
@@ -501,7 +501,7 @@ public abstract partial class ConversationViewModel : ObservableObject
         catch (Exception ex)
         {
             Room.ApplyMessageUpdate(original with { EventId = message.EventId });
-            Chat.ReportIssue($"The message could not be deleted: {ex.Message}", Room);
+            Chat.ReportIssue($"Couldn't delete the message: {ex.Message}", Room);
         }
     }
 

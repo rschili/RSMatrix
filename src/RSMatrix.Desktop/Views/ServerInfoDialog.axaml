@@ -29,15 +29,15 @@
   </UserControl.Styles>
 
   <Panel Classes="dialogBackdrop">
-    <Border Classes="dialog" Width="480" Margin="24">
+    <Border Classes="dialog">
       <DockPanel>
         <Border DockPanel.Dock="Bottom" Classes="dialogButtons">
-          <Button MinWidth="88" HorizontalAlignment="Right" HorizontalContentAlignment="Center" Content="Close"
+          <Button Classes="wide" HorizontalAlignment="Right" Content="Close"
                   Command="{Binding CloseCommand}" ToolTip.Tip="Esc" />
         </Border>
 
         <ScrollViewer MaxHeight="620">
-        <StackPanel Margin="24,22,24,24" Spacing="22">
+        <StackPanel Classes="dialogContent" Spacing="22">
           <!-- Header: the server and the connection -->
           <Grid ColumnDefinitions="Auto,*">
             <Border Width="48" Height="48" CornerRadius="24" Background="{DynamicResource MentionBackgroundBrush}">

@@ -30,16 +30,16 @@
     <TextBlock Classes="caption secondary" TextWrapping="Wrap" Text="Others see your name and picture in every room you're in." />
     <TextBlock Classes="error" Text="{Binding ErrorText}" TextWrapping="Wrap"
                IsVisible="{Binding ErrorText, Converter={x:Static ObjectConverters.IsNotNull}}" />
-    <Button MinWidth="88" HorizontalAlignment="Left" HorizontalContentAlignment="Center" Classes="accent" Content="Save"
+    <Button Classes="wide accent" HorizontalAlignment="Left" Content="Save"
             Command="{Binding SaveCommand}" ToolTip.Tip="Enter" />
     <StackPanel Spacing="8" Margin="0,8,0,0" IsVisible="{Binding CanChangePassword}">
-      <TextBlock Classes="caption secondary" Text="Password" />
+      <TextBlock Text="Password" FontWeight="SemiBold" />
       <Button HorizontalAlignment="Left" Content="Change password…" Command="{Binding ChangePasswordCommand}" />
     </StackPanel>
 
     <StackPanel Spacing="8" Margin="0,8,0,0" IsVisible="{Binding CanChangeContactAddresses}">
-      <TextBlock Classes="caption secondary" Text="Email addresses" />
-      <ProgressBar IsIndeterminate="True" MinHeight="3" Height="3" IsVisible="{Binding IsLoadingContacts}" />
+      <TextBlock Text="Email addresses" FontWeight="SemiBold" />
+      <ProgressBar Classes="thin" IsVisible="{Binding IsLoadingContacts}" />
       <TextBlock Classes="secondary" Text="No email address attached." IsVisible="{Binding HasNoContactAddresses}" />
       <ItemsControl ItemsSource="{Binding ContactAddresses}">
         <ItemsControl.ItemsPanel>
@@ -70,12 +70,12 @@
     </StackPanel>
 
     <StackPanel Spacing="8" Margin="0,8,0,0" IsVisible="{Binding CanDeactivateAccount}">
-      <TextBlock Classes="caption secondary" Text="Account" />
+      <TextBlock Text="Account" FontWeight="SemiBold" />
       <Button HorizontalAlignment="Left" Content="Deactivate account…" Command="{Binding DeactivateAccountCommand}" />
     </StackPanel>
 
     <StackPanel Spacing="8" Margin="0,8,0,0" IsVisible="{Binding CanManageAccountInBrowser}">
-      <TextBlock Classes="caption secondary" Text="Account" />
+      <TextBlock Text="Account" FontWeight="SemiBold" />
       <TextBlock Classes="secondary" TextWrapping="Wrap"
                  Text="Password, email addresses and account settings are managed on your homeserver." />
       <StackPanel Orientation="Horizontal" Spacing="8">

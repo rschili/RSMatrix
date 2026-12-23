@@ -128,7 +128,7 @@ public sealed partial class DeviceVerificationRequestViewModel : ObservableObjec
         }
         catch (Exception ex)
         {
-            await FailAsync($"The device couldn't be verified: {ex.Message}");
+            await FailAsync($"Couldn't verify the device: {ex.Message}");
         }
         finally
         {

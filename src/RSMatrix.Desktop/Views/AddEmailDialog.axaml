@@ -4,19 +4,19 @@
              x:Class="RSMatrix.Desktop.Views.AddEmailDialog"
              x:DataType="vm:AddEmailViewModel" Focusable="True">
   <Panel Classes="dialogBackdrop">
-    <Border Classes="dialog" Width="440">
+    <Border Classes="dialog">
       <DockPanel>
         <Border DockPanel.Dock="Bottom" Classes="dialogButtons">
           <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
-            <Button MinWidth="88" HorizontalContentAlignment="Center" Content="Cancel" Command="{Binding CancelCommand}"
+            <Button Classes="wide" Content="Cancel" Command="{Binding CancelCommand}"
                     ToolTip.Tip="Esc" />
-            <Button MinWidth="140" HorizontalContentAlignment="Center" Classes="accent" Content="Send verification email"
+            <Button Classes="wide accent" Content="Send verification email"
                     Command="{Binding SendCommand}" IsVisible="{Binding IsEnteringEmail}" ToolTip.Tip="Enter" />
-            <Button MinWidth="104" HorizontalContentAlignment="Center" Classes="accent" Content="Add email"
+            <Button Classes="wide accent" Content="Add email"
                     Command="{Binding CompleteCommand}" IsVisible="{Binding IsWaitingForConfirmation}" ToolTip.Tip="Enter" />
           </StackPanel>
         </Border>
-        <StackPanel Margin="20,16,20,18" Spacing="12">
+        <StackPanel Classes="dialogContent" Spacing="12">
           <TextBlock Classes="title" Text="Add email address" />
 
           <StackPanel Spacing="6" IsVisible="{Binding IsEnteringEmail}" IsEnabled="{Binding !IsBusy}">
@@ -41,7 +41,7 @@
             </StackPanel>
           </StackPanel>
 
-          <ProgressBar IsIndeterminate="True" MinHeight="3" Height="3" IsVisible="{Binding IsBusy}" />
+          <ProgressBar Classes="thin" IsVisible="{Binding IsBusy}" />
           <TextBlock Classes="error" TextWrapping="Wrap" Text="{Binding ErrorText}"
                      IsVisible="{Binding ErrorText, Converter={x:Static ObjectConverters.IsNotNull}}" />
         </StackPanel>

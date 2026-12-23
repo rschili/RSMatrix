@@ -5,17 +5,17 @@
              x:Class="RSMatrix.Desktop.Views.UploadDialog"
              x:DataType="vm:UploadViewModel" Focusable="True">
   <Panel Classes="dialogBackdrop">
-    <Border Classes="dialog" Width="460">
+    <Border Classes="dialog">
       <DockPanel>
         <Border DockPanel.Dock="Bottom" Classes="dialogButtons">
           <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
-            <Button MinWidth="88" HorizontalContentAlignment="Center" Content="Cancel" Command="{Binding CancelCommand}"
+            <Button Classes="wide" Content="Cancel" Command="{Binding CancelCommand}"
                     ToolTip.Tip="Esc" />
-            <Button MinWidth="88" HorizontalContentAlignment="Center" Classes="accent" Content="Upload"
+            <Button Classes="wide accent" Content="Upload"
                     Command="{Binding UploadCommand}" ToolTip.Tip="Enter" />
           </StackPanel>
         </Border>
-        <StackPanel Margin="20,16,20,18" Spacing="12">
+        <StackPanel Classes="dialogContent" Spacing="12">
           <TextBlock Classes="title" Text="{Binding Title}" />
           <Border Height="260" CornerRadius="6" Background="{DynamicResource CodeBackgroundBrush}" IsVisible="{Binding IsImage}">
             <Image x:Name="Preview" Margin="8" Stretch="Uniform" RenderOptions.BitmapInterpolationMode="HighQuality" />

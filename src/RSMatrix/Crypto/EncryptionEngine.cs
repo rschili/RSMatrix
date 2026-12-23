@@ -293,6 +293,27 @@ internal sealed partial class EncryptionEngine
         return (isVerified, notice);
     }
 
+    /// <summary>Whether the room was encrypted at any time, also before the last restart.</summary>
+    public bool WasEncrypted(MatrixId roomId) => _store.Data.EncryptedRooms.Contains(roomId.Full);
+
+    /// <summary>Stores which rooms are encrypted, so the server can't make us send plaintext to them after a restart.</summary>
+    public async Task RememberEncryptedRoomsAsync(IEnumerable<Room> rooms)
+    {
+        var updated = _store.Data.EncryptedRooms.Union(rooms.Where(room => room.IsEncrypted).Select(room => room.RoomId.Full));
+        if (updated.Count == _store.Data.EncryptedRooms.Count)
+            return;
+        await _lock.WaitAsync(_http.CancellationToken).ConfigureAwait(false);
+        try
+        {
+            _store.Data.EncryptedRooms = updated;
+            _store.Save();
+        }
+        finally
+        {
+            _lock.Release();
+        }
+    }
+
     /// <summary>Processes the encryption parts of a sync response. Runs before room events are handled.</summary>
     public async Task HandleSyncAsync(SyncResponse response)
     {
@@ -1042,7 +1063,7 @@ internal sealed partial class EncryptionEngine
                 if (outbound.NotSharedReported.Add(device.Id))
                 {
                     room.Client.ReportIssue(ClientIssueKind.RoomKeyNotShared,
-                        $"Device {device.DeviceId} of {device.UserId} cannot read our messages in room {roomId}: " +
+                        $"Device {device.DeviceId} of {device.UserId} cannot read our messages in this room: " +
                         "could not set up an encrypted channel to it.", room, device.UserId);
                 }
                 continue;
@@ -1062,28 +1083,32 @@ internal sealed partial class EncryptionEngine
     }
 
     /// <summary>
-    /// Reports devices that don't get the room key because their owner hasn't cross-signed them,
-    /// and tells them why with <c>m.room_key.withheld</c>.
+    /// Reports devices that don't get the room key because their owner hasn't cross-signed them, or because the keys of
+    /// a verified user changed. Tells them why with <c>m.room_key.withheld</c>.
     /// </summary>
     private async Task WithholdRoomKeyAsync(Room room, OutboundGroupSession outbound, List<DeviceKeys> devices)
     {
         var roomId = room.RoomId.Full;
-        var content = new JsonObject
+        JsonObject CreateContent(string reason) => new()
         {
             ["algorithm"] = MegolmAlgorithm,
             ["room_id"] = roomId,
             ["session_id"] = outbound.Session.SessionId,
             ["sender_key"] = IdentityKey,
             ["code"] = UnverifiedCode,
-            ["reason"] = "The sender only shares keys with devices that their owner cross-signed."
+            ["reason"] = reason
         };
+        var notCrossSigned = CreateContent("The sender only shares keys with devices that their owner cross-signed.");
+        var identityChanged = CreateContent("The sender verified this user before their encryption keys changed, and has not accepted the new keys.");
         foreach (var device in devices)
         {
-            Logger.LogInformation("Not sharing the room key for {RoomId} with device {DeviceId} of {UserId}: not cross-signed.",
-                roomId, device.DeviceId, device.UserId);
+            var reason = device.IsCrossSigned
+                ? "its owner's encryption keys changed since we verified them."
+                : "its owner has not cross-signed it.";
+            Logger.LogInformation("Not sharing the room key for {RoomId} with device {DeviceId} of {UserId}: {Reason}",
+                roomId, device.DeviceId, device.UserId, reason);
             room.Client.ReportIssue(ClientIssueKind.RoomKeyNotShared,
-                $"Device {device.DeviceId} of {device.UserId} cannot read our messages in room {roomId}: " +
-                "its owner has not cross-signed it.", room, device.UserId);
+                $"Device {device.DeviceId} of {device.UserId} cannot read our messages in this room: {reason}", room, device.UserId);
         }
 
         foreach (var batch in devices.Chunk(ToDeviceBatchSize))
@@ -1091,7 +1116,7 @@ internal sealed partial class EncryptionEngine
             try
             {
                 await RequestAsync("Withholding a room key", SendToDevicePath("m.room_key.withheld"),
-                    HttpMethod.Put, CreateToDeviceBody(batch.Select(d => (d, content))), retry: false).ConfigureAwait(false);
+                    HttpMethod.Put, CreateToDeviceBody(batch.Select(d => (d, d.IsCrossSigned ? identityChanged : notCrossSigned))), retry: false).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is MatrixResponseException or HttpRequestException)
             {
