@@ -6,7 +6,6 @@ HERE=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 ROOT=$(cd -- "$HERE/../../.." && pwd)
 PORT=${MATRIX_PORT:-8008}
 URL="http://127.0.0.1:${PORT}"
-DELAY=${SCREENSHOT_DELAY:-4}
 OUT_DIR=${SCREENSHOT_OUT_DIR:-"$ROOT/docs/images"}
 DATA_DIR="$ROOT/temp/desktop-data/screenshots"
 DESKTOP_PROJECT="$ROOT/src/RSMatrix.Desktop/RSMatrix.Desktop.csproj"
@@ -30,7 +29,6 @@ check_deps() {
     command -v curl >/dev/null || fail 'curl is required.'
     command -v python3 >/dev/null || fail 'python3 is required.'
     command -v dotnet >/dev/null || fail 'dotnet is required.'
-    [[ "$DELAY" =~ ^[1-9][0-9]*$ ]] || fail 'SCREENSHOT_DELAY must be a positive integer (seconds).'
 }
 
 ensure_server() {
@@ -45,11 +43,12 @@ launch_app() {
     dotnet build "$DESKTOP_PROJECT" --nologo -v quiet
     rm -rf "$DATA_DIR"
     mkdir -p "$DATA_DIR" "$OUT_DIR"
-    # Start in Dark theme with default layout and font so the first three shots are consistent.
+    # Start in Warm Grey regardless of system theme, with default layout and font.
     cat >"$DATA_DIR/settings.json" <<'EOF'
 {
   "Appearance": {
-    "Theme": "Dark"
+    "WhenSystemIsLight": "WarmGrey",
+    "WhenSystemIsDark": "WarmGrey"
   }
 }
 EOF
@@ -65,8 +64,8 @@ EOF
         cat "$DATA_DIR/app.log" >&2 || true
         fail 'RSMatrix Desktop exited right after launch.'
     fi
-    printf '\nRSMatrix Desktop is starting as @sam:localhost.\n'
-    printf 'Keep its default window size; each shot captures the active window with its KDE titlebar.\n'
+    printf '\nRSMatrix Desktop is starting as @sam:localhost in Warm Grey.\n'
+    printf 'Keep its default window size.\n'
 }
 
 capture_shot() {
@@ -81,7 +80,7 @@ capture_shot() {
     printf '  %s\n' "$instructions"
 
     while true; do
-        printf '  Press Enter to capture in %ds (then focus RSMatrix), or s to skip: ' "$DELAY"
+        printf '  Press Enter, then click the RSMatrix window (or s to skip): '
         read -r reply
         if [[ "$reply" == [sS] ]]; then
             printf '  Skipped.\n'
@@ -92,13 +91,9 @@ capture_shot() {
             fail 'RSMatrix Desktop was closed.'
         fi
 
-        for ((sec = DELAY; sec >= 1; sec--)); do
-            printf '\r  Capturing in %d... ' "$sec"
-            sleep 1
-        done
-        printf '\r  Capturing now...   \n'
+        printf '  Click the RSMatrix window now (Esc to cancel)...\n'
+        spectacle -b -n -u -w -o "$dest" || continue
 
-        spectacle -b -n -a -o "$dest"
         [[ -s "$dest" ]] || fail "Spectacle did not write $dest."
         printf '\a  Saved %s\n' "$dest"
 
@@ -116,13 +111,11 @@ trap 'exit 143' TERM
 ensure_server
 launch_app
 
-capture_shot 1 4 'desktop-chat.png' \
-    'Open Lighthouse -> General (dark theme, scrolled to the bottom), open the member list, and click Maya to pin her contact card.'
-capture_shot 2 4 'desktop-thread.png' \
-    'Close the member list and open the "Notes from yesterday'\''s call" thread in General.'
-capture_shot 3 4 'desktop-dark.png' \
-    'Open Hardware (dark theme) and hover Jonas'\''s reply line so the reply preview card stays open during the countdown.'
-capture_shot 4 4 'desktop-settings.png' \
-    'Go back to General, open App settings, switch Theme to Light and save, then reopen App settings (Appearance page).'
+capture_shot 1 3 'desktop-chat.png' \
+    'Open Lighthouse -> General (Warm Grey, scrolled to the bottom) and open the member list (optionally click Maya in the member list to pin her contact card).'
+capture_shot 2 3 'desktop-media.png' \
+    'Open App settings -> Appearance, switch the active theme to Light Grey (leave Warm Grey on the other row), save, and open Hardware.'
+capture_shot 3 3 'desktop-settings.png' \
+    'Open App settings (Appearance page, showing themes and message layouts).'
 
 printf '\nDone. Updated screenshots are in %s.\n' "$OUT_DIR"

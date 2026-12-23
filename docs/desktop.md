@@ -5,11 +5,9 @@ Text only, no audio/video, other than that is it pretty complete, though the adm
 
 ![Chat with replies, reactions, a thread and code](images/desktop-chat.png)
 
-![A thread opened next to the room](images/desktop-thread.png)
+![Images, file attachments and replies](images/desktop-media.png)
 
-![Images, file attachments and reply preview card](images/desktop-dark.png)
-
-![Settings](images/desktop-settings.png)
+![Appearance settings with themes and message layouts](images/desktop-settings.png)
 
 Encrypted rooms work once the device is verified from another device or with the recovery key. See [encryption](encryption.md) for what is supported.
 
