@@ -289,47 +289,39 @@ public class DeviceVerificationTests
     }
 
     [Test]
-    public async Task AcceptAndDecline_ForwardCallerCancellationToHttpCalls()
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task AcceptAndDecline_ForwardCallerCancellationToHttpCalls(bool accept)
     {
         using var server = await OwnDevicesServer.StartVerifiedAsync();
         server.Context.ReadUpdates();
-        await server.DeliverRequestAsync("txn-cancel-accept");
-        var acceptRequest = ReadVerificationRequest(server);
+        await server.DeliverRequestAsync("txn-cancel");
+        var verificationRequest = ReadVerificationRequest(server);
 
         var originalSend = server.Context.Send!;
-        var httpStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var httpCanceled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var httpStarted = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
         server.Context.Send = async (request, token) =>
         {
-            if (request.RequestUri!.AbsolutePath.EndsWith("/keys/query", StringComparison.Ordinal) ||
-                request.RequestUri.AbsolutePath.Contains("/sendToDevice/m.key.verification.cancel/", StringComparison.Ordinal))
+            var path = request.RequestUri!.AbsolutePath;
+            if (accept ? path.EndsWith("/keys/query", StringComparison.Ordinal)
+                       : path.Contains("/sendToDevice/m.key.verification.cancel/", StringComparison.Ordinal))
             {
-                using var _ = token.Register(() => httpCanceled.TrySetResult());
-                httpStarted.TrySetResult();
+                httpStarted.TrySetResult(token);
                 await Task.Delay(Timeout.InfiniteTimeSpan, token);
             }
             return await originalSend(request, token);
         };
 
-        using (var cts = new CancellationTokenSource())
-        {
-            var accept = acceptRequest.AcceptAsync(cts.Token);
-            await httpStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
-            cts.Cancel();
-            await Assert.ThrowsAsync<OperationCanceledException>(() => accept);
-        }
-        await httpCanceled.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        using var caller = new CancellationTokenSource();
+        var operation = accept ? verificationRequest.AcceptAsync(caller.Token)
+                               : verificationRequest.DeclineAsync(cancellationToken: caller.Token);
+        var httpToken = await httpStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await Assert.That(httpToken.IsCancellationRequested).IsFalse();
 
-        httpStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        httpCanceled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        using (var cts = new CancellationTokenSource())
-        {
-            var decline = acceptRequest.DeclineAsync(cancellationToken: cts.Token);
-            await httpStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
-            cts.Cancel();
-            await Assert.ThrowsAsync<OperationCanceledException>(() => decline);
-        }
-        await httpCanceled.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        caller.Cancel();
+
+        await Assert.That(httpToken.IsCancellationRequested).IsTrue();
+        await Assert.ThrowsAsync<OperationCanceledException>(() => operation.WaitAsync(TimeSpan.FromSeconds(5)));
     }
 
     [Test]

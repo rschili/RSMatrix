@@ -5,10 +5,10 @@
              x:Class="RSMatrix.Desktop.Views.MessageSourceDialog"
              x:DataType="vm:MessageSourceViewModel" Focusable="True">
   <Panel Classes="dialogBackdrop">
-    <Border Classes="dialog" Width="680" MaxHeight="600" Margin="24">
+    <Border Classes="dialog" Width="680" MaxHeight="600">
       <DockPanel>
         <Border DockPanel.Dock="Bottom" Classes="dialogButtons">
-          <Button MinWidth="88" HorizontalAlignment="Right" HorizontalContentAlignment="Center" Content="Close"
+          <Button Classes="wide" HorizontalAlignment="Right" Content="Close"
                   Command="{Binding CloseCommand}" ToolTip.Tip="Esc" />
         </Border>
         <StackPanel DockPanel.Dock="Top" Margin="20,16,20,0" Spacing="2">

@@ -68,7 +68,7 @@
     <Border Classes="dialog settingsDialog">
       <DockPanel>
         <Border DockPanel.Dock="Bottom" Classes="dialogButtons">
-          <Button MinWidth="88" HorizontalAlignment="Right" HorizontalContentAlignment="Center" Content="Close"
+          <Button Classes="wide" HorizontalAlignment="Right" Content="Close"
                   Command="{Binding CloseCommand}" ToolTip.Tip="Esc" />
         </Border>
 
@@ -221,7 +221,7 @@
               <!-- Join by address or ID -->
               <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                 <TextBox x:Name="AddressBox" Text="{Binding AddressInput}" PlaceholderText="Join by address, room ID, or matrix.to link" />
-                <Button Grid.Column="1" MinWidth="92" HorizontalContentAlignment="Center" Content="Continue…"
+                <Button Classes="wide" Grid.Column="1" Content="Continue…"
                         Command="{Binding PreviewAddressCommand}" />
               </Grid>
 
@@ -233,7 +233,7 @@
                   <TextBox x:Name="QueryBox" Text="{Binding Query}" PlaceholderText="Search rooms and spaces" />
                   <TextBox x:Name="ServerBox" Grid.Column="1" Text="{Binding Server}" PlaceholderText="{Binding ServerPlaceholder}"
                            ToolTip.Tip="Server to search (leave empty for your own server)" />
-                  <Button Grid.Column="2" Classes="accent" MinWidth="84" HorizontalContentAlignment="Center" Content="Search"
+                  <Button Classes="wide accent" Grid.Column="2" Content="Search"
                           Command="{Binding SearchPublicRoomsCommand}" />
                 </Grid>
 
@@ -288,7 +288,7 @@
                               <TextBlock Classes="secondary" Text="{Binding Topic}" TextWrapping="Wrap" MaxLines="2"
                                          TextTrimming="CharacterEllipsis" IsVisible="{Binding HasTopic}" />
                             </StackPanel>
-                            <Button Grid.Column="2" VerticalAlignment="Center" MinWidth="92" HorizontalContentAlignment="Center"
+                            <Button Classes="wide" Grid.Column="2" VerticalAlignment="Center"
                                     Content="{Binding ActionText}" Command="{Binding ActCommand}"
                                     IsEnabled="{Binding CanAct}" IsVisible="{Binding ShowActionButton}" />
                           </Grid>
@@ -324,7 +324,7 @@
                               <TextBlock Classes="secondary" Text="{Binding Topic}" TextWrapping="Wrap" MaxLines="2"
                                          TextTrimming="CharacterEllipsis" IsVisible="{Binding HasTopic}" />
                             </StackPanel>
-                            <Button Grid.Column="2" VerticalAlignment="Center" MinWidth="92" HorizontalContentAlignment="Center"
+                            <Button Classes="wide" Grid.Column="2" VerticalAlignment="Center"
                                     Content="{Binding ActionText}" Command="{Binding ActCommand}" IsEnabled="{Binding CanAct}" />
                           </Grid>
                         </Border>
@@ -333,7 +333,7 @@
                   </ItemsControl>
                 </StackPanel>
 
-                <Button Margin="0,4,0,0" HorizontalAlignment="Center" MinWidth="120" HorizontalContentAlignment="Center"
+                <Button Classes="wide" Margin="0,4,0,0" HorizontalAlignment="Center"
                         Content="Load more" Command="{Binding LoadMorePublicRoomsCommand}" IsVisible="{Binding CanLoadMorePublicRooms}" />
                 <TextBlock Classes="secondary" Margin="0,4,0,0" HorizontalAlignment="Center" Text="Loading more…"
                            IsVisible="{Binding IsLoadingMorePublicRooms}" />

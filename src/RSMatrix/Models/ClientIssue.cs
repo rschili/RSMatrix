@@ -14,7 +14,7 @@ public sealed class ClientIssue
 {
     public ClientIssueKind Kind { get; }
 
-    /// <summary>A readable description of what went wrong.</summary>
+    /// <summary>A readable description of what went wrong. <see cref="Room"/> tells where.</summary>
     public string Message { get; }
 
     public Room? Room { get; }
@@ -41,5 +41,5 @@ public sealed class ClientIssue
         Exception = exception;
     }
 
-    public override string ToString() => $"{Kind}: {Message}";
+    public override string ToString() => Room == null ? $"{Kind}: {Message}" : $"{Kind} in {Room.RoomId.Full}: {Message}";
 }

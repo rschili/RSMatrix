@@ -8,7 +8,7 @@
     <Border Classes="dialog settingsDialog">
       <DockPanel>
         <Border DockPanel.Dock="Bottom" Classes="dialogButtons">
-          <Button MinWidth="88" HorizontalAlignment="Right" HorizontalContentAlignment="Center" Content="Close"
+          <Button Classes="wide" HorizontalAlignment="Right" Content="Close"
                   Command="{Binding CloseCommand}" ToolTip.Tip="Esc" />
         </Border>
 
@@ -71,7 +71,7 @@
                          TextWrapping="Wrap" MinHeight="64" MaxHeight="120" PlaceholderText="Optional" />
               </StackPanel>
 
-              <Button MinWidth="88" HorizontalAlignment="Left" HorizontalContentAlignment="Center" Classes="accent"
+              <Button Classes="wide accent" HorizontalAlignment="Left"
                       Content="Save" Command="{Binding SaveGeneralCommand}" />
 
               <TextBlock Classes="error" TextWrapping="Wrap" Text="{Binding GeneralError}"

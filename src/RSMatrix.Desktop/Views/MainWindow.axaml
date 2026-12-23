@@ -19,7 +19,7 @@
                 HorizontalAlignment="Center" VerticalAlignment="Center">
       <TextBlock Classes="secondary" HorizontalAlignment="Center" TextTrimming="CharacterEllipsis"
                  Text="{Binding ResumingLogin.UserId, StringFormat='Connecting as {0}…', FallbackValue={x:Null}}" />
-      <ProgressBar IsIndeterminate="True" MinHeight="3" Height="3" />
+      <ProgressBar Classes="thin" />
       <Button Classes="link" HorizontalAlignment="Center" Content="Cancel" Command="{Binding ResumingLogin.CancelCommand, FallbackValue={x:Null}}" />
     </StackPanel>
     <ContentControl Content="{Binding Login}" />

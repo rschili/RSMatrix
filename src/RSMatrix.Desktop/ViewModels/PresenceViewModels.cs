@@ -182,7 +182,7 @@ public sealed partial class OwnPresenceViewModel : ObservableObject
         if (status == StatusMessage)
             return;
         StatusMessage = status;
-        _ = RunAsync(() => _session.SetStatusMessageAsync(status, _lifetime), "Your status could not be set");
+        _ = RunAsync(() => _session.SetStatusMessageAsync(status, _lifetime), "Couldn't set your status");
     }
 
     [RelayCommand]
@@ -196,7 +196,7 @@ public sealed partial class OwnPresenceViewModel : ObservableObject
     {
         var state = RequestedState;
         UpdateOthersSee();
-        _ = RunAsync(() => _session.SetPresenceAsync(state, _lifetime), "Your presence could not be set");
+        _ = RunAsync(() => _session.SetPresenceAsync(state, _lifetime), "Couldn't set your presence");
     }
 
     private async Task RunAsync(Func<Task> request, string failure)

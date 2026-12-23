@@ -467,240 +467,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     [ObservableProperty]
     public partial IReadOnlyList<MemberViewModel> Members { get; private set; } = [];
 
-    /// <summary>The open upload dialog, if any.</summary>
-    [ObservableProperty]
-    public partial UploadViewModel? Upload { get; private set; }
-
-    /// <summary>
-    /// Opens the upload dialog for files to send to the selected room or thread, one file after another. Cancelling
-    /// skips that file.
-    /// </summary>
-    public void OpenUploads(IReadOnlyList<UploadSource> sources)
-    {
-        if (SelectedConversation is not { } conversation || !conversation.Room.CanSendMessages || sources.Count == 0)
-            return;
-        OpenUpload(conversation, sources, 0);
-    }
-
-    private void OpenUpload(ConversationViewModel conversation, IReadOnlyList<UploadSource> sources, int index)
-    {
-        UploadViewModel? upload = null;
-        upload = new UploadViewModel(sources[index], _session.MaxUploadSize, conversation.SendFileAsync, () =>
-        {
-            if (Upload != upload)
-                return;
-            Upload = null;
-            if (index + 1 < sources.Count)
-                OpenUpload(conversation, sources, index + 1);
-        });
-        Upload = upload;
-        _ = upload.LoadAsync();
-    }
-
-    /// <summary>The open Account settings dialog, if any.</summary>
-    [ObservableProperty]
-    public partial AccountSettingsViewModel? AccountSettings { get; private set; }
-
-    /// <summary>Opens Account settings on the Profile page.</summary>
-    [RelayCommand]
-    private void OpenAccountSettings() => OpenAccountSettings(initialPageIndex: 0);
-
-    /// <summary>Opens Account settings directly on the Devices page.</summary>
-    [RelayCommand]
-    private void OpenDevicesSettings() => OpenAccountSettings(initialPageIndex: 3);
-
-    private void OpenAccountSettings(int initialPageIndex)
-    {
-        AccountSettingsViewModel? settings = null;
-        settings = new AccountSettingsViewModel(this, () =>
-        {
-            if (AccountSettings == settings)
-                AccountSettings = null;
-            RequestComposerFocus();
-        }, initialPageIndex);
-        AccountSettings = settings;
-        _ = settings.Devices.LoadAsync();
-    }
-
-    /// <summary>The open Server info dialog, if any.</summary>
-    [ObservableProperty]
-    public partial ServerInfoViewModel? ServerInfo { get; private set; }
-
-    [RelayCommand]
-    private void OpenServerInfo()
-    {
-        ServerInfoViewModel? info = null;
-        info = new ServerInfoViewModel(this, () =>
-        {
-            if (ServerInfo == info)
-                ServerInfo = null;
-            RequestComposerFocus();
-        });
-        ServerInfo = info;
-    }
-
-    /// <summary>The open message source dialog, if any.</summary>
-    [ObservableProperty]
-    public partial MessageSourceViewModel? MessageSource { get; private set; }
-
-    internal async Task ShowSourceAsync(string roomId, MessageViewModel message)
-    {
-        string json;
-        try
-        {
-            json = await _session.GetMessageSourceAsync(roomId, message.EventId, _lifetimeToken);
-        }
-        catch (OperationCanceledException) when (_lifetimeToken.IsCancellationRequested)
-        {
-            return;
-        }
-        catch (Exception ex)
-        {
-            ReportIssue($"Couldn't load the message source: {ex.Message}");
-            return;
-        }
-        MessageSourceViewModel? source = null;
-        source = new MessageSourceViewModel(message.EventId, json, () =>
-        {
-            if (MessageSource == source)
-                MessageSource = null;
-            RequestComposerFocus();
-        });
-        MessageSource = source;
-    }
-
     internal void OnProfileSaved() => OnPropertyChanged(nameof(CurrentUser));
-
-    /// <summary>The open Room settings dialog, if any.</summary>
-    [ObservableProperty]
-    public partial RoomSettingsViewModel? RoomSettings { get; private set; }
-
-    partial void OnRoomSettingsChanged(RoomSettingsViewModel? oldValue, RoomSettingsViewModel? newValue) => oldValue?.Dispose();
-
-    internal void OpenRoomSettings(RoomViewModel room, RoomSettingsPage initialPage = RoomSettingsPage.General)
-    {
-        RoomSettingsViewModel? settings = null;
-        settings = new RoomSettingsViewModel(this, room, () =>
-        {
-            if (RoomSettings == settings)
-                RoomSettings = null;
-            RequestComposerFocus();
-        }, initialPage: initialPage);
-        RoomSettings = settings;
-        _ = settings.LoadAsync();
-    }
-
-    /// <summary>The open room preview dialog, if any.</summary>
-    [ObservableProperty]
-    public partial RoomPreviewViewModel? RoomPreview { get; private set; }
-
-    partial void OnRoomPreviewChanged(RoomPreviewViewModel? oldValue, RoomPreviewViewModel? newValue) => oldValue?.Dispose();
-
-    internal void OpenRoomPreview(string target, ChatRoomPreview? initialPreview = null)
-    {
-        RoomPreviewViewModel? preview = null;
-        preview = new RoomPreviewViewModel(this, target, () =>
-        {
-            if (RoomPreview == preview)
-                RoomPreview = null;
-            RequestComposerFocus();
-        }, initialPreview);
-        RoomPreview = preview;
-        _ = preview.LoadAsync();
-    }
-
-    /// <summary>The open Manage rooms dialog, if any.</summary>
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsManageRoomsOpen))]
-    public partial ManageRoomsViewModel? ManageRooms { get; private set; }
-
-    public bool IsManageRoomsOpen => ManageRooms != null;
-
-    partial void OnManageRoomsChanged(ManageRoomsViewModel? oldValue, ManageRoomsViewModel? newValue) => oldValue?.Dispose();
-
-    [RelayCommand]
-    private void OpenManageRooms() => OpenManageRooms(ManageRoomsPage.MyRooms);
-
-    internal void OpenManageRooms(ManageRoomsPage initialPage)
-    {
-        if (ManageRooms is { } existing)
-        {
-            existing.SelectedPageIndex = (int)initialPage;
-            return;
-        }
-        ManageRoomsViewModel? dialog = null;
-        dialog = new ManageRoomsViewModel(this, () =>
-        {
-            if (ManageRooms == dialog)
-                ManageRooms = null;
-            RequestComposerFocus();
-        }, initialPage);
-        ManageRooms = dialog;
-    }
-
-    /// <summary>The open dialog for leaving a space and optionally its rooms, if any.</summary>
-    [ObservableProperty]
-    public partial LeaveSpaceViewModel? LeaveSpace { get; private set; }
-
-    internal void OpenLeaveSpace(string spaceId)
-    {
-        if (!_spacesById.TryGetValue(spaceId, out var info))
-            return;
-        var children = CollectLeaveSpaceChildren(spaceId);
-        LeaveSpace?.Dispose();
-        LeaveSpaceViewModel? dialog = null;
-        dialog = new LeaveSpaceViewModel(this, spaceId, info.Name, children, () =>
-        {
-            if (LeaveSpace == dialog)
-            {
-                dialog?.Dispose();
-                LeaveSpace = null;
-            }
-            RequestComposerFocus();
-        });
-        LeaveSpace = dialog;
-    }
-
-    private List<(string Id, string Name, string? AvatarUrl, bool IsSpace)> CollectLeaveSpaceChildren(string spaceId)
-    {
-        var result = new List<(string Id, string Name, string? AvatarUrl, bool IsSpace)>();
-        var visitedSpaces = new HashSet<string>(StringComparer.Ordinal) { spaceId };
-        var seenRooms = new HashSet<string>(StringComparer.Ordinal);
-        void Walk(string currentId)
-        {
-            if (!_spacesById.TryGetValue(currentId, out var current))
-                return;
-            foreach (var roomId in current.RoomIds)
-            {
-                if (seenRooms.Add(roomId) && _roomsById.TryGetValue(roomId, out var room))
-                    result.Add((room.RoomId, room.Name, room.AvatarUrl, false));
-            }
-            foreach (var subId in current.Subspaces)
-            {
-                if (!visitedSpaces.Add(subId) || !_spacesById.TryGetValue(subId, out var sub))
-                    continue;
-                result.Add((sub.SpaceId, sub.Name, sub.AvatarUrl, true));
-                Walk(subId);
-            }
-        }
-        Walk(spaceId);
-        return result;
-    }
-
-    internal void OpenSpaceSettings(string spaceId, RoomSettingsPage initialPage = RoomSettingsPage.General)
-    {
-        if (!_spacesById.TryGetValue(spaceId, out var info))
-            return;
-        RoomSettingsViewModel? settings = null;
-        settings = RoomSettingsViewModel.ForSpace(this, info, () =>
-        {
-            if (RoomSettings == settings)
-                RoomSettings = null;
-            RequestComposerFocus();
-        }, initialPage: initialPage);
-        RoomSettings = settings;
-        _ = settings.LoadAsync();
-    }
 
     internal RoomViewModel? FindRoom(string roomId) => _roomsById.GetValueOrDefault(roomId);
     internal ChatSpaceInfo? FindSpace(string spaceId) => _spacesById.GetValueOrDefault(spaceId);
@@ -838,204 +605,6 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             return null;
         }
         return Walk(rootSpaceId);
-    }
-
-    /// <summary>The open dialog for another device that asks to be verified, if any.</summary>
-    [ObservableProperty]
-    public partial DeviceVerificationRequestViewModel? DeviceVerificationRequest { get; private set; }
-
-    /// <summary>Non-modal top banner for an incoming user verification request, if any.</summary>
-    [ObservableProperty]
-    public partial UserVerificationBannerViewModel? IncomingUserVerification { get; private set; }
-
-    /// <summary>The open dialog for an interactive user-to-user emoji verification, if any.</summary>
-    [ObservableProperty]
-    public partial UserVerificationViewModel? UserVerification { get; private set; }
-
-    /// <summary>Requests that come while one is open are ignored; the other device can ask again.</summary>
-    private void AskAboutDeviceVerification(IDeviceVerificationRequest request)
-    {
-        if (DeviceVerificationRequest != null || request.Expired.IsCancellationRequested)
-            return;
-        DeviceVerificationRequestViewModel? dialog = null;
-        dialog = new DeviceVerificationRequestViewModel(request, () =>
-        {
-            if (DeviceVerificationRequest != dialog)
-                return;
-            DeviceVerificationRequest = null;
-            RequestComposerFocus();
-        });
-        DeviceVerificationRequest = dialog;
-    }
-
-    private void OfferUserVerification(IUserVerificationRequest request)
-    {
-        if (IncomingUserVerification != null || UserVerification != null || request.Expired.IsCancellationRequested)
-            return;
-        UserVerificationBannerViewModel? banner = null;
-        banner = new UserVerificationBannerViewModel(request, AcceptUserVerification, () =>
-        {
-            if (IncomingUserVerification == banner)
-                IncomingUserVerification = null;
-        });
-        IncomingUserVerification = banner;
-    }
-
-    private void AcceptUserVerification(IUserVerificationRequest request)
-    {
-        UserVerificationViewModel? dialog = null;
-        dialog = new UserVerificationViewModel(request, () =>
-        {
-            if (UserVerification != dialog)
-                return;
-            UserVerification = null;
-            RequestComposerFocus();
-        });
-        UserVerification = dialog;
-    }
-
-    internal void StartUserVerification(ChatUser user)
-    {
-        if (user.UserId == CurrentUser.UserId)
-            return;
-        if (UserVerification is { IsDone: false, IsFailed: false, IsIntro: false })
-            return;
-        UserVerificationViewModel? dialog = null;
-        dialog = new UserVerificationViewModel(user, ct => _session.VerifyUserAsync(user.UserId, ct), () =>
-        {
-            if (UserVerification != dialog)
-                return;
-            UserVerification = null;
-            RequestComposerFocus();
-        });
-        UserVerification = dialog;
-    }
-
-    /// <summary>The dialog showing a new recovery key created or reset from settings, if any.</summary>
-    [ObservableProperty]
-    public partial RecoveryKeyViewModel? RecoveryKey { get; private set; }
-
-    internal void ShowRecoveryKey(string recoveryKey)
-    {
-        RecoveryKeyViewModel? dialog = null;
-        dialog = new RecoveryKeyViewModel(recoveryKey, () =>
-        {
-            if (RecoveryKey != dialog)
-                return;
-            RecoveryKey = null;
-            RequestComposerFocus();
-        });
-        RecoveryKey = dialog;
-    }
-
-    /// <summary>The open Change password dialog, if any.</summary>
-    [ObservableProperty]
-    public partial ChangePasswordViewModel? ChangePassword { get; private set; }
-
-    internal void OpenChangePassword()
-    {
-        ChangePasswordViewModel? dialog = null;
-        dialog = new ChangePasswordViewModel(_session, _lifetimeToken, signedOutOthers =>
-        {
-            if (signedOutOthers && AccountSettings != null)
-                _ = AccountSettings.Devices.LoadAsync();
-        }, () =>
-        {
-            if (ChangePassword != dialog)
-                return;
-            ChangePassword = null;
-            if (AccountSettings == null)
-                RequestComposerFocus();
-        });
-        ChangePassword = dialog;
-    }
-
-    /// <summary>The open Add email dialog, if any.</summary>
-    [ObservableProperty]
-    public partial AddEmailViewModel? AddEmail { get; private set; }
-
-    internal void OpenAddEmail()
-    {
-        AddEmailViewModel? dialog = null;
-        dialog = new AddEmailViewModel(_session, _lifetimeToken, () =>
-        {
-            if (AccountSettings != null)
-                _ = AccountSettings.Profile.LoadContactAddressesAsync();
-        }, () =>
-        {
-            if (AddEmail != dialog)
-                return;
-            AddEmail = null;
-            if (AccountSettings == null)
-                RequestComposerFocus();
-        });
-        AddEmail = dialog;
-    }
-
-    /// <summary>The open Deactivate account dialog, if any.</summary>
-    [ObservableProperty]
-    public partial DeactivateAccountViewModel? DeactivateAccount { get; private set; }
-
-    internal void OpenDeactivateAccount()
-    {
-        DeactivateAccountViewModel? dialog = null;
-        dialog = new DeactivateAccountViewModel(_session, _lifetimeToken, () => _ = FinishDeactivationAsync(), () =>
-        {
-            if (DeactivateAccount != dialog)
-                return;
-            DeactivateAccount = null;
-            if (AccountSettings == null)
-                RequestComposerFocus();
-        });
-        DeactivateAccount = dialog;
-    }
-
-    private async Task FinishDeactivationAsync()
-    {
-        await DisposeAsync();
-        _onSessionEnded(null);
-    }
-
-    /// <summary>The question shown over the chat, if any. Further questions wait until it is answered.</summary>
-    [ObservableProperty]
-    public partial QuestionViewModel? Question { get; private set; }
-
-    private readonly Queue<QuestionViewModel> _waitingQuestions = new();
-
-    internal void Ask(QuestionViewModel question)
-    {
-        question.OnAnswer = AnswerAsync;
-        if (Question == null)
-            Question = question;
-        else
-            _waitingQuestions.Enqueue(question);
-    }
-
-    [RelayCommand]
-    private async Task AnswerAsync(QuestionChoice? choice)
-    {
-        if (choice == null || Question?.Choices.Contains(choice) != true)
-            return;
-        Question = _waitingQuestions.TryDequeue(out var next) ? next : null;
-        if (Question == null)
-            RequestComposerFocus();
-        await choice.Pick();
-    }
-
-    /// <summary>Withdraws a question that is shown or waiting.</summary>
-    private void Withdraw(QuestionViewModel question)
-    {
-        if (Question == question)
-        {
-            Question = _waitingQuestions.TryDequeue(out var next) ? next : null;
-            if (Question == null)
-                RequestComposerFocus();
-            return;
-        }
-        var waiting = _waitingQuestions.Where(q => q != question).ToList();
-        _waitingQuestions.Clear();
-        foreach (var q in waiting)
-            _waitingQuestions.Enqueue(q);
     }
 
     // Pending invites kept even when the user clicks "Later" on the popup, shown in Manage rooms → Invites.
@@ -1302,53 +871,6 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         return false;
     }
 
-    [ObservableProperty]
-    public partial CreateRoomViewModel? CreateRoom { get; private set; }
-
-    internal void OpenCreateRoomDialog() => OpenCreateDialog(isSpace: false, parentSpaceId: null);
-
-    internal void AskToCreateRoomInSpace(string spaceId)
-        => OpenCreateDialog(isSpace: false, parentSpaceId: spaceId);
-
-    internal void AskToCreateSpace(string? ParentSpaceIdOverride = null)
-        => OpenCreateDialog(isSpace: true, parentSpaceId: ParentSpaceIdOverride);
-
-    private void OpenCreateDialog(bool isSpace, string? parentSpaceId)
-    {
-        string? parentName = null;
-        string? restrictedSpaceId = null;
-        string? restrictedSpaceName = null;
-        if (parentSpaceId != null && _spacesById.TryGetValue(parentSpaceId, out var parent))
-        {
-            parentName = parent.Name;
-            if (!isSpace)
-            {
-                restrictedSpaceId = FindRootSpaceId(parentSpaceId);
-                restrictedSpaceName = _spacesById.TryGetValue(restrictedSpaceId, out var root) ? root.Name : parent.Name;
-            }
-        }
-        CreateRoomViewModel? dialog = null;
-        dialog = new CreateRoomViewModel(_session, _lifetimeToken, createdId =>
-        {
-            if (isSpace)
-            {
-                var rootId = parentSpaceId != null ? FindRootSpaceId(parentSpaceId) : createdId;
-                if (_spaces.FirstOrDefault(s => s.Id == rootId) is { } group)
-                    SelectedRoomGroup = group;
-            }
-            else
-            {
-                OpenWhenJoined(createdId);
-            }
-        }, () =>
-        {
-            if (CreateRoom == dialog)
-                CreateRoom = null;
-        }, isSpace: isSpace, parentSpaceId: parentSpaceId, parentSpaceName: parentName,
-            restrictedSpaceId: restrictedSpaceId, restrictedSpaceName: restrictedSpaceName);
-        CreateRoom = dialog;
-    }
-
     [RelayCommand]
     private void AskToOpenDirectChat()
     {
@@ -1488,20 +1010,6 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     [ObservableProperty]
     public partial Dictionary<string, string> UserColors { get; internal set; } = [];
 
-    [ObservableProperty]
-    public partial UserColorViewModel? UserColorDialog { get; private set; }
-
-    internal void OpenUserColorDialog(ChatUser user)
-    {
-        UserColorDialog = new UserColorViewModel(user.DisplayName, UserColors.GetValueOrDefault(user.UserId),
-            AppThemes.Saved, color => SetUserColor(user.UserId, color),
-            () =>
-            {
-                UserColorDialog = null;
-                RequestComposerFocus();
-            });
-    }
-
     internal void SetUserColor(string userId, string? color)
     {
         var updated = new Dictionary<string, string>(UserColors);
@@ -1640,8 +1148,10 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     [RelayCommand]
     private void AskToSignOut()
     {
-        var question = new QuestionViewModel("Sign out?",
-            "Signing out removes this device from your account. You'll need your password to sign in again.",
+        var text = "Signing out removes this device from your account.";
+        if (!_session.ManagesAccountInBrowser)
+            text += " You'll need your password to sign in again.";
+        var question = new QuestionViewModel("Sign out?", text,
             [QuestionChoice.Cancel(), new("Sign out", SignOutFromMenuAsync, IsAccent: true)]);
         Ask(question);
         _ = WarnIfLastVerifiedDeviceAsync(question);
@@ -2297,7 +1807,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         }
         catch (Exception ex)
         {
-            ReportIssue($"Server notices could not be loaded: {ex.Message}", room);
+            ReportIssue($"Couldn't load server notices: {ex.Message}", room);
         }
     }
 
@@ -2333,7 +1843,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         catch (Exception ex)
         {
             if (_messageReloadGenerations.GetValueOrDefault(key) == generation && _roomsById.ContainsKey(room.RoomId))
-                ReportIssue($"An edited message could not be loaded: {ex.Message}", room);
+                ReportIssue($"Couldn't load an edited message: {ex.Message}", room);
         }
         finally
         {
@@ -2362,7 +1872,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         catch (Exception ex)
         {
             if (_reactionReloadGenerations.GetValueOrDefault(key) == generation && _roomsById.ContainsKey(room.RoomId))
-                ReportIssue($"The reactions of a message could not be loaded: {ex.Message}", room);
+                ReportIssue($"Couldn't load the reactions of a message: {ex.Message}", room);
         }
         finally
         {
@@ -2399,7 +1909,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         catch (Exception ex)
         {
             if (generation == _membersLoadGeneration && _membersRoom == room)
-                ReportIssue($"The members of this room could not be loaded: {ex.Message}", room);
+                ReportIssue($"Couldn't load the members of this room: {ex.Message}", room);
         }
     }
 

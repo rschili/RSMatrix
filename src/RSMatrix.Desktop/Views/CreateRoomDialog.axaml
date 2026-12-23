@@ -4,17 +4,17 @@
              x:Class="RSMatrix.Desktop.Views.CreateRoomDialog"
              x:DataType="vm:CreateRoomViewModel" Focusable="True">
   <Panel Classes="dialogBackdrop">
-    <Border Classes="dialog" Width="460">
+    <Border Classes="dialog">
       <DockPanel>
         <Border DockPanel.Dock="Bottom" Classes="dialogButtons">
           <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
-            <Button MinWidth="88" HorizontalContentAlignment="Center" Content="Cancel" Command="{Binding CancelCommand}"
+            <Button Classes="wide" Content="Cancel" Command="{Binding CancelCommand}"
                     ToolTip.Tip="Esc" />
-            <Button MinWidth="112" HorizontalContentAlignment="Center" Classes="accent" Content="{Binding CreateButtonText}"
+            <Button Classes="wide accent" Content="{Binding CreateButtonText}"
                     Command="{Binding CreateCommand}" ToolTip.Tip="Enter" />
           </StackPanel>
         </Border>
-        <StackPanel Margin="20,16,20,18" Spacing="12">
+        <StackPanel Classes="dialogContent" Spacing="12">
           <StackPanel Spacing="2">
             <TextBlock Classes="title" Text="{Binding DialogTitle}" />
             <TextBlock Classes="caption secondary" Text="{Binding ParentSpaceNote}" IsVisible="{Binding HasParentSpace}" />

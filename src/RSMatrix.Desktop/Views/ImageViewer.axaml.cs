@@ -200,12 +200,7 @@ public partial class ImageViewer : UserControl
     {
         if (_content is not { } content || TopLevel.GetTopLevel(this) is not { } topLevel)
             return;
-        var target = await topLevel.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
-        {
-            SuggestedFileName = FileRowView.ToSafeFileName(_media?.Description ?? "image"),
-            ShowOverwritePrompt = true,
-        });
-        if (target == null)
+        if (await MediaSaving.AskForTargetAsync(topLevel, _media?.Description ?? "image") is not { } target)
             return;
         try
         {

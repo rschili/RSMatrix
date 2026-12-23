@@ -131,14 +131,14 @@ public sealed partial class DevicesViewModel(ChatViewModel chat) : ObservableObj
         {
             chat.Ask(new QuestionViewModel("Reset encryption?",
                 "Confirm in your browser to replace your encryption keys.",
-                [QuestionChoice.Cancel(), new("Reset encryption", ResetEncryptionInBrowserAsync, IsAccent: true)],
+                [QuestionChoice.Cancel(), new("Reset encryption", ResetEncryptionInBrowserAsync, IsAccent: true, RequiresClick: true)],
                 warning: warning));
             return;
         }
         QuestionViewModel? question = null;
         question = new QuestionViewModel("Reset encryption?",
             "Enter your password to replace your encryption keys.",
-            [QuestionChoice.Cancel(), new("Reset encryption", () => ResetEncryptionAsync(question!.InputText), IsAccent: true)],
+            [QuestionChoice.Cancel(), new("Reset encryption", () => ResetEncryptionAsync(question!.InputText), IsAccent: true, RequiresClick: true)],
             inputPlaceholder: "Your account password", isPassword: true,
             warning: warning);
         chat.Ask(question);

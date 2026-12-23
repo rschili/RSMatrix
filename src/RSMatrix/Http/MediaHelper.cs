@@ -249,6 +249,9 @@ internal sealed class UploadContent : HttpContent
     /// <summary>The hash of the encrypted bytes, once all of them were sent.</summary>
     public byte[]? Sha256 { get; private set; }
 
+    /// <summary>Called whenever another part of the file was sent.</summary>
+    public Action? DataSent { get; set; }
+
     public UploadContent(Stream source, long length, string contentType, FileEncryption? encryption)
     {
         _source = source;
@@ -279,6 +282,7 @@ internal sealed class UploadContent : HttpContent
             }
             await stream.WriteAsync(output.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
             remaining -= read;
+            DataSent?.Invoke();
         }
         Sha256 = hash?.GetHashAndReset();
     }

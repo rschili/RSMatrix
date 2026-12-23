@@ -8,11 +8,6 @@ public sealed partial class RecoveryKeyViewModel(string recoveryKey, Action clos
 {
     public string RecoveryKey { get; } = recoveryKey;
 
-    [ObservableProperty]
-    public partial string? ErrorText { get; private set; }
-
-    public void ShowError(string message) => ErrorText = message;
-
     [RelayCommand]
     private void Close() => close();
 }

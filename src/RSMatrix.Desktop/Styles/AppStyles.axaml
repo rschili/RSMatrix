@@ -1,5 +1,6 @@
 <Styles xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:chat="using:RSMatrix.Desktop.Chat"
         xmlns:controls="using:RSMatrix.Desktop.Controls">
 
   <Style Selector="ToolTip">
@@ -265,9 +266,11 @@
   </Style>
   <!-- A dialog inside the window: a card on a dimmed backdrop -->
   <Style Selector="Panel.dialogBackdrop">
-    <Setter Property="Background" Value="#80000000" />
+    <Setter Property="Background" Value="{DynamicResource DialogBackdropBrush}" />
   </Style>
   <Style Selector="Border.dialog">
+    <Setter Property="Width" Value="460" />
+    <Setter Property="Margin" Value="24" />
     <Setter Property="HorizontalAlignment" Value="Center" />
     <Setter Property="VerticalAlignment" Value="Center" />
     <Setter Property="CornerRadius" Value="10" />
@@ -277,16 +280,37 @@
   </Style>
   <!-- Settings dialogs with a page list grow with the window, so long lists have room. -->
   <Style Selector="Border.dialog.settingsDialog">
+    <Setter Property="Width" Value="NaN" />
     <Setter Property="HorizontalAlignment" Value="Stretch" />
     <Setter Property="VerticalAlignment" Value="Stretch" />
     <Setter Property="MaxWidth" Value="960" />
     <Setter Property="MaxHeight" Value="800" />
     <Setter Property="Margin" Value="48,32" />
   </Style>
+  <Style Selector=":is(Control).dialogContent">
+    <Setter Property="Margin" Value="20,16,20,18" />
+  </Style>
   <Style Selector="Border.dialogButtons">
     <Setter Property="BorderBrush" Value="{DynamicResource DividerBrush}" />
     <Setter Property="BorderThickness" Value="0,1,0,0" />
     <Setter Property="Padding" Value="16,12" />
+  </Style>
+  <!-- The emojis both sides compare during a verification -->
+  <Style Selector="ItemsControl.verificationEmojis">
+    <Setter Property="ItemsPanel">
+      <ItemsPanelTemplate>
+        <!-- Four in the first row, three in the second -->
+        <WrapPanel ItemWidth="100" LineSpacing="12" ItemsAlignment="Center" HorizontalAlignment="Center" MaxWidth="400" />
+      </ItemsPanelTemplate>
+    </Setter>
+    <Setter Property="ItemTemplate">
+      <DataTemplate x:DataType="chat:VerificationEmoji">
+        <StackPanel Spacing="4">
+          <TextBlock Classes="emoji" Text="{Binding Symbol}" FontSize="{DynamicResource FontSizeEmojiVerification}" TextWrapping="NoWrap" HorizontalAlignment="Center" />
+          <TextBlock Classes="caption" Text="{Binding Name}" TextWrapping="Wrap" TextAlignment="Center" HorizontalAlignment="Center" />
+        </StackPanel>
+      </DataTemplate>
+    </Setter>
   </Style>
   <!-- A radio button drawn as a selectable card around its content -->
   <Style Selector="RadioButton.card">

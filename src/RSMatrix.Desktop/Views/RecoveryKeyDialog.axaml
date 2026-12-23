@@ -1,30 +1,19 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:RSMatrix.Desktop.ViewModels"
-             xmlns:controls="using:RSMatrix.Desktop.Controls"
+             xmlns:views="using:RSMatrix.Desktop.Views"
              x:Class="RSMatrix.Desktop.Views.RecoveryKeyDialog"
              x:DataType="vm:RecoveryKeyViewModel" Focusable="True">
   <Panel Classes="dialogBackdrop">
-    <Border Classes="dialog" Width="460">
+    <Border Classes="dialog">
       <DockPanel>
         <Border DockPanel.Dock="Bottom" Classes="dialogButtons">
-          <Button MinWidth="88" HorizontalContentAlignment="Center" HorizontalAlignment="Right"
-                  Classes="accent" Content="Done" Command="{Binding CloseCommand}" />
+          <Button Classes="wide accent" HorizontalAlignment="Right"
+                  Content="Done" Command="{Binding CloseCommand}" />
         </Border>
-        <StackPanel Margin="20,16,20,18" Spacing="14">
-          <TextBlock Classes="title" Text="Your recovery key" />
-          <Border Background="{DynamicResource SidebarBackgroundBrush}" CornerRadius="6" Padding="14,12">
-            <SelectableTextBlock Text="{Binding RecoveryKey}" FontFamily="{DynamicResource MonospaceFont}" FontSize="{DynamicResource FontSizeTitle}" TextWrapping="Wrap" />
-          </Border>
-          <StackPanel Orientation="Horizontal" Spacing="8">
-            <Button MinWidth="88" HorizontalContentAlignment="Center" Content="Copy" Click="OnCopyClick" />
-            <Button MinWidth="88" HorizontalContentAlignment="Center" Content="Save to file…" Click="OnSaveClick" />
-          </StackPanel>
-          <TextBlock TextWrapping="Wrap" Text="Whenever you sign in on a new device, verify it from a device where you're already signed in, or enter this recovery key." />
-          <controls:NoteView IsWarning="True" Text="Keep it in a password manager or another safe place. If you lose it while you're signed out everywhere, your encrypted messages are gone for good." />
-          <TextBlock Classes="error" TextWrapping="Wrap" Text="{Binding ErrorText}"
-                     IsVisible="{Binding ErrorText, Converter={x:Static ObjectConverters.IsNotNull}}" />
-        </StackPanel>
+        <ScrollViewer>
+          <views:RecoveryKeyPanel Classes="dialogContent" RecoveryKey="{Binding RecoveryKey}" />
+        </ScrollViewer>
       </DockPanel>
     </Border>
   </Panel>

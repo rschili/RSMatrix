@@ -5,26 +5,26 @@
              x:Class="RSMatrix.Desktop.Views.RoomPreviewDialog"
              x:DataType="vm:RoomPreviewViewModel" Focusable="True">
   <Panel Classes="dialogBackdrop">
-    <Border Classes="dialog" Width="460" Margin="24">
+    <Border Classes="dialog">
       <DockPanel>
         <Border DockPanel.Dock="Bottom" Classes="dialogButtons">
           <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
-            <Button MinWidth="88" HorizontalContentAlignment="Center" Content="Close"
+            <Button Classes="wide" Content="Close"
                     Command="{Binding CloseCommand}" ToolTip.Tip="Esc" />
-            <Button Classes="accent" MinWidth="88" HorizontalContentAlignment="Center" Content="Open"
+            <Button Classes="wide accent" Content="Open"
                     Command="{Binding OpenCommand}" IsVisible="{Binding CanOpen}" IsEnabled="{Binding CanAct}" />
-            <Button Classes="accent" MinWidth="88" HorizontalContentAlignment="Center" Content="Join"
+            <Button Classes="wide accent" Content="Join"
                     Command="{Binding JoinCommand}" IsVisible="{Binding CanJoin}" IsEnabled="{Binding CanAct}" />
-            <Button Classes="accent" MinWidth="104" HorizontalContentAlignment="Center" Content="Ask to join"
+            <Button Classes="wide accent" Content="Ask to join"
                     Command="{Binding KnockCommand}" IsVisible="{Binding CanKnock}" IsEnabled="{Binding CanAct}" />
-            <Button MinWidth="120" HorizontalContentAlignment="Center" Content="Cancel request"
+            <Button Classes="wide" Content="Cancel request"
                     Command="{Binding CancelKnockCommand}" IsVisible="{Binding CanCancelKnock}" IsEnabled="{Binding CanAct}" />
-            <Button Classes="accent" MinWidth="104" HorizontalContentAlignment="Center" Content="Join anyway"
+            <Button Classes="wide accent" Content="Join anyway"
                     Command="{Binding JoinCommand}" IsVisible="{Binding CanTryJoinFallback}" IsEnabled="{Binding CanAct}" />
           </StackPanel>
         </Border>
 
-        <StackPanel Margin="24,22,24,24" Spacing="16">
+        <StackPanel Classes="dialogContent" Spacing="16">
           <TextBlock Classes="secondary" Text="Loading room preview…" IsVisible="{Binding IsLoading}" />
 
           <StackPanel Spacing="16" IsVisible="{Binding HasPreview}">

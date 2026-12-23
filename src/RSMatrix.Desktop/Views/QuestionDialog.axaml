@@ -5,7 +5,7 @@
              x:Class="RSMatrix.Desktop.Views.QuestionDialog"
              x:DataType="vm:QuestionViewModel" Focusable="True">
   <Panel Classes="dialogBackdrop">
-    <Border Classes="dialog" Width="420">
+    <Border Classes="dialog">
       <DockPanel>
         <Border DockPanel.Dock="Bottom" Classes="dialogButtons">
           <ItemsControl ItemsSource="{Binding Choices}" HorizontalAlignment="Right">
@@ -16,13 +16,13 @@
             </ItemsControl.ItemsPanel>
             <ItemsControl.ItemTemplate>
               <DataTemplate x:DataType="vm:QuestionChoice">
-                <Button MinWidth="88" HorizontalContentAlignment="Center" Classes.accent="{Binding IsAccent}" Content="{Binding Text}"
+                <Button Classes="wide" Classes.accent="{Binding IsAccent}" Content="{Binding Text}"
                         Command="{Binding $parent[UserControl].((vm:QuestionViewModel)DataContext).AnswerCommand}" CommandParameter="{Binding}" />
               </DataTemplate>
             </ItemsControl.ItemTemplate>
           </ItemsControl>
         </Border>
-        <StackPanel Margin="20,16,20,18" Spacing="12">
+        <StackPanel Classes="dialogContent" Spacing="12">
           <TextBlock Classes="title" Text="{Binding Title}" TextWrapping="Wrap" />
           <Border CornerRadius="6" Padding="12,8" Background="{DynamicResource CodeBackgroundBrush}" IsVisible="{Binding HasQuote}">
             <TextBlock Text="{Binding Quote}" TextWrapping="Wrap" MaxLines="3" TextTrimming="CharacterEllipsis" />

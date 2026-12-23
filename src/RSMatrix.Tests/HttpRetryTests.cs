@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Text;
 using Microsoft.Extensions.Logging.Abstractions;
 using RSMatrix.Http;
+using RSMatrix.Models;
 
 namespace RSMatrix.Tests;
 
@@ -131,6 +132,64 @@ public class HttpRetryTests
         var delay = MatrixRetry.GetDelay(int.MaxValue);
         await Assert.That(delay >= TimeSpan.FromMinutes(5) && delay < TimeSpan.FromSeconds(301)).IsTrue();
         await Assert.That(MatrixRetry.GetDelay(0, TimeSpan.FromHours(1))).IsEqualTo(TimeSpan.FromHours(1));
+    }
+
+    [Test]
+    public async Task Timeout_IsATransientNetworkError()
+    {
+        using var handler = new Handler(async (_, token) =>
+        {
+            await Task.Delay(Timeout.Infinite, token);
+            throw new InvalidOperationException("Unreachable");
+        });
+        var parameters = Parameters(handler) with { RequestTimeout = TimeSpan.FromMilliseconds(50) };
+
+        var error = await Assert.ThrowsAsync<HttpRequestException>(() => HttpClientHelper.SendAsync(parameters, "/test"));
+
+        await Assert.That(MatrixRetry.IsTransient(error!, CancellationToken.None)).IsTrue();
+    }
+
+    [Test]
+    [NotInParallel] // Other tests can delay the simulated reads past the idle timeout.
+    public async Task Upload_MayTakeLongerThanTheTimeout_WhileDataFlows()
+    {
+        using var handler = new Handler(async (request, token) =>
+        {
+            await request.Content!.CopyToAsync(Stream.Null, token);
+            return Json(HttpStatusCode.OK, """{"content_uri":"mxc://example.org/file"}""");
+        });
+        var parameters = Parameters(handler) with { RequestTimeout = TimeSpan.FromSeconds(1) };
+
+        var response = await UploadAsync(parameters, new SlowStream(length: 6, TimeSpan.FromMilliseconds(250)));
+
+        await Assert.That(response.ContentUri).IsEqualTo("mxc://example.org/file");
+    }
+
+    [Test]
+    public async Task Upload_FailsWhenNoDataFlows()
+    {
+        using var handler = new Handler(async (request, token) =>
+        {
+            await request.Content!.CopyToAsync(Stream.Null, token);
+            return Json(HttpStatusCode.OK, "{}");
+        });
+        var parameters = Parameters(handler) with { RequestTimeout = TimeSpan.FromMilliseconds(50) };
+
+        await Assert.ThrowsAsync<HttpRequestException>(() => UploadAsync(parameters, new SlowStream(length: 1, Timeout.InfiniteTimeSpan)));
+    }
+
+    private static Task<UploadResponse> UploadAsync(HttpClientParameters parameters, SlowStream file)
+        => HttpClientHelper.SendStreamingAsync<UploadResponse>(parameters, "/_matrix/media/v3/upload", HttpMethod.Post,
+            () => new UploadContent(file, file.Length, "application/octet-stream", encryption: null), CancellationToken.None);
+
+    /// <summary>Returns one byte per read, each after a delay.</summary>
+    private sealed class SlowStream(int length, TimeSpan delay) : MemoryStream(new byte[length])
+    {
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            await Task.Delay(delay, cancellationToken);
+            return await base.ReadAsync(buffer[..1], cancellationToken);
+        }
     }
 
     private static HttpClientParameters Parameters(HttpMessageHandler handler)

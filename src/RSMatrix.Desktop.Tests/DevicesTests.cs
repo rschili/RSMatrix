@@ -137,6 +137,7 @@ public class DevicesTests
         devices.AskToResetEncryptionCommand.Execute(null);
         await Assert.That(chat.Question!.IsPassword).IsTrue();
         await Assert.That(chat.Question.HasWarning).IsTrue();
+        await Assert.That(chat.Question.EnterChoice).IsNull();
         chat.Question.InputText = DevicesSession.Password;
         await chat.AnswerCommand.ExecuteAsync(chat.Question.Choices.Single(c => c.IsAccent));
 

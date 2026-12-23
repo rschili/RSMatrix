@@ -259,38 +259,16 @@ public sealed class VideoView : Border
         if (MediaImageView.GetLoader(this) is not { } loader || TopLevel.GetTopLevel(this) is not { } topLevel)
             return;
 
-        var target = await topLevel.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
-        {
-            SuggestedFileName = FileRowView.ToSafeFileName(_video.FileName),
-            ShowOverwritePrompt = true,
-        });
-        if (target == null)
+        if (await MediaSaving.AskForTargetAsync(topLevel, _video.FileName) is not { } target)
             return;
 
         using var transfer = _transfer = new CancellationTokenSource();
         _transferKind = TransferKind.Save;
         ShowProgress(0);
-        string? failure = null;
-        try
-        {
-            await using (var stream = await target.OpenWriteAsync())
-            {
-                if (stream.CanSeek)
-                    stream.SetLength(0);
-                await loader.SaveAsync(_video.MxcUri, stream, new Progress<long>(ShowProgress), transfer.Token);
-            }
-        }
-        catch (Exception ex)
-        {
-            failure = ex is OperationCanceledException ? "Canceled" : "Download failed";
-            await TryDeleteAsync(target);
-        }
-        finally
-        {
-            _transfer = null;
-            _transferKind = TransferKind.None;
-        }
-        ShowIdle(failure ?? "Saved");
+        var result = await MediaSaving.DownloadAsync(loader, _video.MxcUri, target, ShowProgress, transfer.Token);
+        _transfer = null;
+        _transferKind = TransferKind.None;
+        ShowIdle(result);
     }
 
     private void ShowIdle(string? message = null)
@@ -343,12 +321,6 @@ public sealed class VideoView : Border
         _saveCancelIcon.IsVisible = saving;
         _saveButton.IsEnabled = !playing;
         ToolTip.SetTip(_saveButton, saving ? "Cancel" : "Save");
-    }
-
-    private static async Task TryDeleteAsync(IStorageFile file)
-    {
-        try { await file.DeleteAsync(); }
-        catch (Exception) { }
     }
 
     internal static string FormatDuration(TimeSpan duration)

@@ -116,7 +116,7 @@ public sealed partial class ThreadsPopupViewModel(ChatViewModel chat) : Observab
         catch (Exception ex)
         {
             if (load == _load)
-                ErrorText = $"Could not load more threads: {ex.Message}";
+                ErrorText = $"Couldn't load more threads: {ex.Message}";
         }
         finally
         {
@@ -180,7 +180,7 @@ public sealed partial class ThreadsPopupViewModel(ChatViewModel chat) : Observab
         catch (Exception ex)
         {
             if (load == _load)
-                ErrorText = $"Could not load threads: {ex.Message}";
+                ErrorText = $"Couldn't load threads: {ex.Message}";
         }
         finally
         {

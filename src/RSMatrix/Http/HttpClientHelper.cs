@@ -30,6 +30,9 @@ internal record HttpClientParameters
     /// <summary>Set for OAuth 2.0 sessions: refreshes an expired access token, and the request is sent once more.</summary>
     internal TokenRefresher? TokenRefresher { get; set; }
 
+    /// <summary>How long a request may take. For uploads, how long no data may flow.</summary>
+    internal TimeSpan RequestTimeout { get; init; } = TimeSpan.FromSeconds(100);
+
     // Per-client test seam: production delays are cancellable, tests need not sleep.
     internal Func<TimeSpan, CancellationToken, Task> RetryDelayAsync { get; init; }
         = (delay, token) => Task.Delay(delay, token);
@@ -168,6 +171,27 @@ internal static class HttpClientHelper
             .ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// Sends a request without any retries. A timeout throws <see cref="HttpRequestException"/>, like other network
+    /// errors, so <see cref="OperationCanceledException"/> always means that <paramref name="cancellationToken"/> fired.
+    /// </summary>
+    internal static async Task<HttpResponseMessage> SendOnceAsync(HttpClientParameters parameters, HttpRequestMessage request,
+        CancellationToken cancellationToken, HttpCompletionOption completionOption = HttpCompletionOption.ResponseContentRead)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(parameters.RequestTimeout);
+        if (request.Content is UploadContent upload)
+            upload.DataSent = () => timeout.CancelAfter(parameters.RequestTimeout);
+        try
+        {
+            return await parameters.HttpClient.SendAsync(request, completionOption, timeout.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new HttpRequestException("The server took too long to answer.", ex);
+        }
+    }
+
     private static async Task<HttpResponseMessage> SendRequestCoreAsync(HttpClientParameters parameters, string relativePath, HttpMethod? method,
         Func<HttpContent>? createContent, CancellationToken cancellationToken, bool streamBody,
         Func<MatrixResponseException, bool>? isExpectedError = null)
@@ -176,7 +200,6 @@ internal static class HttpClientHelper
         var fullPath = string.Concat(parameters.BaseUri, relativePath);
         var requestMethod = method ?? HttpMethod.Get;
         var debugPath = $"{requestMethod} {fullPath}";
-        var client = parameters.HttpClient;
         var rateLimitCount = 0;
         var refreshedOnce = false;
 
@@ -194,8 +217,8 @@ internal static class HttpClientHelper
                 request.Content = createContent();
 
             var startedAt = Stopwatch.GetTimestamp();
-            var response = await client.SendAsync(request,
-                streamBody ? HttpCompletionOption.ResponseHeadersRead : HttpCompletionOption.ResponseContentRead, cancellationToken).ConfigureAwait(false);
+            var response = await SendOnceAsync(parameters, request, cancellationToken,
+                streamBody ? HttpCompletionOption.ResponseHeadersRead : HttpCompletionOption.ResponseContentRead).ConfigureAwait(false);
             if (response.IsSuccessStatusCode)
             {
                 // A streamed body is still on its way, so its time ends with the headers.

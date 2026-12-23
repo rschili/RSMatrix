@@ -200,7 +200,7 @@ public sealed partial class ManageRoomsViewModel : ObservableObject, IDisposable
 
     internal void CreateRoomInSpace(string spaceId) => _chat.AskToCreateRoomInSpace(spaceId);
 
-    internal void CreateSubspaceInSpace(string spaceId) => _chat.AskToCreateSpace(ParentSpaceIdOverride: spaceId);
+    internal void CreateSubspaceInSpace(string spaceId) => _chat.AskToCreateSpace(parentSpaceId: spaceId);
 
     internal void StartAddingToSpace(string spaceId)
     {
@@ -424,7 +424,7 @@ public sealed partial class ManageRoomsViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            InvitesError = $"Cancelling the request to join {row.Name} failed: {ex.Message}";
+            InvitesError = $"Canceling the request to join {row.Name} failed: {ex.Message}";
         }
         finally
         {
@@ -934,7 +934,7 @@ public sealed partial class ManageRoomsViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            PublicRoomsError = $"Cancelling the request to join {entry.DisplayName} failed: {ex.Message}";
+            PublicRoomsError = $"Canceling the request to join {entry.DisplayName} failed: {ex.Message}";
         }
         finally
         {
@@ -1192,7 +1192,7 @@ public sealed partial class SpaceDiscoverEntryViewModel : ObservableObject
     public bool CanAct => !IsBusy && ((IsJoined && !IsSpace) || IsKnocked || CanJoinDirectly
         || Entry.Room.JoinRule is ChatJoinRule.Knock or ChatJoinRule.KnockRestricted);
 
-    public string ActionText => IsBusy ? (IsKnocked ? "Cancelling…" : "Joining…")
+    public string ActionText => IsBusy ? (IsKnocked ? "Canceling…" : "Joining…")
         : IsJoined ? (IsSpace ? "Joined" : "Open")
         : IsKnocked ? "Cancel request"
         : CanJoinDirectly ? "Join"
@@ -1313,7 +1313,7 @@ public sealed partial class PublicRoomEntryViewModel : ObservableObject
 
     public bool CanAct => !IsBusy && ((IsJoined && !IsSpace) || IsKnocked || CanJoinDirectly || CanAskToJoin);
 
-    public string ActionText => IsBusy ? (IsKnocked ? "Cancelling…" : "Joining…")
+    public string ActionText => IsBusy ? (IsKnocked ? "Canceling…" : "Joining…")
         : IsJoined ? (IsSpace ? "Joined" : "Open")
         : IsKnocked ? "Cancel request"
         : CanJoinDirectly ? "Join"

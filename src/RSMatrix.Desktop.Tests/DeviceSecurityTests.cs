@@ -28,7 +28,7 @@ public class DeviceSecurityTests
 
         var screen = chat.SecurityScreen!;
         await Assert.That(screen.Page).IsEqualTo(DeviceSecurityPage.SettingUp);
-        await Assert.That(screen.ErrorText).IsEqualTo("Encryption couldn't be set up: offline");
+        await Assert.That(screen.ErrorText).IsEqualTo("Couldn't set up encryption: offline");
 
         session.SetUpFailure = null;
         await screen.SetUpCommand.ExecuteAsync(null);
@@ -205,6 +205,19 @@ public class DeviceSecurityTests
         await chat.AnswerCommand.ExecuteAsync(chat.Question!.Choices.Single(c => c.IsAccent));
         await Assert.That(session.SignedOut).IsTrue();
         await Assert.That(ended).IsTrue();
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Sign_Out_Mentions_The_Password_Only_When_The_Account_Signs_In_With_One(bool signsInWithBrowser)
+    {
+        var session = new SecuritySession(DeviceSecurity.Verified) { IsOAuth = signsInWithBrowser };
+        await using var chat = new ChatViewModel(session, _ => { });
+
+        chat.AskToSignOutCommand.Execute(null);
+
+        await Assert.That(chat.Question!.Text.Contains("password")).IsEqualTo(!signsInWithBrowser);
     }
 
     [Test]
