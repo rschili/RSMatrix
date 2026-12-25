@@ -692,6 +692,27 @@ public sealed class RoomTimeline(RoomMessages messages, Func<DateOnly> getToday)
         return registered.Count;
     }
 
+    internal void ApplyUpdate(ChatMessage message, MessageFilterSettings filters)
+    {
+        var shown = Messages.Find(message.EventId);
+        var wasDeleted = shown?.IsDeleted;
+        if (Messages.ApplyUpdate(message, filters))
+        {
+            RebuildItems();
+            return;
+        }
+        if (shown == null || shown.IsDeleted == wasDeleted)
+            return;
+
+        // A deleted group header can't carry the plaintext warning for the messages that follow.
+        var index = Items.IndexOf(shown);
+        if (index < 0)
+            return;
+        shown.IsGroupStart = StartsGroup(FindMessage(index - 1, -1), shown);
+        if (FindMessage(index + 1, 1) is { } next)
+            next.IsGroupStart = StartsGroup(shown, next);
+    }
+
     /// <summary>Re-evaluates every loaded message against updated filters, rebuilding visible items when needed.</summary>
     public void ReapplyFilters(MessageFilterSettings filters)
     {
@@ -708,7 +729,7 @@ public sealed class RoomTimeline(RoomMessages messages, Func<DateOnly> getToday)
     }
 
     /// <summary>Rebuilds the visible items from the loaded messages, after an edit changed filter visibility.</summary>
-    public void RebuildItems()
+    private void RebuildItems()
     {
         Items.Clear();
         MessageViewModel? previous = null;
@@ -821,6 +842,8 @@ public sealed class RoomTimeline(RoomMessages messages, Func<DateOnly> getToday)
            previous.Sender.UserId != message.Sender.UserId ||
            previous.LocalDate != message.LocalDate ||
            message.Timestamp - previous.Timestamp > GroupingWindow ||
+           previous.IsEncrypted != message.IsEncrypted ||
+           previous.IsDeleted && !message.IsDeleted ||
            previous.IsNotice != message.IsNotice ||
            message.IsReply;
 }

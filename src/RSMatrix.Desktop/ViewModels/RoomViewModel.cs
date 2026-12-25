@@ -605,14 +605,9 @@ public sealed partial class RoomViewModel : ConversationViewModel
     /// <summary>Shows an edit or deletion wherever the message appears.</summary>
     internal void ApplyMessageUpdate(ChatMessage message)
     {
-        var visibilityChanged = Timeline.Messages.ApplyUpdate(message, Chat.MessageFilters);
-        if (visibilityChanged)
-        {
-            if (message.ThreadRootId is { } rootId && _threadsByRootId.TryGetValue(rootId, out var threadForReply))
-                threadForReply.Timeline.RebuildItems();
-            else
-                Timeline.RebuildItems();
-        }
+        var timeline = message.ThreadRootId is { } rootId && _threadsByRootId.TryGetValue(rootId, out var threadForReply)
+            ? threadForReply.Timeline : Timeline;
+        timeline.ApplyUpdate(message, Chat.MessageFilters);
         if (_threadsByRootId.TryGetValue(message.EventId, out var thread) && thread.Root is { } root)
         {
             // A thread root loaded on its own isn't in the room's messages.

@@ -2,6 +2,15 @@
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
+## [Unreleased]
+
+### Added
+- Desktop app: a red open lock marks unencrypted messages in encrypted rooms.
+
+### Fixed
+- Desktop app: reactions on the last message now stay in view when you're at the bottom of the chat.
+- Desktop app: the hover menu no longer covers the text of the message under the pointer.
+
 ## [4.1.0] - 2026-12-23
 
 ### Added
