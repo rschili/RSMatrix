@@ -12,6 +12,26 @@ public class ChatViewModelTests
     private static readonly ChatUser Alice = new("@alice:example.org", "Alice");
 
     [Test]
+    public async Task Plaintext_Messages_Keep_Their_Own_Header_In_An_Encrypted_Room()
+    {
+        await using var chat = CreateChat();
+        var room = Room with { IsEncrypted = true };
+        var first = Message("$2", Noon.AddSeconds(1), "Plaintext");
+        chat.Apply(new MessageReceived(room, Message("$1", Noon, "Encrypted") with { IsEncrypted = true }));
+        chat.Apply(new MessageReceived(room, first));
+        chat.Apply(new MessageReceived(room, Message("$3", Noon.AddSeconds(2), "More plaintext")));
+        chat.Apply(new MessageReceived(room, Message("$4", Noon.AddSeconds(3), "Encrypted again") with { IsEncrypted = true }));
+
+        var messages = chat.Rooms.Single().Timeline.Messages;
+        await Assert.That(messages.Find("$2")!.IsGroupStart).IsTrue();
+        await Assert.That(messages.Find("$3")!.IsGroupStart).IsFalse();
+        await Assert.That(messages.Find("$4")!.IsGroupStart).IsTrue();
+
+        chat.Apply(new MessageUpdated(room.RoomId, first.EventId, first with { IsDeleted = true }));
+        await Assert.That(messages.Find("$3")!.IsGroupStart).IsTrue();
+    }
+
+    [Test]
     public async Task Thread_Replies_Go_To_Their_Thread_And_Show_On_The_Root()
     {
         await using var chat = CreateChat();

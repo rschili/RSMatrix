@@ -44,7 +44,7 @@
     <Setter Property="Stroke" Value="{DynamicResource WarningBrush}" />
     <Setter Property="StrokeThickness" Value="2" />
   </Style>
-  <Style Selector="Path.icon.shieldWarning.severe">
+  <Style Selector="Path.icon.shieldWarning.severe, Path.icon.plaintext">
     <Setter Property="Stroke" Value="{DynamicResource ErrorBrush}" />
   </Style>
 

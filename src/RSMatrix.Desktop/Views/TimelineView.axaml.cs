@@ -253,6 +253,14 @@ public partial class TimelineView : UserControl
 
     private void ScrollToEndAfterLayout() => Dispatcher.UIThread.Post(() => Scroller.ScrollToEnd(), DispatcherPriority.Loaded);
 
+    // Virtualization can change the offset as reactions appear, so ScrollChanged alone can look like a user scroll.
+    private void OnMessageFooterSizeChanged(object? sender, SizeChangedEventArgs e)
+    {
+        if (_isAtBottom && !_isRestorePending && e.NewSize.Height > e.PreviousSize.Height &&
+            sender is Control { DataContext: MessageViewModel message } && message == _conversation?.Timeline.LastMessage)
+            ScrollToEndAfterLayout();
+    }
+
     private void OnScrollChanged(object? sender, ScrollChangedEventArgs e)
     {
         if (_isRestorePending)

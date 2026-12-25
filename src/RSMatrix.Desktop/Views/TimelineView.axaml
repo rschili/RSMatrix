@@ -7,6 +7,27 @@
              x:Class="RSMatrix.Desktop.Views.TimelineView"
              x:DataType="vm:ConversationViewModel"
              MessageLayout="{DynamicResource MessageLayout}">
+  <UserControl.Styles>
+    <!-- The action bar ends at the top of the message, or a little lower when there's a sender header. -->
+    <Style Selector="Border.message.groupStart Canvas.actionAnchor">
+      <Setter Property="Height" Value="14" />
+    </Style>
+    <Style Selector="Border.plaintext" x:DataType="vm:MessageViewModel">
+      <Setter Property="IsVisible">
+        <MultiBinding Converter="{x:Static BoolConverters.And}">
+          <Binding Path="$parent[views:TimelineView].((vm:ConversationViewModel)DataContext).Room.IsEncrypted" />
+          <Binding Path="!IsEncrypted" />
+          <Binding Path="IsSent" />
+          <Binding Path="!IsDeleted" />
+        </MultiBinding>
+      </Setter>
+      <Setter Property="ToolTip.Tip" Value="Not encrypted" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="Padding" Value="2" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+  </UserControl.Styles>
+
   <UserControl.DataTemplates>
     <DataTemplate DataType="vm:ReactionViewModel">
       <Button Classes="reaction" Classes.mine="{Binding IncludesMe}"
@@ -44,7 +65,7 @@
 
     <!-- Below the text of a message: send status, reactions and the thread summary -->
     <DataTemplate x:Key="MessageFooter" x:DataType="vm:MessageViewModel">
-      <StackPanel Spacing="2">
+      <StackPanel Spacing="2" SizeChanged="OnMessageFooterSizeChanged">
         <TextBlock Classes="caption tertiary" Text="(edited)" IsVisible="{Binding IsEdited}" />
         <StackPanel Spacing="3" MaxWidth="320" HorizontalAlignment="Left" Margin="0,2,0,0"
                     IsVisible="{Binding Upload, Converter={x:Static ObjectConverters.IsNotNull}}">
@@ -160,6 +181,9 @@
               <Path Classes="icon shieldWarning" Classes.severe="{Binding IsSenderSevereEncryptionWarning}"
                     Width="12" Height="12" Data="{StaticResource ShieldWarningIcon}" />
             </Button>
+            <Border Classes="plaintext" Grid.Column="1" VerticalAlignment="Top" Margin="0,1,0,0">
+              <Path Classes="icon plaintext" Width="12" Height="12" Data="{StaticResource OpenLockIcon}" />
+            </Border>
           </Grid>
           <Border Grid.Column="2" Grid.RowSpan="2" Classes="classicDivider" />
 
@@ -182,8 +206,9 @@
 
           <ContentControl Grid.Row="1" Grid.Column="3" Margin="8,0,0,2" VerticalAlignment="Bottom"
                           Content="{Binding}" ContentTemplate="{StaticResource MessageReaders}" />
-          <ContentControl Grid.RowSpan="2" Grid.ColumnSpan="4" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-20,0,0"
-                          Content="{Binding}" ContentTemplate="{StaticResource MessageActions}" IsVisible="{Binding ShowContent}" />
+          <Canvas Grid.RowSpan="2" Grid.ColumnSpan="4" VerticalAlignment="Top" IsVisible="{Binding ShowContent}">
+            <ContentControl Canvas.Right="0" Canvas.Bottom="0" Content="{Binding}" ContentTemplate="{StaticResource MessageActions}" />
+          </Canvas>
         </Grid>
       </Border>
     </DataTemplate>
@@ -209,6 +234,9 @@
                     <Path Classes="icon shieldWarning" Classes.severe="{Binding IsSenderSevereEncryptionWarning}"
                           Width="13" Height="13" Data="{StaticResource ShieldWarningIcon}" />
                   </Button>
+                  <Border Classes="plaintext">
+                    <Path Classes="icon plaintext" Width="13" Height="13" Data="{StaticResource OpenLockIcon}" />
+                  </Border>
                   <TextBlock Classes="caption tertiary" VerticalAlignment="Bottom" Margin="2,0,0,1"
                              Text="{Binding TimeText}" ToolTip.Tip="{Binding FullTimeText}" />
                 </StackPanel>
@@ -284,6 +312,9 @@
                         <Path Classes="icon shieldWarning" Classes.severe="{Binding IsSenderSevereEncryptionWarning}"
                               Width="13" Height="13" Data="{StaticResource ShieldWarningIcon}" />
                       </Button>
+                      <Border Classes="plaintext">
+                        <Path Classes="icon plaintext" Width="13" Height="13" Data="{StaticResource OpenLockIcon}" />
+                      </Border>
                       <TextBlock Classes="caption tertiary" VerticalAlignment="Bottom" Margin="2,0,0,1"
                                  Text="{Binding TimeText}" ToolTip.Tip="{Binding FullTimeText}" />
                     </StackPanel>
@@ -293,8 +324,9 @@
 
                   <ContentControl Grid.Row="1" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Bottom"
                                   Content="{Binding}" ContentTemplate="{StaticResource MessageReaders}" />
-                  <ContentControl Grid.RowSpan="2" Grid.ColumnSpan="3" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-20,0,0"
-                                  Content="{Binding}" ContentTemplate="{StaticResource MessageActions}" IsVisible="{Binding ShowContent}" />
+                  <Canvas Classes="actionAnchor" Grid.RowSpan="2" Grid.ColumnSpan="3" VerticalAlignment="Top" IsVisible="{Binding ShowContent}">
+                    <ContentControl Canvas.Right="0" Canvas.Bottom="0" Content="{Binding}" ContentTemplate="{StaticResource MessageActions}" />
+                  </Canvas>
                 </Grid>
               </Border>
             </DataTemplate>
