@@ -14,13 +14,12 @@ I've been running a few matrix chatbots based on my own library since late 2024 
 
 I had done some exploring and prototyping into the missing features, especially end-to-end encryption, but the amount of work didn't seem worth it at the time since my bots needed none of it.
 In late 2026 at which point this project had used almost no AI, I did a quick experiment for a desktop application to see if I could replace Element for myself on my linux desktop with my own library.
-Grew to like it so much, I decided to evolve the SDK into a full client library and build the desktop app based on it. The only thing from the client spec that I chose to intentionally drop was audio/video - I wanted a pure text based experience.
+I grew to like it so much that I decided to evolve the SDK into a full client library and build the desktop app on top of it. I wanted a client focused on text chat, so I left voice and video calls out of scope.
 
 The SDK changes needed a major rework which is why I went with version 2.0 which is quite different in shape than 1.x but still uses the same core.
 The avalonia based desktop app has become my daily driver since then, its code is completely written by AI, but I guided it very closely throughout the development process.
 
 I published an AppImage for linux and a zip for Windows, plus a package for Mac which nobody tested yet. I consider Flathub next when I feel it's stable enough.
-As of today the SDK supports the vast majority of the [Matrix Client-Server API spec version **1.19**](https://spec.matrix.org/v1.19/client-server-api/).
 
 **I am a huge advocate of simple APIs and YAGNI**, so I tried to simplify wherever I saw a chance.
 Unlike many other clients (e.g. Element) this SDK and app do not use a local cache. Everything loads on demand from the server.

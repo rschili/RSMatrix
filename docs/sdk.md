@@ -101,7 +101,11 @@ await foreach (var update in client.Updates.ReadAllAsync(cancellationToken))
 }
 ```
 
-A `Message` holds the snapshot of a message at the time the event occurred. `MessageChanged` comes when it was edited, deleted or got reactions, with the new snapshot. `RoomChanged` comes when something about a room changed; the `Room` object already holds the new values.
+A `Message` holds the snapshot of a message at the time the event occurred. `MessageChanged` comes when it was edited, deleted or got reactions, with the new snapshot.
+
+You can keep a `Room` for the lifetime of the client. Sync updates the same object, so when you receive `RoomChanged`, read the properties you need from `Room`. They can already reflect a later change if you're catching up.
+
+It's safe to read individual room properties and enumerate returned collections while sync runs. Separate reads can see different updates. If you need to check a value and then use it, read it once into a local variable. A collection you keep retains its entries, but objects like `RoomUser` inside it stay live.
 
 Things that need a response like room invites also come though this same channel as a `Request`.
 It makes sense to handle requests in their own method, so the update loop stays short.
@@ -138,6 +142,8 @@ await last.SendReactionAsync("👍");
 await last.ReplyAsync("Agreed.");
 await room.MarkAsReadAsync();
 ```
+
+`client.GetKnownUser(userId)` looks up a user without asking the server. For a name and avatar in a particular room, use `room.Users`. It starts with just the members the client has seen. `room.GetMembersAsync()`, `room.GetBannedUsersAsync()` and `room.GetJoinRequestsAsync()` share one request for the full list, which sync keeps up to date.
 
 To jump to a message far back, `room.GetMessagesAroundAsync(eventId, limit)` returns it with the messages around it. Continue with `GetMessagesAsync(limit, before: first)` and `GetNewerMessagesAsync(limit, after: last)`; fewer newer messages than asked for means the newest one is among them.
 
