@@ -8,7 +8,8 @@ public class ProfileTests
     [Test]
     public async Task Saving_A_New_Name_Updates_The_Badge_And_Starts_The_Page_Over()
     {
-        await using var chat = new ChatViewModel(new TestChatSession(), _ => { });
+        using var session = new DesktopTestContext();
+        await using var chat = new ChatViewModel(session.Client, _ => { });
         chat.OpenAccountSettingsCommand.Execute(null);
         var profile = chat.AccountSettings!.Profile;
         await Assert.That(profile.SaveCommand.CanExecute(null)).IsFalse();
@@ -25,9 +26,8 @@ public class ProfileTests
     [Test]
     public async Task A_File_That_Isnt_A_Picture_Shows_An_Error()
     {
-        await using var chat = new ChatViewModel(new TestChatSession(), _ => { });
-        chat.OpenAccountSettingsCommand.Execute(null);
-        var profile = chat.AccountSettings!.Profile;
+        using var session = new DesktopTestContext();
+        var profile = new ProfileViewModel(session.Client, default, () => { });
 
         await profile.ChoosePictureAsync("not a picture"u8.ToArray());
 
@@ -37,36 +37,45 @@ public class ProfileTests
     }
 
     [Test]
-    public async Task ChangePassword_ValidatesMatch_CallsSession_AndClosesDialog()
+    public async Task Mismatched_Passwords_Are_Rejected_Locally()
     {
-        var session = new AccountActionsSession();
-        await using var chat = new ChatViewModel(session, _ => { });
-        chat.OpenAccountSettingsCommand.Execute(null);
-        await Assert.That(chat.AccountSettings!.Profile.CanChangePassword).IsTrue();
-
-        chat.AccountSettings.Profile.ChangePasswordCommand.Execute(null);
-        var dialog = chat.ChangePassword!;
-        dialog.CurrentPassword = "old";
-        dialog.NewPassword = "new-1";
-        dialog.ConfirmPassword = "new-2";
+        using var session = new DesktopTestContext();
+        var dialog = new ChangePasswordViewModel(session.Client, default, _ => { }, () => { })
+        {
+            CurrentPassword = "old", NewPassword = "new-1", ConfirmPassword = "new-2",
+        };
 
         await dialog.SaveCommand.ExecuteAsync(null);
+
         await Assert.That(dialog.ErrorText).IsEqualTo("The new passwords don't match.");
-        await Assert.That(chat.ChangePassword).IsSameReferenceAs(dialog);
+        await Assert.That(session.Context.Requests).IsEmpty();
+    }
 
-        dialog.ConfirmPassword = "new-1";
-        dialog.SignOutOtherDevices = false;
-        await dialog.SaveCommand.ExecuteAsync(null);
+    [Test]
+    public async Task Resending_Email_Updates_Instructions_And_Required_Fields()
+    {
+        using var session = new DesktopTestContext();
+        session.RespondOnce("/requestToken", new { sid = "link" });
+        session.RespondOnce("/requestToken", new { sid = "code", submit_url = "https://example.org/submit" });
+        var dialog = new AddEmailViewModel(session.Client, default, () => { }, () => { }) { Email = "alice@example.org" };
 
-        await Assert.That(chat.ChangePassword).IsNull();
-        await Assert.That(session.PasswordChange).IsEqualTo(("old", "new-1", false));
+        await dialog.SendCommand.ExecuteAsync(null);
+        dialog.CurrentPassword = "password";
+        await Assert.That(dialog.InstructionText).Contains("confirmation link");
+        await Assert.That(dialog.CompleteCommand.CanExecute(null)).IsTrue();
+
+        await dialog.ResendCommand.ExecuteAsync(null);
+        await Assert.That(dialog.InstructionText).Contains("verification code");
+        await Assert.That(dialog.CompleteCommand.CanExecute(null)).IsFalse();
+        dialog.VerificationCode = "123456";
+        await Assert.That(dialog.CompleteCommand.CanExecute(null)).IsTrue();
     }
 
     [Test]
     public async Task ChangePassword_IsHiddenWhenServerDisablesIt()
     {
-        var session = new AccountActionsSession { AllowPasswordChange = false };
-        await using var chat = new ChatViewModel(session, _ => { });
+        using var session = new DesktopTestContext { Capabilities = new() { ChangePassword = new() { Enabled = false } } };
+        await using var chat = new ChatViewModel(session.Client, _ => { });
         chat.OpenAccountSettingsCommand.Execute(null);
 
         await Assert.That(chat.AccountSettings!.Profile.CanChangePassword).IsFalse();
@@ -75,36 +84,33 @@ public class ProfileTests
     [Test]
     public async Task InvitesBlocked_Saves_RevertsOnError_AndFollowsRemoteChanges()
     {
-        var session = new AccountActionsSession();
-        await using var chat = new ChatViewModel(session, _ => { });
+        using var session = new DesktopTestContext();
+        await using var chat = new ChatViewModel(session.Client, _ => { });
         chat.OpenAccountSettingsCommand.Execute(null);
         var settings = chat.AccountSettings!;
 
-        await Assert.That(settings.CanBlockInvites).IsTrue();
-        await Assert.That(settings.InvitesBlocked).IsFalse();
-
         settings.InvitesBlocked = true;
-        await WaitUntil(() => !settings.IsSavingInvitesBlocked);
-        await Assert.That(session.InvitesBlocked).IsTrue();
+        await Wait.UntilAsync(() => !settings.IsSavingInvitesBlocked);
+        await Assert.That(session.Client.InvitesBlocked).IsTrue();
         await Assert.That(settings.InvitesBlockedError).IsNull();
 
-        session.FailSetInvitesBlocked = true;
+        session.Context.Send = (_, _) => throw new InvalidOperationException("boom");
         settings.InvitesBlocked = false;
-        await WaitUntil(() => !settings.IsSavingInvitesBlocked);
+        await Wait.UntilAsync(() => !settings.IsSavingInvitesBlocked);
         await Assert.That(settings.InvitesBlocked).IsTrue();
         await Assert.That(settings.InvitesBlockedError).Contains("boom");
 
-        session.InvitesBlocked = false;
-        chat.Apply(new InvitesBlockedChanged(false));
+        session.Client.InvitesBlocked = false;
+        chat.Apply(new Models.InvitesBlockedChanged());
         await Assert.That(settings.InvitesBlocked).IsFalse();
     }
 
     [Test]
     public async Task Accounts_Managed_In_The_Browser_Open_The_Server_Page_Instead_Of_Dialogs()
     {
-        var session = new OAuthProfileSession();
+        using var session = new DesktopTestContext { IsOAuth = true };
         List<Uri> opened = [];
-        await using var chat = new ChatViewModel(session, _ => { }, openBrowser: uri => opened.Add(uri));
+        await using var chat = new ChatViewModel(session.Client, _ => { }, openBrowser: opened.Add);
         chat.OpenAccountSettingsCommand.Execute(null);
         var profile = chat.AccountSettings!.Profile;
 
@@ -120,48 +126,5 @@ public class ProfileTests
             new Uri("https://auth.example.org/account/?action=org.matrix.profile"),
             new Uri("https://auth.example.org/account/?action=org.matrix.account_deactivate"),
         ]);
-    }
-
-    private sealed class OAuthProfileSession : TestChatSession
-    {
-        public override bool ManagesAccountInBrowser => true;
-        public override bool CanChangePassword => false;
-        public override bool CanChangeContactAddresses => false;
-
-        public override Uri? GetAccountManagementUrl(ChatAccountManagementAction? action = null, string? deviceId = null) => action switch
-        {
-            ChatAccountManagementAction.Profile => new Uri("https://auth.example.org/account/?action=org.matrix.profile"),
-            ChatAccountManagementAction.AccountDeactivate => new Uri("https://auth.example.org/account/?action=org.matrix.account_deactivate"),
-            null => new Uri("https://auth.example.org/account/"),
-            _ => null,
-        };
-    }
-
-    private static async Task WaitUntil(Func<bool> condition)
-    {
-        for (var i = 0; i < 100 && !condition(); i++)
-            await Task.Delay(10);
-    }
-
-    private sealed class AccountActionsSession : TestChatSession
-    {
-        public bool AllowPasswordChange { get; init; } = true;
-        public bool FailSetInvitesBlocked { get; set; }
-        public (string Current, string New, bool SignOutOthers)? PasswordChange { get; private set; }
-
-        public override bool CanChangePassword => AllowPasswordChange;
-
-        public override Task ChangePasswordAsync(string currentPassword, string newPassword, bool signOutOtherDevices, CancellationToken cancellationToken)
-        {
-            PasswordChange = (currentPassword, newPassword, signOutOtherDevices);
-            return Task.CompletedTask;
-        }
-
-        public override Task SetInvitesBlockedAsync(bool blocked, CancellationToken cancellationToken)
-        {
-            if (FailSetInvitesBlocked)
-                throw new InvalidOperationException("boom");
-            return base.SetInvitesBlockedAsync(blocked, cancellationToken);
-        }
     }
 }

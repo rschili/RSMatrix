@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using RSMatrix.Desktop.Chat;
 using RSMatrix.Desktop.Content;
 using RSMatrix.Desktop.ViewModels;
+using static RSMatrix.Desktop.Tests.DesktopTestContext;
 using MessageEncryptionSource = RSMatrix.Models.MessageEncryptionSource;
 
 namespace RSMatrix.Desktop.Tests;
@@ -17,11 +18,11 @@ public class ChatViewModelTests
     {
         await using var chat = CreateChat();
         var room = Room with { IsEncrypted = true };
-        var first = Message("$2", Noon.AddSeconds(1), "Plaintext");
-        chat.Receive(room, Message("$1", Noon, "Encrypted") with { EncryptionSource = MessageEncryptionSource.SenderDevice });
+        var first = Message(chat, room, "$2", Noon.AddSeconds(1), "Plaintext");
+        chat.Receive(room, Message(chat, room, "$1", Noon, "Encrypted", encryptionSource: MessageEncryptionSource.SenderDevice));
         chat.Receive(room, first);
-        chat.Receive(room, Message("$3", Noon.AddSeconds(2), "More plaintext"));
-        chat.Receive(room, Message("$4", Noon.AddSeconds(3), "Encrypted again") with { EncryptionSource = MessageEncryptionSource.SenderDevice });
+        chat.Receive(room, Message(chat, room, "$3", Noon.AddSeconds(2), "More plaintext"));
+        chat.Receive(room, Message(chat, room, "$4", Noon.AddSeconds(3), "Encrypted again", encryptionSource: MessageEncryptionSource.SenderDevice));
 
         var messages = chat.Rooms.Single().Timeline.Messages;
         await Assert.That(messages.Find("$1")!.IsSentInPlaintext).IsFalse();
@@ -32,7 +33,7 @@ public class ChatViewModelTests
         await Assert.That(messages.Find("$3")!.IsGroupStart).IsFalse();
         await Assert.That(messages.Find("$4")!.IsGroupStart).IsTrue();
 
-        chat.Apply(new MessageUpdated(room.RoomId, first.EventId, first with { IsDeleted = true }));
+        chat.ChangeMessage(Message(chat, room, first.Id, Noon.AddSeconds(1), "", isDeleted: true));
         await Assert.That(messages.Find("$2")!.IsSentInPlaintext).IsFalse();
         await Assert.That(messages.Find("$3")!.IsGroupStart).IsTrue();
     }
@@ -42,23 +43,23 @@ public class ChatViewModelTests
     {
         await using var chat = CreateChat();
         var room = Room with { IsEncrypted = true };
-        var original = Message("$2", Noon, "Middle") with { EncryptionSource = MessageEncryptionSource.SenderDevice };
-        chat.Receive(room, original with { EventId = "$1" });
+        var original = Message(chat, room, "$2", Noon, "Middle", encryptionSource: MessageEncryptionSource.SenderDevice);
+        chat.Receive(room, Message(chat, room, "$1", Noon, "Middle", encryptionSource: MessageEncryptionSource.SenderDevice));
         chat.Receive(room, original);
-        chat.Receive(room, original with { EventId = "$3" });
+        chat.Receive(room, Message(chat, room, "$3", Noon, "Middle", encryptionSource: MessageEncryptionSource.SenderDevice));
         var messages = chat.Rooms.Single().Timeline.Messages;
         var middle = messages.Find("$2")!;
         var next = messages.Find("$3")!;
         await Assert.That(middle.IsGroupStart).IsFalse();
 
-        var edited = original with { IsEdited = true, EncryptionSource = MessageEncryptionSource.KeyBackup };
-        chat.Apply(new MessageUpdated(room.RoomId, "$2", edited));
+        var edited = Message(chat, room, "$2", Noon, "Middle", encryptionSource: MessageEncryptionSource.KeyBackup, isEdited: true);
+        chat.ChangeMessage(edited);
         await Assert.That(middle.ShowBackupInfo).IsTrue();
         await Assert.That(middle.IsSentInPlaintext).IsFalse();
         await Assert.That(middle.IsGroupStart).IsTrue();
         await Assert.That(next.IsGroupStart).IsTrue();
 
-        chat.Apply(new MessageUpdated(room.RoomId, "$2", original));
+        chat.ChangeMessage(original);
         await Assert.That(middle.ShowBackupInfo).IsFalse();
         await Assert.That(middle.IsGroupStart).IsFalse();
         await Assert.That(next.IsGroupStart).IsFalse();
@@ -71,13 +72,12 @@ public class ChatViewModelTests
     {
         await using var chat = CreateChat();
         var room = Room with { IsEncrypted = true };
-        var first = Message("$1", Noon, "Restored") with { EncryptionSource = MessageEncryptionSource.KeyBackup };
-        chat.Receive(room, first);
-        chat.Receive(room, first with { EventId = "$2" });
+        chat.Receive(room, Message(chat, room, "$1", Noon, "Restored", encryptionSource: MessageEncryptionSource.KeyBackup));
+        chat.Receive(room, Message(chat, room, "$2", Noon, "Restored", encryptionSource: MessageEncryptionSource.KeyBackup));
         var messages = chat.Rooms.Single().Timeline.Messages;
         await Assert.That(messages.Find("$2")!.IsGroupStart).IsFalse();
 
-        chat.Apply(new MessageUpdated(room.RoomId, "$1", first with { IsDeleted = true, EncryptionSource = deletedSource }));
+        chat.ChangeMessage(Message(chat, room, "$1", Noon, "", encryptionSource: deletedSource, isDeleted: true));
         await Assert.That(messages.Find("$1")!.ShowBackupInfo).IsFalse();
         await Assert.That(messages.Find("$1")!.IsSentInPlaintext).IsFalse();
         await Assert.That(messages.Find("$2")!.IsGroupStart).IsTrue();
@@ -88,8 +88,8 @@ public class ChatViewModelTests
     public async Task Thread_Replies_Go_To_Their_Thread_And_Show_On_The_Root()
     {
         await using var chat = CreateChat();
-        chat.Receive(Room, Message("$root", Noon, "Root"));
-        chat.Receive(Room, Message("$reply", Noon.AddMinutes(1), "Reply", threadRootId: "$root"));
+        chat.Receive(Room, Message(chat, Room, "$root", Noon, "Root"));
+        chat.Receive(Room, Message(chat, Room, "$reply", Noon.AddMinutes(1), "Reply", threadRootId: "$root"));
 
         var room = chat.Rooms.Single();
         var root = (MessageViewModel)room.Timeline.Items.Last();
@@ -102,18 +102,18 @@ public class ChatViewModelTests
     public async Task Edits_And_Deletions_Update_The_Room_Preview_And_The_Thread_Title()
     {
         await using var chat = CreateChat();
-        chat.Receive(Room, Message("$root", Noon, "Root"));
-        chat.Receive(Room, Message("$reply", Noon.AddMinutes(1), "Reply", threadRootId: "$root"));
+        chat.Receive(Room, Message(chat, Room, "$root", Noon, "Root"));
+        chat.Receive(Room, Message(chat, Room, "$reply", Noon.AddMinutes(1), "Reply", threadRootId: "$root"));
         var room = chat.Rooms.Single();
         var thread = room.GetOrCreateThread("$root");
 
-        chat.Apply(new MessageUpdated(Room.RoomId, "$root", Message("$root", Noon, "Root, edited") with { IsEdited = true }));
+        chat.ChangeMessage(Message(chat, Room, "$root", Noon, "Root, edited", isEdited: true));
         await Assert.That(thread.Title).IsEqualTo("Root, edited");
 
-        chat.Apply(new MessageUpdated(Room.RoomId, "$reply", Message("$reply", Noon.AddMinutes(1), "", threadRootId: "$root") with { IsDeleted = true }));
+        chat.ChangeMessage(Message(chat, Room, "$reply", Noon.AddMinutes(1), "", threadRootId: "$root", isDeleted: true));
         await Assert.That(thread.Timeline.LastMessage!.IsDeleted).IsTrue();
 
-        chat.Apply(new MessageUpdated(Room.RoomId, "$root", Message("$root", Noon, "") with { IsDeleted = true }));
+        chat.ChangeMessage(Message(chat, Room, "$root", Noon, "", isDeleted: true));
         await Assert.That(room.LastMessagePreview).IsEqualTo("Alice: Message deleted");
         await Assert.That(thread.Title).IsEqualTo("Message deleted");
     }
@@ -124,8 +124,8 @@ public class ChatViewModelTests
         await using var chat = CreateChat();
         for (var i = 0; i < 5; i++)
         {
-            chat.Receive(Room, Message($"$root{i}", Noon.AddMinutes(i), $"Root {i}"));
-            chat.Receive(Room, Message($"$reply{i}", Noon.AddMinutes(10 + i), "Reply", threadRootId: $"$root{i}"));
+            chat.Receive(Room, Message(chat, Room, $"$root{i}", Noon.AddMinutes(i), $"Root {i}"));
+            chat.Receive(Room, Message(chat, Room, $"$reply{i}", Noon.AddMinutes(10 + i), "Reply", threadRootId: $"$root{i}"));
         }
         var room = chat.Rooms.Single();
 
@@ -141,17 +141,17 @@ public class ChatViewModelTests
         await using var chat = CreateChat();
         await Assert.That(chat.WindowTitle).IsEqualTo("example.org");
 
-        chat.Receive(Room, Message("$root", Noon, "Root"));
-        chat.Receive(Room, Message("$reply", Noon.AddMinutes(1), "Reply", threadRootId: "$root"));
+        chat.Receive(Room, Message(chat, Room, "$root", Noon, "Root"));
+        chat.Receive(Room, Message(chat, Room, "$reply", Noon.AddMinutes(1), "Reply", threadRootId: "$root"));
         var room = chat.Rooms.Single();
         chat.SelectedConversation = room.GetOrCreateThread("$root");
         await Assert.That(chat.WindowTitle).IsEqualTo("Room");
 
         room.Model.Name = "Renamed";
-        chat.Receive(Room, Message("$next", Noon.AddMinutes(2), "Next"));
+        chat.Receive(Room, Message(chat, Room, "$next", Noon.AddMinutes(2), "Next"));
         await Assert.That(chat.WindowTitle).IsEqualTo("Room");
 
-        chat.Apply(new RoomUpdated(room.Model, Models.RoomChange.Name));
+        chat.Apply(new Models.RoomChanged(room.Model, Models.RoomChange.Name));
         await Assert.That(chat.WindowTitle).IsEqualTo("Renamed");
     }
 
@@ -160,13 +160,13 @@ public class ChatViewModelTests
     {
         await using var chat = CreateChat();
         var general = Room with { RoomId = "!general:example.org", Name = "General" };
-        chat.Receive(general, Message("$1", Noon, "Hi"));
-        chat.Receive(Room, Message("$2", Noon, "Hello"));
+        chat.Receive(general, Message(chat, general, "$1", Noon, "Hi"));
+        chat.Receive(Room, Message(chat, Room, "$2", Noon, "Hello"));
         var room = chat.Rooms.First(r => r.RoomId == Room.RoomId);
         chat.SelectedConversation = chat.Rooms.First(r => r.Name == "General");
 
-        chat.Apply(new IssueReported("Could not decrypt", Room.RoomId));
-        chat.Apply(new IssueReported("Offline", null));
+        chat.ReportIssue("Could not decrypt", room);
+        chat.ReportIssue("Offline");
         await Assert.That(chat.Issue).IsEqualTo("Offline");
 
         chat.SelectedConversation = room;
@@ -178,8 +178,9 @@ public class ChatViewModelTests
     [Test]
     public async Task Several_Files_Open_The_Upload_Dialog_One_After_Another()
     {
-        await using var chat = new ChatViewModel(new TestChatSession(), _ => { });
-        chat.Receive(Room, Message("$1", Noon, "Hi"));
+        using var session = new DesktopTestContext();
+        await using var chat = new ChatViewModel(session.Client, _ => { });
+        chat.Receive(Room, Message(chat, Room, "$1", Noon, "Hi"));
         chat.SelectedConversation = chat.Rooms.Single();
         UploadSource File(string name) => new(name, 1, () => new MemoryStream([1]));
 
@@ -195,40 +196,34 @@ public class ChatViewModelTests
     public async Task A_Locked_Account_Returns_To_The_Sign_In_Screen_With_The_Reason()
     {
         string? endedWith = null;
-        await using var chat = new ChatViewModel(new TestChatSession(), error => endedWith = error);
+        using var session = new DesktopTestContext();
+        await using var chat = new ChatViewModel(session.Client, error => endedWith = error);
 
-        chat.Apply(new ConnectionChanged(ConnectionState.Locked, "This account is locked: Spam reports."));
-
-        await WaitUntil(() => endedWith != null);
-        await Assert.That(endedWith).IsEqualTo("This account is locked: Spam reports.");
+        var locked = new AccountLockedException("Spam reports", null);
+        chat.Client.UpdateWriter.Complete(locked);
+        await chat.RunAsync();
+        await Wait.UntilAsync(() => endedWith != null);
+        await Assert.That(endedWith).IsEqualTo(locked.Message);
     }
 
     [Test]
     public async Task The_Member_List_Follows_The_Selected_Room()
     {
-        var general = Room with { RoomId = "!general:example.org", Name = "General" };
-        var builds = Room with { RoomId = "!builds:example.org", Name = "Builds" };
-        var session = new MembersSession
-        {
-            Members =
-            {
-                [general.RoomId] = [Joined("Me"), Joined("Bob"), Joined("Alice"), new(User("Frank"), IsInvited: true)],
-                [builds.RoomId] = [Joined("Build Bot"), Joined("Me"), Joined("Bob")],
-            },
-        };
-        await using var chat = new ChatViewModel(session, _ => { });
-        chat.Receive(general, Message("$1", Noon, "Hi"));
-        chat.Receive(builds, Message("$2", Noon, "Build passed"));
+        var general = Room with { RoomId = "!general:example.org", Name = "General", Members = [User("Me"), User("Bob"), Alice], InvitedMembers = [User("Frank")] };
+        var builds = Room with { RoomId = "!builds:example.org", Name = "Builds", Members = [User("Build Bot"), User("Me"), User("Bob")] };
+        await using var chat = CreateChat();
+        chat.Receive(general, Message(chat, general, "$1", Noon, "Hi"));
+        chat.Receive(builds, Message(chat, builds, "$2", Noon, "Build passed"));
         chat.SelectedConversation = chat.Rooms.First(r => r.Name == "General");
 
         chat.ToggleMemberListCommand.Execute(null);
-        await WaitUntil(() => chat.Members.Count > 0);
+        await Wait.UntilAsync(() => chat.Members.Count > 0);
         await Assert.That(string.Join(",", chat.Members.Select(m => m.User.DisplayName)))
             .IsEqualTo("Alice,Bob,Me,Frank");
         await Assert.That(chat.Members[^1].IsInvited).IsTrue();
 
         chat.SelectedConversation = chat.Rooms.First(r => r.Name == "Builds");
-        await WaitUntil(() => chat.Members.Count == 3);
+        await Wait.UntilAsync(() => chat.Members.Count == 3);
         await Assert.That(string.Join(",", chat.Members.Select(m => m.User.DisplayName))).IsEqualTo("Bob,Build Bot,Me");
 
         chat.ToggleMemberListCommand.Execute(null);
@@ -242,8 +237,8 @@ public class ChatViewModelTests
         var quiet = Room with { RoomId = "!quiet:example.org", Name = "Quiet" };
         var older = Room with { RoomId = "!older:example.org", Name = "Older" };
         chat.Join(quiet);
-        chat.Join(older, Message("$old", Noon, "Old news"));
-        chat.Join(Room, Message("$new", Noon.AddMinutes(1), "Fresh"));
+        chat.Join(older, Message(chat, older, "$old", Noon, "Old news"));
+        chat.Join(Room, Message(chat, Room, "$new", Noon.AddMinutes(1), "Fresh"));
 
         await Assert.That(string.Join(",", chat.Rooms.Select(r => r.Name))).IsEqualTo("Room,Older,Quiet");
         await Assert.That(chat.Rooms[0].LastMessagePreview).IsEqualTo("Alice: Fresh");
@@ -253,7 +248,7 @@ public class ChatViewModelTests
         chat.UpdateRoom(Room with { Name = "Renamed" });
         await Assert.That(chat.WindowTitle).IsEqualTo("Renamed");
 
-        chat.Apply(new RoomLeft(Room.RoomId));
+        chat.Leave(Room.RoomId);
         await Assert.That(string.Join(",", chat.Rooms.Select(r => r.Name))).IsEqualTo("Older,Quiet");
         await Assert.That(chat.SelectedConversation).IsEqualTo(chat.Rooms[0]);
     }
@@ -267,11 +262,11 @@ public class ChatViewModelTests
     private static ChatViewModel CreateChatWithSpace(string? roomIdToOpenAtStart = null)
     {
         var chat = CreateChat(roomIdToOpenAtStart);
-        chat.Join(SpaceRoomA, Message("$a", Noon.AddMinutes(1), "In A"));
-        chat.Join(SpaceRoomB, Message("$b", Noon.AddMinutes(4), "In B"));
-        chat.Join(Lounge, Message("$l", Noon.AddMinutes(2), "In Lounge"));
-        chat.Join(AliceDirect, Message("$d", Noon.AddMinutes(3), "Hi"));
-        chat.Apply(new SpacesChanged([chat.Space("!space:example.org", "Space", [SpaceRoomA.RoomId, SpaceRoomB.RoomId])]));
+        chat.Join(SpaceRoomA, Message(chat, SpaceRoomA, "$a", Noon.AddMinutes(1), "In A"));
+        chat.Join(SpaceRoomB, Message(chat, SpaceRoomB, "$b", Noon.AddMinutes(4), "In B"));
+        chat.Join(Lounge, Message(chat, Lounge, "$l", Noon.AddMinutes(2), "In Lounge"));
+        chat.Join(AliceDirect, Message(chat, AliceDirect, "$d", Noon.AddMinutes(3), "Hi"));
+        chat.ApplySpaces([chat.Space("!space:example.org", "Space", [SpaceRoomA.RoomId, SpaceRoomB.RoomId])]);
         return chat;
     }
 
@@ -308,7 +303,7 @@ public class ChatViewModelTests
     public async Task A_Group_Remembers_Its_Conversation_And_Opening_A_Room_Shows_Its_Group()
     {
         await using var chat = CreateChatWithSpace();
-        chat.Apply(new ConnectionChanged(ConnectionState.Online, null));
+        chat.SetConnection(ConnectionState.Online);
         await Assert.That(chat.SelectedConversation!.Title).IsEqualTo("B");
         await Assert.That(chat.SelectedRoomGroup!.Name).IsEqualTo("Space");
 
@@ -327,12 +322,12 @@ public class ChatViewModelTests
     public async Task The_Room_Opened_Last_Opens_Again_At_Start_If_The_User_Is_Still_In_It()
     {
         await using var chat = CreateChatWithSpace(Lounge.RoomId);
-        chat.Apply(new ConnectionChanged(ConnectionState.Online, null));
+        chat.SetConnection(ConnectionState.Online);
         await Assert.That(chat.SelectedConversation!.Title).IsEqualTo("Lounge");
         await Assert.That(chat.SelectedRoomGroup!.Name).IsEqualTo("Rooms");
 
         await using var left = CreateChatWithSpace("!gone:example.org");
-        left.Apply(new ConnectionChanged(ConnectionState.Online, null));
+        left.SetConnection(ConnectionState.Online);
         await Assert.That(left.SelectedConversation!.Title).IsEqualTo("B");
     }
 
@@ -340,15 +335,15 @@ public class ChatViewModelTests
     public async Task Groups_Show_Unread_And_Rooms_Without_Space_Go_Away_When_Empty()
     {
         await using var chat = CreateChatWithSpace();
-        chat.Apply(new ConnectionChanged(ConnectionState.Online, null));
+        chat.SetConnection(ConnectionState.Online);
         chat.SelectedConversation = chat.Rooms.Single(r => r.Name == "Lounge");
         chat.UpdateRoom(SpaceRoomA with { NotificationCount = 1, HasUnread = true });
-        chat.Receive(SpaceRoomA, Message("$new", Noon.AddMinutes(5), "New"));
+        chat.Receive(SpaceRoomA, Message(chat, SpaceRoomA, "$new", Noon.AddMinutes(5), "New"));
 
         await Assert.That(Group(chat, "Space").HasUnread).IsTrue();
         await Assert.That(Group(chat, "Rooms").HasUnread).IsFalse();
 
-        chat.Apply(new SpacesChanged([chat.Space("!space:example.org", "Space", [SpaceRoomA.RoomId, SpaceRoomB.RoomId, Lounge.RoomId])]));
+        chat.ApplySpaces([chat.Space("!space:example.org", "Space", [SpaceRoomA.RoomId, SpaceRoomB.RoomId, Lounge.RoomId])]);
         await Assert.That(string.Join(",", chat.RoomGroups.Select(g => g.Name))).IsEqualTo("Direct messages,Space");
         await Assert.That(chat.SelectedConversation!.Title).IsEqualTo("Lounge");
         await Assert.That(chat.SelectedRoomGroup!.Name).IsEqualTo("Space");
@@ -370,7 +365,7 @@ public class ChatViewModelTests
     public async Task A_New_Direct_Chat_Opened_Before_It_Is_Marked_As_Direct_Ends_Up_In_Direct_Messages()
     {
         await using var chat = CreateChatWithSpace();
-        chat.Apply(new ConnectionChanged(ConnectionState.Online, null));
+        chat.SetConnection(ConnectionState.Online);
         var bobDirect = Room with { RoomId = "!bob:example.org", Name = "Bob" };
 
         chat.Join(bobDirect);
@@ -386,25 +381,19 @@ public class ChatViewModelTests
     public async Task Skipped_Messages_Drop_The_Loaded_Ones_But_Keep_Unsent_Ones()
     {
         await using var chat = CreateChat();
-        chat.Receive(Room, Message("$root", Noon, "Root"));
-        chat.Receive(Room, Message("$reply", Noon.AddMinutes(1), "Reply", threadRootId: "$root"));
+        chat.Receive(Room, Message(chat, Room, "$root", Noon, "Root"));
+        chat.Receive(Room, Message(chat, Room, "$reply", Noon.AddMinutes(1), "Reply", threadRootId: "$root"));
         var room = chat.Rooms.Single();
         var thread = room.GetOrCreateThread("$root");
-        room.Timeline.Append(room.CreateMessageViewModel(Message("", Noon.AddMinutes(2), "Unsent")));
+        room.Timeline.Append(room.CreateLocalMessageViewModel(Noon.AddMinutes(2), Models.MessageKind.Text, "Unsent", PlainTextParser.Parse("Unsent")));
 
-        chat.Apply(new MessagesSkipped(Room.RoomId));
-        chat.Receive(Room, Message("$new", Noon.AddMinutes(30), "New"));
-        chat.Receive(Room, Message("$root", Noon, "Root"));
+        chat.Apply(new Models.RoomChanged(room.Model, Models.RoomChange.MessagesSkipped));
+        chat.Receive(Room, Message(chat, Room, "$new", Noon.AddMinutes(30), "New"));
+        chat.Receive(Room, Message(chat, Room, "$root", Noon, "Root"));
 
         var bodies = room.Timeline.Items.OfType<MessageViewModel>().Select(m => m.Body);
         await Assert.That(string.Join(",", bodies)).IsEqualTo("Unsent,New,Root");
         await Assert.That(thread.ReplyCount).IsEqualTo(0);
-    }
-
-    private static async Task WaitUntil(Func<bool> condition)
-    {
-        for (var i = 0; i < 100 && !condition(); i++)
-            await Task.Delay(20);
     }
 
     [Test]
@@ -451,25 +440,21 @@ public class ChatViewModelTests
     [Test]
     public async Task UserEncryptionChanged_FlagsRoomMemberAndTimeline_AndAcceptingClearsEverywhere()
     {
-        var session = new EncryptionStatusSession();
+        using var session = new DesktopTestContext();
         var encryptedRoom = Room with { IsEncrypted = true, Members = [Alice] };
         var otherRoom = encryptedRoom with { RoomId = "!other:example.org", Name = "Other" };
-        var message = Message("$m1", Noon, "hello") with { EncryptionSource = MessageEncryptionSource.KeyBackup };
-        session.MembersByRoom[encryptedRoom.RoomId] = [new ChatMember(Alice, IsInvited: false)];
 
-        await using var chat = new ChatViewModel(session, _ => { }, getNow: () => Noon);
+        await using var chat = new ChatViewModel(session.Client, _ => { }, getNow: () => Noon);
         chat.IsMemberListOpen = true;
         chat.Join(encryptedRoom);
         chat.Join(otherRoom);
         chat.SelectedConversation = chat.Rooms.Single(r => r.RoomId == encryptedRoom.RoomId);
-        chat.Receive(encryptedRoom, message);
+        chat.Receive(encryptedRoom, Message(chat, encryptedRoom, "$m1", Noon, "hello", encryptionSource: MessageEncryptionSource.KeyBackup));
 
-        var notice = new ChatUserEncryptionNotice(ChatUserEncryptionNoticeKind.IdentityChanged, "Alice's keys changed.");
-        var flagged = new ChatUserEncryption(IsVerified: false, notice);
-        session.UserEncryption[Alice.UserId] = flagged;
-        chat.UpdateRoom(encryptedRoom);
-        chat.UpdateRoom(otherRoom);
-        chat.Apply(new UserEncryptionChanged(Alice.UserId, flagged));
+        var notice = new Models.UserEncryptionNotice(Models.UserEncryptionNoticeKind.IdentityChanged, "Alice's keys changed.");
+        var alice = session.Client.GetOrAddUser(Alice.MatrixId);
+        alice.EncryptionNotice = notice;
+        chat.Apply(new Models.UserEncryptionChanged(alice));
 
         var roomVm = chat.Rooms.Single(r => r.RoomId == encryptedRoom.RoomId);
         var otherVm = chat.Rooms.Single(r => r.RoomId == otherRoom.RoomId);
@@ -481,11 +466,9 @@ public class ChatViewModelTests
         // Reviewing the room warning opens a confirmation dialog; accepting clears Alice everywhere.
         roomVm.ReviewEncryptionWarningCommand.Execute(null);
         await Assert.That(chat.Question).IsNotNull();
+        alice.EncryptionNotice = null;
         await chat.AnswerCommand.ExecuteAsync(chat.Question!.Choices.Single(c => c.IsAccent));
-        chat.UpdateRoom(encryptedRoom);
-        chat.UpdateRoom(otherRoom);
 
-        await Assert.That(session.AcceptedUserIds).Contains(Alice.UserId);
         await Assert.That(roomVm.HasEncryptionWarning).IsFalse();
         await Assert.That(otherVm.HasEncryptionWarning).IsFalse();
         await Assert.That(chat.Members.Single(m => m.User.UserId == Alice.UserId).HasEncryptionNotice).IsFalse();
@@ -496,27 +479,24 @@ public class ChatViewModelTests
     [Test]
     public async Task VerifiedUser_ShowsVerifiedShieldOnMember_AndWarningsOnlyInTimeline()
     {
-        var session = new EncryptionStatusSession();
+        using var session = new DesktopTestContext();
         var encryptedRoom = Room with { IsEncrypted = true, Members = [Alice] };
-        var verified = new ChatUserEncryption(IsVerified: true);
-        session.UserEncryption[Alice.UserId] = verified;
-        session.MembersByRoom[encryptedRoom.RoomId] = [new ChatMember(Alice, IsInvited: false, Encryption: verified)];
+        var alice = session.Client.GetOrAddUser(Alice.MatrixId);
+        alice.IsVerified = true;
 
-        await using var chat = new ChatViewModel(session, _ => { }, getNow: () => Noon);
+        await using var chat = new ChatViewModel(session.Client, _ => { }, getNow: () => Noon);
         chat.IsMemberListOpen = true;
         chat.Join(encryptedRoom);
         chat.SelectedConversation = chat.Rooms.Single();
-        chat.Receive(encryptedRoom, Message("$m1", Noon, "hello") with { EncryptionSource = MessageEncryptionSource.SenderDevice });
+        chat.Receive(encryptedRoom, Message(chat, encryptedRoom, "$m1", Noon, "hello", encryptionSource: MessageEncryptionSource.SenderDevice));
 
         await Assert.That(chat.Members.Single().ShowVerifiedShield).IsTrue();
         await Assert.That(chat.Rooms.Single().Timeline.Messages.Find("$m1")!.ShowSenderEncryptionWarning).IsFalse();
 
         // Changing a verified user's keys drops the verified shield and marks the warning severe.
-        var broken = new ChatUserEncryption(IsVerified: false,
-            new ChatUserEncryptionNotice(ChatUserEncryptionNoticeKind.VerifiedIdentityChanged, "Verified keys changed."));
-        session.UserEncryption[Alice.UserId] = broken;
-        chat.UpdateRoom(encryptedRoom);
-        chat.Apply(new UserEncryptionChanged(Alice.UserId, broken));
+        alice.IsVerified = false;
+        alice.EncryptionNotice = new(Models.UserEncryptionNoticeKind.VerifiedIdentityChanged, "Verified keys changed.");
+        chat.Apply(new Models.UserEncryptionChanged(alice));
 
         await Assert.That(chat.Members.Single().ShowVerifiedShield).IsFalse();
         await Assert.That(chat.Members.Single().IsSevereEncryptionNotice).IsTrue();
@@ -533,14 +513,13 @@ public class ChatViewModelTests
     [Test]
     public async Task StandaloneUserCard_Refreshes_After_Review_And_Accept()
     {
-        var session = new EncryptionStatusSession();
-        var encryptedRoom = Room with { IsEncrypted = true };
-        var notice = new ChatUserEncryptionNotice(ChatUserEncryptionNoticeKind.IdentityChanged, "Alice's keys changed.");
-        var flagged = new ChatUserEncryption(IsVerified: false, notice);
-        session.UserEncryption[Alice.UserId] = flagged;
-        session.MembersByRoom[encryptedRoom.RoomId] = [new ChatMember(Alice, IsInvited: false, Encryption: flagged)];
+        using var session = new DesktopTestContext();
+        var encryptedRoom = Room with { IsEncrypted = true, Members = [Alice] };
+        var notice = new Models.UserEncryptionNotice(Models.UserEncryptionNoticeKind.IdentityChanged, "Alice's keys changed.");
+        var alice = session.Client.GetOrAddUser(Alice.MatrixId);
+        alice.EncryptionNotice = notice;
 
-        await using var chat = new ChatViewModel(session, _ => { }, getNow: () => Noon);
+        await using var chat = new ChatViewModel(session.Client, _ => { }, getNow: () => Noon);
         // Member sidebar is closed, so GetUserCard creates a standalone MemberViewModel.
         chat.Join(encryptedRoom);
         chat.SelectedConversation = chat.Rooms.Single();
@@ -552,109 +531,93 @@ public class ChatViewModelTests
         card.ReviewEncryptionNoticeCommand.Execute(null);
         await Assert.That(chat.Question).IsNotNull();
         await Assert.That(chat.Question!.Choices.Select(c => c.Text).ToList()).IsEquivalentTo(["Cancel", "Verify", "Accept new keys"]);
-        await Assert.That(session.AcceptedUserIds).IsEmpty();
+        await Assert.That(card.HasEncryptionNotice).IsTrue();
 
+        alice.EncryptionNotice = null;
         await chat.AnswerCommand.ExecuteAsync(chat.Question.Choices.Single(c => c.IsAccent));
-        await Assert.That(session.AcceptedUserIds).Contains(Alice.UserId);
         await Assert.That(card.HasEncryptionNotice).IsFalse();
     }
 
     [Test]
     public async Task OwnIdentityChanged_ShowsWarningSecurityScreen_AndKeyBackupMismatchDoesNotBlockChat()
     {
-        var session = new EncryptionStatusSession { CurrentSecurity = DeviceSecurity.IdentityChanged };
-        await using (var chat = new ChatViewModel(session, _ => { }, getNow: () => Noon))
-        {
-            await Assert.That(chat.SecurityScreen).IsNotNull();
-            await Assert.That(chat.SecurityScreen!.IsWarningNotice).IsTrue();
-            await Assert.That(chat.SecurityScreen.Notice).IsNotNull();
-        }
+        await using var chat = CreateChat();
+        chat.Apply(new Models.EncryptionChanged(Models.EncryptionState.IdentityChanged));
+        await Assert.That(chat.SecurityScreen!.IsWarningNotice).IsTrue();
+        await Assert.That(chat.SecurityScreen.Notice).IsNotNull();
 
-        // Key backup mismatch sets the indicator and opens Devices settings without locking chat.
-        var healthy = new EncryptionStatusSession { CurrentBackupState = ChatKeyBackupState.Mismatched };
-        await using (var chat = new ChatViewModel(healthy, _ => { }, getNow: () => Noon))
-        {
-            await Assert.That(chat.SecurityScreen).IsNull();
-            await Assert.That(chat.HasKeyBackupWarning).IsTrue();
-            chat.OpenDevicesSettingsCommand.Execute(null);
-            await Assert.That(chat.AccountSettings).IsNotNull();
-            await Assert.That(chat.AccountSettings!.SelectedPageIndex).IsEqualTo(3);
-            await Assert.That(chat.AccountSettings.Devices.IsKeyBackupMismatched).IsTrue();
+        chat.Apply(new Models.EncryptionChanged(Models.EncryptionState.Operational));
+        await Assert.That(chat.SecurityScreen).IsNull();
+        chat.OpenDevicesSettingsCommand.Execute(null);
+        chat.ApplyEncryption(Models.EncryptionState.Operational, Models.KeyBackupState.Mismatched);
+        await Assert.That(chat.HasKeyBackupWarning).IsTrue();
+        await Assert.That(chat.AccountSettings!.SelectedPageIndex).IsEqualTo(3);
+        await Assert.That(chat.AccountSettings.Devices.IsKeyBackupMismatched).IsTrue();
 
-            healthy.CurrentBackupState = ChatKeyBackupState.Active;
-            chat.Apply(new DeviceSecurityChanged(DeviceSecurity.Verified, ChatKeyBackupState.Active));
-            await Assert.That(chat.HasKeyBackupWarning).IsFalse();
-            await Assert.That(chat.AccountSettings.Devices.IsKeyBackupMismatched).IsFalse();
-        }
-    }
-
-    private sealed class EncryptionStatusSession : TestChatSession
-    {
-        public DeviceSecurity CurrentSecurity { get; set; } = DeviceSecurity.Verified;
-        public ChatKeyBackupState CurrentBackupState { get; set; } = ChatKeyBackupState.Active;
-        public Dictionary<string, ChatUserEncryption> UserEncryption { get; } = new(StringComparer.Ordinal);
-        public Dictionary<string, IReadOnlyList<ChatMember>> MembersByRoom { get; } = new(StringComparer.Ordinal);
-        public List<string> AcceptedUserIds { get; } = [];
-
-        public override DeviceSecurity Security => CurrentSecurity;
-        public override ChatKeyBackupState KeyBackupState => CurrentBackupState;
-        public override ChatUserEncryption? GetUserEncryption(string userId) => UserEncryption.GetValueOrDefault(userId);
-        public override Task AcceptUserEncryptionChangeAsync(string userId, CancellationToken cancellationToken)
-        {
-            AcceptedUserIds.Add(userId);
-            UserEncryption[userId] = new ChatUserEncryption(IsVerified: false, Notice: null);
-            return Task.CompletedTask;
-        }
-        public override Task<IReadOnlyList<ChatMember>> GetMembersAsync(string roomId, CancellationToken cancellationToken)
-            => Task.FromResult(MembersByRoom.GetValueOrDefault(roomId) ?? []);
+        chat.ApplyEncryption(Models.EncryptionState.Operational, Models.KeyBackupState.Active);
+        await Assert.That(chat.HasKeyBackupWarning).IsFalse();
+        await Assert.That(chat.AccountSettings.Devices.IsKeyBackupMismatched).IsFalse();
     }
 
     [Test]
     public async Task StaleAsyncReloads_DoNotOverwriteNewerMembersMessageOrReactions()
     {
-        var members1 = new TaskCompletionSource<IReadOnlyList<ChatMember>>();
-        var members2 = new TaskCompletionSource<IReadOnlyList<ChatMember>>();
-        var msg1 = new TaskCompletionSource<ChatMessage?>();
-        var msg2 = new TaskCompletionSource<ChatMessage?>();
-        var react1 = new TaskCompletionSource<IReadOnlyList<ChatReaction>?>();
-        var react2 = new TaskCompletionSource<IReadOnlyList<ChatReaction>?>();
-        var session = new OverlappingReloadSession(
-            [members1.Task, members2.Task],
-            [msg1.Task, msg2.Task],
-            [react1.Task, react2.Task]);
+        using var session = new DesktopTestContext();
+        var members = session.DelayResponse("/members");
+        var msg1 = session.DelayResponse("/event/$m1");
+        var msg2 = session.DelayResponse("/event/$m1");
 
-        await using var chat = new ChatViewModel(session, _ => { }, getNow: () => Noon);
-        chat.Receive(Room, Message("$m1", Noon, "Original"));
+        await using var chat = new ChatViewModel(session.Client, _ => { }, getNow: () => Noon);
+        chat.Receive(Room, Message(chat, Room, "$m1", Noon, "Original"));
         var room = chat.Rooms.Single();
         chat.SelectedConversation = room;
 
-        // Trigger two member loads for the same room: second finishes first, then stale first finishes.
+        // Switch rooms while the first room's members are loading.
         chat.ToggleMemberListCommand.Execute(null);
-        chat.Apply(new RoomUpdated(room.Model, Models.RoomChange.PowerLevels));
-        members2.SetResult([Joined("Carol")]);
-        members1.SetResult([Joined("Bob")]);
-        await Assert.That(chat.Members.Select(m => m.User.DisplayName).ToList()).IsEquivalentTo(["Carol"]);
+        chat.Join(Room with { RoomId = "!other:example.org", Members = [User("Carol")] });
+        chat.SelectedConversation = chat.Rooms.Single(r => r != room);
+        members.SetResult(Json(new { chunk = Array.Empty<object>() }));
+        await Assert.That(chat.Members.Single().User.DisplayName).IsEqualTo("Carol");
+        chat.SelectedConversation = room;
 
         // Trigger two message reloads for the same event: second finishes first, then stale first finishes.
-        chat.Apply(new MessageUpdated(Room.RoomId, "$m1", null));
-        chat.Apply(new MessageUpdated(Room.RoomId, "$m1", null));
-        msg2.SetResult(Message("$m1", Noon, "Second edit") with { IsEdited = true });
-        msg1.SetResult(Message("$m1", Noon, "First edit") with { IsEdited = true });
-        await Assert.That(room.Timeline.Messages.Find("$m1")!.Body).IsEqualTo("Second edit");
+        chat.Apply(new Models.MessageChanged(new(room.Model, "$m1"), null, Models.MessageChange.Edited));
+        chat.Apply(new Models.MessageChanged(new(room.Model, "$m1"), null, Models.MessageChange.Edited));
+        msg2.SetResult(Json(TextEvent("$m1", "Second edit")));
+        msg1.SetResult(Json(TextEvent("$m1", "First edit")));
+        var target = room.Timeline.Messages.Find("$m1")!;
+        await Assert.That(target.Body).IsEqualTo("Second edit");
 
-        // Trigger two reaction reloads for the same event: second finishes first, then stale first finishes.
-        chat.Apply(new ReactionsChanged(Room.RoomId, "$m1", null));
-        chat.Apply(new ReactionsChanged(Room.RoomId, "$m1", null));
-        react2.SetResult([new ChatReaction("🔥", [Alice])]);
-        react1.SetResult([new ChatReaction("👍", [Alice])]);
-        await Assert.That(room.Timeline.Messages.Find("$m1")!.Reactions.Select(r => r.Key).ToList()).IsEquivalentTo(["🔥"]);
+        var first = ReloadReactions();
+        var second = ReloadReactions();
+        second.SetResult(Reaction("🔥"));
+        var third = ReloadReactions();
+        first.SetResult(Reaction("👍"));
+        await Assert.That(target.Reactions.Single().Key).IsEqualTo("🔥");
+
+        chat.Apply(new Models.MessageChanged(new(room.Model, "$m1"), chat.Message(Room, "$m1", Alice, "Second edit"), Models.MessageChange.Reactions));
+        third.SetResult(Reaction("👍"));
+        await Assert.That(target.Reactions).IsEmpty();
+
+        TaskCompletionSource<HttpResponseMessage> ReloadReactions()
+        {
+            session.RespondOnce("/event/$m1", TextEvent("$m1", "Second edit"));
+            var pending = session.DelayResponse("/m.annotation");
+            chat.Apply(new Models.MessageChanged(new(room.Model, "$m1"), null, Models.MessageChange.Reactions));
+            return pending;
+        }
+
+        static HttpResponseMessage Reaction(string key) => RSMatrix.Tests.MatrixTestContext.Json($$$"""
+            {"chunk":[{"type":"m.reaction","event_id":"$r","sender":"@alice:example.org","origin_server_ts":2,
+              "content":{"m.relates_to":{"rel_type":"m.annotation","event_id":"$m1","key":"{{{key}}}"}} }]}
+            """);
     }
 
     [Test]
     public async Task RoomSettings_UnsubscribesWhenReplacedOrRoomRemoved_AndDisposeAsyncIsIdempotent()
     {
-        var session = new TestChatSession();
-        var chat = new ChatViewModel(session, _ => { }, getNow: () => Noon);
+        using var session = new DesktopTestContext();
+        var chat = new ChatViewModel(session.Client, _ => { }, getNow: () => Noon);
         var room2 = Room with { RoomId = "!room2:example.org", Name = "Room 2" };
         chat.Join(Room);
         chat.Join(room2);
@@ -675,7 +638,7 @@ public class ChatViewModelTests
         var secondSettings = chat.RoomSettings!;
         var secondChanged = false;
         secondSettings.PropertyChanged += (_, _) => secondChanged = true;
-        chat.Apply(new RoomLeft(room2.RoomId));
+        chat.Leave(room2.RoomId);
         await Assert.That(chat.RoomSettings).IsNull();
         secondRoom.Model.Name = "After leave";
         secondRoom.Refresh();
@@ -689,49 +652,16 @@ public class ChatViewModelTests
         await Assert.That(chat.Lifetime.IsCancellationRequested).IsTrue();
     }
 
-    private sealed class OverlappingReloadSession(
-        Queue<Task<IReadOnlyList<ChatMember>>> members,
-        Queue<Task<ChatMessage?>> messages,
-        Queue<Task<IReadOnlyList<ChatReaction>?>> reactions) : TestChatSession
-    {
-        public OverlappingReloadSession(
-            IEnumerable<Task<IReadOnlyList<ChatMember>>> members,
-            IEnumerable<Task<ChatMessage?>> messages,
-            IEnumerable<Task<IReadOnlyList<ChatReaction>?>> reactions)
-            : this(new Queue<Task<IReadOnlyList<ChatMember>>>(members),
-                new Queue<Task<ChatMessage?>>(messages),
-                new Queue<Task<IReadOnlyList<ChatReaction>?>>(reactions))
-        {
-        }
-
-        public override Task<IReadOnlyList<ChatMember>> GetMembersAsync(string roomId, CancellationToken cancellationToken)
-            => members.Count > 0 ? members.Dequeue() : Task.FromResult<IReadOnlyList<ChatMember>>([]);
-
-        public override Task<ChatMessage?> GetMessageAsync(string roomId, string eventId, CancellationToken cancellationToken)
-            => messages.Count > 0 ? messages.Dequeue() : Task.FromResult<ChatMessage?>(null);
-
-        public override Task<IReadOnlyList<ChatReaction>?> GetReactionsAsync(string roomId, string eventId, CancellationToken cancellationToken)
-            => reactions.Count > 0 ? reactions.Dequeue() : Task.FromResult<IReadOnlyList<ChatReaction>?>(null);
-    }
-
     private static ChatViewModel CreateChat(string? roomIdToOpenAtStart = null)
-        => new(new TestChatSession(), _ => { }, getNow: () => Noon) { RoomIdToOpenAtStart = roomIdToOpenAtStart };
+        => new(new DesktopTestContext().Client, _ => { }, getNow: () => Noon) { RoomIdToOpenAtStart = roomIdToOpenAtStart };
 
     private static ChatUser User(string name) => new($"@{name.ToLowerInvariant().Replace(' ', '-')}:example.org", name);
 
-    private static ChatMember Joined(string name) => new(User(name), IsInvited: false);
-
-    private sealed class MembersSession : TestChatSession
-    {
-        public Dictionary<string, IReadOnlyList<ChatMember>> Members { get; } = [];
-
-        public override Task<IReadOnlyList<ChatMember>> GetMembersAsync(string roomId, CancellationToken cancellationToken)
-            => Task.FromResult(Members.GetValueOrDefault(roomId, []));
-    }
-
-    private static ChatMessage Message(string eventId, DateTimeOffset timestamp, string body, string? threadRootId = null)
-        => new(Room.RoomId, eventId, Alice, timestamp, ChatMessageKind.Text, body, PlainTextParser.Parse(body),
-            ThreadRootId: threadRootId);
+    private static Models.Message Message(ChatViewModel chat, TestRoom room, string eventId, DateTimeOffset timestamp, string body,
+        string? threadRootId = null, MessageEncryptionSource encryptionSource = MessageEncryptionSource.Unencrypted,
+        bool isEdited = false, bool isDeleted = false)
+        => chat.Message(room, eventId, Alice, body, timestamp, encryptionSource: encryptionSource,
+            threadRootId: threadRootId, isEdited: isEdited, isDeleted: isDeleted);
 
     private static string SidebarTitles(ChatViewModel chat)
         => string.Join(" | ", chat.SidebarEntries.Select(entry => entry switch

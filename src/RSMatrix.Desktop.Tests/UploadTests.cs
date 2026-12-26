@@ -141,12 +141,6 @@ public class UploadTests
         return (upload, sent, () => closed);
     }
 
-    private static async Task WaitUntilShrunkAsync(UploadViewModel upload)
-    {
-        for (var i = 0; i < 200 && !upload.UploadCommand.CanExecute(null); i++)
-            await Task.Delay(25);
-    }
-
     [Test]
     public async Task LargeImage_IsShrunkByDefault_AndSentWithThumbnail()
     {
@@ -154,7 +148,7 @@ public class UploadTests
         var (upload, sent, isClosed) = CreateUpload("noise.png", original);
 
         await upload.LoadAsync();
-        await WaitUntilShrunkAsync(upload);
+        await Wait.UntilAsync(() => upload.UploadCommand.CanExecute(null));
 
         await Assert.That(original.Length).IsGreaterThan((int)UploadViewModel.ShrinkByDefaultAbove);
         await Assert.That(upload.IsImage).IsTrue();
@@ -328,103 +322,42 @@ public class UploadTests
     }
 
     [Test]
-    public async Task SendFile_ReportsUploadProgress_AndClearsOnCompletion()
+    public async Task UploadProgress_StartsOverWhenTheSdkRewindsTheStream()
     {
-        var session = new ControllableUploadSession();
-        await using var chat = new ChatViewModel(session, _ => { });
-        var roomInfo = new TestRoom("!room:example.org", "General");
-        chat.Join(roomInfo);
-        var room = chat.Rooms.Single();
-        var data = new byte[4096];
-
-        var sendTask = room.SendFileAsync(new OutgoingFile("report.pdf", "application/pdf", data.Length, () => new MemoryStream(data)));
-        await session.UploadStarted.Task;
-
-        var pending = room.Timeline.Items.OfType<MessageViewModel>().Single();
-        await Assert.That(pending.Upload).IsNotNull();
-        await Assert.That(pending.Upload!.TotalBytes).IsEqualTo(4096L);
-
-        // Read half the stream, then seek back (as a 429 retry does), then finish reading.
-        await session.ReadChunkAsync(2048);
-        await WaitUntil(() => pending.Upload.UploadedBytes == 2048);
-        await Assert.That(pending.Upload.StatusText).IsEqualTo("Uploading 2 KB of 4 KB");
-
-        session.SeekToStart();
-        await WaitUntil(() => pending.Upload.UploadedBytes == 0);
-
-        await session.ReadChunkAsync(4096);
-        await WaitUntil(() => pending.Upload.UploadedBytes == 4096);
-
-        session.Complete("$file1");
-        await sendTask;
-
-        await Assert.That(pending.IsSent).IsTrue();
-        await Assert.That(pending.Upload).IsNull();
+        var progress = new UploadProgressViewModel(4096, () => { });
+        await using var stream = new ReadProgressStream(new MemoryStream(new byte[4096]), new Progress<long>(progress.Report));
+        await stream.ReadExactlyAsync(new byte[2048]);
+        await Wait.UntilAsync(() => progress.UploadedBytes == 2048);
+        await Assert.That(progress.StatusText).IsEqualTo("Uploading 2 KB of 4 KB");
+        stream.Position = 0;
+        await Wait.UntilAsync(() => progress.UploadedBytes == 0);
+        await stream.ReadExactlyAsync(new byte[4096]);
+        await Wait.UntilAsync(() => progress.UploadedBytes == 4096);
     }
 
     [Test]
-    public async Task SendFile_Cancel_StopsUpload_AndRemovesPendingMessage()
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task Upload_ClearsProgressOnCompletion_AndRemovesTheRowOnCancel(bool cancel)
     {
-        var session = new ControllableUploadSession();
-        await using var chat = new ChatViewModel(session, _ => { });
-        var roomInfo = new TestRoom("!room:example.org", "General");
-        chat.Join(roomInfo);
+        using var session = new DesktopTestContext();
+        if (cancel)
+            session.Context.Send = (_, token) => new TaskCompletionSource<HttpResponseMessage>().Task.WaitAsync(token);
+        else
+            session.RespondOnce("/upload", new { content_uri = "mxc://example.org/report" });
+        await using var chat = new ChatViewModel(session.Client, _ => { });
+        chat.Join(new TestRoom("!room:example.org", "General"));
         var room = chat.Rooms.Single();
-        var data = new byte[4096];
-
-        var sendTask = room.SendFileAsync(new OutgoingFile("huge.zip", "application/zip", data.Length, () => new MemoryStream(data)));
-        await session.UploadStarted.Task;
-
-        var pending = room.Timeline.Items.OfType<MessageViewModel>().Single();
-        pending.Upload!.CancelCommand.Execute(null);
-        await sendTask;
-
-        await Assert.That(session.WasCanceled).IsTrue();
-        await Assert.That(room.Timeline.Items.OfType<MessageViewModel>().Count()).IsEqualTo(0);
-    }
-
-    private static async Task WaitUntil(Func<bool> condition)
-    {
-        for (var i = 0; i < 100 && !condition(); i++)
-            await Task.Delay(10);
-    }
-
-    private sealed class ControllableUploadSession : TestChatSession
-    {
-        private readonly TaskCompletionSource<string> _result = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        private Stream? _stream;
-
-        public TaskCompletionSource UploadStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public bool WasCanceled { get; private set; }
-
-        public override async Task<string> SendFileAsync(string roomId, OutgoingFile file, string? replyToEventId, string? threadRootId,
-            string transactionId, CancellationToken cancellationToken)
+        var sending = room.SendFileAsync(new OutgoingFile("report.pdf", "application/pdf", 4096, () => new MemoryStream(new byte[4096])));
+        var pending = room.Timeline.LastMessage!;
+        if (cancel)
         {
-            await using var stream = _stream = file.OpenContent();
-            using var _ = cancellationToken.Register(() =>
-            {
-                WasCanceled = true;
-                _result.TrySetCanceled(cancellationToken);
-            });
-            UploadStarted.TrySetResult();
-            return await _result.Task;
+            await Assert.That(pending.Upload!.TotalBytes).IsEqualTo(4096L);
+            pending.Upload.CancelCommand.Execute(null);
         }
-
-        public async Task ReadChunkAsync(int count)
-        {
-            var buffer = new byte[count];
-            var total = 0;
-            while (total < count)
-            {
-                var read = await _stream!.ReadAsync(buffer.AsMemory(total, count - total));
-                if (read == 0)
-                    break;
-                total += read;
-            }
-        }
-
-        public void SeekToStart() => _stream!.Position = 0;
-
-        public void Complete(string eventId) => _result.TrySetResult(eventId);
+        await sending.WaitAsync(TimeSpan.FromSeconds(5));
+        await Assert.That(pending.Upload).IsNull();
+        await Assert.That(pending.IsSent).IsEqualTo(!cancel);
+        await Assert.That(room.Timeline.MessageCount).IsEqualTo(cancel ? 0 : 1);
     }
 }

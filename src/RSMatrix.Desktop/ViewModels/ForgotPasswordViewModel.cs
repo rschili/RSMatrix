@@ -1,30 +1,19 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using RSMatrix.Desktop.Chat;
+using RSMatrix.Models;
 
 namespace RSMatrix.Desktop.ViewModels;
 
 /// <summary>Two-step dialog on the sign-in screen for resetting a forgotten password by email.</summary>
-public sealed partial class ForgotPasswordViewModel : ObservableObject, IDisposable
+public sealed partial class ForgotPasswordViewModel(string? initialServer, Func<string, string, CancellationToken, Task<PasswordReset>> startReset,
+    Action onReset, Action close) : ObservableObject, IDisposable
 {
-    private readonly Func<string, string, CancellationToken, Task<IPasswordReset>> _startReset;
-    private readonly Action _onReset;
-    private readonly Action _close;
     private readonly CancellationTokenSource _lifetime = new();
-    private IPasswordReset? _reset;
-
-    public ForgotPasswordViewModel(string? initialServer, Func<string, string, CancellationToken, Task<IPasswordReset>> startReset,
-        Action onReset, Action close)
-    {
-        _startReset = startReset;
-        _onReset = onReset;
-        _close = close;
-        Server = initialServer ?? "";
-    }
+    private PasswordReset? _reset;
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(SendCommand))]
-    public partial string Server { get; set; }
+    public partial string Server { get; set; } = initialServer ?? "";
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(SendCommand))]
@@ -73,91 +62,68 @@ public sealed partial class ForgotPasswordViewModel : ObservableObject, IDisposa
     private bool CanSend() => !IsBusy && !IsWaitingForConfirmation && !string.IsNullOrWhiteSpace(Server) && !string.IsNullOrWhiteSpace(Email);
 
     [RelayCommand(CanExecute = nameof(CanSend))]
-    private async Task SendAsync()
+    private Task SendAsync() => RunAsync(async () =>
     {
-        IsBusy = true;
-        ErrorText = null;
-        StatusText = null;
-        try
+        var reset = await startReset(Server.Trim(), Email.Trim(), _lifetime.Token);
+        if (_lifetime.IsCancellationRequested)
         {
-            _reset = await _startReset(Server.Trim(), Email.Trim(), _lifetime.Token);
-            IsWaitingForConfirmation = true;
+            reset.Dispose();
+            return;
         }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
-        {
-        }
-        catch (Exception ex)
-        {
-            ErrorText = ex.Message;
-        }
-        finally
-        {
-            IsBusy = false;
-        }
-    }
+        _reset = reset;
+        IsWaitingForConfirmation = true;
+    });
 
-    private bool CanResend() => !IsBusy && IsWaitingForConfirmation && _reset != null;
+    private bool CanResend() => !IsBusy && _reset != null;
 
     [RelayCommand(CanExecute = nameof(CanResend))]
-    private async Task ResendAsync()
+    private Task ResendAsync() => RunAsync(async () =>
     {
         if (_reset == null)
             return;
-        IsBusy = true;
-        ErrorText = null;
-        StatusText = null;
-        try
-        {
-            await _reset.ResendAsync(_lifetime.Token);
-            OnPropertyChanged(nameof(RequiresCode));
-            OnPropertyChanged(nameof(InstructionText));
-            StatusText = "Reset email sent again.";
-        }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
-        {
-        }
-        catch (Exception ex)
-        {
-            ErrorText = ex.Message;
-        }
-        finally
-        {
-            IsBusy = false;
-        }
-    }
+        await _reset.ResendAsync(_lifetime.Token);
+        OnPropertyChanged(nameof(RequiresCode));
+        OnPropertyChanged(nameof(InstructionText));
+        StatusText = "Reset email sent again.";
+    });
 
-    private bool CanComplete() => !IsBusy && IsWaitingForConfirmation && _reset != null
-        && NewPassword.Length > 0 && ConfirmPassword.Length > 0
+    private bool CanComplete() => !IsBusy && _reset != null && NewPassword.Length > 0 && ConfirmPassword.Length > 0
         && (!RequiresCode || !string.IsNullOrWhiteSpace(VerificationCode));
 
     [RelayCommand(CanExecute = nameof(CanComplete))]
-    private async Task CompleteAsync()
+    private Task CompleteAsync() => RunAsync(async () =>
     {
-        if (_reset == null)
+        if (_reset is not { } reset)
             return;
         if (NewPassword != ConfirmPassword)
         {
             ErrorText = "The new passwords don't match.";
             return;
         }
+        var token = _lifetime.Token;
+        if (reset.RequiresCode)
+            await reset.SubmitCodeAsync(VerificationCode.Trim(), token);
+        await reset.CompleteAsync(NewPassword, SignOutOtherDevices, token);
+        Dispose();
+        close();
+        onReset();
+    });
+
+    private async Task RunAsync(Func<Task> action)
+    {
         IsBusy = true;
         ErrorText = null;
         StatusText = null;
         try
         {
-            if (_reset.RequiresCode)
-                await _reset.SubmitCodeAsync(VerificationCode.Trim(), _lifetime.Token);
-            await _reset.CompleteAsync(NewPassword, SignOutOtherDevices, _lifetime.Token);
-            Dispose();
-            _close();
-            _onReset();
+            await action();
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
         {
         }
         catch (Exception ex)
         {
-            ErrorText = ex.Message;
+            ErrorText = AccountErrors.ForEmail(ex, RequiresCode);
         }
         finally
         {
@@ -169,11 +135,13 @@ public sealed partial class ForgotPasswordViewModel : ObservableObject, IDisposa
     private void Cancel()
     {
         Dispose();
-        _close();
+        close();
     }
 
     public void Dispose()
     {
+        if (_lifetime.IsCancellationRequested)
+            return;
         _lifetime.Cancel();
         _reset?.Dispose();
         _reset = null;

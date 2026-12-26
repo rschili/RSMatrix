@@ -1,9 +1,9 @@
 using System.Collections.ObjectModel;
-using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using RSMatrix.Desktop.Chat;
 using RSMatrix.Desktop.Content;
+using RSMatrix.Models;
 
 namespace RSMatrix.Desktop.ViewModels;
 
@@ -133,26 +133,21 @@ public sealed partial class PinnedMessagesViewModel(ChatViewModel chat) : Observ
         try
         {
             // Matrix stores oldest pinned first; show newest pinned at the top.
-            var newestFirst = ids.Reverse().ToList();
-            var messages = await LoadMessagesAsync(room.RoomId, newestFirst, load.Token);
-            if (load != _load)
-                return;
-
+            var items = new PinnedMessageItemViewModel?[ids.Count];
             var canUnpin = room.Permissions.PinMessages;
+            var model = room.Model;
+            var isServerNoticeRoom = room.IsServerNoticeRoom;
             var today = chat.GetToday();
-            var items = new List<PinnedMessageItemViewModel>();
-            foreach (var message in messages)
+            var options = new ParallelOptions { MaxDegreeOfParallelism = MaxConcurrentLoads, CancellationToken = load.Token };
+            await Parallel.ForAsync(0, ids.Count, options, async (index, token) =>
             {
-                if (message == null)
-                    continue;
-                // Active server notices in the server notices room show in a banner instead of the pins popup.
-                if (room.IsServerNoticeRoom && message.Kind == ChatMessageKind.ServerNotice)
-                    continue;
-                if (message.IsDeleted && !canUnpin)
-                    continue;
-                items.Add(new PinnedMessageItemViewModel(message, today, canUnpin));
-            }
-            ReplaceItems(items);
+                var message = await model.GetMessageAsync(ids[^(index + 1)], token);
+                if (message == null || (message.IsDeleted && !canUnpin) || (isServerNoticeRoom && message.Kind == MessageKind.ServerNotice))
+                    return;
+                items[index] = new PinnedMessageItemViewModel(message, today, canUnpin);
+            });
+            if (load == _load)
+                ReplaceItems(items.OfType<PinnedMessageItemViewModel>());
         }
         catch (OperationCanceledException) when (load.IsCancellationRequested)
         {
@@ -172,27 +167,7 @@ public sealed partial class PinnedMessagesViewModel(ChatViewModel chat) : Observ
         }
     }
 
-    private async Task<ChatMessage?[]> LoadMessagesAsync(string roomId, IReadOnlyList<string> eventIds, CancellationToken ct)
-    {
-        var results = new ChatMessage?[eventIds.Count];
-        using var gate = new SemaphoreSlim(MaxConcurrentLoads);
-        var tasks = Enumerable.Range(0, eventIds.Count).Select(async index =>
-        {
-            await gate.WaitAsync(ct);
-            try
-            {
-                results[index] = await chat.Session.GetMessageAsync(roomId, eventIds[index], ct);
-            }
-            finally
-            {
-                gate.Release();
-            }
-        });
-        await Task.WhenAll(tasks);
-        return results;
-    }
-
-    private void ReplaceItems(List<PinnedMessageItemViewModel> items)
+    private void ReplaceItems(IEnumerable<PinnedMessageItemViewModel> items)
     {
         Items.Clear();
         foreach (var item in items)
@@ -205,24 +180,18 @@ public sealed partial class PinnedMessagesViewModel(ChatViewModel chat) : Observ
 /// <summary>One pinned message card in the pinned messages popup.</summary>
 public sealed class PinnedMessageItemViewModel
 {
-    public PinnedMessageItemViewModel(ChatMessage message, DateOnly today, bool canUnpin)
+    public PinnedMessageItemViewModel(Message message, DateOnly today, bool canUnpin)
     {
-        EventId = message.EventId;
-        ThreadRootId = message.ThreadRootId;
-        Sender = message.Sender;
+        EventId = message.Id;
+        ThreadRootId = message.ThreadRoot?.Id;
+        Sender = ChatUser.From(message.Sender);
         IsDeleted = message.IsDeleted;
-        IsEdited = message.IsEdited && !message.IsDeleted;
-        IsNotice = message.Kind is ChatMessageKind.Notice or ChatMessageKind.ServerNotice;
+        IsEdited = message.EditedAt != null && !message.IsDeleted;
+        IsNotice = message.Kind is MessageKind.Notice or MessageKind.ServerNotice;
         CanUnpin = canUnpin;
-        Content = message.IsDeleted
-            ? MessageDocument.Empty
-            : message.Kind == ChatMessageKind.Emote ? PrefixEmote(message.Sender, message.Content)
-            : message.Content;
-        var local = message.Timestamp.ToLocalTime();
-        var date = DateOnly.FromDateTime(local.DateTime);
-        var time = local.ToString("t", CultureInfo.CurrentCulture);
-        TimeText = date == today ? time : $"{date.ToString("d", CultureInfo.CurrentCulture)} {time}";
-        FullTimeText = local.ToString("f", CultureInfo.CurrentCulture);
+        var content = MessageDocument.From(message);
+        Content = message.Kind == MessageKind.Emote ? content.WithPrefix(new TextInline($"{Sender.DisplayName} ")) : content;
+        (TimeText, FullTimeText) = MessageViewModel.FormatCardTime(message.Timestamp, today);
     }
 
     public string EventId { get; }
@@ -236,12 +205,4 @@ public sealed class PinnedMessageItemViewModel
     public bool IsEdited { get; }
     public bool IsNotice { get; }
     public bool CanUnpin { get; }
-
-    private static MessageDocument PrefixEmote(ChatUser sender, MessageDocument content)
-    {
-        var prefix = new TextInline($"{sender.DisplayName} ");
-        if (content.Blocks.Count > 0 && content.Blocks[0] is ParagraphBlock first)
-            return new MessageDocument([new ParagraphBlock([prefix, .. first.Inlines]), .. content.Blocks.Skip(1)]);
-        return new MessageDocument([new ParagraphBlock([prefix]), .. content.Blocks]);
-    }
 }

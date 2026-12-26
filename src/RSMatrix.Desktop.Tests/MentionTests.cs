@@ -69,7 +69,7 @@ public class MentionTests
     [Test]
     public async Task Typing_After_An_At_Sign_Suggests_Matching_Members()
     {
-        await using var chat = Chat(new MentionSession());
+        await using var chat = Chat(new DesktopTestContext());
         var room = chat.Rooms.Single();
 
         room.Draft = "hi @";
@@ -95,7 +95,7 @@ public class MentionTests
     [Test]
     public async Task Escape_Hides_The_Suggestions_Until_The_Next_Mention()
     {
-        await using var chat = Chat(new MentionSession());
+        await using var chat = Chat(new DesktopTestContext());
         var room = chat.Rooms.Single();
         room.Draft = "@s";
         await room.UpdateMentionSuggestionsAsync(2);
@@ -113,7 +113,7 @@ public class MentionTests
     [Test]
     public async Task Sending_Passes_The_Mentions_And_Shows_Them_Right_Away()
     {
-        var session = new MentionSession();
+        using var session = new DesktopTestContext();
         await using var chat = Chat(session);
         var room = chat.Rooms.Single();
         room.Draft = "@si";
@@ -124,33 +124,21 @@ public class MentionTests
 
         await room.SendCommand.ExecuteAsync(null);
 
-        await Assert.That(session.Sent.Single()).IsEqualTo(("sikk look", new TextMention(0, 4, Sikk.UserId)));
+        var body = session.Context.Requests.Single(r => r.Path.Contains("/send/")).Body;
+        var content = System.Text.Json.JsonSerializer.Deserialize<Models.RoomMessageContent>(body)!;
+        await Assert.That(content.Body).IsEqualTo("sikk look");
+        await Assert.That(content.Mentions!.UserIds).IsEquivalentTo([Sikk.UserId]);
+        await Assert.That(content.FormattedBody).Contains(MentionText.ToLink(Sikk.UserId));
         var sent = room.Timeline.Items.OfType<MessageViewModel>().Last();
         var mention = ((ParagraphBlock)sent.Content.Blocks.Single()).Inlines.OfType<TextInline>().First();
         await Assert.That(mention.Style).IsEqualTo(InlineStyle.Mention);
         await Assert.That(room.DraftMentions).IsEmpty();
     }
 
-    private static ChatViewModel Chat(MentionSession session)
+    private static ChatViewModel Chat(DesktopTestContext session)
     {
-        var chat = new ChatViewModel(session, _ => { });
-        chat.Receive(Room,
-            new ChatMessage(Room.RoomId, "$hi", Sikk, Noon, ChatMessageKind.Text, "Hi", PlainTextParser.Parse("Hi")));
+        var chat = new ChatViewModel(session.Client, _ => { });
+        chat.Receive(Room with { Members = [Me, Sikk, Sidus, Carol] }, chat.Message(Room, "$hi", Sikk, "Hi", Noon));
         return chat;
-    }
-
-    private sealed class MentionSession : TestChatSession
-    {
-        public List<(string Text, TextMention Mention)> Sent { get; } = [];
-
-        public override Task<IReadOnlyList<ChatMember>> GetMembersAsync(string roomId, CancellationToken cancellationToken)
-            => Task.FromResult<IReadOnlyList<ChatMember>>([new(Me, false), new(Sikk, false), new(Sidus, false), new(Carol, false)]);
-
-        public override Task<string> SendTextAsync(string roomId, string text, IReadOnlyList<TextMention> mentions,
-            string? replyToEventId, string? threadRootId, string transactionId, CancellationToken cancellationToken)
-        {
-            Sent.Add((text, mentions.Single()));
-            return base.SendTextAsync(roomId, text, mentions, replyToEventId, threadRootId, transactionId, cancellationToken);
-        }
     }
 }

@@ -21,8 +21,8 @@ Make the smaller implementation decisions yourself and mention the ones that mat
 - Start local Synapse with `make matrix-up`, then run `make test-integration`. With Cargo installed this includes interoperability tests against a peer using the Matrix Rust SDK.
 - You often run in a sandbox which has no access to docker/podman, the user often started those beforehand, ask if you need them.
 - For a visual check, run `make matrix-seed` on a fresh local server, then `make desktop DESKTOP_USER=sam` for the showcase workspace. Alice, Bob and Carol have rooms for formatting, long history and encryption. Use the test server for development. `make desktop-real` can resume a real account.
-- Focus tests on meaningful behavior, edge cases and interoperability. Exploratory tests can be removed once they've served their purpose. Avoid tests that simply mirror the implementation.
-- Don't just cover the happy path, and don't write tests mirror the existing code. Focus on meaningful scenarios.
+- Focus tests on meaningful behavior, edge cases and interoperability rather than mirroring the implementation or only covering the happy path. Exploratory tests should be removed once they've served their purpose.
+- SDK unit tests and integration tests carry the main weight for protocol behavior, sync and encryption. Desktop tests focus on Desktop-owned logic that is easy to regress and hard to catch by running the app: parsers, formatting, timeline grouping, filters, settings, local echo vs sync ordering, read-state and focus rules, media/upload caching, and stale async guards. Skip thin ViewModel plumbing tests, avoid building heavy fake Matrix HTTP endpoints in Desktop tests.
 
 ## Documentation and plans
 

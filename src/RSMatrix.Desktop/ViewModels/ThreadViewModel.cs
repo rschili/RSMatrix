@@ -43,11 +43,12 @@ public sealed partial class ThreadViewModel : ConversationViewModel
 
     public string LastReplyText => $"Last reply {FormatActivity(LastActivity, DateTimeOffset.Now)}";
 
-    internal void AddOlderMessages(IReadOnlyList<ChatMessage> messages)
+    internal void AddOlderMessages(IReadOnlyList<Message> messages)
     {
-        if (Timeline.Prepend(messages.Select(CreateMessageViewModel).ToList()) == 0)
+        var viewModels = messages.Select(CreateMessageViewModel).ToList();
+        if (Timeline.Prepend(viewModels) == 0)
             return;
-        OnMessageAdded(messages[^1]);
+        OnMessageAdded(viewModels[^1]);
     }
 
     /// <summary>The room loads its messages again, including the replies in this thread.</summary>
@@ -110,7 +111,7 @@ public sealed partial class ThreadViewModel : ConversationViewModel
         HasUnread = false;
     }
 
-    protected override void OnMessageAdded(ChatMessage message)
+    protected override void OnMessageAdded(MessageViewModel message)
     {
         NotifyReplyCountChanged();
         if (message.Timestamp > LastActivity)

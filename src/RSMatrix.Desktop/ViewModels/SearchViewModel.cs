@@ -1,9 +1,9 @@
 using System.Collections.ObjectModel;
-using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using RSMatrix.Desktop.Chat;
 using RSMatrix.Desktop.Content;
+using RSMatrix.Models;
 
 namespace RSMatrix.Desktop.ViewModels;
 
@@ -15,7 +15,7 @@ public sealed partial class SearchViewModel(ChatViewModel chat) : ObservableObje
 {
     private CancellationTokenSource? _search;
     private RoomViewModel? _room;
-    private ChatSearchPage? _lastPage;
+    private MessageSearchPage? _lastPage;
     private IReadOnlyList<string> _words = [];
 
     /// <summary>What the user typed in the search box.</summary>
@@ -59,7 +59,7 @@ public sealed partial class SearchViewModel(ChatViewModel chat) : ObservableObje
         _words = query.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
         try
         {
-            var page = await chat.Session.SearchMessagesAsync(room.RoomId, query, token);
+            var page = await room.Model.SearchMessagesAsync(query, cancellationToken: token);
             if (search == _search)
                 ShowPage(page, clear: true);
         }
@@ -81,13 +81,13 @@ public sealed partial class SearchViewModel(ChatViewModel chat) : ObservableObje
     [RelayCommand]
     private async Task LoadMoreAsync()
     {
-        if (_lastPage?.LoadMoreAsync is not { } loadMore || IsSearching || _search is not { } search)
+        if (_lastPage is not { HasMore: true } lastPage || IsSearching || _search is not { } search)
             return;
         var token = search.Token;
         IsSearching = true;
         try
         {
-            var page = await loadMore(token);
+            var page = await lastPage.GetNextAsync(token);
             if (search == _search)
                 ShowPage(page, clear: false);
         }
@@ -168,7 +168,7 @@ public sealed partial class SearchViewModel(ChatViewModel chat) : ObservableObje
         return _search;
     }
 
-    private void ShowPage(ChatSearchPage page, bool clear)
+    private void ShowPage(MessageSearchPage page, bool clear)
     {
         if (clear)
             Results.Clear();
@@ -177,7 +177,7 @@ public sealed partial class SearchViewModel(ChatViewModel chat) : ObservableObje
         var today = chat.GetToday();
         foreach (var message in page.Messages)
             Results.Add(new SearchResultViewModel(message, words, today));
-        HasMore = page.LoadMoreAsync != null;
+        HasMore = page.HasMore;
         SummaryText = Results.Count == 0 ? "No results"
             : page.TotalEstimate is { } total && total > Results.Count ? $"About {total} results"
             : Results.Count == 1 ? "1 result" : $"{Results.Count} results";
@@ -191,18 +191,14 @@ public sealed class SearchResultViewModel
     private const int ContextBeforeMatch = 60;
     private const int MaxFragmentLength = 300;
 
-    public SearchResultViewModel(ChatMessage message, IReadOnlyList<string> highlights, DateOnly today)
+    public SearchResultViewModel(Message message, IReadOnlyList<string> highlights, DateOnly today)
     {
-        EventId = message.EventId;
-        ThreadRootId = message.ThreadRootId;
-        Sender = message.Sender;
+        EventId = message.Id;
+        ThreadRootId = message.ThreadRoot?.Id;
+        Sender = ChatUser.From(message.Sender);
         Highlights = highlights;
-        Fragment = CreateFragment(message.Body, highlights);
-        var local = message.Timestamp.ToLocalTime();
-        var date = DateOnly.FromDateTime(local.DateTime);
-        var time = local.ToString("t", CultureInfo.CurrentCulture);
-        TimeText = date == today ? time : $"{date.ToString("d", CultureInfo.CurrentCulture)} {time}";
-        FullTimeText = local.ToString("f", CultureInfo.CurrentCulture);
+        Fragment = CreateFragment(MessageDocument.DisplayBody(message), highlights);
+        (TimeText, FullTimeText) = MessageViewModel.FormatCardTime(message.Timestamp, today);
     }
 
     public string EventId { get; }

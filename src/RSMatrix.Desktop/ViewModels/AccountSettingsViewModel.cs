@@ -1,5 +1,7 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using RSMatrix.Desktop.Chat;
+using RSMatrix.Models;
 
 namespace RSMatrix.Desktop.ViewModels;
 
@@ -16,14 +18,9 @@ public sealed partial class AccountSettingsViewModel : ObservableObject
         SelectedPageIndex = initialPageIndex;
         Profile = CreateProfile();
         RefreshIgnoredUsers();
-        RefreshMutedUsers();
+        RefreshNotifications();
+        RefreshInvitesBlocked();
         Devices = new DevicesViewModel(chat);
-        var notifications = chat.Session.NotificationSettings;
-        _isLoading = true;
-        NotificationsEnabled = notifications.Enabled;
-        BotMessagesNotify = notifications.BotMessagesNotify;
-        InvitesBlocked = chat.Session.InvitesBlocked;
-        _isLoading = false;
     }
 
     // Set while the checkboxes take the session's values, which aren't changes of the user.
@@ -32,7 +29,7 @@ public sealed partial class AccountSettingsViewModel : ObservableObject
     [ObservableProperty]
     public partial int SelectedPageIndex { get; set; }
 
-    public bool CanBlockInvites => _chat.Session.CanBlockInvites;
+    public bool CanBlockInvites => _chat.Client.Capabilities.BlockInvites;
 
     /// <summary>Whether room invites are blocked for the whole account. Saved right away.</summary>
     [ObservableProperty]
@@ -61,7 +58,7 @@ public sealed partial class AccountSettingsViewModel : ObservableObject
         InvitesBlockedError = null;
         try
         {
-            await _chat.Session.SetInvitesBlockedAsync(blocked, _chat.Lifetime);
+            await _chat.Client.SetInvitesBlockedAsync(blocked, _chat.Lifetime);
         }
         catch (OperationCanceledException) when (_chat.Lifetime.IsCancellationRequested)
         {
@@ -81,7 +78,7 @@ public sealed partial class AccountSettingsViewModel : ObservableObject
     internal void RefreshInvitesBlocked()
     {
         _isLoading = true;
-        InvitesBlocked = _chat.Session.InvitesBlocked;
+        InvitesBlocked = _chat.Client.InvitesBlocked;
         _isLoading = false;
     }
 
@@ -102,13 +99,13 @@ public sealed partial class AccountSettingsViewModel : ObservableObject
     partial void OnNotificationsEnabledChanged(bool value)
     {
         if (!_isLoading)
-            _ = SaveNotificationSettingAsync(token => _chat.Session.SetNotificationsEnabledAsync(value, token));
+            _ = SaveNotificationSettingAsync(token => _chat.Client.NotificationSettings.SetEnabledAsync(value, token));
     }
 
     partial void OnBotMessagesNotifyChanged(bool value)
     {
         if (!_isLoading)
-            _ = SaveNotificationSettingAsync(token => _chat.Session.SetBotMessagesNotifyAsync(value, token));
+            _ = SaveNotificationSettingAsync(token => _chat.Client.NotificationSettings.SetBotMessagesNotifyAsync(value, token));
     }
 
     private async Task SaveNotificationSettingAsync(Func<CancellationToken, Task> save)
@@ -142,7 +139,7 @@ public sealed partial class AccountSettingsViewModel : ObservableObject
     /// <summary>Reads the notification switches and muted users again, after a change here or in another app.</summary>
     internal void RefreshNotifications()
     {
-        var notifications = _chat.Session.NotificationSettings;
+        var notifications = _chat.Client.NotificationSettings;
         _isLoading = true;
         NotificationsEnabled = notifications.Enabled;
         BotMessagesNotify = notifications.BotMessagesNotify;
@@ -157,7 +154,7 @@ public sealed partial class AccountSettingsViewModel : ObservableObject
     public bool HasNoMutedUsers => MutedUsers.Count == 0;
 
     internal void RefreshMutedUsers()
-        => MutedUsers = _chat.Session.MutedUsers
+        => MutedUsers = _chat.Client.NotificationSettings.MutedUsers.Select(ResolveUser)
             .OrderBy(u => u.DisplayName, StringComparer.CurrentCultureIgnoreCase)
             .Select(u => new PersonRowViewModel(u, u.DisplayName == u.UserId ? null : u.UserId, "Unmute",
                 row => _ = _chat.SetMutedAsync(row.User, mute: false)))
@@ -171,7 +168,7 @@ public sealed partial class AccountSettingsViewModel : ObservableObject
 
     private ProfileViewModel CreateProfile()
     {
-        var profile = new ProfileViewModel(_chat.Session, _chat.Lifetime, () =>
+        var profile = new ProfileViewModel(_chat.Client, _chat.Lifetime, () =>
         {
             _chat.OnProfileSaved();
             Profile = CreateProfile();
@@ -188,11 +185,14 @@ public sealed partial class AccountSettingsViewModel : ObservableObject
 
     /// <summary>Reads the list again, after a change here or in another app.</summary>
     internal void RefreshIgnoredUsers()
-        => IgnoredUsers = _chat.Session.IgnoredUsers
+        => IgnoredUsers = _chat.Client.IgnoredUsers.Select(ResolveUser)
             .OrderBy(u => u.DisplayName, StringComparer.CurrentCultureIgnoreCase)
             .Select(u => new PersonRowViewModel(u, u.DisplayName == u.UserId ? null : u.UserId, "Stop ignoring",
                 row => _ = _chat.SetIgnoredAsync(row.User, ignore: false)))
             .ToList();
+
+    private ChatUser ResolveUser(MatrixId id) => _chat.Client.GetKnownUser(id) is { } user
+        ? ChatUser.From(user) : new(id.Full, id.Full);
 
     [RelayCommand]
     private void Close()

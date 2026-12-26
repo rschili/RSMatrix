@@ -138,7 +138,7 @@ public sealed partial class RoomSettingsViewModel : ObservableObject, IDisposabl
 
     public RoomViewModel Room { get; }
 
-    public string ServerDomain => _chat.Session.ServerDomain;
+    public string ServerDomain => _chat.ServerName;
 
     // --- General page ---
 
@@ -278,7 +278,7 @@ public sealed partial class RoomSettingsViewModel : ObservableObject, IDisposabl
         GeneralError = null;
         try
         {
-            await _chat.Session.EnableEncryptionAsync(Room.RoomId, _chat.Lifetime);
+            await Room.Model.EnableEncryptionAsync(_chat.Lifetime);
         }
         catch (OperationCanceledException) when (_chat.Lifetime.IsCancellationRequested)
         {
@@ -295,7 +295,7 @@ public sealed partial class RoomSettingsViewModel : ObservableObject, IDisposabl
 
     // --- Room upgrade ---
 
-    public string? DefaultRoomVersion => _chat.Session.DefaultRoomVersion;
+    public string? DefaultRoomVersion => _chat.Client.Capabilities.DefaultRoomVersion;
 
     public bool CanUpgradeRoom => Room.Permissions.Upgrade && !Room.IsUpgraded && !IsUpgrading
         && DefaultRoomVersion != null && Room.RoomVersion != DefaultRoomVersion;
@@ -323,9 +323,9 @@ public sealed partial class RoomSettingsViewModel : ObservableObject, IDisposabl
         GeneralError = null;
         try
         {
-            var replacementRoomId = await _chat.Session.UpgradeRoomAsync(Room.RoomId, targetVersion, _chat.Lifetime);
+            var replacement = await Room.Model.UpgradeAsync(targetVersion, _chat.Lifetime);
             Close();
-            _chat.OpenWhenJoined(replacementRoomId);
+            _chat.OpenWhenJoined(replacement.RoomId.Full);
         }
         catch (OperationCanceledException) when (_chat.Lifetime.IsCancellationRequested)
         {
@@ -737,8 +737,8 @@ public sealed partial class RoomSettingsViewModel : ObservableObject, IDisposabl
         IsLoading = true;
         try
         {
-            var membersTask = _chat.Session.GetMembersAsync(Room.RoomId, _chat.Lifetime);
-            var bansTask = _chat.Session.GetBannedUsersAsync(Room.RoomId, _chat.Lifetime);
+            var membersTask = Room.Model.GetMembersAsync(_chat.Lifetime);
+            var bansTask = Room.Model.GetBannedUsersAsync(_chat.Lifetime);
             var joinRequestsTask = Room.Model.GetJoinRequestsAsync(_chat.Lifetime);
             var aliasesTask = LoadAliasesSafeAsync();
             var directoryTask = LoadDirectoryVisibilitySafeAsync();
@@ -753,13 +753,16 @@ public sealed partial class RoomSettingsViewModel : ObservableObject, IDisposabl
             PermissionsPage.Load(members);
 
             ApplyJoinRequests(joinRequests);
-            Invited = members.Where(m => m.IsInvited)
-                .OrderBy(m => m.User.DisplayName, StringComparer.CurrentCultureIgnoreCase)
-                .Select(m => new PersonRowViewModel(m.User, null, "Cancel invite…", m.CanKick ? row => AskToCancelInvite(row) : null))
+            var permissions = Room.Model.Permissions;
+            Invited = members.Where(m => m.Membership == Membership.Invite)
+                .OrderBy(m => m.DisplayName, StringComparer.CurrentCultureIgnoreCase)
+                .Select(m => new PersonRowViewModel(ChatUser.From(m), null, "Cancel invite…",
+                    permissions.CanKick(m.User.UserId) ? AskToCancelInvite : null))
                 .ToList();
             Banned = bans
                 .OrderBy(b => b.User.DisplayName, StringComparer.CurrentCultureIgnoreCase)
-                .Select(b => new PersonRowViewModel(b.User, DescribeBan(b), "Unban…", b.CanUnban ? row => AskToUnban(row) : null))
+                .Select(b => new PersonRowViewModel(ChatUser.From(b.User), DescribeBan(b), "Unban…",
+                    permissions.CanUnban(b.User.User.UserId) ? AskToUnban : null))
                 .ToList();
         }
         catch (OperationCanceledException) when (_chat.Lifetime.IsCancellationRequested)
@@ -778,14 +781,11 @@ public sealed partial class RoomSettingsViewModel : ObservableObject, IDisposabl
     private void ApplyJoinRequests(IReadOnlyList<JoinRequest> requests)
     {
         var permissions = Room.Model.Permissions;
-        var rows = requests.Select(request => Row(ChatUser.From(request.From), request.Reason, permissions.CanKick(request.From.User.UserId)));
         if (requests.Count == 0 && Room.PendingJoinRequestCount > 0)
-            rows = _chat.GetPendingJoinRequests(Room.RoomId).Select(request => Row(request.From, request.Reason, permissions.Invite));
-        JoinRequests = rows.OrderBy(row => row.User.DisplayName, StringComparer.CurrentCultureIgnoreCase).ToList();
-
-        JoinRequestRowViewModel Row(ChatUser user, string? reason, bool canDecline)
-            => new(user, reason, permissions.Invite, canDecline,
-                row => AnswerJoinRequestAsync(row, accept: true), row => AnswerJoinRequestAsync(row, accept: false));
+            requests = _chat.GetPendingJoinRequests(Room.RoomId);
+        JoinRequests = requests.OrderBy(request => request.From.DisplayName, StringComparer.CurrentCultureIgnoreCase)
+            .Select(request => new JoinRequestRowViewModel(request, permissions.Invite, permissions.CanKick(request.From.User.UserId),
+                AnswerJoinRequestAsync)).ToList();
     }
 
     internal async Task RefreshJoinRequestsAsync()
@@ -810,7 +810,7 @@ public sealed partial class RoomSettingsViewModel : ObservableObject, IDisposabl
         row.IsBusy = true;
         try
         {
-            await _chat.HandleJoinRequestAsync(Room.RoomId, row.User.UserId, accept);
+            await _chat.HandleJoinRequestAsync(row.Request, accept);
             JoinRequests = JoinRequests.Where(r => r != row).ToList();
         }
         catch (OperationCanceledException) when (_chat.Lifetime.IsCancellationRequested)
@@ -865,7 +865,7 @@ public sealed partial class RoomSettingsViewModel : ObservableObject, IDisposabl
         }
     }
 
-    private static string? DescribeBan(ChatBan ban) => (ban.BannedBy, ban.Reason) switch
+    private static string? DescribeBan(RoomBan ban) => (ban.BannedBy, ban.Reason) switch
     {
         ({ } by, { } reason) => $"Banned by {by.DisplayName}: {reason}",
         ({ } by, null) => $"Banned by {by.DisplayName}",
@@ -876,13 +876,13 @@ public sealed partial class RoomSettingsViewModel : ObservableObject, IDisposabl
     private void AskToCancelInvite(PersonRowViewModel row)
         => _chat.Ask(new QuestionViewModel($"Cancel {row.User.DisplayName}'s invite?", $"They won't be able to join {Room.Name} with it.",
             [QuestionChoice.Cancel("Keep invite"), new("Cancel invite", () => RunAsync(row,
-                () => _chat.Session.KickAsync(Room.RoomId, row.User.UserId, null, _chat.Lifetime), "Canceling the invite"), IsAccent: true)]));
+                () => Room.Model.KickAsync(row.User.MatrixId, cancellationToken: _chat.Lifetime), "Canceling the invite"), IsAccent: true)]));
 
     private void AskToUnban(PersonRowViewModel row)
         => _chat.Ask(new QuestionViewModel($"Unban {row.User.DisplayName}?",
             $"They can join {Room.Name} again if it's public or someone invites them.",
             [QuestionChoice.Cancel(), new("Unban", () => RunAsync(row,
-                () => _chat.Session.UnbanAsync(Room.RoomId, row.User.UserId, _chat.Lifetime), "Unbanning"), IsAccent: true)]));
+                () => Room.Model.UnbanAsync(row.User.MatrixId, cancellationToken: _chat.Lifetime), "Unbanning"), IsAccent: true)]));
 
     /// <summary>Runs the row's action and takes the row out of its list once it worked.</summary>
     private async Task RunAsync(PersonRowViewModel row, Func<Task> action, string what)
@@ -911,12 +911,13 @@ public sealed partial class RoomSettingsViewModel : ObservableObject, IDisposabl
 }
 
 /// <summary>A pending join request row in Room settings → Join requests.</summary>
-public sealed partial class JoinRequestRowViewModel(ChatUser user, string? reason, bool canAccept, bool canDecline,
-    Func<JoinRequestRowViewModel, Task> accept, Func<JoinRequestRowViewModel, Task> decline) : ObservableObject
+public sealed partial class JoinRequestRowViewModel(JoinRequest request, bool canAccept, bool canDecline,
+    Func<JoinRequestRowViewModel, bool, Task> answer) : ObservableObject
 {
-    public ChatUser User => user;
-    public string? Reason => reason;
-    public bool HasReason => !string.IsNullOrWhiteSpace(reason);
+    internal JoinRequest Request => request;
+    public ChatUser User { get; } = ChatUser.From(request.From);
+    public string? Reason => request.Reason;
+    public bool HasReason => !string.IsNullOrWhiteSpace(Reason);
     public bool CanAccept => canAccept;
     public bool CanDecline => canDecline;
 
@@ -925,12 +926,12 @@ public sealed partial class JoinRequestRowViewModel(ChatUser user, string? reaso
     public partial bool IsBusy { get; internal set; }
 
     [RelayCommand(CanExecute = nameof(CanRunAccept))]
-    private Task AcceptAsync() => accept(this);
+    private Task AcceptAsync() => answer(this, true);
 
     private bool CanRunAccept() => CanAccept && !IsBusy;
 
     [RelayCommand(CanExecute = nameof(CanRunDecline))]
-    private Task DeclineAsync() => decline(this);
+    private Task DeclineAsync() => answer(this, false);
 
     private bool CanRunDecline() => CanDecline && !IsBusy;
 }

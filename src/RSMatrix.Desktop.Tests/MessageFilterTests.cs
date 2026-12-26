@@ -18,9 +18,9 @@ public class MessageFilterTests
         await using var chat = CreateChat(new MessageFilterSettings { Mode = MessageFilterMode.Collapse, Rules = [new("Wordle"), new("🟩")] });
         var room = chat.Rooms.Single();
 
-        chat.Receive(Games, Message("$1", "Morning!", Alice));
-        chat.Receive(Games, Message("$2", "Wordle 1234 3/6\n⬛🟨🟩", Alice, minutes: 1));
-        chat.Receive(Games, Message("$3", "My own Wordle 🟩", chat.CurrentUser, minutes: 2));
+        chat.Receive(Games, Message(chat, "$1", "Morning!", Alice));
+        chat.Receive(Games, Message(chat, "$2", "Wordle 1234 3/6\n⬛🟨🟩", Alice, minutes: 1));
+        chat.Receive(Games, Message(chat, "$3", "My own Wordle 🟩", chat.CurrentUser, minutes: 2));
 
         var messages = room.Timeline.Items.OfType<MessageViewModel>().ToList();
         await Assert.That(messages.Count).IsEqualTo(3);
@@ -48,11 +48,11 @@ public class MessageFilterTests
         var room = chat.Rooms.Single();
 
         // Day 1 has only a filtered message: no day separator should appear for it.
-        chat.Receive(Games, Message("$1", "🟩🟩🟩", Alice, days: -1));
+        chat.Receive(Games, Message(chat, "$1", "🟩🟩🟩", Alice, days: -1));
         // Day 2 has two Bob messages separated by a hidden Alice message: Bob's messages stay grouped.
-        chat.Receive(Games, Message("$2", "Hey", Bob, minutes: 0));
-        chat.Receive(Games, Message("$3", "⬛🟩⬛", Alice, minutes: 1));
-        chat.Receive(Games, Message("$4", "How's it going?", Bob, minutes: 2));
+        chat.Receive(Games, Message(chat, "$2", "Hey", Bob, minutes: 0));
+        chat.Receive(Games, Message(chat, "$3", "⬛🟩⬛", Alice, minutes: 1));
+        chat.Receive(Games, Message(chat, "$4", "How's it going?", Bob, minutes: 2));
 
         var items = room.Timeline.Items.ToList();
         await Assert.That(items.OfType<DaySeparatorViewModel>().Count()).IsEqualTo(1);
@@ -74,15 +74,15 @@ public class MessageFilterTests
         await using var chat = CreateChat(new MessageFilterSettings { Mode = MessageFilterMode.Collapse, Rules = [new("🟩")] });
         var room = chat.Rooms.Single();
 
-        chat.Receive(Games, Message("$1", "🟩🟩🟩", Alice));
+        chat.Receive(Games, Message(chat, "$1", "🟩🟩🟩", Alice));
         await Assert.That(room.LastMessagePreview).IsEqualTo("Alice: Message hidden by filter");
 
-        chat.Receive(Games, Message("$2", "Nice score!", Bob, minutes: 1) with { ReplyToEventId = "$1" });
+        chat.Receive(Games, Message(chat, "$2", "Nice score!", Bob, minutes: 1, replyToEventId: "$1"));
         var reply = room.Timeline.Messages.Find("$2")!;
         await Assert.That(reply.ReplyToPreview).IsEqualTo("Message hidden by filter");
 
         // Switching to Hide clears the room preview when the latest message is filtered.
-        chat.Receive(Games, Message("$3", "Another 🟩", Alice, minutes: 2));
+        chat.Receive(Games, Message(chat, "$3", "Another 🟩", Alice, minutes: 2));
         chat.ApplyMessageFilters(new MessageFilterSettings { Mode = MessageFilterMode.Hide, Rules = [new("🟩")] });
         await Assert.That(room.LastMessagePreview).IsEqualTo("");
 
@@ -98,13 +98,13 @@ public class MessageFilterTests
         await using var chat = CreateChat(new MessageFilterSettings { Mode = MessageFilterMode.Hide, Rules = [new("Wordle")] });
         var room = chat.Rooms.Single();
 
-        chat.Receive(Games, Message("$1", "Hello", Alice));
+        chat.Receive(Games, Message(chat, "$1", "Hello", Alice));
         await Assert.That(room.Timeline.Items.OfType<MessageViewModel>().Select(m => m.EventId)).IsEquivalentTo(["$1"]);
 
-        chat.Apply(new MessageUpdated(Games.RoomId, "$1", Message("$1", "Wordle 4/6", Alice) with { IsEdited = true }));
+        chat.ChangeMessage(Message(chat, "$1", "Wordle 4/6", Alice, isEdited: true));
         await Assert.That(room.Timeline.Items.OfType<MessageViewModel>()).IsEmpty();
 
-        chat.Apply(new MessageUpdated(Games.RoomId, "$1", Message("$1", "Never mind", Alice) with { IsEdited = true }));
+        chat.ChangeMessage(Message(chat, "$1", "Never mind", Alice, isEdited: true));
         await Assert.That(room.Timeline.Items.OfType<MessageViewModel>().Select(m => m.EventId)).IsEquivalentTo(["$1"]);
     }
 
@@ -118,8 +118,8 @@ public class MessageFilterTests
         });
         var room = chat.Rooms.Single();
 
-        chat.Receive(Games, Message("$1", "🟩🟩🟩", Alice));
-        chat.Receive(Games, Message("$2", "🟩🟩🟩", Bob, minutes: 1));
+        chat.Receive(Games, Message(chat, "$1", "🟩🟩🟩", Alice));
+        chat.Receive(Games, Message(chat, "$2", "🟩🟩🟩", Bob, minutes: 1));
 
         var messages = room.Timeline.Items.OfType<MessageViewModel>().ToList();
         await Assert.That(messages[0].IsCollapsedByFilter).IsTrue();
@@ -139,14 +139,15 @@ public class MessageFilterTests
 
     private static ChatViewModel CreateChat(MessageFilterSettings filters)
     {
-        var chat = new ChatViewModel(new TestChatSession(), _ => { }, getNow: () => Noon);
+        var chat = new ChatViewModel(new DesktopTestContext().Client, _ => { }, getNow: () => Noon);
         chat.ApplyMessageFilters(filters);
         chat.Join(Games);
-        chat.Apply(new ConnectionChanged(ConnectionState.Online, null));
+        chat.SetConnection(ConnectionState.Online);
         return chat;
     }
 
-    private static ChatMessage Message(string eventId, string body, ChatUser sender, int days = 0, int minutes = 0)
-        => new(Games.RoomId, eventId, sender, Noon.AddDays(days).AddMinutes(minutes), ChatMessageKind.Text, body,
-            PlainTextParser.Parse(body));
+    private static Models.Message Message(ChatViewModel chat, string eventId, string body, ChatUser sender,
+        int days = 0, int minutes = 0, string? replyToEventId = null, bool isEdited = false)
+        => chat.Message(Games, eventId, sender, body, Noon.AddDays(days).AddMinutes(minutes),
+            replyToEventId: replyToEventId, isEdited: isEdited);
 }

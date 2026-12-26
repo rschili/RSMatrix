@@ -1,11 +1,14 @@
 using RSMatrix.Desktop.Chat;
 using RSMatrix.Desktop.Content;
 using RSMatrix.Desktop.ViewModels;
+using RSMatrix.Models;
+using RSMatrix.Tests;
 
 namespace RSMatrix.Desktop.Tests;
 
-public class RoomTimelineTests
+public sealed class RoomTimelineTests : IDisposable
 {
+    private const string RoomId = "!room:example.org";
     private static readonly DateTimeOffset Noon = new(2026, 11, 24, 12, 0, 0, TimeSpan.Zero);
     private static readonly ChatUser Alice = new("@alice:example.org", "Alice");
     private static readonly ChatUser Bob = new("@bob:example.org", "Bob");
@@ -13,6 +16,12 @@ public class RoomTimelineTests
     private static readonly ChatUser Dave = new("@dave:example.org", "Dave");
     private static readonly ChatUser Erin = new("@erin:example.org", "Erin");
     private static readonly ChatUser Me = new("@rob:example.org", "Rob");
+    private readonly MatrixTestContext _context = new(userId: Me.UserId);
+
+    public void Dispose() => _context.Dispose();
+
+    private ReadReceipt Receipt(string eventId, ChatUser user)
+        => new(TestRoomExtensions.ToRoomUser(_context.Room(RoomId), user), eventId, Noon);
 
     [Test]
     public async Task Messages_From_The_Same_Sender_Are_Grouped_Within_Five_Minutes()
@@ -143,9 +152,11 @@ public class RoomTimelineTests
         var timeline = CreateTimeline();
         timeline.Append(Message("$2", Alice, Noon));
         timeline.Messages.AddReaction("$1", "👍", Bob);
-        timeline.Messages.ApplyReceipt("$1", Bob);
+        timeline.Messages.ApplyReceipt(Receipt("$1", Bob));
 
-        var older = Message("$1", Bob, Noon.AddMinutes(-10), reactions: [new ChatReaction("🎉", [Alice, Me])]);
+        var room = _context.Room(RoomId);
+        var older = Message("$1", Bob, Noon.AddMinutes(-10),
+            reactions: [new Reaction("🎉", [TestRoomExtensions.ToRoomUser(room, Alice), TestRoomExtensions.ToRoomUser(room, Me)])]);
         timeline.Prepend([older]);
 
         await Assert.That(older.ReadBy.Single()).IsEqualTo(Bob);
@@ -162,9 +173,9 @@ public class RoomTimelineTests
         timeline.Append(first);
         timeline.Append(second);
 
-        timeline.Messages.ApplyReceipt("$1", Bob);
-        timeline.Messages.ApplyReceipt("$1", Carol);
-        timeline.Messages.ApplyReceipt("$2", Bob);
+        timeline.Messages.ApplyReceipt(Receipt("$1", Bob));
+        timeline.Messages.ApplyReceipt(Receipt("$1", Carol));
+        timeline.Messages.ApplyReceipt(Receipt("$2", Bob));
 
         await Assert.That(first.ReadBy).IsEquivalentTo([Carol]);
         await Assert.That(second.ReadBy).IsEquivalentTo([Bob]);
@@ -172,7 +183,7 @@ public class RoomTimelineTests
 
         // The same receipt again leaves the avatars alone.
         var readers = second.ReadBy;
-        timeline.Messages.ApplyReceipt("$2", Bob);
+        timeline.Messages.ApplyReceipt(Receipt("$2", Bob));
         await Assert.That(second.ReadBy).IsSameReferenceAs(readers);
     }
 
@@ -183,7 +194,7 @@ public class RoomTimelineTests
         var message = Message("$1", Alice, Noon);
         timeline.Append(message);
 
-        timeline.Messages.ApplyReceipt("$1", Me);
+        timeline.Messages.ApplyReceipt(Receipt("$1", Me));
 
         await Assert.That(message.HasReaders).IsFalse();
     }
@@ -194,7 +205,7 @@ public class RoomTimelineTests
         var timeline = CreateTimeline();
         var read = Message("$1", Alice, Noon);
         timeline.Append(read);
-        timeline.Messages.ApplyReceipt("$1", new ChatUser(Bob.UserId, "bob"));
+        timeline.Messages.ApplyReceipt(Receipt("$1", new ChatUser(Bob.UserId, "bob")));
 
         var bobWithPicture = Bob with { AvatarUrl = "mxc://example.org/bob" };
         timeline.Append(Message("$0", bobWithPicture, Noon.AddMinutes(-5)));
@@ -210,7 +221,7 @@ public class RoomTimelineTests
         timeline.Append(message);
 
         foreach (var reader in new[] { Bob, Carol, Dave, Erin })
-            timeline.Messages.ApplyReceipt("$1", reader);
+            timeline.Messages.ApplyReceipt(Receipt("$1", reader));
 
         await Assert.That(message.ReaderAvatars.Count).IsEqualTo(3);
         await Assert.That(message.ReaderOverflowText).IsEqualTo("+1");
@@ -281,11 +292,11 @@ public class RoomTimelineTests
                 previews.Add(reply.ReplyToPreview);
         };
 
-        timeline.Messages.ApplyUpdate(Chat("$1", Alice, Noon, "fixed") with { IsEdited = true });
+        timeline.Messages.ApplyUpdate(SdkMessage("$1", Alice, Noon, "fixed", isEdited: true));
         await Assert.That(target.Body).IsEqualTo("fixed");
         await Assert.That(target.IsEdited).IsTrue();
 
-        timeline.Messages.ApplyUpdate(Chat("$1", Alice, Noon, "") with { IsDeleted = true, IsEdited = true });
+        timeline.Messages.ApplyUpdate(SdkMessage("$1", Alice, Noon, "", isEdited: true, isDeleted: true));
         await Assert.That(target.IsDeleted).IsTrue();
         await Assert.That(target.IsEdited).IsFalse();
         await Assert.That(target.PreviewText).IsEqualTo("Message deleted");
@@ -293,12 +304,26 @@ public class RoomTimelineTests
     }
 
     [Test]
+    public async Task CaptionlessFilesShowTheirNameInSearchAndThreadCards()
+    {
+        var attachment = Attachment.FromContent(_context.Client, MessageKind.File, new MessageBodyContent
+        {
+            MsgType = "m.file", Body = "report.pdf", Url = "mxc://example.org/report",
+        });
+        var message = _context.Client.BuildMessage(RoomId, "$file", Alice, "", Noon, MessageKind.File, attachment: attachment);
+        var today = DateOnly.FromDateTime(Noon.Date);
+
+        await Assert.That(new SearchResultViewModel(message, ["report"], today).Fragment).IsEqualTo("report.pdf");
+        await Assert.That(new ThreadListItemViewModel(message, today, null).RootPreview).IsEqualTo("report.pdf");
+    }
+
+    [Test]
     public async Task Sticker_Cannot_Be_Edited_And_Uses_Description_For_Preview()
     {
-        var withText = new MessageViewModel(new ChatMessage("!room:example.org", "$s1", Me, Noon, ChatMessageKind.Sticker,
-            "Cat waving", new MessageDocument([new ImageBlock(new MediaReference("mxc://example.org/s1", "Cat waving"), IsSticker: true)])), Me.UserId);
-        var withoutText = new MessageViewModel(new ChatMessage("!room:example.org", "$s2", Me, Noon, ChatMessageKind.Sticker,
-            "", new MessageDocument([new ImageBlock(new MediaReference("mxc://example.org/s2", ""), IsSticker: true)])), Me.UserId);
+        var withText = new MessageViewModel(_context.Client.BuildMessage(RoomId, "$s1", Me, "Cat waving", Noon, MessageKind.Sticker,
+            attachment: Attachment.FromSticker(_context.Client, new StickerContent { Body = "Cat waving", Url = "mxc://example.org/s1" })), Me.UserId);
+        var withoutText = new MessageViewModel(_context.Client.BuildMessage(RoomId, "$s2", Me, "", Noon, MessageKind.Sticker,
+            attachment: Attachment.FromSticker(_context.Client, new StickerContent { Body = "", Url = "mxc://example.org/s2" })), Me.UserId);
 
         await Assert.That(withText.CanEdit).IsFalse();
         await Assert.That(withText.PreviewText).IsEqualTo("Cat waving");
@@ -308,11 +333,11 @@ public class RoomTimelineTests
     private static RoomTimeline CreateTimeline()
         => new(new RoomMessages(Me.UserId), () => DateOnly.FromDateTime(Noon.LocalDateTime));
 
-    private static ChatMessage Chat(string eventId, ChatUser sender, DateTimeOffset timestamp, string body)
-        => new("!room:example.org", eventId, sender, timestamp, ChatMessageKind.Text, body, PlainTextParser.Parse(body));
+    private Message SdkMessage(string eventId, ChatUser sender, DateTimeOffset timestamp, string body,
+        bool isEdited = false, bool isDeleted = false)
+        => _context.Client.BuildMessage(RoomId, eventId, sender, body, timestamp, isEdited: isEdited, isDeleted: isDeleted);
 
-    private static MessageViewModel Message(string eventId, ChatUser sender, DateTimeOffset timestamp, string? replyTo = null,
-        IReadOnlyList<ChatReaction>? reactions = null)
-        => new(new ChatMessage("!room:example.org", eventId, sender, timestamp, ChatMessageKind.Text, "text",
-            PlainTextParser.Parse("text"), ReplyToEventId: replyTo, Reactions: reactions), Me.UserId);
+    private MessageViewModel Message(string eventId, ChatUser sender, DateTimeOffset timestamp, string? replyTo = null,
+        IReadOnlyList<Reaction>? reactions = null)
+        => new(_context.Client.BuildMessage(RoomId, eventId, sender, "text", timestamp, replyToEventId: replyTo, reactions: reactions), Me.UserId);
 }

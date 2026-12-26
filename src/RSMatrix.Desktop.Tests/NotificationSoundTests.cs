@@ -18,7 +18,7 @@ public class NotificationSoundTests
     [Test]
     public async Task By_Default_Direct_Chats_And_Mentions_Sound_Other_Room_Messages_Not()
     {
-        await using var chat = CreateChat(new TestChatSession());
+        await using var chat = CreateChat(new DesktopTestContext());
 
         Receive(chat, Lounge, "$1");
         await Assert.That(_sounds).IsEqualTo(0);
@@ -31,7 +31,7 @@ public class NotificationSoundTests
     [Test]
     public async Task Room_Modes_Decide()
     {
-        await using var chat = CreateChat(new TestChatSession());
+        await using var chat = CreateChat(new DesktopTestContext());
 
         chat.UpdateRoom(Lounge with { NotificationMode = RoomNotificationMode.AllMessages });
         Receive(chat, Lounge, "$1");
@@ -55,7 +55,7 @@ public class NotificationSoundTests
     [Test]
     public async Task Nothing_Sounds_For_The_Open_Room_While_The_Window_Has_Focus()
     {
-        await using var chat = CreateChat(new TestChatSession());
+        await using var chat = CreateChat(new DesktopTestContext());
         var alice = chat.Rooms.Single(r => r.RoomId == AliceChat.RoomId);
         chat.SelectedConversation = alice;
 
@@ -76,27 +76,27 @@ public class NotificationSoundTests
     [Test]
     public async Task Bot_Messages_Sound_Only_When_The_Account_Says_So()
     {
-        var session = new TestChatSession();
+        using var session = new DesktopTestContext();
         await using var chat = CreateChat(session);
 
-        Receive(chat, AliceChat, "$1", kind: ChatMessageKind.Notice);
+        Receive(chat, AliceChat, "$1", kind: Models.MessageKind.Notice);
         await Assert.That(_sounds).IsEqualTo(0);
 
-        session.NotificationSettings = session.NotificationSettings with { BotMessagesNotify = true };
-        Receive(chat, AliceChat, "$2", kind: ChatMessageKind.Notice);
+        session.SetPushRules(new { @override = new[] { new { rule_id = ".m.rule.suppress_notices", enabled = false } } });
+        Receive(chat, AliceChat, "$2", kind: Models.MessageKind.Notice);
         await Assert.That(_sounds).IsEqualTo(1);
     }
 
     [Test]
     public async Task Nothing_Sounds_With_Notifications_Or_The_Sound_Off()
     {
-        var session = new TestChatSession();
+        using var session = new DesktopTestContext();
         await using var chat = CreateChat(session);
 
         chat.PlaySound = false;
         Receive(chat, AliceChat, "$1");
         chat.PlaySound = true;
-        session.NotificationSettings = session.NotificationSettings with { Enabled = false };
+        session.SetPushRules(new { @override = new[] { new { rule_id = ".m.rule.master", enabled = true } } });
         Receive(chat, AliceChat, "$2");
 
         await Assert.That(_sounds).IsEqualTo(0);
@@ -105,13 +105,13 @@ public class NotificationSoundTests
     [Test]
     public async Task A_Burst_Sounds_Once_A_Second()
     {
-        await using var chat = CreateChat(new TestChatSession());
+        await using var chat = CreateChat(new DesktopTestContext());
 
-        chat.Receive(AliceChat, Message(AliceChat, "$1"));
+        chat.Receive(AliceChat, Message(chat, AliceChat, "$1"));
         _now += TimeSpan.FromMilliseconds(900);
-        chat.Receive(AliceChat, Message(AliceChat, "$2"));
+        chat.Receive(AliceChat, Message(chat, AliceChat, "$2"));
         _now += TimeSpan.FromMilliseconds(100);
-        chat.Receive(AliceChat, Message(AliceChat, "$3"));
+        chat.Receive(AliceChat, Message(chat, AliceChat, "$3"));
 
         await Assert.That(_sounds).IsEqualTo(2);
     }
@@ -119,13 +119,13 @@ public class NotificationSoundTests
     [Test]
     public async Task Messages_Of_The_First_Sync_And_Own_Messages_Stay_Silent()
     {
-        var chat = new ChatViewModel(new TestChatSession(), _ => { }, getNow: () => _now, playNotificationSound: () => _sounds++);
+        var chat = new ChatViewModel(new DesktopTestContext().Client, _ => { }, getNow: () => _now, playNotificationSound: () => _sounds++);
         await using var _ = chat;
         chat.Join(AliceChat);
 
         Receive(chat, AliceChat, "$1");
-        chat.Apply(new ConnectionChanged(ConnectionState.Online, null));
-        chat.Receive(AliceChat, Message(AliceChat, "$2") with { Sender = chat.CurrentUser });
+        chat.SetConnection(ConnectionState.Online);
+        chat.Receive(AliceChat, chat.Message(AliceChat, "$2", chat.CurrentUser, "hi", _now));
 
         await Assert.That(_sounds).IsEqualTo(0);
     }
@@ -133,18 +133,18 @@ public class NotificationSoundTests
     [Test]
     public async Task Muted_Users_Stay_Silent_In_Sound_And_Window_Title()
     {
-        var session = new MutedUserSession([Alice]);
+        using var session = new DesktopTestContext();
         await using var chat = CreateChat(session);
         chat.IsWindowActive = false;
 
+        session.SetPushRules(new { sender = new[] { new { rule_id = Alice.UserId } } });
         Receive(chat, AliceChat, "$1", mentionsMe: true);
-        chat.UpdateRoom(Lounge with { NotificationMode = RoomNotificationMode.AllMessages });
         Receive(chat, Lounge, "$2", mentionsMe: true);
 
         await Assert.That(_sounds).IsEqualTo(0);
         await Assert.That(chat.HasMessagesWhileAway).IsFalse();
 
-        session.Muted = [];
+        session.Client.PushRules = Models.PushRules.Empty;
         Receive(chat, AliceChat, "$3");
         await Assert.That(_sounds).IsEqualTo(1);
         await Assert.That(chat.HasMessagesWhileAway).IsTrue();
@@ -153,7 +153,7 @@ public class NotificationSoundTests
     [Test]
     public async Task Filtered_Messages_Stay_Silent_Unless_Filters_Are_Off()
     {
-        await using var chat = CreateChat(new TestChatSession());
+        await using var chat = CreateChat(new DesktopTestContext());
         chat.IsWindowActive = false;
         chat.ApplyMessageFilters(new MessageFilterSettings { Mode = MessageFilterMode.Collapse, Rules = [new("🟩")] });
 
@@ -175,35 +175,24 @@ public class NotificationSoundTests
         await Assert.That(chat.HasMessagesWhileAway).IsTrue();
     }
 
-    private sealed class MutedUserSession(List<ChatUser> muted) : TestChatSession
+    private ChatViewModel CreateChat(DesktopTestContext session)
     {
-        public List<ChatUser> Muted { get; set; } = muted;
-        public override IReadOnlyList<ChatUser> MutedUsers => Muted;
-    }
-
-    private ChatViewModel CreateChat(TestChatSession session)
-    {
-        var chat = new ChatViewModel(session, _ => { }, getNow: () => _now, playNotificationSound: () => _sounds++);
+        var chat = new ChatViewModel(session.Client, _ => { }, getNow: () => _now, playNotificationSound: () => _sounds++);
         chat.Join(Lounge);
         chat.Join(AliceChat);
-        chat.Apply(new ConnectionChanged(ConnectionState.Online, null));
+        chat.SetConnection(ConnectionState.Online);
         chat.SelectedConversation = null;
         return chat;
     }
 
     /// <summary>Each message comes a second after the previous one, so the limit of one sound a second stays out of the way.</summary>
     private void Receive(ChatViewModel chat, TestRoom room, string eventId, bool mentionsMe = false, string? threadRootId = null,
-        ChatMessageKind kind = ChatMessageKind.Text, string body = "hi")
+        Models.MessageKind kind = Models.MessageKind.Text, string body = "hi")
     {
         _now += TimeSpan.FromSeconds(1);
-        chat.Receive(room, Message(room, eventId, body) with
-        {
-            MentionsCurrentUser = mentionsMe,
-            ThreadRootId = threadRootId,
-            Kind = kind,
-        });
+        chat.Receive(room, chat.Message(room, eventId, Alice, body, _now, kind, threadRootId: threadRootId, mentionsMe: mentionsMe));
     }
 
-    private ChatMessage Message(TestRoom room, string eventId, string body = "hi")
-        => new(room.RoomId, eventId, Alice, _now, ChatMessageKind.Text, body, PlainTextParser.Parse(body));
+    private Models.Message Message(ChatViewModel chat, TestRoom room, string eventId, string body = "hi")
+        => chat.Message(room, eventId, Alice, body, _now);
 }

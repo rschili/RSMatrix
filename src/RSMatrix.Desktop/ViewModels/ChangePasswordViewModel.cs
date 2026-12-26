@@ -1,26 +1,13 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using RSMatrix.Desktop.Chat;
 
 namespace RSMatrix.Desktop.ViewModels;
 
 /// <summary>Dialog for changing the account's password.</summary>
-public sealed partial class ChangePasswordViewModel : ObservableObject
+/// <param name="onChanged">Called with true when other devices were signed out.</param>
+public sealed partial class ChangePasswordViewModel(MatrixClient client, CancellationToken cancellationToken,
+    Action<bool> onChanged, Action close) : ObservableObject
 {
-    private readonly IChatSession _session;
-    private readonly CancellationToken _cancellationToken;
-    private readonly Action<bool> _onChanged;
-    private readonly Action _close;
-
-    /// <param name="onChanged">Called with true when other devices were signed out.</param>
-    public ChangePasswordViewModel(IChatSession session, CancellationToken cancellationToken, Action<bool> onChanged, Action close)
-    {
-        _session = session;
-        _cancellationToken = cancellationToken;
-        _onChanged = onChanged;
-        _close = close;
-    }
-
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(SaveCommand))]
     public partial string CurrentPassword { get; set; } = "";
@@ -57,17 +44,17 @@ public sealed partial class ChangePasswordViewModel : ObservableObject
         ErrorText = null;
         try
         {
-            await _session.ChangePasswordAsync(CurrentPassword, NewPassword, SignOutOtherDevices, _cancellationToken);
             var signedOutOthers = SignOutOtherDevices;
-            _close();
-            _onChanged(signedOutOthers);
+            await client.ChangePasswordAsync(CurrentPassword, NewPassword, signedOutOthers, cancellationToken);
+            close();
+            onChanged(signedOutOthers);
         }
-        catch (OperationCanceledException) when (_cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
         }
         catch (Exception ex)
         {
-            ErrorText = ex.Message;
+            ErrorText = AccountErrors.ForPassword(ex);
         }
         finally
         {
@@ -76,5 +63,5 @@ public sealed partial class ChangePasswordViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private void Cancel() => _close();
+    private void Cancel() => close();
 }

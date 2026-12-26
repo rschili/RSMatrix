@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using RSMatrix.Models;
 
 namespace RSMatrix.Desktop.Content;
@@ -8,7 +9,71 @@ namespace RSMatrix.Desktop.Content;
 /// </summary>
 public sealed record MessageDocument(IReadOnlyList<MessageBlock> Blocks)
 {
+    private static readonly ConditionalWeakTable<Message, MessageDocument> Cache = new();
+
     public static MessageDocument Empty { get; } = new([]);
+
+    // Without usable media, the sender's fallback text takes the place of the image or video.
+    internal static MessageKind DisplayKind(Message message)
+        => message.Attachment == null && message.Kind is MessageKind.Image or MessageKind.Video ? MessageKind.Text : message.Kind;
+
+    internal static string DisplayBody(Message message)
+        => message.Body.Length == 0 && message.Kind is MessageKind.File or MessageKind.Audio or MessageKind.Video
+            ? message.Attachment?.FileName ?? "" : message.Body;
+
+    internal static MessageDocument From(Message message) => Cache.GetValue(message, Build);
+
+    internal static void Prepare(Message message) => _ = From(message);
+
+    internal static async Task<Message?> PrepareAsync(Task<Message?> loading)
+    {
+        var message = await loading.ConfigureAwait(false);
+        if (message != null)
+            await RunOffUiThreadAsync(() => Prepare(message)).ConfigureAwait(false);
+        return message;
+    }
+
+    internal static async Task<IReadOnlyList<Message>> PrepareAsync(Task<IReadOnlyList<Message>> loading)
+    {
+        var messages = await loading.ConfigureAwait(false);
+        if (messages.Count > 0)
+            await RunOffUiThreadAsync(() => { foreach (var message in messages) Prepare(message); }).ConfigureAwait(false);
+        return messages;
+    }
+
+    private static Task RunOffUiThreadAsync(Action work)
+    {
+        if (SynchronizationContext.Current != null)
+            return Task.Run(work);
+        work();
+        return Task.CompletedTask;
+    }
+
+    private static MessageDocument Build(Message message)
+    {
+        if (message.IsDeleted)
+            return Empty;
+        if (message is { Kind: MessageKind.Sticker, Attachment: { } sticker })
+            return new([new ImageBlock(new MediaReference(sticker, message.Id) { Description = message.Body }, IsSticker: true)]);
+
+        var text = message.Html is { } html ? MatrixHtmlParser.Parse(html) : PlainTextParser.Parse(message.Body);
+        if (message.Attachment is not { } attachment)
+            return text;
+        var media = new MediaReference(attachment, message.Id);
+        MessageBlock block = message.Kind switch
+        {
+            MessageKind.Image => new ImageBlock(media),
+            MessageKind.Video => new VideoBlock(media, attachment.FileName, attachment.Size, attachment.Width, attachment.Height,
+                attachment.Duration, attachment.MimeType),
+            _ => new FileBlock(media, attachment.FileName, attachment.Size),
+        };
+        return new([block, .. text.Blocks]);
+    }
+
+    internal MessageDocument WithPrefix(TextInline prefix)
+        => Blocks.FirstOrDefault() is ParagraphBlock first
+            ? new([new ParagraphBlock([prefix, .. first.Inlines]), .. Blocks.Skip(1)])
+            : new([new ParagraphBlock([prefix]), .. Blocks]);
 }
 
 public abstract record MessageBlock;

@@ -1,6 +1,6 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using RSMatrix.Desktop.Chat;
+using RSMatrix.Models;
 
 namespace RSMatrix.Desktop.ViewModels;
 
@@ -31,27 +31,21 @@ public enum DeviceSecurityPage
 /// </summary>
 public sealed partial class DeviceSecurityViewModel : ObservableObject
 {
-    private readonly IChatSession _session;
+    private readonly ChatViewModel _chat;
     private readonly Action _close;
-    private readonly Func<Task> _signOut;
-    private readonly Action<Uri>? _openBrowser;
     private CancellationTokenSource? _resetCancellation;
 
     /// <param name="notice">Says why the screen came back during a session, or null at sign-in.</param>
     /// <param name="close">Closes the screen and shows the chats.</param>
-    /// <param name="signOut">Removes this device and ends the session.</param>
-    public DeviceSecurityViewModel(IChatSession session, DeviceSecurity security, string? notice, Action close, Func<Task> signOut,
-        Action<Uri>? openBrowser = null)
+    public DeviceSecurityViewModel(ChatViewModel chat, EncryptionState security, string? notice, Action close)
     {
-        _session = session;
-        IsWarningNotice = security == DeviceSecurity.IdentityChanged;
-        Notice = security == DeviceSecurity.IdentityChanged && notice == null
+        _chat = chat;
+        IsWarningNotice = security == EncryptionState.IdentityChanged;
+        Notice = security == EncryptionState.IdentityChanged && notice == null
             ? "Your account's encryption keys changed on the server since this device was verified. If you reset encryption in another app, verify this device with your new recovery key or another verified device. If you didn't reset encryption, someone or your server may have changed your keys."
             : notice;
         _close = close;
-        _signOut = signOut;
-        _openBrowser = openBrowser;
-        Page = security == DeviceSecurity.EncryptionNotSetUp ? DeviceSecurityPage.SettingUp : DeviceSecurityPage.Verify;
+        Page = security == EncryptionState.AccountNotSetUp ? DeviceSecurityPage.SettingUp : DeviceSecurityPage.Verify;
     }
 
     [ObservableProperty]
@@ -76,15 +70,15 @@ public sealed partial class DeviceSecurityViewModel : ObservableObject
     public partial IReadOnlyList<VerificationEmoji> Emojis { get; private set; } = [];
 
     /// <summary>The running verification from another device, or null.</summary>
-    private IEmojiVerification? _emojiVerification;
+    private EmojiVerification? _emojiVerification;
 
     public string? Notice { get; }
 
     public bool IsWarningNotice { get; }
 
-    public bool HasRecoveryKey => _session.HasRecoveryKey;
+    public bool HasRecoveryKey => _chat.Client.HasRecoveryKey;
 
-    public bool ManagesAccountInBrowser => _session.ManagesAccountInBrowser;
+    public bool ManagesAccountInBrowser => _chat.Client.ManagesAccountInBrowser;
 
     /// <summary>The page where the user confirms the reset, while waiting for that. Null otherwise.</summary>
     [ObservableProperty]
@@ -118,9 +112,15 @@ public sealed partial class DeviceSecurityViewModel : ObservableObject
         nameof(VerifyFromOtherDeviceCommand), nameof(EmojisMatchCommand), nameof(EmojisDoNotMatchCommand))]
     public partial bool IsBusy { get; private set; }
 
+    partial void OnIsBusyChanged(bool value)
+    {
+        if (!value)
+            _chat.CloseFinishedSecurityScreen();
+    }
+
     /// <summary>Sets up encryption on the first page; runs right away and again when the user retries.</summary>
     [RelayCommand(CanExecute = nameof(IsIdle))]
-    private Task SetUpAsync() => RunAsync(async () => ShowRecoveryKey(await _session.SetUpEncryptionAsync(CancellationToken.None)),
+    private Task SetUpAsync() => RunAsync(async () => await ShowRecoveryKeyAsync(await _chat.Client.SetUpEncryptionAsync(_chat.Lifetime)),
         "Couldn't set up encryption");
 
     private bool CanVerify() => !IsBusy && !string.IsNullOrWhiteSpace(EnteredRecoveryKey);
@@ -128,15 +128,17 @@ public sealed partial class DeviceSecurityViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(CanVerify))]
     private Task VerifyAsync() => RunAsync(async () =>
     {
+        var key = EnteredRecoveryKey.Trim();
         try
         {
-            await _session.VerifyWithRecoveryKeyAsync(EnteredRecoveryKey.Trim(), CancellationToken.None);
+            await _chat.Client.VerifyWithRecoveryKeyAsync(key, _chat.Lifetime);
         }
         catch (ArgumentException)
         {
             ErrorText = "That recovery key doesn't match your account.";
             return;
         }
+        await _chat.KeepRecoveryKeyAsync(key);
         _close();
     }, "Couldn't verify this device");
 
@@ -146,15 +148,16 @@ public sealed partial class DeviceSecurityViewModel : ObservableObject
     {
         ErrorText = null;
         Page = DeviceSecurityPage.WaitingForOtherDevice;
-        IEmojiVerification verification;
+        EmojiVerification verification;
         try
         {
-            verification = await _session.VerifyFromOtherDeviceAsync(CancellationToken.None);
+            verification = await _chat.Client.RequestDeviceVerificationAsync(_chat.Lifetime);
         }
         catch (Exception ex)
         {
             if (Page == DeviceSecurityPage.WaitingForOtherDevice)
-                ShowVerifyPage(ex.Message);
+                ShowVerifyPage(ex is InvalidOperationException
+                    ? "No other device where you're signed in can verify this one." : ex.Message);
             return;
         }
         if (Page != DeviceSecurityPage.WaitingForOtherDevice)
@@ -166,7 +169,7 @@ public sealed partial class DeviceSecurityViewModel : ObservableObject
         _emojiVerification = verification;
         try
         {
-            var emojis = await verification.GetEmojisAsync(CancellationToken.None);
+            var emojis = await verification.GetEmojisAsync(_chat.Lifetime);
             if (_emojiVerification != verification)
                 return;
             Emojis = emojis;
@@ -177,51 +180,50 @@ public sealed partial class DeviceSecurityViewModel : ObservableObject
             if (_emojiVerification != verification)
                 return;
             await StopEmojiVerificationAsync();
-            ShowVerifyPage(ex.Message);
+            ShowVerifyPage(VerificationError.Describe(ex));
         }
     }
 
     [RelayCommand(CanExecute = nameof(IsIdle))]
-    private async Task EmojisMatchAsync()
+    private Task EmojisMatchAsync() => _emojiVerification is { } verification
+        ? ConfirmEmojisAsync(verification.ConfirmAsync, _chat.Client.CreateRecoveryKeyAsync)
+        : Task.CompletedTask;
+
+    internal async Task ConfirmEmojisAsync(Func<CancellationToken, Task> confirm, Func<CancellationToken, Task<string>> createRecoveryKey)
     {
-        if (_emojiVerification is not { } verification)
-            return;
         ErrorText = null;
         IsBusy = true;
         try
         {
-            await verification.ConfirmAsync(CancellationToken.None);
-        }
-        catch (Exception ex)
-        {
+            try
+            {
+                await confirm(_chat.Lifetime);
+            }
+            catch (Exception ex)
+            {
+                await StopEmojiVerificationAsync();
+                ShowVerifyPage($"Couldn't verify this device: {VerificationError.Describe(ex)}");
+                return;
+            }
             await StopEmojiVerificationAsync();
-            ShowVerifyPage($"Couldn't verify this device: {ex.Message}");
-            return;
+            if (!_chat.Client.HasRecoveryKey)
+            {
+                try
+                {
+                    await ShowRecoveryKeyAsync(await createRecoveryKey(_chat.Lifetime));
+                    return;
+                }
+                catch (Exception)
+                {
+                    // This device is already verified; leave the screen even if finishing recovery setup failed.
+                }
+            }
+            _close();
         }
         finally
         {
             IsBusy = false;
         }
-        await StopEmojiVerificationAsync();
-        if (!_session.HasRecoveryKey)
-        {
-            IsBusy = true;
-            try
-            {
-                var recoveryKey = await _session.CreateRecoveryKeyAsync(CancellationToken.None);
-                ShowRecoveryKey(recoveryKey);
-                return;
-            }
-            catch (Exception)
-            {
-                // This device is already verified; leave the screen even if finishing recovery setup failed.
-            }
-            finally
-            {
-                IsBusy = false;
-            }
-        }
-        _close();
     }
 
     [RelayCommand(CanExecute = nameof(IsIdle))]
@@ -288,32 +290,37 @@ public sealed partial class DeviceSecurityViewModel : ObservableObject
         {
             await RunAsync(async () =>
             {
-                var recoveryKey = await _session.ResetEncryptionAsync(Password, CancellationToken.None);
+                var recoveryKey = await _chat.Client.ResetEncryptionAsync(Password, _chat.Lifetime);
                 Password = "";
-                ShowRecoveryKey(recoveryKey);
+                await ShowRecoveryKeyAsync(recoveryKey);
             }, "Couldn't reset encryption");
             return;
         }
 
+        await ResetInBrowserAsync(_chat.Client.StartEncryptionResetAsync);
+    }
+
+    internal async Task ResetInBrowserAsync(Func<CancellationToken, Task<EncryptionReset>> start)
+    {
         ErrorText = null;
         IsBusy = true;
-        using var cts = new CancellationTokenSource();
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(_chat.Lifetime);
         _resetCancellation = cts;
         try
         {
-            var reset = await _session.StartEncryptionResetAsync(cts.Token);
+            var reset = await start(cts.Token);
             if (reset.ApprovalUrl != null)
             {
-                if (_openBrowser == null)
+                if (!_chat.CanOpenBrowser)
                 {
                     ErrorText = "Browser approval isn't available in this environment.";
                     return;
                 }
                 ApprovalUrl = reset.ApprovalUrl.AbsoluteUri;
-                _openBrowser(reset.ApprovalUrl);
+                _chat.OpenBrowser(reset.ApprovalUrl);
             }
             var recoveryKey = await reset.CompleteAsync(cts.Token);
-            ShowRecoveryKey(recoveryKey);
+            await ShowRecoveryKeyAsync(recoveryKey);
         }
         catch (OperationCanceledException) when (cts.IsCancellationRequested)
         {
@@ -337,11 +344,11 @@ public sealed partial class DeviceSecurityViewModel : ObservableObject
     private bool IsIdle() => !IsBusy;
 
     [RelayCommand(CanExecute = nameof(IsIdle))]
-    private Task SignOutAsync() => RunAsync(_signOut, "Signing out failed");
+    private Task SignOutAsync() => RunAsync(_chat.SignOutAsync, "Signing out failed");
 
-    private void ShowRecoveryKey(string recoveryKey)
+    internal async Task ShowRecoveryKeyAsync(string recoveryKey)
     {
-        RecoveryKey = recoveryKey;
+        RecoveryKey = await _chat.KeepRecoveryKeyAsync(recoveryKey);
         Page = DeviceSecurityPage.RecoveryKey;
     }
 

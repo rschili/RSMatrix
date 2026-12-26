@@ -12,7 +12,7 @@ namespace RSMatrix.Desktop.ViewModels;
 /// </summary>
 public sealed partial class OwnPresenceViewModel : ObservableObject
 {
-    private readonly IChatSession _session;
+    private readonly MatrixClient _client;
     private readonly Func<DateTimeOffset> _getNow;
     private readonly Action<string> _reportIssue;
     private readonly CancellationToken _lifetime;
@@ -20,15 +20,15 @@ public sealed partial class OwnPresenceViewModel : ObservableObject
     private ChatPresence? _reported;
     private int _differenceCheck;
 
-    public OwnPresenceViewModel(IChatSession session, Func<DateTimeOffset> getNow, Action<string> reportIssue,
+    public OwnPresenceViewModel(MatrixClient client, Func<DateTimeOffset> getNow, Action<string> reportIssue,
         CancellationToken lifetime)
     {
-        _session = session;
+        _client = client;
         _getNow = getNow;
         _reportIssue = reportIssue;
         _lifetime = lifetime;
         _lastActivity = getNow();
-        _reported = session.CurrentUserPresence;
+        _reported = ChatPresence.From(client.CurrentUser);
         StatusMessage = _reported?.StatusMessage;
     }
 
@@ -65,20 +65,20 @@ public sealed partial class OwnPresenceViewModel : ObservableObject
     /// </summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(LineText), nameof(LineToolTip))]
-    public partial PresenceState? OthersSee { get; private set; }
+    public partial Presence? OthersSee { get; private set; }
 
-    public PresenceState RequestedState => Mode switch
+    public Presence RequestedState => Mode switch
     {
-        PresenceMode.Away => PresenceState.Away,
-        PresenceMode.Invisible => PresenceState.Offline,
-        _ => IsIdle ? PresenceState.Away : PresenceState.Online,
+        PresenceMode.Away => Presence.Unavailable,
+        PresenceMode.Invisible => Presence.Offline,
+        _ => IsIdle ? Presence.Unavailable : Presence.Online,
     };
 
-    public bool IsOnline => RequestedState == PresenceState.Online;
+    public bool IsOnline => RequestedState == Presence.Online;
 
-    public bool IsAway => RequestedState == PresenceState.Away;
+    public bool IsAway => RequestedState == Presence.Unavailable;
 
-    public bool IsOffline => RequestedState == PresenceState.Offline;
+    public bool IsOffline => RequestedState == Presence.Offline;
 
     public string StateText => Mode switch
     {
@@ -183,7 +183,7 @@ public sealed partial class OwnPresenceViewModel : ObservableObject
         if (status == StatusMessage)
             return;
         StatusMessage = status;
-        _ = RunAsync(() => _session.SetStatusMessageAsync(status, _lifetime), "Couldn't set your status");
+        _ = RunAsync(() => _client.SetStatusMessageAsync(status, _lifetime), "Couldn't set your status");
     }
 
     [RelayCommand]
@@ -197,7 +197,7 @@ public sealed partial class OwnPresenceViewModel : ObservableObject
     {
         var state = RequestedState;
         UpdateOthersSee();
-        _ = RunAsync(() => _session.SetPresenceAsync(state, _lifetime), "Couldn't set your presence");
+        _ = RunAsync(() => _client.SetPresenceAsync(state, _lifetime), "Couldn't set your presence");
     }
 
     private async Task RunAsync(Func<Task> request, string failure)
@@ -246,7 +246,7 @@ public sealed partial class OwnPresenceViewModel : ObservableObject
             OthersSee = GetDifference();
     }
 
-    private PresenceState? GetDifference()
+    private Presence? GetDifference()
         => _reported is { } reported && reported.State != RequestedState ? reported.State : null;
 }
 
@@ -299,19 +299,19 @@ public sealed partial class MemberViewModel(ChatMember member, Func<DateTimeOffs
     [NotifyPropertyChangedFor(nameof(IsVerified), nameof(ShowVerifiedShield), nameof(EncryptionNotice), nameof(HasEncryptionNotice),
         nameof(ShowEncryptionShield), nameof(IsSevereEncryptionNotice), nameof(EncryptionNoticeMessage), nameof(CanVerify),
         nameof(HasCardActions))]
-    public partial ChatUserEncryption? Encryption { get; set; } = member.Encryption ?? chat?.GetUserEncryption(member.User.UserId);
+    public partial ChatUserEncryption? Encryption { get; set; } = member.Encryption ?? chat?.GetUserEncryption(member.User);
 
     public bool IsVerified => Encryption is { IsVerified: true, Notice: null };
 
     public bool ShowVerifiedShield => IsVerified && !IsInvited && User.UserId != chat?.CurrentUser.UserId;
 
-    public ChatUserEncryptionNotice? EncryptionNotice => Encryption?.Notice;
+    public UserEncryptionNotice? EncryptionNotice => Encryption?.Notice;
 
     public bool HasEncryptionNotice => EncryptionNotice != null;
 
     public bool ShowEncryptionShield => ShowVerifiedShield || HasEncryptionNotice;
 
-    public bool IsSevereEncryptionNotice => EncryptionNotice?.Kind == ChatUserEncryptionNoticeKind.VerifiedIdentityChanged;
+    public bool IsSevereEncryptionNotice => EncryptionNotice?.Kind == UserEncryptionNoticeKind.VerifiedIdentityChanged;
 
     public string? EncryptionNoticeMessage => EncryptionNotice?.Message;
 
@@ -333,7 +333,7 @@ public sealed partial class MemberViewModel(ChatMember member, Func<DateTimeOffs
     {
         _member = member;
         Presence = member.Presence;
-        Encryption = member.Encryption ?? chat?.GetUserEncryption(member.User.UserId);
+        Encryption = member.Encryption ?? chat?.GetUserEncryption(member.User);
         OnPropertyChanged(string.Empty);
     }
 
@@ -395,11 +395,11 @@ public sealed partial class MemberViewModel(ChatMember member, Func<DateTimeOffs
 
     public bool HasPresence => Presence != null;
 
-    public bool IsOnline => Presence?.State == PresenceState.Online;
+    public bool IsOnline => Presence?.State == Models.Presence.Online;
 
-    public bool IsAway => Presence?.State == PresenceState.Away;
+    public bool IsAway => Presence?.State == Models.Presence.Unavailable;
 
-    public bool IsOffline => Presence?.State == PresenceState.Offline;
+    public bool IsOffline => Presence?.State == Models.Presence.Offline;
 
     public string? StatusMessage => Presence?.StatusMessage;
 
@@ -414,7 +414,7 @@ public sealed partial class MemberViewModel(ChatMember member, Func<DateTimeOffs
                 return null;
             var state = PresenceText.StateName(presence.State);
             var line = char.ToUpperInvariant(state[0]) + state[1..];
-            if (presence.State != PresenceState.Online && PresenceText.LastSeen(presence, getNow()) is { } lastSeen)
+            if (presence.State != Models.Presence.Online && PresenceText.LastSeen(presence, getNow()) is { } lastSeen)
                 line += $", last seen {lastSeen}";
             return line;
         }
@@ -433,10 +433,10 @@ public sealed partial class MemberViewModel(ChatMember member, Func<DateTimeOffs
 
 internal static class PresenceText
 {
-    public static string StateName(PresenceState state) => state switch
+    public static string StateName(Presence state) => state switch
     {
-        PresenceState.Away => "away",
-        PresenceState.Offline => "offline",
+        Presence.Unavailable => "away",
+        Presence.Offline => "offline",
         _ => "online",
     };
 

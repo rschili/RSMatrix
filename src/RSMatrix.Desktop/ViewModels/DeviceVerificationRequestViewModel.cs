@@ -1,6 +1,6 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using RSMatrix.Desktop.Chat;
+using RSMatrix.Models;
 
 namespace RSMatrix.Desktop.ViewModels;
 
@@ -26,13 +26,13 @@ public enum DeviceVerificationRequestPage
 /// </summary>
 public sealed partial class DeviceVerificationRequestViewModel : ObservableObject
 {
-    private readonly IDeviceVerificationRequest _request;
+    private readonly DeviceVerificationRequest _request;
     private readonly Action _close;
-    private IEmojiVerification? _verification;
+    private EmojiVerification? _verification;
     private bool _closed;
 
     /// <param name="close">Removes the dialog.</param>
-    public DeviceVerificationRequestViewModel(IDeviceVerificationRequest request, Action close)
+    public DeviceVerificationRequestViewModel(DeviceVerificationRequest request, Action close)
     {
         _request = request;
         _close = close;
@@ -90,7 +90,8 @@ public sealed partial class DeviceVerificationRequestViewModel : ObservableObjec
         }
         catch (Exception ex)
         {
-            await FailAsync(ex.Message);
+            await FailAsync(ex is InvalidOperationException && _request.Expired.IsCancellationRequested
+                ? "The other device stopped asking." : VerificationError.Describe(ex));
         }
     }
 
@@ -100,12 +101,12 @@ public sealed partial class DeviceVerificationRequestViewModel : ObservableObjec
         IsBusy = true;
         try
         {
-            await _request.DeclineAsync(CancellationToken.None);
+            await _request.DeclineAsync();
             Close();
         }
         catch (Exception ex)
         {
-            await FailAsync($"Declining failed: {ex.Message}");
+            await FailAsync($"Declining failed: {VerificationError.Describe(ex)}");
         }
         finally
         {
@@ -128,7 +129,7 @@ public sealed partial class DeviceVerificationRequestViewModel : ObservableObjec
         }
         catch (Exception ex)
         {
-            await FailAsync($"Couldn't verify the device: {ex.Message}");
+            await FailAsync($"Couldn't verify the device: {VerificationError.Describe(ex)}");
         }
         finally
         {

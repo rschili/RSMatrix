@@ -4,6 +4,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [4.2.0] - 2026-12-26
+
 ### Added
 - SDK: `Message.EncryptionSource` tells whether a message needed a room key from backup. Desktop marks these messages with a grey info icon.
 - SDK: look up a known user with `GetKnownUser`, list pending join requests with `GetJoinRequestsAsync` and check event power levels with `RoomPowerLevels.GetRequiredLevel`.
@@ -12,8 +14,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Changed
 - Desktop app: incoming messages no longer rebuild room details or scan the member list.
 - SDK: `RoomChanged` reports changes to the server notice tag and newly discovered memberships when loading the full member list.
+- **Big one** dropped the IChatSession abstraction and make the desktop tests and app use the SDK directly. Simplifies the code but required a huge amount of changes.
 
 ### Fixed
+- Desktop app: messages in a newly joined room appear in sync order, without showing the newest one first.
+- Desktop app: a recovery key created after verifying with emojis stays on screen until you continue.
 - SDK: restoring a room key from backup alone no longer counts as confirming the sender.
 - SDK: malformed device keys are skipped without stopping sync.
 - SDK: opening several member lists in parallel now loads the room’s members only once.

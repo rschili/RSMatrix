@@ -1,6 +1,5 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using RSMatrix.Desktop.Chat;
 using RSMatrix.Desktop.Controls;
 using RSMatrix.Models;
 
@@ -15,14 +14,14 @@ public sealed partial class ServerInfoViewModel : ObservableObject
     {
         Chat = chat;
         _close = close;
-        var server = chat.Session.Server;
-        Address = server?.Address ?? $"https://{chat.Session.ServerName}";
-        HostName = Uri.TryCreate(Address, UriKind.Absolute, out var uri) ? uri.Host : Address;
+        var server = chat.Client.Homeserver;
+        Address = server.AbsoluteUri.TrimEnd('/');
+        HostName = server.Host;
         // Servers with v1.x versions also list the older r0.x ones; those add nothing to read.
-        var versions = server?.SpecVersions ?? [];
-        var shown = versions.Any(v => v.StartsWith('v')) ? versions.Where(v => v.StartsWith('v')).ToList() : versions.ToList();
+        var versions = chat.Client.ServerSpecVersions;
+        var shown = versions.Any(v => v.StartsWith('v')) ? versions.Where(v => v.StartsWith('v')).ToList() : versions;
         SpecVersions = shown.Select(v => new SpecVersionViewModel(v, IsNewest: v == shown[^1])).ToList();
-        UploadLimitText = chat.Session.MaxUploadSize is { } limit ? FileRowView.FormatSize(limit) : "Not given";
+        UploadLimitText = chat.Client.MaxUploadSize is { } limit ? FileRowView.FormatSize(limit) : "Not given";
         _ = LoadSupportAsync();
     }
 
@@ -61,7 +60,7 @@ public sealed partial class ServerInfoViewModel : ObservableObject
     {
         try
         {
-            var support = await Chat.Session.GetServerSupportAsync(Chat.Lifetime);
+            var support = await Chat.Client.GetServerSupportAsync(Chat.Lifetime);
             if (support == null)
                 return;
             SupportPage = support.SupportPage;
@@ -79,7 +78,7 @@ public sealed partial class ServerInfoViewModel : ObservableObject
 
 public sealed record SpecVersionViewModel(string Text, bool IsNewest);
 
-public sealed class ServerSupportContactViewModel(ChatServerContact contact)
+public sealed class ServerSupportContactViewModel(ServerContact contact)
 {
     public string RoleLabel => contact.Role switch
     {
@@ -88,8 +87,8 @@ public sealed class ServerSupportContactViewModel(ChatServerContact contact)
         _ => contact.Role,
     };
 
-    public string? UserId => contact.UserId;
-    public bool HasUserId => !string.IsNullOrEmpty(contact.UserId);
+    public string? UserId => contact.UserId?.Full;
+    public bool HasUserId => contact.UserId != null;
 
     public string? EmailAddress => contact.EmailAddress;
     public bool HasEmailAddress => !string.IsNullOrEmpty(contact.EmailAddress);

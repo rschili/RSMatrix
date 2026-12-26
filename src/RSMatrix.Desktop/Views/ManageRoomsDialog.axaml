@@ -62,6 +62,40 @@
         </Grid>
       </Border>
     </DataTemplate>
+    <DataTemplate DataType="vm:DirectoryEntryViewModel">
+      <Border Padding="0,10" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,0,1">
+        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+          <controls:AvatarView Width="36" Height="36" IsSquare="True" VerticalAlignment="Top" Margin="0,2,0,0"
+                               DisplayName="{Binding DisplayName}" ColorSeed="{Binding RoomId}" AvatarUrl="{Binding AvatarUrl}" />
+          <StackPanel Grid.Column="1" Spacing="2">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <Button Classes="link" Padding="0" Command="{Binding PreviewRoomCommand}">
+                <TextBlock FontWeight="SemiBold" Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis" />
+              </Button>
+              <Path Classes="icon encrypted" Width="12" Height="12" VerticalAlignment="Center"
+                    Data="{StaticResource EncryptedIcon}" IsVisible="{Binding IsEncrypted}" ToolTip.Tip="End-to-end encrypted" />
+              <TextBlock Classes="caption secondary" VerticalAlignment="Center" Text="{Binding SpaceLabel}" IsVisible="{Binding FromSpace}" />
+              <TextBlock Classes="caption secondary" VerticalAlignment="Center" Text="Space" IsVisible="{Binding IsSpace}" />
+              <TextBlock Classes="caption secondary" VerticalAlignment="Center" Text="Suggested" IsVisible="{Binding IsSuggested}" />
+              <TextBlock Classes="caption secondary" VerticalAlignment="Center" Text="Pending" IsVisible="{Binding IsKnocked}" />
+              <TextBlock Classes="caption secondary" VerticalAlignment="Center" Text="Joined" IsVisible="{Binding ShowJoinedBadge}" />
+              <TextBlock Classes="caption" Foreground="{DynamicResource WarningBrush}" VerticalAlignment="Center"
+                         Text="Upgraded" IsVisible="{Binding IsUpgraded}" />
+              <TextBlock Classes="caption secondary" VerticalAlignment="Center" Text="{Binding MemberCountText}" />
+            </StackPanel>
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="2" HorizontalAlignment="Left" IsVisible="{Binding HasAddress}">
+              <TextBlock Classes="caption secondary" Text="{Binding Address}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+              <controls:CopyButton Grid.Column="1" Text="{Binding Address}" ToolTip.Tip="Copy room address" />
+            </Grid>
+            <TextBlock Classes="secondary" Text="{Binding Topic}" TextWrapping="Wrap" MaxLines="2"
+                       TextTrimming="CharacterEllipsis" IsVisible="{Binding HasTopic}" />
+          </StackPanel>
+          <Button Classes="wide" Grid.Column="2" VerticalAlignment="Center"
+                  Content="{Binding ActionText}" Command="{Binding ActCommand}"
+                  IsEnabled="{Binding CanAct}" IsVisible="{Binding ShowActionButton}" />
+        </Grid>
+      </Border>
+    </DataTemplate>
   </UserControl.DataTemplates>
 
   <Panel Classes="dialogBackdrop">
@@ -258,79 +292,13 @@
 
                 <StackPanel Spacing="0">
                   <!-- Available rooms in spaces you are already in -->
-                  <ItemsControl ItemsSource="{Binding SpaceEntries}">
-                    <ItemsControl.ItemTemplate>
-                      <DataTemplate DataType="vm:SpaceDiscoverEntryViewModel">
-                        <Border Padding="0,10" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,0,1">
-                          <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
-                            <controls:AvatarView Width="36" Height="36" IsSquare="True" VerticalAlignment="Top" Margin="0,2,0,0"
-                                                 DisplayName="{Binding DisplayName}" ColorSeed="{Binding RoomId}" AvatarUrl="{Binding AvatarUrl}" />
-                            <StackPanel Grid.Column="1" Spacing="2">
-                              <StackPanel Orientation="Horizontal" Spacing="8">
-                                <Button Classes="link" Padding="0" Command="{Binding PreviewRoomCommand}">
-                                  <TextBlock FontWeight="SemiBold" Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis" />
-                                </Button>
-                                <Path Classes="icon encrypted" Width="12" Height="12" VerticalAlignment="Center"
-                                      Data="{StaticResource EncryptedIcon}" IsVisible="{Binding IsEncrypted}" ToolTip.Tip="End-to-end encrypted" />
-                                <TextBlock Classes="caption secondary" VerticalAlignment="Center" Text="{Binding SpaceLabel}" />
-                                <TextBlock Classes="caption secondary" VerticalAlignment="Center" Text="Space" IsVisible="{Binding IsSpace}" />
-                                <TextBlock Classes="caption secondary" VerticalAlignment="Center" Text="Suggested" IsVisible="{Binding IsSuggested}" />
-                                <TextBlock Classes="caption secondary" VerticalAlignment="Center" Text="Pending" IsVisible="{Binding ShowPendingBadge}" />
-                                <TextBlock Classes="caption secondary" VerticalAlignment="Center" Text="Joined" IsVisible="{Binding ShowJoinedBadge}" />
-                                <TextBlock Classes="caption" Foreground="{DynamicResource WarningBrush}" VerticalAlignment="Center"
-                                           Text="Upgraded" IsVisible="{Binding IsUpgraded}" />
-                                <TextBlock Classes="caption secondary" VerticalAlignment="Center" Text="{Binding MemberCountText}" />
-                              </StackPanel>
-                              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="2" HorizontalAlignment="Left" IsVisible="{Binding HasAddress}">
-                                <TextBlock Classes="caption secondary" Text="{Binding Address}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                                <controls:CopyButton Grid.Column="1" Text="{Binding Address}" ToolTip.Tip="Copy room address" />
-                              </Grid>
-                              <TextBlock Classes="secondary" Text="{Binding Topic}" TextWrapping="Wrap" MaxLines="2"
-                                         TextTrimming="CharacterEllipsis" IsVisible="{Binding HasTopic}" />
-                            </StackPanel>
-                            <Button Classes="wide" Grid.Column="2" VerticalAlignment="Center"
-                                    Content="{Binding ActionText}" Command="{Binding ActCommand}"
-                                    IsEnabled="{Binding CanAct}" IsVisible="{Binding ShowActionButton}" />
-                          </Grid>
-                        </Border>
-                      </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                  </ItemsControl>
+                  <ItemsControl ItemsSource="{Binding SpaceEntries}" />
 
                   <Button Margin="0,8,0,4" HorizontalAlignment="Center" Content="Load more from your spaces"
                           Command="{Binding LoadMoreSpaceRoomsCommand}" IsVisible="{Binding CanLoadMoreSpaceRooms}" />
 
                   <!-- Public room directory -->
-                  <ItemsControl ItemsSource="{Binding PublicEntries}">
-                    <ItemsControl.ItemTemplate>
-                      <DataTemplate DataType="vm:PublicRoomEntryViewModel">
-                        <Border Padding="0,10" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,0,1">
-                          <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
-                            <controls:AvatarView Width="36" Height="36" IsSquare="True" VerticalAlignment="Top" Margin="0,2,0,0"
-                                                 DisplayName="{Binding DisplayName}" ColorSeed="{Binding ColorSeed}" AvatarUrl="{Binding AvatarUrl}" />
-                            <StackPanel Grid.Column="1" Spacing="2">
-                              <StackPanel Orientation="Horizontal" Spacing="8">
-                                <Button Classes="link" Padding="0" Command="{Binding PreviewRoomCommand}">
-                                  <TextBlock FontWeight="SemiBold" Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis" />
-                                </Button>
-                                <TextBlock Classes="caption secondary" VerticalAlignment="Center" Text="Space" IsVisible="{Binding IsSpace}" />
-                                <TextBlock Classes="caption secondary" VerticalAlignment="Center" Text="Pending" IsVisible="{Binding ShowPendingBadge}" />
-                                <TextBlock Classes="caption secondary" VerticalAlignment="Center" Text="{Binding MemberCountText}" />
-                              </StackPanel>
-                              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="2" HorizontalAlignment="Left" IsVisible="{Binding HasAddress}">
-                                <TextBlock Classes="caption secondary" Text="{Binding Address}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                                <controls:CopyButton Grid.Column="1" Text="{Binding Address}" ToolTip.Tip="Copy room address" />
-                              </Grid>
-                              <TextBlock Classes="secondary" Text="{Binding Topic}" TextWrapping="Wrap" MaxLines="2"
-                                         TextTrimming="CharacterEllipsis" IsVisible="{Binding HasTopic}" />
-                            </StackPanel>
-                            <Button Classes="wide" Grid.Column="2" VerticalAlignment="Center"
-                                    Content="{Binding ActionText}" Command="{Binding ActCommand}" IsEnabled="{Binding CanAct}" />
-                          </Grid>
-                        </Border>
-                      </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                  </ItemsControl>
+                  <ItemsControl ItemsSource="{Binding PublicEntries}" />
                 </StackPanel>
 
                 <Button Classes="wide" Margin="0,4,0,0" HorizontalAlignment="Center"

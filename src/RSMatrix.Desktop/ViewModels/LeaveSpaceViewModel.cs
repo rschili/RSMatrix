@@ -1,7 +1,5 @@
-using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using RSMatrix.Desktop.Chat;
 using RSMatrix.Models;
 
 namespace RSMatrix.Desktop.ViewModels;
@@ -12,27 +10,22 @@ namespace RSMatrix.Desktop.ViewModels;
 /// </summary>
 public sealed partial class LeaveSpaceViewModel : ObservableObject, IDisposable
 {
-    private readonly ChatViewModel _chat;
-    private readonly string _spaceId;
+    private readonly Room _space;
     private readonly Action _close;
     private readonly CancellationTokenSource _lifetime;
 
-    public LeaveSpaceViewModel(ChatViewModel chat, string spaceId, string spaceName,
-        IReadOnlyList<(string Id, string Name, string? AvatarUrl, bool IsSpace)> children, Action close)
+    public LeaveSpaceViewModel(ChatViewModel chat, Room space, IReadOnlyList<LeaveSpaceItemViewModel> children, Action close)
     {
-        _chat = chat;
-        _spaceId = spaceId;
-        SpaceName = spaceName;
+        _space = space;
+        Title = $"Leave {space.DisplayName}?";
         _close = close;
         _lifetime = CancellationTokenSource.CreateLinkedTokenSource(chat.Lifetime);
-        foreach (var child in children)
-            Items.Add(new LeaveSpaceItemViewModel(child.Id, child.Name, child.AvatarUrl, child.IsSpace));
-        _ = CheckLastOwnersAsync();
+        Items = children;
+        _ = CheckLastOwnersAsync(chat.CurrentUser.UserId);
     }
 
-    public string SpaceName { get; }
-    public string Title => $"Leave {SpaceName}?";
-    public ObservableCollection<LeaveSpaceItemViewModel> Items { get; } = [];
+    public string Title { get; }
+    public IReadOnlyList<LeaveSpaceItemViewModel> Items { get; }
     public bool HasChildren => Items.Count > 0;
 
     [ObservableProperty]
@@ -65,9 +58,10 @@ public sealed partial class LeaveSpaceViewModel : ObservableObject, IDisposable
         ErrorText = null;
         try
         {
+            var token = _lifetime.Token;
             foreach (var item in Items.Where(i => i.IsSelected).ToList())
-                await _chat.Session.LeaveRoomAsync(item.RoomId, _lifetime.Token);
-            await _chat.Session.LeaveRoomAsync(_spaceId, _lifetime.Token);
+                await item.Model.LeaveAsync(token);
+            await _space.LeaveAsync(token);
             _close();
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
@@ -75,7 +69,7 @@ public sealed partial class LeaveSpaceViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            ErrorText = $"Couldn't leave: {ex.Message}";
+            ErrorText = $"Couldn't leave: {ChatViewModel.LeaveError(ex)}";
         }
         finally
         {
@@ -86,23 +80,17 @@ public sealed partial class LeaveSpaceViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void Cancel() => _close();
 
-    private async Task CheckLastOwnersAsync()
+    private async Task CheckLastOwnersAsync(string ownId)
     {
-        var ownId = _chat.CurrentUser.UserId;
         foreach (var item in Items)
         {
             if (_lifetime.IsCancellationRequested)
                 return;
             try
             {
-                var members = await _chat.Session.GetMembersAsync(item.RoomId, _lifetime.Token);
-                var joined = members.Where(m => !m.IsInvited).ToList();
-                var own = joined.FirstOrDefault(m => m.User.UserId == ownId);
-                if (own is { Role: RoomRole.Creator or RoomRole.Admin } &&
-                    !joined.Any(m => m.User.UserId != ownId && m.Role is RoomRole.Creator or RoomRole.Admin))
-                {
-                    item.IsLastOwner = true;
-                }
+                var members = await item.Model.GetMembersAsync(_lifetime.Token);
+                var owners = members.Where(m => m.Membership == Membership.Join && m.Role is RoomRole.Creator or RoomRole.Admin);
+                item.IsLastOwner = owners.Take(2).ToList() is [var owner] && owner.User.UserId.Full == ownId;
             }
             catch (Exception)
             {
@@ -117,12 +105,13 @@ public sealed partial class LeaveSpaceViewModel : ObservableObject, IDisposable
     }
 }
 
-public sealed partial class LeaveSpaceItemViewModel(string roomId, string name, string? avatarUrl, bool isSpace) : ObservableObject
+public sealed partial class LeaveSpaceItemViewModel(Room model, string name, string? avatarUrl) : ObservableObject
 {
-    public string RoomId { get; } = roomId;
+    internal Room Model { get; } = model;
+    public string RoomId => Model.RoomId.Full;
     public string Name { get; } = name;
     public string? AvatarUrl { get; } = avatarUrl;
-    public bool IsSpace { get; } = isSpace;
+    public bool IsSpace => Model.IsSpace;
 
     [ObservableProperty]
     public partial bool IsSelected { get; set; }

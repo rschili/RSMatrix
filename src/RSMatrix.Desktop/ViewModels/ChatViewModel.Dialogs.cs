@@ -43,7 +43,7 @@ public sealed partial class ChatViewModel
     private void OpenUpload(ConversationViewModel conversation, IReadOnlyList<UploadSource> sources, int index)
     {
         UploadViewModel? upload = null;
-        upload = new UploadViewModel(sources[index], _session.MaxUploadSize, conversation.SendFileAsync, () =>
+        upload = new UploadViewModel(sources[index], Client.MaxUploadSize, conversation.SendFileAsync, () =>
         {
             if (Upload != upload)
                 return;
@@ -135,10 +135,10 @@ public sealed partial class ChatViewModel
 
     partial void OnRoomPreviewChanged(RoomPreviewViewModel? oldValue, RoomPreviewViewModel? newValue) => oldValue?.Dispose();
 
-    internal void OpenRoomPreview(string target, ChatRoomPreview? initialPreview = null)
+    internal void OpenRoomPreview(string target, DirectoryEntryViewModel? entry = null)
     {
         var preview = OpenDialog(() => RoomPreview, value => RoomPreview = value,
-            close => new RoomPreviewViewModel(this, target, close, initialPreview));
+            close => new RoomPreviewViewModel(this, target, close, entry));
         _ = preview.LoadAsync();
     }
 
@@ -172,34 +172,32 @@ public sealed partial class ChatViewModel
     {
         if (!_spacesById.TryGetValue(spaceId, out var info))
             return;
-        var children = CollectLeaveSpaceChildren(spaceId);
+        var children = CollectLeaveSpaceChildren(info);
         OpenDialog(() => LeaveSpace, value => LeaveSpace = value,
-            close => new LeaveSpaceViewModel(this, spaceId, info.Name, children, close));
+            close => new LeaveSpaceViewModel(this, info.Space, children, close));
     }
 
-    private List<(string Id, string Name, string? AvatarUrl, bool IsSpace)> CollectLeaveSpaceChildren(string spaceId)
+    private List<LeaveSpaceItemViewModel> CollectLeaveSpaceChildren(ChatSpaceInfo space)
     {
-        var result = new List<(string Id, string Name, string? AvatarUrl, bool IsSpace)>();
-        var visitedSpaces = new HashSet<string>(StringComparer.Ordinal) { spaceId };
+        var result = new List<LeaveSpaceItemViewModel>();
+        var visitedSpaces = new HashSet<string>(StringComparer.Ordinal) { space.SpaceId };
         var seenRooms = new HashSet<string>(StringComparer.Ordinal);
-        void Walk(string currentId)
+        void Walk(ChatSpaceInfo current)
         {
-            if (!_spacesById.TryGetValue(currentId, out var current))
-                return;
             foreach (var roomId in current.RoomIds)
             {
                 if (seenRooms.Add(roomId) && _roomsById.TryGetValue(roomId, out var room))
-                    result.Add((room.RoomId, room.Name, room.AvatarUrl, false));
+                    result.Add(new(room.Model, room.Name, room.AvatarUrl));
             }
             foreach (var subId in current.Subspaces)
             {
                 if (!visitedSpaces.Add(subId) || !_spacesById.TryGetValue(subId, out var sub))
                     continue;
-                result.Add((sub.SpaceId, sub.Name, sub.AvatarUrl, true));
-                Walk(subId);
+                result.Add(new(sub.Space, sub.Name, sub.AvatarUrl));
+                Walk(sub);
             }
         }
-        Walk(spaceId);
+        Walk(space);
         return result;
     }
 
@@ -217,32 +215,17 @@ public sealed partial class ChatViewModel
 
     private void OpenCreateDialog(bool isSpace, string? parentSpaceId)
     {
-        string? parentName = null;
-        string? restrictedSpaceId = null;
-        string? restrictedSpaceName = null;
-        if (parentSpaceId != null && _spacesById.TryGetValue(parentSpaceId, out var parent))
+        var parent = parentSpaceId == null ? null : FindSpace(parentSpaceId)?.Space;
+        if (parentSpaceId != null && parent == null)
+            return;
+        var root = parentSpaceId == null ? null : FindSpace(FindRootSpaceId(parentSpaceId))?.Space;
+        OpenDialog(() => CreateRoom, value => CreateRoom = value, close => new CreateRoomViewModel(Client, Lifetime, createdId =>
         {
-            parentName = parent.Name;
             if (!isSpace)
-            {
-                restrictedSpaceId = FindRootSpaceId(parentSpaceId);
-                restrictedSpaceName = _spacesById.TryGetValue(restrictedSpaceId, out var root) ? root.Name : parent.Name;
-            }
-        }
-        OpenDialog(() => CreateRoom, value => CreateRoom = value, close => new CreateRoomViewModel(_session, _lifetimeToken, createdId =>
-        {
-            if (isSpace)
-            {
-                var rootId = parentSpaceId != null ? FindRootSpaceId(parentSpaceId) : createdId;
-                if (_spaces.FirstOrDefault(s => s.Id == rootId) is { } group)
-                    SelectedRoomGroup = group;
-            }
-            else
-            {
                 OpenWhenJoined(createdId);
-            }
-        }, close, isSpace: isSpace, parentSpaceId: parentSpaceId, parentSpaceName: parentName,
-            restrictedSpaceId: restrictedSpaceId, restrictedSpaceName: restrictedSpaceName));
+            else if (_spaces.FirstOrDefault(s => s.Id == (root?.RoomId.Full ?? createdId)) is { } group)
+                SelectedRoomGroup = group;
+        }, close, isSpace, parent, root));
     }
 
     /// <summary>The open dialog for choosing a user's name color, if any.</summary>
@@ -259,7 +242,7 @@ public sealed partial class ChatViewModel
     public partial DeviceVerificationRequestViewModel? DeviceVerificationRequest { get; private set; }
 
     /// <summary>Requests that come while one is open are ignored; the other device can ask again.</summary>
-    private void AskAboutDeviceVerification(IDeviceVerificationRequest request)
+    private void AskAboutDeviceVerification(Models.DeviceVerificationRequest request)
     {
         if (DeviceVerificationRequest != null || request.Expired.IsCancellationRequested)
             return;
@@ -271,7 +254,7 @@ public sealed partial class ChatViewModel
     [ObservableProperty]
     public partial UserVerificationBannerViewModel? IncomingUserVerification { get; private set; }
 
-    private void OfferUserVerification(IUserVerificationRequest request)
+    private void OfferUserVerification(Models.UserVerificationRequest request)
     {
         if (IncomingUserVerification != null || UserVerification != null || request.Expired.IsCancellationRequested)
             return;
@@ -288,7 +271,7 @@ public sealed partial class ChatViewModel
     [ObservableProperty]
     public partial UserVerificationViewModel? UserVerification { get; private set; }
 
-    private void AcceptUserVerification(IUserVerificationRequest request)
+    private void AcceptUserVerification(Models.UserVerificationRequest request)
         => OpenDialog(() => UserVerification, value => UserVerification = value, close => new UserVerificationViewModel(request, close));
 
     internal void StartUserVerification(ChatUser user)
@@ -298,7 +281,7 @@ public sealed partial class ChatViewModel
         if (UserVerification is { IsDone: false, IsFailed: false, IsIntro: false })
             return;
         OpenDialog(() => UserVerification, value => UserVerification = value,
-            close => new UserVerificationViewModel(user, ct => _session.VerifyUserAsync(user.UserId, ct), close));
+            close => new UserVerificationViewModel(user, ct => Client.VerifyUserAsync(user.MatrixId, ct), close));
     }
 
     /// <summary>The dialog showing a new recovery key created or reset from settings, if any.</summary>
@@ -314,7 +297,7 @@ public sealed partial class ChatViewModel
 
     internal void OpenChangePassword()
         => OpenDialog(() => ChangePassword, value => ChangePassword = value,
-            close => new ChangePasswordViewModel(_session, _lifetimeToken, signedOutOthers =>
+            close => new ChangePasswordViewModel(Client, _lifetimeToken, signedOutOthers =>
             {
                 if (signedOutOthers && AccountSettings != null)
                     _ = AccountSettings.Devices.LoadAsync();
@@ -326,7 +309,7 @@ public sealed partial class ChatViewModel
 
     internal void OpenAddEmail()
         => OpenDialog(() => AddEmail, value => AddEmail = value,
-            close => new AddEmailViewModel(_session, _lifetimeToken, () =>
+            close => new AddEmailViewModel(Client, _lifetimeToken, () =>
             {
                 if (AccountSettings != null)
                     _ = AccountSettings.Profile.LoadContactAddressesAsync();
@@ -338,7 +321,7 @@ public sealed partial class ChatViewModel
 
     internal void OpenDeactivateAccount()
         => OpenDialog(() => DeactivateAccount, value => DeactivateAccount = value,
-            close => new DeactivateAccountViewModel(_session, _lifetimeToken, () => _ = FinishDeactivationAsync(), close));
+            close => new DeactivateAccountViewModel(Client, _lifetimeToken, () => _ = FinishDeactivationAsync(), close));
 
     private async Task FinishDeactivationAsync()
     {

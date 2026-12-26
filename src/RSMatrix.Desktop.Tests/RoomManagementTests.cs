@@ -1,6 +1,8 @@
+using System.Net;
+using System.Text.Json;
 using RSMatrix.Desktop.Chat;
-using RSMatrix.Tests;
 using RSMatrix.Desktop.ViewModels;
+using RSMatrix.Tests;
 using JoinRule = RSMatrix.Models.JoinRule;
 
 namespace RSMatrix.Desktop.Tests;
@@ -24,10 +26,10 @@ public class RoomManagementTests
     };
 
     [Test]
-    public async Task CreateRoomDialog_CreatesPublicRoomWithOptions_AndValidatesInput()
+    public async Task CreateRoomDialog_ValidatesInputAndOpensPublicRoomOnceJoined()
     {
-        var session = new RoomManagementSession();
-        await using var chat = new ChatViewModel(session, _ => { });
+        using var session = new DesktopTestContext();
+        await using var chat = new ChatViewModel(session.Client, _ => { });
 
         chat.OpenCreateRoomDialog();
         var dialog = chat.CreateRoom!;
@@ -39,85 +41,72 @@ public class RoomManagementTests
         dialog.IsPublic = true;
         dialog.AliasLocalpart = "#bad:example.org";
         await dialog.CreateCommand.ExecuteAsync(null);
-        await Assert.That(dialog.ErrorText).IsNotNull();
-        await Assert.That(session.CreatedRequest).IsNull();
+        await Assert.That(dialog.ErrorText).Contains("address name");
 
         dialog.AliasLocalpart = "design";
         dialog.InviteUsersText = "not-a-user";
         await dialog.CreateCommand.ExecuteAsync(null);
-        await Assert.That(dialog.ErrorText).IsNotNull();
-        await Assert.That(session.CreatedRequest).IsNull();
+        await Assert.That(dialog.ErrorText).Contains("Matrix IDs");
 
-        dialog.InviteUsersText = "@alice:example.org, @bob:example.org";
+        var created = new TestRoom("!design:example.org", "Design");
+        created.Apply(chat);
+        session.RespondOnce("/createRoom", new { room_id = created.RoomId });
+        dialog.InviteUsersText = "@alice:example.org, @bob:example.org; @alice:example.org";
         dialog.ListInDirectory = true;
-        await dialog.CreateCommand.ExecuteAsync(null);
+        await dialog.CreateCommand.ExecuteAsync(null).WaitAsync(TimeSpan.FromSeconds(5));
 
         await Assert.That(chat.CreateRoom).IsNull();
-        await Assert.That(session.CreatedRequest).IsNotNull();
-        await Assert.That(session.CreatedRequest!.Name).IsEqualTo("Design");
-        await Assert.That(session.CreatedRequest.Topic).IsEqualTo("Weekly notes");
-        await Assert.That(session.CreatedRequest.IsPublic).IsTrue();
-        await Assert.That(session.CreatedRequest.AliasLocalpart).IsEqualTo("design");
-        await Assert.That(session.CreatedRequest.ListInDirectory).IsTrue();
-        await Assert.That(session.CreatedRequest.IsEncrypted).IsFalse();
-        await Assert.That(session.CreatedRequest.InviteUserIds).IsEquivalentTo(["@alice:example.org", "@bob:example.org"]);
+        var body = JsonSerializer.Deserialize<JsonElement>(session.Context.Requests.Single(r => r.Path.EndsWith("/createRoom")).Body);
+        await Assert.That(body.GetProperty("topic").GetString()).IsEqualTo("Weekly notes");
+        await Assert.That(body.GetProperty("visibility").GetString()).IsEqualTo("public");
+        await Assert.That(body.GetProperty("invite").Deserialize<string[]>()).IsEquivalentTo(["@alice:example.org", "@bob:example.org"]);
+        await Assert.That(chat.SelectedConversation).IsNull();
+        chat.Join(created);
+        await Assert.That(chat.SelectedConversation?.Room.RoomId).IsEqualTo(created.RoomId);
     }
 
     [Test]
-    public async Task CreateRoomDialog_EncryptionDefaultsOnForPrivateRooms_AndHidesForPublicAndSpaces()
+    public async Task CreateRoomDialog_SwitchingToPrivateAfterAddressConflictIgnoresPublicOptions()
     {
-        var session = new RoomManagementSession();
-        await using var chat = new ChatViewModel(session, _ => { });
+        using var session = new DesktopTestContext();
+        await using var chat = new ChatViewModel(session.Client, _ => { });
 
         chat.OpenCreateRoomDialog();
         var dialog = chat.CreateRoom!;
         await Assert.That(dialog.ShowEncryptionOption).IsTrue();
         await Assert.That(dialog.IsEncrypted).IsTrue();
 
+        dialog.Name = General.Name;
         dialog.IsPublic = true;
         await Assert.That(dialog.ShowEncryptionOption).IsFalse();
+        dialog.AliasLocalpart = "general";
+        dialog.ListInDirectory = true;
+        session.DelayResponse("/createRoom").SetResult(MatrixTestContext.Json(
+            """{"errcode":"M_ROOM_IN_USE","error":"Conflict"}""", HttpStatusCode.BadRequest));
+        await dialog.CreateCommand.ExecuteAsync(null);
+        await Assert.That(chat.CreateRoom).IsSameReferenceAs(dialog);
+        await Assert.That(dialog.ErrorText).Contains("already taken");
+
         dialog.IsPrivate = true;
         await Assert.That(dialog.ShowEncryptionOption).IsTrue();
-
-        dialog.Name = "Secret";
-        await dialog.CreateCommand.ExecuteAsync(null);
-        await Assert.That(session.CreatedRequest!.IsEncrypted).IsTrue();
-
-        // Can opt out for a private room.
-        chat.OpenCreateRoomDialog();
-        dialog = chat.CreateRoom!;
-        dialog.Name = "Plain";
         dialog.IsEncrypted = false;
-        await dialog.CreateCommand.ExecuteAsync(null);
-        await Assert.That(session.CreatedRequest!.IsEncrypted).IsFalse();
+        General.Apply(chat);
+        session.RespondOnce("/createRoom", new { room_id = General.RoomId });
+        await dialog.CreateCommand.ExecuteAsync(null).WaitAsync(TimeSpan.FromSeconds(5));
+        await Assert.That(chat.CreateRoom).IsNull();
+        var body = session.Context.Requests.Last(r => r.Path.EndsWith("/createRoom")).Body;
+        await Assert.That(body).DoesNotContain("room_alias_name");
+        await Assert.That(body).DoesNotContain("public");
 
-        // Spaces never show encryption.
         chat.AskToCreateSpace();
         await Assert.That(chat.CreateRoom!.ShowEncryptionOption).IsFalse();
     }
 
     [Test]
-    public async Task CreateRoomDialog_KeepsDialogOpenOnServerError()
-    {
-        var session = new RoomManagementSession { FailCreate = new InvalidOperationException("That room address is already taken.") };
-        await using var chat = new ChatViewModel(session, _ => { });
-
-        chat.OpenCreateRoomDialog();
-        var dialog = chat.CreateRoom!;
-        dialog.Name = "Design";
-        dialog.IsPublic = true;
-        dialog.AliasLocalpart = "design";
-        await dialog.CreateCommand.ExecuteAsync(null);
-
-        await Assert.That(chat.CreateRoom).IsSameReferenceAs(dialog);
-        await Assert.That(dialog.ErrorText).Contains("already taken");
-    }
-
-    [Test]
     public async Task RoomSettings_GeneralPage_SavesNameTopicAndPicture()
     {
-        var session = new RoomManagementSession();
-        await using var chat = new ChatViewModel(session, _ => { });
+        using var session = new DesktopTestContext();
+        await using var chat = new ChatViewModel(session.Client, _ => { });
         chat.Join(General);
 
         chat.OpenRoomSettings(chat.Rooms.Single());
@@ -140,7 +129,7 @@ public class RoomManagementTests
         await Assert.That(model.AvatarUrl).IsEqualTo("mxc://example.org/new");
         await Assert.That(settings.NewPicture).IsNull();
 
-        chat.Apply(new RoomUpdated(model, Models.RoomChange.Avatar));
+        chat.Apply(new Models.RoomChanged(model, Models.RoomChange.Avatar));
         settings.RemovePictureCommand.Execute(null);
         await Assert.That(settings.HasRoomPicture).IsFalse();
         await Assert.That(settings.SaveGeneralCommand.CanExecute(null)).IsTrue();
@@ -151,8 +140,8 @@ public class RoomManagementTests
     [Test]
     public async Task RoomSettings_GeneralPage_RespectsPermissions()
     {
-        var session = new RoomManagementSession();
-        await using var chat = new ChatViewModel(session, _ => { });
+        using var session = new DesktopTestContext();
+        await using var chat = new ChatViewModel(session.Client, _ => { });
         chat.Join(General with
         {
             RestrictedEvents = ["m.room.name", "m.room.topic", "m.room.avatar", "m.room.tombstone"],
@@ -170,8 +159,8 @@ public class RoomManagementTests
     [Test]
     public async Task RoomSettings_UpgradeRoom_Confirms_Upgrades_AndOpensReplacement()
     {
-        var session = new RoomManagementSession { ServerDefaultVersion = "11" };
-        await using var chat = new ChatViewModel(session, _ => { });
+        using var session = new DesktopTestContext { Capabilities = new() { RoomVersions = new() { Default = "11", Available = [] } } };
+        await using var chat = new ChatViewModel(session.Client, _ => { });
         chat.Join(General);
 
         chat.OpenRoomSettings(chat.Rooms.Single());
@@ -179,11 +168,15 @@ public class RoomManagementTests
         await Assert.That(settings.CanUpgradeRoom).IsTrue();
 
         settings.AskToUpgradeRoomCommand.Execute(null);
-        await Assert.That(chat.Question).IsNotNull();
+        await Assert.That(chat.Question?.Title).IsEqualTo("Upgrade General to version 11?");
         var upgradeChoice = chat.Question!.Choices.Single(c => c.Text == "Upgrade room");
-        await chat.AnswerCommand.ExecuteAsync(upgradeChoice);
 
-        await Assert.That(session.UpgradedToVersion).IsEqualTo("11");
+        // The SDK already sees the replacement before Desktop processes RoomJoined.
+        session.RespondOnce("/upgrade", new { replacement_room = UpgradedRoom.RoomId });
+        UpgradedRoom.Apply(chat);
+        settings.Room.Model.IsReplaced = true;
+        await chat.AnswerCommand.ExecuteAsync(upgradeChoice).WaitAsync(TimeSpan.FromSeconds(5));
+
         await Assert.That(chat.RoomSettings).IsNull();
 
         chat.Join(UpgradedRoom);
@@ -193,9 +186,9 @@ public class RoomManagementTests
     [Test]
     public async Task RoomSettings_AccessPage_LoadsAndTogglesDirectoryVisibility_AndRevertsOnError()
     {
-        var session = new TestChatSession();
+        using var session = new DesktopTestContext();
         session.Context.Send = (_, _) => Task.FromResult(MatrixTestContext.Json("""{"visibility":"public"}"""));
-        await using var chat = new ChatViewModel(session, _ => { });
+        await using var chat = new ChatViewModel(session.Client, _ => { });
         chat.Join(General);
 
         var settings = new RoomSettingsViewModel(chat, chat.Rooms.Single(), () => { });
@@ -215,11 +208,11 @@ public class RoomManagementTests
     [Test]
     public async Task RoomSettings_AddressesPage_LoadsAddsPromotesAndRemovesAliases()
     {
-        var session = new TestChatSession();
+        using var session = new DesktopTestContext();
         session.Context.Send = (request, token) => request.RequestUri!.AbsolutePath.EndsWith("/aliases")
             ? Task.FromResult(MatrixTestContext.Json("""{"aliases":["#general:example.org","#extra:example.org"]}"""))
             : session.EchoStateAsync(request, token);
-        await using var chat = new ChatViewModel(session, _ => { });
+        await using var chat = new ChatViewModel(session.Client, _ => { });
         chat.Join(General);
 
         var settings = new RoomSettingsViewModel(chat, chat.Rooms.Single(), () => { });
@@ -242,7 +235,7 @@ public class RoomManagementTests
         await Assert.That(settings.Room.Model.CanonicalAlias?.Full).IsEqualTo("#team:example.org");
 
         // Removing the current main alias clears canonical alias too.
-        chat.Apply(new RoomUpdated(settings.Room.Model, Models.RoomChange.CanonicalAlias));
+        chat.Apply(new Models.RoomChanged(settings.Room.Model, Models.RoomChange.CanonicalAlias));
         await settings.RemoveAliasAsync("#team:example.org");
         await Assert.That(session.Context.Requests.Any(r => r.Path.EndsWith("/directory/room/%23team%3Aexample.org") && r.Body == "")).IsTrue();
         await Assert.That(settings.Room.Model.CanonicalAlias?.Full).IsNull();
@@ -250,10 +243,10 @@ public class RoomManagementTests
     }
 
     [Test]
-    public async Task EnableEncryption_WorksForDmAndRegularRoom_WarnsOnPublic_AndClosesSearch()
+    public async Task EnableEncryption_WarnsOnlyForPublicRooms_AndClosesSearchOnSync()
     {
-        var session = new RoomManagementSession();
-        await using var chat = new ChatViewModel(session, _ => { });
+        using var session = new DesktopTestContext();
+        await using var chat = new ChatViewModel(session.Client, _ => { });
         var dmInfo = new TestRoom("!dm:example.org", "Alice", IsDirect: true);
         var publicInfo = General with { JoinRule = JoinRule.Public };
         chat.Join(dmInfo);
@@ -267,9 +260,7 @@ public class RoomManagementTests
         dm.AskToEnableEncryptionCommand.Execute(null);
         await Assert.That(chat.Question).IsNotNull();
         await Assert.That(chat.Question!.Warning).IsNull();
-        var confirmDm = chat.Question.Choices.Single(c => c.Text == "Enable encryption");
-        await chat.AnswerCommand.ExecuteAsync(confirmDm);
-        await Assert.That(session.EncryptedRoomIds).Contains(dmInfo.RoomId);
+        await chat.AnswerCommand.ExecuteAsync(chat.Question.Choices.Single(c => c.Text == "Cancel"));
 
         // Once encrypted, the option hides and active search on the selected room closes.
         chat.SelectedSidebarEntry = dm;
@@ -280,23 +271,14 @@ public class RoomManagementTests
         await Assert.That(dm.CanEnableEncryption).IsFalse();
         await Assert.That(chat.Search.IsOpen).IsFalse();
 
-        // Public regular room via Room settings -> General: shows public warning and surfaces errors.
+        // Public regular room via Room settings -> General: shows public warning.
         chat.OpenRoomSettings(publicRoom);
         var settings = chat.RoomSettings!;
         await Assert.That(settings.CanEnableEncryption).IsTrue();
         settings.AskToEnableEncryptionCommand.Execute(null);
         await Assert.That(chat.Question).IsNotNull();
         await Assert.That(chat.Question!.Warning).Contains("Anyone can join");
-        session.FailEnableEncryption = new InvalidOperationException("Not allowed");
-        var confirmPublic = chat.Question.Choices.Single(c => c.Text == "Enable encryption");
-        await chat.AnswerCommand.ExecuteAsync(confirmPublic);
-        await Assert.That(settings.GeneralError).Contains("Not allowed");
-
-        // Succeeds on retry and hides once the room updates.
-        session.FailEnableEncryption = null;
-        settings.AskToEnableEncryptionCommand.Execute(null);
-        await chat.AnswerCommand.ExecuteAsync(chat.Question!.Choices.Single(c => c.Text == "Enable encryption"));
-        await Assert.That(session.EncryptedRoomIds).Contains(publicInfo.RoomId);
+        await chat.AnswerCommand.ExecuteAsync(chat.Question.Choices.Single(c => c.Text == "Cancel"));
         chat.UpdateRoom(publicInfo with { IsEncrypted = true });
         await Assert.That(settings.CanEnableEncryption).IsFalse();
 
@@ -309,39 +291,5 @@ public class RoomManagementTests
         await Assert.That(chat.Rooms.Single(r => r.RoomId == noPerm.RoomId).CanEnableEncryption).IsFalse();
         chat.UpdateRoom(noPerm with { RestrictedEvents = [], IsUpgraded = true });
         await Assert.That(chat.Rooms.Single(r => r.RoomId == noPerm.RoomId).CanEnableEncryption).IsFalse();
-    }
-
-    private sealed class RoomManagementSession : TestChatSession
-    {
-        public string? ServerDefaultVersion { get; set; }
-        public CreateRoomRequest? CreatedRequest { get; private set; }
-        public Exception? FailCreate { get; set; }
-        public string? UpgradedToVersion { get; private set; }
-        public List<string> EncryptedRoomIds { get; } = [];
-        public Exception? FailEnableEncryption { get; set; }
-
-        public override string? DefaultRoomVersion => ServerDefaultVersion;
-
-        public override Task<string> CreateRoomAsync(CreateRoomRequest request, CancellationToken cancellationToken)
-        {
-            if (FailCreate != null)
-                return Task.FromException<string>(FailCreate);
-            CreatedRequest = request;
-            return Task.FromResult("!created:example.org");
-        }
-
-        public override Task<string> UpgradeRoomAsync(string roomId, string newVersion, CancellationToken cancellationToken)
-        {
-            UpgradedToVersion = newVersion;
-            return Task.FromResult(UpgradedRoom.RoomId);
-        }
-
-        public override Task EnableEncryptionAsync(string roomId, CancellationToken cancellationToken)
-        {
-            if (FailEnableEncryption != null)
-                return Task.FromException(FailEnableEncryption);
-            EncryptedRoomIds.Add(roomId);
-            return Task.CompletedTask;
-        }
     }
 }

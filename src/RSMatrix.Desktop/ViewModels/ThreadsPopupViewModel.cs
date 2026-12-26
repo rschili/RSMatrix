@@ -1,8 +1,8 @@
 using System.Collections.ObjectModel;
-using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using RSMatrix.Desktop.Chat;
+using RSMatrix.Desktop.Content;
 using RSMatrix.Models;
 
 namespace RSMatrix.Desktop.ViewModels;
@@ -16,7 +16,7 @@ public sealed partial class ThreadsPopupViewModel(ChatViewModel chat) : Observab
     private const int PageSize = 20;
     private CancellationTokenSource? _load;
     private RoomViewModel? _room;
-    private Func<CancellationToken, Task<ChatThreadsPage>>? _nextPage;
+    private ThreadsPage? _lastPage;
 
     [ObservableProperty]
     public partial bool IsOpen { get; set; }
@@ -92,21 +92,20 @@ public sealed partial class ThreadsPopupViewModel(ChatViewModel chat) : Observab
         if (item == null || _room is not { } room)
             return;
         IsOpen = false;
-        var thread = room.OpenThreadFromSummary(item.RootMessage);
-        chat.SelectedConversation = thread;
+        chat.SelectedConversation = room.GetOrCreateThread(item.RootEventId, item.RootMessage);
         chat.RefreshSidebar();
     }
 
     [RelayCommand]
     public async Task LoadMoreAsync()
     {
-        if (!CanLoadMore || _nextPage is not { } nextPage || _load is not { } load || _room is not { } room)
+        if (!CanLoadMore || _lastPage is not { HasMore: true } lastPage || _load is not { } load || _room is not { } room)
             return;
         IsLoadingMore = true;
         ErrorText = null;
         try
         {
-            var page = await nextPage(load.Token);
+            var page = await lastPage.GetNextAsync(load.Token);
             if (load != _load)
                 return;
             AppendPage(room, page);
@@ -152,7 +151,7 @@ public sealed partial class ThreadsPopupViewModel(ChatViewModel chat) : Observab
         _load?.Dispose();
         _load = null;
         _room = null;
-        _nextPage = null;
+        _lastPage = null;
         HasMore = false;
         IsLoading = false;
         IsLoadingMore = false;
@@ -170,7 +169,7 @@ public sealed partial class ThreadsPopupViewModel(ChatViewModel chat) : Observab
         IsLoading = true;
         try
         {
-            var page = await chat.Session.GetThreadsAsync(room.RoomId, ParticipatedOnly, PageSize, load.Token);
+            var page = await room.Model.GetThreadsAsync(ParticipatedOnly, PageSize, load.Token);
             if (load != _load)
                 return;
             AppendPage(room, page);
@@ -193,16 +192,16 @@ public sealed partial class ThreadsPopupViewModel(ChatViewModel chat) : Observab
         }
     }
 
-    private void AppendPage(RoomViewModel room, ChatThreadsPage page)
+    private void AppendPage(RoomViewModel room, ThreadsPage page)
     {
         var today = chat.GetToday();
         foreach (var root in page.Threads)
         {
-            var unread = room.ThreadUnreadCounts.GetValueOrDefault(root.EventId);
+            var unread = room.ThreadUnreadCounts.GetValueOrDefault(root.Id);
             Items.Add(new ThreadListItemViewModel(root, today, unread));
         }
-        _nextPage = page.NextPage;
-        HasMore = page.HasMore && page.NextPage != null;
+        _lastPage = page;
+        HasMore = page.HasMore;
         OnPropertyChanged(nameof(IsEmpty));
     }
 }
@@ -210,34 +209,25 @@ public sealed partial class ThreadsPopupViewModel(ChatViewModel chat) : Observab
 /// <summary>One thread card in the room's threads popup.</summary>
 public sealed partial class ThreadListItemViewModel : ObservableObject
 {
-    public ThreadListItemViewModel(ChatMessage root, DateOnly today, UnreadCount? unread)
+    public ThreadListItemViewModel(Message root, DateOnly today, UnreadCount? unread)
     {
         RootMessage = root;
-        RootEventId = root.EventId;
-        Sender = root.Sender;
-        RootPreview = FormatLine(root.IsDeleted ? "Message deleted" : root.Body);
+        Sender = ChatUser.From(root.Sender);
+        RootPreview = FormatLine(root);
         var summary = root.Thread;
         var count = summary?.ReplyCount ?? 0;
         ReplyCountText = count == 1 ? "1 reply" : count > 1 ? $"{count} replies" : "Thread";
         if (summary?.LatestReply is { } latest)
         {
-            var latestBody = FormatLine(latest.IsDeleted ? "Message deleted" : latest.Body);
+            var latestBody = FormatLine(latest);
             LatestReplyText = $"{latest.Sender.DisplayName}: {latestBody}";
-            var local = latest.Timestamp.ToLocalTime();
-            TimeText = FormatTime(local, today);
-            FullTimeText = local.ToString("f", CultureInfo.CurrentCulture);
         }
-        else
-        {
-            var local = root.Timestamp.ToLocalTime();
-            TimeText = FormatTime(local, today);
-            FullTimeText = local.ToString("f", CultureInfo.CurrentCulture);
-        }
+        (TimeText, FullTimeText) = MessageViewModel.FormatCardTime((summary?.LatestReply ?? root).Timestamp, today);
         UpdateUnread(unread);
     }
 
-    internal ChatMessage RootMessage { get; }
-    public string RootEventId { get; }
+    internal Message RootMessage { get; }
+    public string RootEventId => RootMessage.Id;
     public ChatUser Sender { get; }
     public string RootPreview { get; }
     public string ReplyCountText { get; }
@@ -261,17 +251,12 @@ public sealed partial class ThreadListItemViewModel : ObservableObject
         HasMention = (unread?.MentionCount ?? 0) > 0;
     }
 
-    private static string FormatLine(string text)
+    private static string FormatLine(Message message)
     {
-        var trimmed = text.Trim();
+        if (message.IsDeleted)
+            return "Message deleted";
+        var trimmed = MessageDocument.DisplayBody(message).Trim();
         var nl = trimmed.IndexOfAny(['\r', '\n']);
         return nl >= 0 ? trimmed[..nl] : trimmed;
-    }
-
-    private static string FormatTime(DateTimeOffset local, DateOnly today)
-    {
-        var date = DateOnly.FromDateTime(local.DateTime);
-        var time = local.ToString("t", CultureInfo.CurrentCulture);
-        return date == today ? time : $"{date.ToString("d", CultureInfo.CurrentCulture)} {time}";
     }
 }

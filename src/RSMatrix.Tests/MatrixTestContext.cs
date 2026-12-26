@@ -15,7 +15,8 @@ internal sealed class MatrixTestContext : IDisposable
     public Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>>? Send { get; set; }
     private readonly Handler _handler;
 
-    public MatrixTestContext(ILogger? logger = null, MatrixDiagnostics? diagnostics = null, string userId = "@bot:example.org")
+    public MatrixTestContext(ILogger? logger = null, MatrixDiagnostics? diagnostics = null, string userId = "@bot:example.org",
+        Capabilities? capabilities = null, OAuthServerMetadata? authMetadata = null)
     {
         _handler = new Handler(async (request, token) =>
         {
@@ -27,7 +28,7 @@ internal sealed class MatrixTestContext : IDisposable
         });
         Client = MatrixClient.CreateForTesting(new HttpClientParameters(
             new HttpClient(_handler, disposeHandler: false), "https://example.org", "token", logger ?? new RecordingLogger(Logs), Lifetime.Token)
-            { RetryDelayAsync = (_, _) => Task.CompletedTask, Diagnostics = diagnostics ?? MatrixDiagnostics.Off }, UserId.Parse(userId), "BOT");
+            { RetryDelayAsync = (_, _) => Task.CompletedTask, Diagnostics = diagnostics ?? MatrixDiagnostics.Off }, UserId.Parse(userId), "BOT", capabilities, authMetadata);
     }
 
     public Room Room(string id = "!room:example.org")
