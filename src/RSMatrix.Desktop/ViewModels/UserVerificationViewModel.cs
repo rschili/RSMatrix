@@ -1,6 +1,7 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using RSMatrix.Desktop.Chat;
+using RSMatrix.Models;
 
 namespace RSMatrix.Desktop.ViewModels;
 
@@ -24,20 +25,21 @@ public enum UserVerificationPage
 /// </summary>
 public sealed partial class UserVerificationBannerViewModel : ObservableObject
 {
-    private readonly IUserVerificationRequest _request;
-    private readonly Action<IUserVerificationRequest> _accept;
+    private readonly UserVerificationRequest _request;
+    private readonly Action<UserVerificationRequest> _accept;
     private readonly Action _dismiss;
     private bool _closed;
 
-    public UserVerificationBannerViewModel(IUserVerificationRequest request, Action<IUserVerificationRequest> accept, Action dismiss)
+    public UserVerificationBannerViewModel(UserVerificationRequest request, Action<UserVerificationRequest> accept, Action dismiss)
     {
         _request = request;
+        User = ChatUser.From(request.From);
         _accept = accept;
         _dismiss = dismiss;
         _ = DismissWhenExpiredAsync();
     }
 
-    public ChatUser User => _request.From;
+    public ChatUser User { get; }
 
     public string PromptText => $"{User.DisplayName} wants to confirm identities with you.";
 
@@ -65,7 +67,7 @@ public sealed partial class UserVerificationBannerViewModel : ObservableObject
         IsBusy = true;
         try
         {
-            await _request.DeclineAsync(CancellationToken.None);
+            await _request.DeclineAsync();
         }
         catch
         {
@@ -105,30 +107,29 @@ public sealed partial class UserVerificationBannerViewModel : ObservableObject
 /// </summary>
 public sealed partial class UserVerificationViewModel : ObservableObject
 {
-    private readonly Func<CancellationToken, Task<IEmojiVerification>> _startVerification;
+    private readonly Func<CancellationToken, Task<EmojiVerification>> _startVerification;
     private readonly Action _close;
-    private readonly bool _isIncoming;
+    private readonly UserVerificationRequest? _request;
     private readonly CancellationTokenSource _lifetime = new();
-    private IEmojiVerification? _verification;
+    private EmojiVerification? _verification;
     private bool _closed;
 
     /// <summary>Opens the dialog on the intro step to verify <paramref name="user"/>.</summary>
-    public UserVerificationViewModel(ChatUser user, Func<CancellationToken, Task<IEmojiVerification>> startVerification, Action close)
+    public UserVerificationViewModel(ChatUser user, Func<CancellationToken, Task<EmojiVerification>> startVerification, Action close)
     {
         User = user;
         _startVerification = startVerification;
         _close = close;
-        _isIncoming = false;
         Page = UserVerificationPage.Intro;
     }
 
     /// <summary>Opens the dialog straight into the waiting step for an accepted incoming request.</summary>
-    public UserVerificationViewModel(IUserVerificationRequest request, Action close)
+    public UserVerificationViewModel(UserVerificationRequest request, Action close)
     {
-        User = request.From;
+        User = ChatUser.From(request.From);
         _startVerification = request.AcceptAsync;
         _close = close;
-        _isIncoming = true;
+        _request = request;
         Page = UserVerificationPage.Waiting;
         _ = RunStartAsync();
     }
@@ -141,7 +142,7 @@ public sealed partial class UserVerificationViewModel : ObservableObject
         $"Make sure you're really talking to {User.DisplayName} by comparing a set of emojis on both of your devices. " +
         "Compare them in person or over another trusted channel.";
 
-    public string WaitingText => _isIncoming
+    public string WaitingText => _request != null
         ? $"Preparing verification with {User.DisplayName}…"
         : $"Waiting for {User.DisplayName} to accept…";
 
@@ -258,9 +259,9 @@ public sealed partial class UserVerificationViewModel : ObservableObject
         await StopAsync();
         if (_closed)
             return;
-        IsMismatch = ex is VerificationCancelledException { Code: "m.mismatched_sas" } ||
-            ex.InnerException is VerificationCancelledException { Code: "m.mismatched_sas" };
-        ErrorText = ex.Message;
+        IsMismatch = ex is VerificationCancelledException { Code: "m.mismatched_sas" };
+        ErrorText = ex is InvalidOperationException && _request?.Expired.IsCancellationRequested == true
+            ? "The verification request expired." : VerificationError.Describe(ex, isUser: true);
         Page = UserVerificationPage.Failed;
     }
 

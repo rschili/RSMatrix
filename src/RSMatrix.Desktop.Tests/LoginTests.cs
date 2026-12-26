@@ -1,7 +1,6 @@
 using System.Net;
 using System.Net.Sockets;
 using Microsoft.Extensions.Logging.Abstractions;
-using RSMatrix.Desktop.Chat;
 using RSMatrix.Desktop.Matrix;
 using RSMatrix.Desktop.Storage;
 using RSMatrix.Desktop.ViewModels;
@@ -163,11 +162,11 @@ public class LoginTests
         try
         {
             var localData = new LocalData(dir);
-            IChatSession? connected = null;
+            MatrixClient? connected = null;
             List<Uri> opened = [];
             (string Server, bool Register, string? LoginHint)? oauthCall = null;
 
-            var vm = new LoginViewModel(localData, NullLoggerFactory.Instance, s => connected = s, () => { }, () => { },
+            var vm = new LoginViewModel(localData, NullLoggerFactory.Instance, (client, _) => connected = client, () => { }, () => { },
                 openBrowser: uri => opened.Add(uri),
                 getAuthOptions: (server, _) => Task.FromResult(new ServerAuthOptions(
                     new Uri("https://matrix-client.example.org"),
@@ -180,7 +179,7 @@ public class LoginTests
                 {
                     oauthCall = (server, register, loginHint);
                     open(new Uri("https://auth.example.org/authorize?state=1"));
-                    return Task.FromResult<IChatSession>(new TestChatSession());
+                    return Task.FromResult(new DesktopTestContext().Client);
                 });
 
             await Assert.That(vm.IsSignInStep).IsTrue();
@@ -218,10 +217,10 @@ public class LoginTests
         try
         {
             var localData = new LocalData(dir);
-            var browserGate = new TaskCompletionSource<IChatSession>();
+            var browserGate = new TaskCompletionSource<MatrixClient>();
             string? checkedServer = null;
 
-            var vm = new LoginViewModel(localData, NullLoggerFactory.Instance, _ => { }, () => { }, () => { },
+            var vm = new LoginViewModel(localData, NullLoggerFactory.Instance, (_, _) => { }, () => { }, () => { },
                 openBrowser: _ => { },
                 getAuthOptions: (server, _) =>
                 {
@@ -255,8 +254,8 @@ public class LoginTests
             await Assert.That(vm.ErrorText).IsNull();
 
             // Completing OAuth with an explicit URL persists LastHomeserver for next startup.
-            browserGate = new TaskCompletionSource<IChatSession>();
-            browserGate.SetResult(new TestChatSession());
+            browserGate = new TaskCompletionSource<MatrixClient>();
+            browserGate.SetResult(new DesktopTestContext().Client);
             await vm.ContinueCommand.ExecuteAsync(null);
             await Assert.That(localData.LoadSettings().LastHomeserver).IsEqualTo("http://127.0.0.1:8009");
 
@@ -282,7 +281,7 @@ public class LoginTests
         {
             var localData = new LocalData(dir);
             MatrixLogin? submittedLogin = null;
-            var legacyVm = new LoginViewModel(localData, NullLoggerFactory.Instance, _ => { }, () => { }, () => { },
+            var legacyVm = new LoginViewModel(localData, NullLoggerFactory.Instance, (_, _) => { }, () => { }, () => { },
                 getAuthOptions: (_, _) => Task.FromResult(new ServerAuthOptions(
                     new Uri("https://matrix.legacy.example.org"),
                     SupportsBrowserLogin: false,
@@ -293,7 +292,7 @@ public class LoginTests
                 connectLegacy: (login, _) =>
                 {
                     submittedLogin = login;
-                    return Task.FromResult<IChatSession>(new TestChatSession());
+                    return Task.FromResult(new DesktopTestContext().Client);
                 });
 
             legacyVm.Server = "legacy.example.org";
@@ -310,7 +309,7 @@ public class LoginTests
             await Assert.That(submittedLogin!.UserId).IsEqualTo("@alice:legacy.example.org");
             await Assert.That(localData.LoadSettings().LastHomeserver).IsNull();
 
-            var unsupportedVm = new LoginViewModel(localData, NullLoggerFactory.Instance, _ => { }, () => { }, () => { },
+            var unsupportedVm = new LoginViewModel(localData, NullLoggerFactory.Instance, (_, _) => { }, () => { }, () => { },
                 getAuthOptions: (_, _) => Task.FromResult(new ServerAuthOptions(
                     new Uri("https://closed.example.org"), false, false, false, false, null)));
 
@@ -333,8 +332,8 @@ public class LoginTests
         try
         {
             var localData = new LocalData(dir);
-            var browserGate = new TaskCompletionSource<IChatSession>();
-            var vm = new LoginViewModel(localData, NullLoggerFactory.Instance, _ => { }, () => { }, () => { },
+            var browserGate = new TaskCompletionSource<MatrixClient>();
+            var vm = new LoginViewModel(localData, NullLoggerFactory.Instance, (_, _) => { }, () => { }, () => { },
                 openBrowser: _ => { },
                 getAuthOptions: (_, _) => Task.FromResult(new ServerAuthOptions(
                     new Uri("https://matrix.example.org"),
@@ -359,7 +358,7 @@ public class LoginTests
             await Assert.That(vm.ScreenTitle).IsEqualTo("Create account");
             await Assert.That(vm.OAuthWaitingTitle).Contains("creating your account");
 
-            browserGate.SetResult(new TestChatSession());
+            browserGate.SetResult(new DesktopTestContext().Client);
             await createTask;
             await Assert.That(vm.IsCreatingAccount).IsFalse();
         }
@@ -377,12 +376,12 @@ public class LoginTests
         try
         {
             var localData = new LocalData(dir);
-            IChatSession? connected = null;
+            MatrixClient? connected = null;
             List<Uri> opened = [];
             MatrixRegistration? submitted = null;
 
             var policyUrl = new Uri("https://legacy.example.org/terms");
-            var vm = new LoginViewModel(localData, NullLoggerFactory.Instance, s => connected = s, () => { }, () => { },
+            var vm = new LoginViewModel(localData, NullLoggerFactory.Instance, (client, _) => connected = client, () => { }, () => { },
                 openBrowser: uri => opened.Add(uri),
                 getAuthOptions: (_, _) => Task.FromResult(new ServerAuthOptions(
                     new Uri("https://legacy.example.org"),
@@ -396,7 +395,7 @@ public class LoginTests
                 registerLegacy: (reg, _) =>
                 {
                     submitted = reg;
-                    return Task.FromResult<IChatSession>(new TestChatSession());
+                    return Task.FromResult(new DesktopTestContext().Client);
                 });
 
             vm.Server = "legacy.example.org";
@@ -470,7 +469,7 @@ public class LoginTests
         try
         {
             var localData = new LocalData(dir);
-            var vm = new LoginViewModel(localData, NullLoggerFactory.Instance, _ => { }, () => { }, () => { },
+            var vm = new LoginViewModel(localData, NullLoggerFactory.Instance, (_, _) => { }, () => { }, () => { },
                 getAuthOptions: (_, _) => Task.FromResult(new ServerAuthOptions(
                     new Uri("https://matrix.legacy.example.org"),
                     SupportsBrowserLogin: false,

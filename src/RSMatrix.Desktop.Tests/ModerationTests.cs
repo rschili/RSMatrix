@@ -18,9 +18,9 @@ public class ModerationTests
     private static readonly TestRoom AliceDirect = new("!alice:example.org", "Alice", IsEncrypted: true, IsDirect: true) { Members = [Alice] };
     private static readonly TestRoom DaveDirect = new("!dave:example.org", "Dave", IsDirect: true);
 
-    private static async Task<ChatViewModel> OpenMemberListAsync(TestRoom room, TestChatSession? session = null)
+    private static async Task<ChatViewModel> OpenMemberListAsync(TestRoom room, DesktopTestContext? session = null)
     {
-        var chat = new ChatViewModel(session ?? new TestChatSession(), _ => { });
+        var chat = new ChatViewModel((session ?? new DesktopTestContext()).Client, _ => { });
         chat.Join(room);
         chat.SelectedConversation = chat.Rooms.Single();
         chat.ToggleMemberListCommand.Execute(null);
@@ -98,7 +98,7 @@ public class ModerationTests
     [Test]
     public async Task Message_Opens_The_Direct_Chat_With_The_Member()
     {
-        var session = new TestChatSession();
+        using var session = new DesktopTestContext();
         await using var chat = await OpenMemberListAsync(General, session);
 
         chat.Join(DaveDirect);
@@ -113,7 +113,8 @@ public class ModerationTests
     [Test]
     public async Task A_User_Card_Is_The_Member_List_Entry_Or_Fills_In_Once_The_Members_Are_Loaded()
     {
-        await using var chat = new ChatViewModel(new TestChatSession(), _ => { });
+        using var session = new DesktopTestContext();
+        await using var chat = new ChatViewModel(session.Client, _ => { });
         chat.Join(General);
         chat.SelectedConversation = chat.Rooms.Single();
         var dave = new ChatUser("@dave:example.org", "Dave");
@@ -145,7 +146,7 @@ public class ModerationTests
     [Test]
     public async Task Banning_Asks_For_A_Reason_And_Trims_It()
     {
-        var session = new TestChatSession();
+        using var session = new DesktopTestContext();
         await using var chat = await OpenMemberListAsync(General, session);
 
         Member(chat, "Dave").AskToBanCommand.Execute(null);
@@ -160,7 +161,7 @@ public class ModerationTests
     [Test]
     public async Task Unbanning_And_Canceling_An_Invite_Ask_First_And_Take_The_Row_Away()
     {
-        var session = new TestChatSession();
+        using var session = new DesktopTestContext();
         var ban = new
         {
             type = "m.room.member", state_key = "@mallory:example.org", sender = session.CurrentUser.UserId, event_id = "$ban", origin_server_ts = 1,
@@ -189,7 +190,7 @@ public class ModerationTests
     [Test]
     public async Task Ignoring_Asks_First_And_Account_Settings_Can_Undo_It()
     {
-        var session = new TestChatSession();
+        using var session = new DesktopTestContext();
         await using var chat = await OpenMemberListAsync(General, session);
 
         session.Client.GetKnownUser(Erin.MatrixId)!.ProfileName = "Erin's profile";
@@ -212,7 +213,7 @@ public class ModerationTests
     [Test]
     public async Task Muted_Users_Stay_Quiet_In_Member_List_And_Account_Settings()
     {
-        var session = new TestChatSession();
+        using var session = new DesktopTestContext();
         await using var chat = await OpenMemberListAsync(General, session);
 
         var erin = Member(chat, "Erin");
@@ -222,7 +223,7 @@ public class ModerationTests
         erin.ToggleMuteCommand.Execute(null);
         var condition = new { kind = "event_match", key = "sender", pattern = Erin.UserId };
         session.SetPushRules(new { @override = new[] { new { rule_id = Erin.UserId, conditions = new[] { condition } } } });
-        mute.SetResult(TestChatSession.Json(new { }));
+        mute.SetResult(DesktopTestContext.Json(new { }));
         await Wait.UntilAsync(() => Member(chat, "Erin").IsMuted);
         await Assert.That(Member(chat, "Erin").MuteText).IsEqualTo("Unmute notifications");
         await Assert.That(Member(chat, "Erin").ShowMutedBadge).IsTrue();
@@ -233,7 +234,7 @@ public class ModerationTests
         var unmute = session.DelayResponse(Erin.UserId);
         settings.MutedUsers.Single().ActCommand.Execute(null);
         session.Client.PushRules = Models.PushRules.Empty;
-        unmute.SetResult(TestChatSession.Json(new { }));
+        unmute.SetResult(DesktopTestContext.Json(new { }));
         await Wait.UntilAsync(() => settings.MutedUsers.Count == 0);
 
         await Assert.That(session.Client.NotificationSettings.MutedUsers).IsEmpty();
@@ -243,12 +244,13 @@ public class ModerationTests
     [Test]
     public async Task Being_Removed_Takes_The_Room_Away_And_Says_Who_Did_It()
     {
-        await using var chat = new ChatViewModel(new TestChatSession(), _ => { });
+        using var session = new DesktopTestContext();
+        await using var chat = new ChatViewModel(session.Client, _ => { });
         chat.Join(General);
         chat.OpenRoomSettings(chat.Rooms.Single());
 
         var alice = TestRoomExtensions.ToRoomUser(chat.Rooms.Single().Model, new ChatUser("@alice:example.org", "Alice"));
-        chat.Apply(new RoomLeft(General.RoomId, new Models.RoomRemoval(alice, "Off topic", IsBanned: true)));
+        chat.Leave(General.RoomId, new Models.RoomRemoval(alice, "Off topic", IsBanned: true));
 
         await Assert.That(chat.Rooms).IsEmpty();
         await Assert.That(chat.RoomSettings).IsNull();

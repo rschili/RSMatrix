@@ -1,9 +1,11 @@
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Microsoft.Extensions.Logging;
 using RSMatrix.Desktop.Chat;
 using RSMatrix.Desktop.Content;
 using RSMatrix.Desktop.Storage;
+using EncryptionState = RSMatrix.Models.EncryptionState;
 using JoinRule = RSMatrix.Models.JoinRule;
 using Models = RSMatrix.Models;
 using RoomChange = RSMatrix.Models.RoomChange;
@@ -39,13 +41,15 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     private HashSet<string> _roomIdsInSpaces = new(StringComparer.Ordinal);
 
     /// <param name="onSessionEnded">Called with an error message, or null when the user signed out.</param>
-    public ChatViewModel(IChatSession session, Action<string?> onSessionEnded, Action? onSettingsRequested = null,
+    public ChatViewModel(MatrixClient client, Action<string?> onSessionEnded, Action? onSettingsRequested = null,
         Action? onAboutRequested = null, Func<DateTimeOffset>? getNow = null, AvatarCache? avatarCache = null,
-        Action? playNotificationSound = null, Action<Uri>? openBrowser = null)
+        Action? playNotificationSound = null, Action<Uri>? openBrowser = null, string? recoveryKeyFile = null, ILogger? logger = null)
     {
         _playNotificationSound = playNotificationSound ?? (() => { });
         _openBrowser = openBrowser;
-        Session = session;
+        Client = client;
+        _recoveryKeyFile = recoveryKeyFile;
+        _logger = logger;
         ServerName = Client.CurrentUser.UserId.Domain.ToString();
         _onSessionEnded = onSessionEnded;
         _onSettingsRequested = onSettingsRequested;
@@ -58,12 +62,21 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         PinnedMessages = new PinnedMessagesViewModel(this);
         Threads = new ThreadsPopupViewModel(this);
         KnockedRooms = Client.KnockedRooms;
-        _security = session.Security;
-        KeyBackupState = session.KeyBackupState;
+        _security = client.EncryptionState;
+        KeyBackupState = client.KeyBackupState;
         ShowSecurityScreen(null);
     }
 
-    private DeviceSecurity _security;
+    private EncryptionState _security;
+    private readonly string? _recoveryKeyFile;
+    private readonly ILogger? _logger;
+
+    internal async Task<string> KeepRecoveryKeyAsync(string key)
+    {
+        if (_recoveryKeyFile != null)
+            await File.WriteAllTextAsync(_recoveryKeyFile, key);
+        return key;
+    }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasKeyBackupWarning))]
@@ -73,7 +86,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
 
     internal void RefreshKeyBackupState()
     {
-        KeyBackupState = Session.KeyBackupState;
+        KeyBackupState = Client.KeyBackupState;
         AccountSettings?.Devices.RefreshKeyBackupState();
     }
 
@@ -89,7 +102,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
 
     private void ShowSecurityScreen(string? notice)
     {
-        if (_security == DeviceSecurity.Verified)
+        if (_security is EncryptionState.Operational or EncryptionState.NoStore)
         {
             if (SecurityScreen?.Page != DeviceSecurityPage.RecoveryKey)
                 CloseSecurityScreen();
@@ -97,16 +110,16 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         }
         CloseSecurityScreen();
         DeviceSecurityViewModel? screen = null;
-        screen = new DeviceSecurityViewModel(Session, _security, notice, () =>
+        screen = new DeviceSecurityViewModel(this, _security, notice, () =>
         {
             if (SecurityScreen != screen)
                 return;
-            _security = DeviceSecurity.Verified;
+            _security = EncryptionState.Operational;
             RefreshKeyBackupState();
             SecurityScreen = null;
-        }, SignOutAsync, _openBrowser);
+        });
         SecurityScreen = screen;
-        if (_security == DeviceSecurity.EncryptionNotSetUp)
+        if (_security == EncryptionState.AccountNotSetUp)
             screen.SetUpCommand.Execute(null);
     }
 
@@ -117,7 +130,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         SecurityScreen = null;
     }
 
-    private async Task SignOutAsync()
+    internal async Task SignOutAsync()
     {
         await Client.LogoutAsync(_lifetimeToken);
         await DisposeAsync();
@@ -129,9 +142,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     /// <summary>The current user's presence and status text.</summary>
     public OwnPresenceViewModel Presence { get; }
 
-    internal MatrixClient Client => Session.Client;
-
-    internal IChatSession Session { get; }
+    internal MatrixClient Client { get; }
 
     /// <summary>Canceled when the chat closes.</summary>
     internal CancellationToken Lifetime => _lifetimeToken;
@@ -1136,7 +1147,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
 
     private async Task WarnIfLastVerifiedDeviceAsync(QuestionViewModel question)
     {
-        if (_security != DeviceSecurity.Verified)
+        if (_security is not (EncryptionState.Operational or EncryptionState.NoStore))
             return;
         try
         {
@@ -1195,8 +1206,10 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     {
         try
         {
-            await Session.AcceptUserEncryptionChangeAsync(user.UserId, _lifetimeToken);
-            ApplyUserEncryption(user.UserId, GetUserEncryption(user) ?? new ChatUserEncryption(IsVerified: false));
+            if (Client.GetKnownUser(user.MatrixId) is not { } known)
+                return;
+            await known.AcceptEncryptionChangeAsync(Lifetime);
+            ApplyUserEncryption(known);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -1242,160 +1255,21 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         AskToReviewEncryptionNotice(next, null, continueRoom: room);
     }
 
-    private void ApplyUserEncryption(string userId, ChatUserEncryption encryption)
+    private void ApplyUserEncryption(Models.User user)
     {
+        var userId = user.UserId.Full;
+        var encryption = ChatUserEncryption.From(user);
         foreach (var member in Members.Where(m => m.User.UserId == userId))
             member.Encryption = encryption;
         if (_standaloneUserCard?.TryGetTarget(out var card) == true && card.User.UserId == userId)
             card.Encryption = encryption;
-        Models.UserId.TryParse(userId, out var id);
         foreach (var room in _roomsById.Values)
         {
-            if (room.IsEncrypted && id != null && room.Model.Users.ContainsKey(id))
+            if (room.IsEncrypted && room.Model.Users.ContainsKey(user.UserId))
                 room.RefreshMembers();
             room.Timeline.Messages.ApplyUserEncryption(userId, encryption);
             if (room.DirectPartner?.UserId == userId)
                 room.RefreshDirectPartnerVerification();
-        }
-    }
-
-    /// <summary>Reads session events until the session ends. Runs on the UI thread.</summary>
-    public async Task RunAsync()
-    {
-        using var clock = new PeriodicTimer(TimeSpan.FromMinutes(1));
-        _ = RefreshTimesAsync(clock);
-        try
-        {
-            await foreach (var chatEvent in Session.ReadEventsAsync(_lifetimeToken))
-                Apply(chatEvent);
-        }
-        catch (OperationCanceledException) when (_lifetimeToken.IsCancellationRequested)
-        {
-        }
-    }
-
-    public void Apply(ChatEvent chatEvent)
-    {
-        switch (chatEvent)
-        {
-            case RoomJoined joined:
-                AddRoom(joined.Room, joined.LatestMessage);
-                OnRoomJoined(joined.Room.RoomId.Full);
-                break;
-            case InviteReceived(var invite):
-                AskAboutInvite(invite);
-                break;
-            case JoinRequestReceived(var request):
-                AskAboutJoinRequest(request);
-                break;
-            case KnockedRoomsChanged:
-                RefreshKnockedRooms();
-                break;
-            case DeviceVerificationRequested requested:
-                AskAboutDeviceVerification(requested.Request);
-                break;
-            case UserVerificationRequested userRequested:
-                OfferUserVerification(userRequested.Request);
-                break;
-            case RoomUpdated updated:
-                if (_roomsById.TryGetValue(updated.Room.RoomId.Full, out var updatedRoom))
-                    RefreshRoom(updatedRoom, updated.Change);
-                if (updated.Change == RoomChange.PowerLevels && RoomSettings?.Room.Model == updated.Room)
-                    RoomSettings.RefreshPowerLevels();
-                break;
-            case RoomLeft left when _roomsById.TryGetValue(left.RoomId, out var room):
-                RemoveRoom(room);
-                if (left.Removal is { } removal)
-                    ReportIssue(DescribeRemoval(room.Name, removal));
-                break;
-            case RoomLeft left when _spacesById.TryGetValue(left.RoomId, out var space):
-                if (left.Removal is { } spaceRemoval)
-                    ReportIssue(DescribeRemoval(space.Name, spaceRemoval));
-                break;
-            case IgnoredUsersChanged:
-                OnIgnoredUsersChanged();
-                break;
-            case NotificationSettingsChanged:
-                OnNotificationSettingsChanged();
-                break;
-            case InvitesBlockedChanged:
-                AccountSettings?.RefreshInvitesBlocked();
-                break;
-            case SpacesChanged changed:
-                ApplySpaces(changed.Spaces);
-                break;
-            case MessageReceived received when _roomsById.TryGetValue(received.Message.Room.RoomId.Full, out var room):
-                AddMessage(room, received.Message);
-                break;
-            case MessagesSkipped skipped when _roomsById.TryGetValue(skipped.RoomId, out var room):
-                room.ReloadMessages();
-                RefreshSidebar();
-                break;
-            case ConnectionChanged { State: ConnectionState.Locked } locked:
-                ConnectionState = locked.State;
-                ConnectionDetail = locked.Detail;
-                // Nothing in the chat works anymore; the sign-in screen tells why and lets the user try again later.
-                _ = ReturnToLoginAsync();
-                break;
-            case ConnectionChanged changed:
-                ConnectionState = changed.State;
-                ConnectionDetail = changed.Detail;
-                if (changed.State == ConnectionState.Online && !_isInitialSyncDone)
-                {
-                    _isInitialSyncDone = true;
-                    SelectedConversation ??= (RoomIdToOpenAtStart is { } roomId ? _roomsById.GetValueOrDefault(roomId) : null)
-                        ?? Rooms.FirstOrDefault();
-                }
-                break;
-            case MessageUpdated { Message: { } message } updated when _roomsById.TryGetValue(updated.RoomId, out var room):
-                room.ApplyMessageUpdate(message);
-                break;
-            case MessageUpdated updated when _roomsById.TryGetValue(updated.RoomId, out var room) &&
-                                             room.Timeline.Messages.Find(updated.EventId) is { } target:
-                _ = ReloadMessageAsync(room, target, reactionsOnly: false);
-                break;
-            case ReactionsChanged changed when _roomsById.TryGetValue(changed.RoomId, out var room) &&
-                                                room.Timeline.Messages.Find(changed.TargetEventId) is { } target:
-                if (changed.Reactions is { } reactions)
-                    target.SetReactions(reactions, CurrentUser.UserId);
-                else
-                    _ = ReloadMessageAsync(room, target, reactionsOnly: true);
-                break;
-            case TypingChanged typing when _roomsById.TryGetValue(typing.RoomId, out var room):
-                room.TypingText = FormatTyping(typing.Users);
-                break;
-            case ReceiptReceived receipt when _roomsById.TryGetValue(receipt.RoomId, out var room):
-                room.Timeline.Messages.ApplyReceipt(receipt.EventId, receipt.User, receipt.ThreadRootId);
-                break;
-            case UserEncryptionChanged changed:
-                ApplyUserEncryption(changed.UserId, changed.Encryption);
-                break;
-            case IssueReported issue:
-                ReportIssue(issue.Message, issue.RoomId is { } issueRoomId ? _roomsById.GetValueOrDefault(issueRoomId) : null);
-                break;
-            case DeviceSecurityChanged changed:
-                KeyBackupState = changed.KeyBackupState;
-                AccountSettings?.Devices.RefreshKeyBackupState();
-                if (_security != changed.Security)
-                {
-                    var notice = changed.Security == DeviceSecurity.IdentityChanged
-                        ? null
-                        : _security == DeviceSecurity.EncryptionNotSetUp
-                            ? "Encryption was set up for your account in another app."
-                            : "Your encryption was reset in another app.";
-                    _security = changed.Security;
-                    ShowSecurityScreen(notice);
-                }
-                break;
-            case PresenceChanged changed:
-                if (changed.UserId == CurrentUser.UserId)
-                    Presence.ApplyReported(changed.Presence);
-                foreach (var member in Members.Where(m => m.User.UserId == changed.UserId))
-                    member.Presence = changed.Presence;
-                break;
-            case ProfileChanged:
-                OnPropertyChanged(nameof(CurrentUser));
-                break;
         }
     }
 
@@ -1471,7 +1345,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             RefreshSidebar();
     }
 
-    private void ApplySpaces(IReadOnlyList<ChatSpaceInfo> spaces)
+    internal void ApplySpaces(IReadOnlyList<ChatSpaceInfo> spaces)
     {
         AllSpaces = spaces;
         _spacesById = spaces.ToDictionary(space => space.SpaceId, StringComparer.Ordinal);
@@ -1913,7 +1787,12 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         ManageRooms?.Dispose();
         LeaveSpace?.Dispose();
         await _lifetime.CancelAsync();
-        await Session.DisposeAsync();
+        if (SecurityScreen is { } screen)
+        {
+            screen.CancelReset();
+            await screen.StopEmojiVerificationAsync();
+        }
+        await Client.DisposeAsync();
         Media.Dispose();
         _lifetime.Dispose();
     }
@@ -1954,7 +1833,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             _ = RefreshServerNoticesAsync(room);
     }
 
-    private void AddRoom(Models.Room model, Models.Message? latestMessage)
+    internal RoomViewModel AddRoom(Models.Room model, Models.Message? latestMessage)
     {
         if (!_roomsById.TryGetValue(model.RoomId.Full, out var room))
         {
@@ -1972,6 +1851,9 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         RefreshSidebar();
         if (room.IsServerNoticeRoom && room.PinnedMessageIds.Count > 0)
             _ = RefreshServerNoticesAsync(room);
+        ApplyReceipts(room);
+        OnRoomJoined(room.RoomId);
+        return room;
     }
 
     private void RemoveRoom(RoomViewModel room)

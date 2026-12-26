@@ -69,7 +69,7 @@ public class MentionTests
     [Test]
     public async Task Typing_After_An_At_Sign_Suggests_Matching_Members()
     {
-        await using var chat = Chat(new TestChatSession());
+        await using var chat = Chat(new DesktopTestContext());
         var room = chat.Rooms.Single();
 
         room.Draft = "hi @";
@@ -95,7 +95,7 @@ public class MentionTests
     [Test]
     public async Task Escape_Hides_The_Suggestions_Until_The_Next_Mention()
     {
-        await using var chat = Chat(new TestChatSession());
+        await using var chat = Chat(new DesktopTestContext());
         var room = chat.Rooms.Single();
         room.Draft = "@s";
         await room.UpdateMentionSuggestionsAsync(2);
@@ -113,7 +113,7 @@ public class MentionTests
     [Test]
     public async Task Sending_Passes_The_Mentions_And_Shows_Them_Right_Away()
     {
-        var session = new TestChatSession();
+        using var session = new DesktopTestContext();
         await using var chat = Chat(session);
         var room = chat.Rooms.Single();
         room.Draft = "@si";
@@ -135,9 +135,9 @@ public class MentionTests
         await Assert.That(room.DraftMentions).IsEmpty();
     }
 
-    private static ChatViewModel Chat(TestChatSession session)
+    private static ChatViewModel Chat(DesktopTestContext session)
     {
-        var chat = new ChatViewModel(session, _ => { });
+        var chat = new ChatViewModel(session.Client, _ => { });
         chat.Receive(Room with { Members = [Me, Sikk, Sidus, Carol] }, chat.Message(Room, "$hi", Sikk, "Hi", Noon));
         return chat;
     }

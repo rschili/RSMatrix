@@ -52,8 +52,8 @@ public class MediaLoaderTests
     [Arguments(false)]
     public async Task SentImage_ShowsTheServersCopy_OnceItArrives(bool echoBeforeTheSendReturns)
     {
-        var session = new TestChatSession();
-        await using var chat = new ChatViewModel(session, _ => { });
+        using var session = new DesktopTestContext();
+        await using var chat = new ChatViewModel(session.Client, _ => { });
         chat.Receive(Room, chat.Message(Room, "$alice", new ChatUser("@alice:example.org", "Alice"), "Hi", DateTimeOffset.Now));
         var room = chat.Rooms.Single();
         session.RespondOnce("/upload", new { content_uri = ServerUri });
@@ -72,7 +72,7 @@ public class MediaLoaderTests
 
         if (echoBeforeTheSendReturns)
             chat.Receive(Room, echo);
-        response.SetResult(TestChatSession.Json(new { event_id = "$cat" }));
+        response.SetResult(DesktopTestContext.Json(new { event_id = "$cat" }));
         await sending;
         if (!echoBeforeTheSendReturns)
             chat.Receive(Room, echo);

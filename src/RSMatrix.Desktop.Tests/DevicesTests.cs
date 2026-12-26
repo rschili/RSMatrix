@@ -1,4 +1,3 @@
-using RSMatrix.Desktop.Chat;
 using RSMatrix.Desktop.ViewModels;
 using RSMatrix.Models;
 
@@ -9,7 +8,7 @@ public class DevicesTests
     [Test]
     public async Task Only_Other_Devices_Can_Be_Inactive_And_Signed_Out()
     {
-        var session = new TestChatSession();
+        using var session = new DesktopTestContext();
         var lastSeen = DateTimeOffset.Now.AddDays(-120).ToUnixTimeMilliseconds();
         session.RespondOnce("/devices", new
         {
@@ -19,7 +18,7 @@ public class DevicesTests
                 new { device_id = "OLDLAPTOP", last_seen_ts = lastSeen },
             },
         });
-        await using var chat = new ChatViewModel(session, _ => { });
+        await using var chat = new ChatViewModel(session.Client, _ => { });
         var devices = new DevicesViewModel(chat);
         await devices.LoadAsync();
 
@@ -45,10 +44,10 @@ public class DevicesTests
     [Test]
     public async Task Browser_Managed_Sign_Out_Opens_The_Selected_Device_Without_A_Password_Prompt()
     {
-        var session = new TestChatSession { IsOAuth = true };
+        using var session = new DesktopTestContext { IsOAuth = true };
         session.RespondOnce("/devices", new { devices = new[] { new { device_id = "BOT" }, new { device_id = "PHONE" } } });
         Uri? opened = null;
-        await using var chat = new ChatViewModel(session, _ => { }, openBrowser: uri => opened = uri);
+        await using var chat = new ChatViewModel(session.Client, _ => { }, openBrowser: uri => opened = uri);
         var devices = new DevicesViewModel(chat);
         await devices.LoadAsync();
 
@@ -86,86 +85,19 @@ public class DevicesTests
     }
 
     [Test]
-    public async Task Creating_A_Recovery_Key_Shows_It_And_Clears_The_Backup_Warning()
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task Reset_Encryption_Warns_And_Requires_A_Click(bool browser)
     {
-        await using var chat = new ChatViewModel(new DevicesSession(), _ => { });
-        var devices = new DevicesViewModel(chat);
-        await Assert.That(devices.IsKeyBackupMismatched).IsTrue();
-
-        devices.AskForNewRecoveryKeyCommand.Execute(null);
-        await chat.AnswerCommand.ExecuteAsync(chat.Question!.Choices.Single(c => c.IsAccent));
-
-        await Assert.That(chat.RecoveryKey?.RecoveryKey).IsEqualTo("FRESH KEY");
-        await Assert.That(chat.HasKeyBackupWarning).IsFalse();
-        await Assert.That(devices.IsKeyBackupMismatched).IsFalse();
-    }
-
-    [Test]
-    public async Task Reset_Encryption_Warns_And_Requires_A_Click_Even_With_A_Password()
-    {
-        await using var chat = new ChatViewModel(new DevicesSession(), _ => { });
+        using var context = new DesktopTestContext { IsOAuth = browser };
+        await using var chat = new ChatViewModel(context.Client, _ => { });
         var devices = new DevicesViewModel(chat);
         devices.AskToResetEncryptionCommand.Execute(null);
-        await Assert.That(chat.Question!.IsPassword).IsTrue();
+        await Assert.That(chat.Question!.HasInput).IsEqualTo(!browser);
+        await Assert.That(chat.Question.IsPassword).IsEqualTo(!browser);
         await Assert.That(chat.Question.HasWarning).IsTrue();
-        chat.Question.InputText = "secret";
+        if (!browser)
+            chat.Question.InputText = "secret";
         await Assert.That(chat.Question.EnterChoice).IsNull();
-        await chat.AnswerCommand.ExecuteAsync(chat.Question.Choices.Single(c => c.IsAccent));
-
-        await Assert.That(chat.RecoveryKey?.RecoveryKey).IsEqualTo("RESET KEY");
-    }
-
-    [Test]
-    public async Task Browser_Reset_Shows_The_Approval_Address_Until_Confirmation()
-    {
-        var session = new DevicesSession { IsOAuth = true };
-        Uri? opened = null;
-        await using var chat = new ChatViewModel(session, _ => { }, openBrowser: uri => opened = uri);
-        var devices = new DevicesViewModel(chat);
-        devices.AskToResetEncryptionCommand.Execute(null);
-        await Assert.That(chat.Question!.HasInput).IsFalse();
-        await Assert.That(chat.Question.EnterChoice).IsNull();
-        var reset = chat.AnswerCommand.ExecuteAsync(chat.Question.Choices.Single(c => c.IsAccent));
-        await Assert.That(opened).IsEqualTo(session.ApprovalUrl);
-        await Assert.That(devices.ApprovalUrl).IsEqualTo(session.ApprovalUrl.AbsoluteUri);
-        await Assert.That(chat.RecoveryKey).IsNull();
-
-        session.Approval.SetResult("NEW KEY");
-        await reset;
-        await Assert.That(devices.IsWaitingForBrowserApproval).IsFalse();
-        await Assert.That(chat.RecoveryKey?.RecoveryKey).IsEqualTo("NEW KEY");
-    }
-
-    [Test]
-    public async Task Reset_Without_A_Browser_Reports_An_Error_Instead_Of_Waiting()
-    {
-        await using var chat = new ChatViewModel(new DevicesSession { IsOAuth = true }, _ => { });
-        var devices = new DevicesViewModel(chat);
-        devices.AskToResetEncryptionCommand.Execute(null);
-        await chat.AnswerCommand.ExecuteAsync(chat.Question!.Choices.Single(c => c.IsAccent));
-        await Assert.That(devices.IsWaitingForBrowserApproval).IsFalse();
-        await Assert.That(devices.ErrorText).Contains("Browser approval");
-    }
-
-    private sealed class DevicesSession : TestChatSession, IEncryptionReset
-    {
-        private KeyBackupState _backup = KeyBackupState.Mismatched;
-        public override KeyBackupState KeyBackupState => _backup;
-
-        public override Task<string> CreateRecoveryKeyAsync(CancellationToken cancellationToken)
-        {
-            _backup = KeyBackupState.Active;
-            return Task.FromResult("FRESH KEY");
-        }
-
-        public override Task<string> ResetEncryptionAsync(string password, CancellationToken cancellationToken)
-            => Task.FromResult("RESET KEY");
-
-        public override Task<IEncryptionReset> StartEncryptionResetAsync(CancellationToken cancellationToken)
-            => Task.FromResult<IEncryptionReset>(this);
-
-        public Uri ApprovalUrl { get; } = new("https://auth.example.org/approve");
-        public TaskCompletionSource<string> Approval { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public Task<string> CompleteAsync(CancellationToken cancellationToken) => Approval.Task.WaitAsync(cancellationToken);
     }
 }

@@ -20,6 +20,9 @@ public sealed class RoomTimelineTests : IDisposable
 
     public void Dispose() => _context.Dispose();
 
+    private ReadReceipt Receipt(string eventId, ChatUser user)
+        => new(TestRoomExtensions.ToRoomUser(_context.Room(RoomId), user), eventId, Noon);
+
     [Test]
     public async Task Messages_From_The_Same_Sender_Are_Grouped_Within_Five_Minutes()
     {
@@ -149,7 +152,7 @@ public sealed class RoomTimelineTests : IDisposable
         var timeline = CreateTimeline();
         timeline.Append(Message("$2", Alice, Noon));
         timeline.Messages.AddReaction("$1", "👍", Bob);
-        timeline.Messages.ApplyReceipt("$1", Bob);
+        timeline.Messages.ApplyReceipt(Receipt("$1", Bob));
 
         var room = _context.Room(RoomId);
         var older = Message("$1", Bob, Noon.AddMinutes(-10),
@@ -170,9 +173,9 @@ public sealed class RoomTimelineTests : IDisposable
         timeline.Append(first);
         timeline.Append(second);
 
-        timeline.Messages.ApplyReceipt("$1", Bob);
-        timeline.Messages.ApplyReceipt("$1", Carol);
-        timeline.Messages.ApplyReceipt("$2", Bob);
+        timeline.Messages.ApplyReceipt(Receipt("$1", Bob));
+        timeline.Messages.ApplyReceipt(Receipt("$1", Carol));
+        timeline.Messages.ApplyReceipt(Receipt("$2", Bob));
 
         await Assert.That(first.ReadBy).IsEquivalentTo([Carol]);
         await Assert.That(second.ReadBy).IsEquivalentTo([Bob]);
@@ -180,7 +183,7 @@ public sealed class RoomTimelineTests : IDisposable
 
         // The same receipt again leaves the avatars alone.
         var readers = second.ReadBy;
-        timeline.Messages.ApplyReceipt("$2", Bob);
+        timeline.Messages.ApplyReceipt(Receipt("$2", Bob));
         await Assert.That(second.ReadBy).IsSameReferenceAs(readers);
     }
 
@@ -191,7 +194,7 @@ public sealed class RoomTimelineTests : IDisposable
         var message = Message("$1", Alice, Noon);
         timeline.Append(message);
 
-        timeline.Messages.ApplyReceipt("$1", Me);
+        timeline.Messages.ApplyReceipt(Receipt("$1", Me));
 
         await Assert.That(message.HasReaders).IsFalse();
     }
@@ -202,7 +205,7 @@ public sealed class RoomTimelineTests : IDisposable
         var timeline = CreateTimeline();
         var read = Message("$1", Alice, Noon);
         timeline.Append(read);
-        timeline.Messages.ApplyReceipt("$1", new ChatUser(Bob.UserId, "bob"));
+        timeline.Messages.ApplyReceipt(Receipt("$1", new ChatUser(Bob.UserId, "bob")));
 
         var bobWithPicture = Bob with { AvatarUrl = "mxc://example.org/bob" };
         timeline.Append(Message("$0", bobWithPicture, Noon.AddMinutes(-5)));
@@ -218,7 +221,7 @@ public sealed class RoomTimelineTests : IDisposable
         timeline.Append(message);
 
         foreach (var reader in new[] { Bob, Carol, Dave, Erin })
-            timeline.Messages.ApplyReceipt("$1", reader);
+            timeline.Messages.ApplyReceipt(Receipt("$1", reader));
 
         await Assert.That(message.ReaderAvatars.Count).IsEqualTo(3);
         await Assert.That(message.ReaderOverflowText).IsEqualTo("+1");
@@ -303,9 +306,9 @@ public sealed class RoomTimelineTests : IDisposable
     [Test]
     public async Task Sticker_Cannot_Be_Edited_And_Uses_Description_For_Preview()
     {
-        var withText = new MessageViewModel(_context.BuildMessage(RoomId, "$s1", Me, "Cat waving", Noon, MessageKind.Sticker,
+        var withText = new MessageViewModel(_context.Client.BuildMessage(RoomId, "$s1", Me, "Cat waving", Noon, MessageKind.Sticker,
             attachment: Attachment.FromSticker(_context.Client, new StickerContent { Body = "Cat waving", Url = "mxc://example.org/s1" })), Me.UserId);
-        var withoutText = new MessageViewModel(_context.BuildMessage(RoomId, "$s2", Me, "", Noon, MessageKind.Sticker,
+        var withoutText = new MessageViewModel(_context.Client.BuildMessage(RoomId, "$s2", Me, "", Noon, MessageKind.Sticker,
             attachment: Attachment.FromSticker(_context.Client, new StickerContent { Body = "", Url = "mxc://example.org/s2" })), Me.UserId);
 
         await Assert.That(withText.CanEdit).IsFalse();
@@ -318,9 +321,9 @@ public sealed class RoomTimelineTests : IDisposable
 
     private Message SdkMessage(string eventId, ChatUser sender, DateTimeOffset timestamp, string body,
         bool isEdited = false, bool isDeleted = false)
-        => _context.BuildMessage(RoomId, eventId, sender, body, timestamp, isEdited: isEdited, isDeleted: isDeleted);
+        => _context.Client.BuildMessage(RoomId, eventId, sender, body, timestamp, isEdited: isEdited, isDeleted: isDeleted);
 
     private MessageViewModel Message(string eventId, ChatUser sender, DateTimeOffset timestamp, string? replyTo = null,
         IReadOnlyList<Reaction>? reactions = null)
-        => new(_context.BuildMessage(RoomId, eventId, sender, "text", timestamp, replyToEventId: replyTo, reactions: reactions), Me.UserId);
+        => new(_context.Client.BuildMessage(RoomId, eventId, sender, "text", timestamp, replyToEventId: replyTo, reactions: reactions), Me.UserId);
 }

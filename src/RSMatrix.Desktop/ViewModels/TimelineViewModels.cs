@@ -575,18 +575,21 @@ public sealed class RoomMessages(string currentUserId)
     }
 
     /// <summary>Moves the user's avatar to the message they read last in the main timeline or a thread. The current user's receipts are not shown.</summary>
-    public void ApplyReceipt(string eventId, ChatUser user, string? threadRootId = null)
+    public void ApplyReceipt(ReadReceipt receipt, string? threadRootId = null)
     {
-        if (user.UserId == currentUserId)
+        var eventId = receipt.MessageId;
+        var userId = receipt.User.User.UserId.Full;
+        if (userId == currentUserId)
             return;
-        var key = (user.UserId, threadRootId ?? "");
+        var key = (userId, threadRootId ?? "");
         if (_receiptsByUserAndThread.TryGetValue(key, out var previous))
         {
             if (previous.EventId == eventId)
                 return;
             if (_messagesByEventId.TryGetValue(previous.EventId, out var previousMessage))
-                previousMessage.RemoveReader(user.UserId);
+                previousMessage.RemoveReader(userId);
         }
+        var user = ChatUser.From(receipt.User);
         _receiptsByUserAndThread[key] = (eventId, user);
         if (_messagesByEventId.TryGetValue(eventId, out var message))
             message.AddReader(user);

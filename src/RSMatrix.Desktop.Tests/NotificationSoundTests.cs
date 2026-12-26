@@ -18,7 +18,7 @@ public class NotificationSoundTests
     [Test]
     public async Task By_Default_Direct_Chats_And_Mentions_Sound_Other_Room_Messages_Not()
     {
-        await using var chat = CreateChat(new TestChatSession());
+        await using var chat = CreateChat(new DesktopTestContext());
 
         Receive(chat, Lounge, "$1");
         await Assert.That(_sounds).IsEqualTo(0);
@@ -31,7 +31,7 @@ public class NotificationSoundTests
     [Test]
     public async Task Room_Modes_Decide()
     {
-        await using var chat = CreateChat(new TestChatSession());
+        await using var chat = CreateChat(new DesktopTestContext());
 
         chat.UpdateRoom(Lounge with { NotificationMode = RoomNotificationMode.AllMessages });
         Receive(chat, Lounge, "$1");
@@ -55,7 +55,7 @@ public class NotificationSoundTests
     [Test]
     public async Task Nothing_Sounds_For_The_Open_Room_While_The_Window_Has_Focus()
     {
-        await using var chat = CreateChat(new TestChatSession());
+        await using var chat = CreateChat(new DesktopTestContext());
         var alice = chat.Rooms.Single(r => r.RoomId == AliceChat.RoomId);
         chat.SelectedConversation = alice;
 
@@ -76,7 +76,7 @@ public class NotificationSoundTests
     [Test]
     public async Task Bot_Messages_Sound_Only_When_The_Account_Says_So()
     {
-        var session = new TestChatSession();
+        using var session = new DesktopTestContext();
         await using var chat = CreateChat(session);
 
         Receive(chat, AliceChat, "$1", kind: Models.MessageKind.Notice);
@@ -90,7 +90,7 @@ public class NotificationSoundTests
     [Test]
     public async Task Nothing_Sounds_With_Notifications_Or_The_Sound_Off()
     {
-        var session = new TestChatSession();
+        using var session = new DesktopTestContext();
         await using var chat = CreateChat(session);
 
         chat.PlaySound = false;
@@ -105,7 +105,7 @@ public class NotificationSoundTests
     [Test]
     public async Task A_Burst_Sounds_Once_A_Second()
     {
-        await using var chat = CreateChat(new TestChatSession());
+        await using var chat = CreateChat(new DesktopTestContext());
 
         chat.Receive(AliceChat, Message(chat, AliceChat, "$1"));
         _now += TimeSpan.FromMilliseconds(900);
@@ -119,12 +119,12 @@ public class NotificationSoundTests
     [Test]
     public async Task Messages_Of_The_First_Sync_And_Own_Messages_Stay_Silent()
     {
-        var chat = new ChatViewModel(new TestChatSession(), _ => { }, getNow: () => _now, playNotificationSound: () => _sounds++);
+        var chat = new ChatViewModel(new DesktopTestContext().Client, _ => { }, getNow: () => _now, playNotificationSound: () => _sounds++);
         await using var _ = chat;
         chat.Join(AliceChat);
 
         Receive(chat, AliceChat, "$1");
-        chat.Apply(new ConnectionChanged(ConnectionState.Online, null));
+        chat.SetConnection(ConnectionState.Online);
         chat.Receive(AliceChat, chat.Message(AliceChat, "$2", chat.CurrentUser, "hi", _now));
 
         await Assert.That(_sounds).IsEqualTo(0);
@@ -133,7 +133,7 @@ public class NotificationSoundTests
     [Test]
     public async Task Muted_Users_Stay_Silent_In_Sound_And_Window_Title()
     {
-        var session = new TestChatSession();
+        using var session = new DesktopTestContext();
         await using var chat = CreateChat(session);
         chat.IsWindowActive = false;
 
@@ -153,7 +153,7 @@ public class NotificationSoundTests
     [Test]
     public async Task Filtered_Messages_Stay_Silent_Unless_Filters_Are_Off()
     {
-        await using var chat = CreateChat(new TestChatSession());
+        await using var chat = CreateChat(new DesktopTestContext());
         chat.IsWindowActive = false;
         chat.ApplyMessageFilters(new MessageFilterSettings { Mode = MessageFilterMode.Collapse, Rules = [new("🟩")] });
 
@@ -175,12 +175,12 @@ public class NotificationSoundTests
         await Assert.That(chat.HasMessagesWhileAway).IsTrue();
     }
 
-    private ChatViewModel CreateChat(TestChatSession session)
+    private ChatViewModel CreateChat(DesktopTestContext session)
     {
-        var chat = new ChatViewModel(session, _ => { }, getNow: () => _now, playNotificationSound: () => _sounds++);
+        var chat = new ChatViewModel(session.Client, _ => { }, getNow: () => _now, playNotificationSound: () => _sounds++);
         chat.Join(Lounge);
         chat.Join(AliceChat);
-        chat.Apply(new ConnectionChanged(ConnectionState.Online, null));
+        chat.SetConnection(ConnectionState.Online);
         chat.SelectedConversation = null;
         return chat;
     }

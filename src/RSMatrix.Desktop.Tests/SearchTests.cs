@@ -1,6 +1,6 @@
 using RSMatrix.Desktop.Controls;
 using RSMatrix.Desktop.ViewModels;
-using static RSMatrix.Desktop.Tests.TestChatSession;
+using static RSMatrix.Desktop.Tests.DesktopTestContext;
 
 namespace RSMatrix.Desktop.Tests;
 
@@ -53,7 +53,7 @@ public class SearchTests
     [Test]
     public async Task SearchShowsTheEstimateAndAppendsTheNextPageInOrder()
     {
-        var session = new TestChatSession();
+        using var session = new DesktopTestContext();
         session.RespondOnce("/search", SearchPage("$first", count: 5, nextBatch: "page-2"));
         session.RespondOnce("/search", SearchPage("$second"));
         await using var chat = CreateChat(session);
@@ -74,7 +74,7 @@ public class SearchTests
     [Test]
     public async Task SwitchingRoomsClearsResultsKeepsTheQueryAndClosesForEncryptedRooms()
     {
-        var session = new TestChatSession();
+        using var session = new DesktopTestContext();
         session.RespondOnce("/search", SearchPage("$one"));
         await using var chat = CreateChat(session, OtherRoom, EncryptedRoom);
         chat.Search.Query = "one";
@@ -94,7 +94,7 @@ public class SearchTests
     [Test]
     public async Task OpeningAThreadReplyJumpsToItsThreadRoot()
     {
-        var session = new TestChatSession();
+        using var session = new DesktopTestContext();
         session.RespondOnce("/search", SearchPage("$reply", threadRootId: "$root"));
         session.RespondOnce("/context/$root", new { @event = TextEvent("$root", "Root") });
         await using var chat = CreateChat(session);
@@ -109,7 +109,7 @@ public class SearchTests
     [Test]
     public async Task SearchThatCompletesAfterSwitchingRoomsDoesNotShowStaleResults()
     {
-        var session = new TestChatSession();
+        using var session = new DesktopTestContext();
         var pending = session.DelayResponse("/search");
         await using var chat = CreateChat(session, OtherRoom);
         chat.Search.Query = "stale";
@@ -124,9 +124,9 @@ public class SearchTests
         await Assert.That(chat.Search.SummaryText).IsNull();
     }
 
-    private static ChatViewModel CreateChat(TestChatSession session, params TestRoom[] otherRooms)
+    private static ChatViewModel CreateChat(DesktopTestContext session, params TestRoom[] otherRooms)
     {
-        var chat = new ChatViewModel(session, _ => { }, getNow: () => Noon);
+        var chat = new ChatViewModel(session.Client, _ => { }, getNow: () => Noon);
         chat.Join(Room);
         chat.SelectedConversation = chat.Rooms.Single();
         foreach (var room in otherRooms)

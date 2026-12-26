@@ -28,8 +28,8 @@ public class RoomManagementTests
     [Test]
     public async Task CreateRoomDialog_ValidatesInputAndOpensPublicRoomOnceJoined()
     {
-        var session = new TestChatSession();
-        await using var chat = new ChatViewModel(session, _ => { });
+        using var session = new DesktopTestContext();
+        await using var chat = new ChatViewModel(session.Client, _ => { });
 
         chat.OpenCreateRoomDialog();
         var dialog = chat.CreateRoom!;
@@ -68,8 +68,8 @@ public class RoomManagementTests
     [Test]
     public async Task CreateRoomDialog_SwitchingToPrivateAfterAddressConflictIgnoresPublicOptions()
     {
-        var session = new TestChatSession();
-        await using var chat = new ChatViewModel(session, _ => { });
+        using var session = new DesktopTestContext();
+        await using var chat = new ChatViewModel(session.Client, _ => { });
 
         chat.OpenCreateRoomDialog();
         var dialog = chat.CreateRoom!;
@@ -105,8 +105,8 @@ public class RoomManagementTests
     [Test]
     public async Task RoomSettings_GeneralPage_SavesNameTopicAndPicture()
     {
-        var session = new TestChatSession();
-        await using var chat = new ChatViewModel(session, _ => { });
+        using var session = new DesktopTestContext();
+        await using var chat = new ChatViewModel(session.Client, _ => { });
         chat.Join(General);
 
         chat.OpenRoomSettings(chat.Rooms.Single());
@@ -129,7 +129,7 @@ public class RoomManagementTests
         await Assert.That(model.AvatarUrl).IsEqualTo("mxc://example.org/new");
         await Assert.That(settings.NewPicture).IsNull();
 
-        chat.Apply(new RoomUpdated(model, Models.RoomChange.Avatar));
+        chat.Apply(new Models.RoomChanged(model, Models.RoomChange.Avatar));
         settings.RemovePictureCommand.Execute(null);
         await Assert.That(settings.HasRoomPicture).IsFalse();
         await Assert.That(settings.SaveGeneralCommand.CanExecute(null)).IsTrue();
@@ -140,8 +140,8 @@ public class RoomManagementTests
     [Test]
     public async Task RoomSettings_GeneralPage_RespectsPermissions()
     {
-        var session = new TestChatSession();
-        await using var chat = new ChatViewModel(session, _ => { });
+        using var session = new DesktopTestContext();
+        await using var chat = new ChatViewModel(session.Client, _ => { });
         chat.Join(General with
         {
             RestrictedEvents = ["m.room.name", "m.room.topic", "m.room.avatar", "m.room.tombstone"],
@@ -159,8 +159,8 @@ public class RoomManagementTests
     [Test]
     public async Task RoomSettings_UpgradeRoom_Confirms_Upgrades_AndOpensReplacement()
     {
-        var session = new TestChatSession { Capabilities = new() { RoomVersions = new() { Default = "11", Available = [] } } };
-        await using var chat = new ChatViewModel(session, _ => { });
+        using var session = new DesktopTestContext { Capabilities = new() { RoomVersions = new() { Default = "11", Available = [] } } };
+        await using var chat = new ChatViewModel(session.Client, _ => { });
         chat.Join(General);
 
         chat.OpenRoomSettings(chat.Rooms.Single());
@@ -186,9 +186,9 @@ public class RoomManagementTests
     [Test]
     public async Task RoomSettings_AccessPage_LoadsAndTogglesDirectoryVisibility_AndRevertsOnError()
     {
-        var session = new TestChatSession();
+        using var session = new DesktopTestContext();
         session.Context.Send = (_, _) => Task.FromResult(MatrixTestContext.Json("""{"visibility":"public"}"""));
-        await using var chat = new ChatViewModel(session, _ => { });
+        await using var chat = new ChatViewModel(session.Client, _ => { });
         chat.Join(General);
 
         var settings = new RoomSettingsViewModel(chat, chat.Rooms.Single(), () => { });
@@ -208,11 +208,11 @@ public class RoomManagementTests
     [Test]
     public async Task RoomSettings_AddressesPage_LoadsAddsPromotesAndRemovesAliases()
     {
-        var session = new TestChatSession();
+        using var session = new DesktopTestContext();
         session.Context.Send = (request, token) => request.RequestUri!.AbsolutePath.EndsWith("/aliases")
             ? Task.FromResult(MatrixTestContext.Json("""{"aliases":["#general:example.org","#extra:example.org"]}"""))
             : session.EchoStateAsync(request, token);
-        await using var chat = new ChatViewModel(session, _ => { });
+        await using var chat = new ChatViewModel(session.Client, _ => { });
         chat.Join(General);
 
         var settings = new RoomSettingsViewModel(chat, chat.Rooms.Single(), () => { });
@@ -235,7 +235,7 @@ public class RoomManagementTests
         await Assert.That(settings.Room.Model.CanonicalAlias?.Full).IsEqualTo("#team:example.org");
 
         // Removing the current main alias clears canonical alias too.
-        chat.Apply(new RoomUpdated(settings.Room.Model, Models.RoomChange.CanonicalAlias));
+        chat.Apply(new Models.RoomChanged(settings.Room.Model, Models.RoomChange.CanonicalAlias));
         await settings.RemoveAliasAsync("#team:example.org");
         await Assert.That(session.Context.Requests.Any(r => r.Path.EndsWith("/directory/room/%23team%3Aexample.org") && r.Body == "")).IsTrue();
         await Assert.That(settings.Room.Model.CanonicalAlias?.Full).IsNull();
@@ -245,8 +245,8 @@ public class RoomManagementTests
     [Test]
     public async Task EnableEncryption_WarnsOnlyForPublicRooms_AndClosesSearchOnSync()
     {
-        var session = new TestChatSession();
-        await using var chat = new ChatViewModel(session, _ => { });
+        using var session = new DesktopTestContext();
+        await using var chat = new ChatViewModel(session.Client, _ => { });
         var dmInfo = new TestRoom("!dm:example.org", "Alice", IsDirect: true);
         var publicInfo = General with { JoinRule = JoinRule.Public };
         chat.Join(dmInfo);

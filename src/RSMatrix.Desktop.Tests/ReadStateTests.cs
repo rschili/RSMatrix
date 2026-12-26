@@ -1,6 +1,6 @@
 using RSMatrix.Desktop.Chat;
 using RSMatrix.Desktop.ViewModels;
-using static RSMatrix.Desktop.Tests.TestChatSession;
+using static RSMatrix.Desktop.Tests.DesktopTestContext;
 using RoomNotificationMode = RSMatrix.Models.RoomNotificationMode;
 
 namespace RSMatrix.Desktop.Tests;
@@ -64,7 +64,7 @@ public class ReadStateTests
     public async Task An_Open_Thread_Neither_Marks_The_Room_Nor_Counts_Its_Own_Replies()
     {
         await using var chat = CreateChat();
-        chat.Apply(new ConnectionChanged(ConnectionState.Online, null));
+        chat.SetConnection(ConnectionState.Online);
         var lounge = chat.Rooms.Single(r => r.RoomId == Lounge.RoomId);
         chat.Receive(Lounge, Message(chat, Lounge, "$root", "root"));
         var thread = lounge.GetOrCreateThread("$root");
@@ -164,9 +164,9 @@ public class ReadStateTests
     [Test]
     public async Task With_The_Setting_A_Room_Opens_At_Its_First_Unread_Message_And_Stays_Unread_Until_Seen()
     {
-        var session = new TestChatSession();
+        using var session = new DesktopTestContext();
         for (var i = 1; i <= 100; i++)
-            session.CacheMessage(Lounge, $"${i}", $"message {i}");
+            session.Client.CacheMessage(Lounge, $"${i}", $"message {i}");
         await using var chat = CreateChat(session);
         chat.OpenRoomsAtFirstUnread = true;
         var lounge = chat.Rooms.Single(r => r.RoomId == Lounge.RoomId);
@@ -188,9 +188,9 @@ public class ReadStateTests
     [Test]
     public async Task A_First_Unread_Message_Too_Far_Back_Opens_The_Room_At_The_Newest_Message()
     {
-        var session = new TestChatSession();
+        using var session = new DesktopTestContext();
         for (var i = 1; i <= 1000; i++)
-            session.CacheMessage(Lounge, $"${i}", $"message {i}");
+            session.Client.CacheMessage(Lounge, $"${i}", $"message {i}");
         await using var chat = CreateChat(session);
         chat.OpenRoomsAtFirstUnread = true;
         var lounge = chat.Rooms.Single(r => r.RoomId == Lounge.RoomId);
@@ -212,7 +212,7 @@ public class ReadStateTests
     {
         await using var chat = CreateChat();
         chat.PlaySound = false;
-        chat.Apply(new ConnectionChanged(ConnectionState.Online, null));
+        chat.SetConnection(ConnectionState.Online);
         chat.SelectedConversation = chat.Rooms.Single(r => r.RoomId == Lounge.RoomId);
 
         chat.Receive(Lounge, Message(chat, Lounge, "$1", "seen"));
@@ -236,8 +236,8 @@ public class ReadStateTests
     [Test]
     public async Task MarkAsRead_Menu_Clears_Rooms_Threads_And_Spaces_And_Muted_Rooms_Do_Not_Light_Up_Space_Dot()
     {
-        var session = new TestChatSession();
-        await using var chat = new ChatViewModel(session, _ => { }, getNow: () => Noon);
+        using var session = new DesktopTestContext();
+        await using var chat = new ChatViewModel(session.Client, _ => { }, getNow: () => Noon);
         var dm = new TestRoom("!dm:example.org", "Alice", IsDirect: true, NotificationCount: 1, HasUnread: true);
         var muted = new TestRoom("!muted:example.org", "Muted", HasUnread: true)
         {
@@ -247,7 +247,7 @@ public class ReadStateTests
         chat.Join(Builds with { NotificationCount = 1, HasUnread = true });
         chat.Join(muted);
         chat.Join(dm);
-        chat.Apply(new ConnectionChanged(ConnectionState.Online, null));
+        chat.SetConnection(ConnectionState.Online);
         chat.SelectedConversation = chat.Rooms.Single(r => r.RoomId == Lounge.RoomId);
 
         var dmGroup = chat.RoomGroups.Single(g => g.IsDirectMessages);
@@ -280,13 +280,13 @@ public class ReadStateTests
     [Test]
     public async Task Opening_Startup_Room_Holds_MarkAsRead_Until_Async_Unread_Lookup_Places_New_Line()
     {
-        var session = new TestChatSession();
+        using var session = new DesktopTestContext();
         var lookup = session.DelayResponse("/event/$unread");
         var refocus = session.DelayResponse("/event/$unread");
-        await using var chat = new ChatViewModel(session, _ => { }, getNow: () => Noon) { RoomIdToOpenAtStart = Lounge.RoomId };
+        await using var chat = new ChatViewModel(session.Client, _ => { }, getNow: () => Noon) { RoomIdToOpenAtStart = Lounge.RoomId };
         chat.Join(Lounge with { HasUnread = true });
         chat.Receive(Lounge, Message(chat, Lounge, "$unread", "Unread"));
-        chat.Apply(new ConnectionChanged(ConnectionState.Online, null));
+        chat.SetConnection(ConnectionState.Online);
 
         var lounge = chat.Rooms.Single();
         await Assert.That(chat.SelectedConversation).IsEqualTo(lounge);
@@ -309,17 +309,17 @@ public class ReadStateTests
     [Test]
     public async Task Starting_In_Background_Waits_For_Activation_Before_Opening_And_Marking_Read()
     {
-        var session = new TestChatSession();
+        using var session = new DesktopTestContext();
         var history = session.DelayResponse("/messages");
         session.RespondOnce("/event/$unread", TextEvent("$unread", "First unread"));
-        await using var chat = new ChatViewModel(session, _ => { }, getNow: () => Noon)
+        await using var chat = new ChatViewModel(session.Client, _ => { }, getNow: () => Noon)
         {
             IsWindowActive = false,
             OpenRoomsAtFirstUnread = true,
             RoomIdToOpenAtStart = Lounge.RoomId,
         };
         chat.Join(Lounge with { HasUnread = true, NotificationCount = 2 });
-        chat.Apply(new ConnectionChanged(ConnectionState.Online, null));
+        chat.SetConnection(ConnectionState.Online);
 
         var lounge = chat.Rooms.Single();
         await Assert.That(chat.SelectedConversation).IsEqualTo(lounge);
@@ -337,9 +337,9 @@ public class ReadStateTests
         await Assert.That(lounge.Model.ReadState.ReceiptEventId).IsNull();
     }
 
-    private static ChatViewModel CreateChat(TestChatSession? session = null)
+    private static ChatViewModel CreateChat(DesktopTestContext? session = null)
     {
-        var chat = new ChatViewModel(session ?? new TestChatSession(), _ => { }, getNow: () => Noon);
+        var chat = new ChatViewModel((session ?? new DesktopTestContext()).Client, _ => { }, getNow: () => Noon);
         chat.Join(Lounge);
         chat.Join(Builds);
         return chat;
@@ -347,9 +347,8 @@ public class ReadStateTests
 
     private static void Receive(ChatViewModel chat, string id)
     {
-        var session = (TestChatSession)chat.Session;
-        session.CacheMessage(Lounge, id, id);
-        session.Context.Room(Lounge.RoomId).ReadState.Add(id, isOwn: false, isMessage: true, isThreadReply: false);
+        chat.Client.CacheMessage(Lounge, id, id);
+        chat.Client.KnownRooms[Lounge.RoomId].ReadState.Add(id, isOwn: false, isMessage: true, isThreadReply: false);
         chat.Receive(Lounge, Message(chat, Lounge, id, id));
     }
 

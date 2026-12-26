@@ -8,9 +8,9 @@ public class AccountAndServerTests
     [Test]
     public async Task DeactivatingEndsChatAfterConfirmation()
     {
-        var session = new TestChatSession();
+        using var session = new DesktopTestContext();
         var ended = false;
-        await using var chat = new ChatViewModel(session, _ => ended = true);
+        await using var chat = new ChatViewModel(session.Client, _ => ended = true);
         chat.OpenAccountSettingsCommand.Execute(null);
         chat.AccountSettings!.Profile.DeactivateAccountCommand.Execute(null);
         var dialog = chat.DeactivateAccount!;
@@ -69,7 +69,7 @@ public class AccountAndServerTests
     [Test]
     public async Task ServerInfo_LoadsSupportContactsAndPage()
     {
-        var session = new TestChatSession();
+        using var session = new DesktopTestContext();
         session.RespondOnce("/matrix/support", new
         {
             support_page = "https://example.org/help",
@@ -80,7 +80,7 @@ public class AccountAndServerTests
                 new { role = "org.example.ops", matrix_id = "@ops:example.org" },
             },
         });
-        await using var chat = new ChatViewModel(session, _ => { });
+        await using var chat = new ChatViewModel(session.Client, _ => { });
         var info = new ServerInfoViewModel(chat, () => { });
         await Wait.UntilAsync(() => info.HasSupportContacts);
         await Assert.That(info.HasSupport).IsTrue();
@@ -115,8 +115,8 @@ public class AccountAndServerTests
     [Test]
     public async Task AccountSettings_IgnoresOverlappingNotificationAndInviteBlockingSaves()
     {
-        var session = new TestChatSession();
-        await using var chat = new ChatViewModel(session, _ => { });
+        using var session = new DesktopTestContext();
+        await using var chat = new ChatViewModel(session.Client, _ => { });
         chat.OpenAccountSettingsCommand.Execute(null);
         var account = chat.AccountSettings!;
 
@@ -126,7 +126,7 @@ public class AccountAndServerTests
         account.BotMessagesNotify = true;
         await Assert.That(account.BotMessagesNotify).IsFalse();
         session.SetPushRules(new { @override = new[] { new { rule_id = ".m.rule.master", enabled = true } } });
-        notifications.SetResult(TestChatSession.Json(new { }));
+        notifications.SetResult(DesktopTestContext.Json(new { }));
         await Wait.UntilAsync(() => !account.IsSavingNotifications);
         await Assert.That(account.NotificationsEnabled).IsFalse();
 
@@ -134,7 +134,7 @@ public class AccountAndServerTests
         account.InvitesBlocked = true;
         await Assert.That(account.IsSavingInvitesBlocked).IsTrue();
         account.InvitesBlocked = false;
-        invites.SetResult(TestChatSession.Json(new { }));
+        invites.SetResult(DesktopTestContext.Json(new { }));
         await Wait.UntilAsync(() => !account.IsSavingInvitesBlocked);
         await Assert.That(account.InvitesBlocked).IsTrue();
     }

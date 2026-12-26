@@ -8,7 +8,8 @@ public class ProfileTests
     [Test]
     public async Task Saving_A_New_Name_Updates_The_Badge_And_Starts_The_Page_Over()
     {
-        await using var chat = new ChatViewModel(new TestChatSession(), _ => { });
+        using var session = new DesktopTestContext();
+        await using var chat = new ChatViewModel(session.Client, _ => { });
         chat.OpenAccountSettingsCommand.Execute(null);
         var profile = chat.AccountSettings!.Profile;
         await Assert.That(profile.SaveCommand.CanExecute(null)).IsFalse();
@@ -25,7 +26,7 @@ public class ProfileTests
     [Test]
     public async Task A_File_That_Isnt_A_Picture_Shows_An_Error()
     {
-        await using var session = new TestChatSession();
+        using var session = new DesktopTestContext();
         var profile = new ProfileViewModel(session.Client, default, () => { });
 
         await profile.ChoosePictureAsync("not a picture"u8.ToArray());
@@ -38,7 +39,7 @@ public class ProfileTests
     [Test]
     public async Task Mismatched_Passwords_Are_Rejected_Locally()
     {
-        await using var session = new TestChatSession();
+        using var session = new DesktopTestContext();
         var dialog = new ChangePasswordViewModel(session.Client, default, _ => { }, () => { })
         {
             CurrentPassword = "old", NewPassword = "new-1", ConfirmPassword = "new-2",
@@ -53,7 +54,7 @@ public class ProfileTests
     [Test]
     public async Task Resending_Email_Updates_Instructions_And_Required_Fields()
     {
-        await using var session = new TestChatSession();
+        using var session = new DesktopTestContext();
         session.RespondOnce("/requestToken", new { sid = "link" });
         session.RespondOnce("/requestToken", new { sid = "code", submit_url = "https://example.org/submit" });
         var dialog = new AddEmailViewModel(session.Client, default, () => { }, () => { }) { Email = "alice@example.org" };
@@ -73,8 +74,8 @@ public class ProfileTests
     [Test]
     public async Task ChangePassword_IsHiddenWhenServerDisablesIt()
     {
-        var session = new TestChatSession { Capabilities = new() { ChangePassword = new() { Enabled = false } } };
-        await using var chat = new ChatViewModel(session, _ => { });
+        using var session = new DesktopTestContext { Capabilities = new() { ChangePassword = new() { Enabled = false } } };
+        await using var chat = new ChatViewModel(session.Client, _ => { });
         chat.OpenAccountSettingsCommand.Execute(null);
 
         await Assert.That(chat.AccountSettings!.Profile.CanChangePassword).IsFalse();
@@ -83,8 +84,8 @@ public class ProfileTests
     [Test]
     public async Task InvitesBlocked_Saves_RevertsOnError_AndFollowsRemoteChanges()
     {
-        var session = new TestChatSession();
-        await using var chat = new ChatViewModel(session, _ => { });
+        using var session = new DesktopTestContext();
+        await using var chat = new ChatViewModel(session.Client, _ => { });
         chat.OpenAccountSettingsCommand.Execute(null);
         var settings = chat.AccountSettings!;
 
@@ -100,16 +101,16 @@ public class ProfileTests
         await Assert.That(settings.InvitesBlockedError).Contains("boom");
 
         session.Client.InvitesBlocked = false;
-        chat.Apply(new InvitesBlockedChanged());
+        chat.Apply(new Models.InvitesBlockedChanged());
         await Assert.That(settings.InvitesBlocked).IsFalse();
     }
 
     [Test]
     public async Task Accounts_Managed_In_The_Browser_Open_The_Server_Page_Instead_Of_Dialogs()
     {
-        var session = new TestChatSession { IsOAuth = true };
+        using var session = new DesktopTestContext { IsOAuth = true };
         List<Uri> opened = [];
-        await using var chat = new ChatViewModel(session, _ => { }, openBrowser: opened.Add);
+        await using var chat = new ChatViewModel(session.Client, _ => { }, openBrowser: opened.Add);
         chat.OpenAccountSettingsCommand.Execute(null);
         var profile = chat.AccountSettings!.Profile;
 

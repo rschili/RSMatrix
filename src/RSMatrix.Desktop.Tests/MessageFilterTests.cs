@@ -101,10 +101,10 @@ public class MessageFilterTests
         chat.Receive(Games, Message(chat, "$1", "Hello", Alice));
         await Assert.That(room.Timeline.Items.OfType<MessageViewModel>().Select(m => m.EventId)).IsEquivalentTo(["$1"]);
 
-        chat.Apply(new MessageUpdated(Games.RoomId, "$1", Message(chat, "$1", "Wordle 4/6", Alice, isEdited: true)));
+        chat.ChangeMessage(Message(chat, "$1", "Wordle 4/6", Alice, isEdited: true));
         await Assert.That(room.Timeline.Items.OfType<MessageViewModel>()).IsEmpty();
 
-        chat.Apply(new MessageUpdated(Games.RoomId, "$1", Message(chat, "$1", "Never mind", Alice, isEdited: true)));
+        chat.ChangeMessage(Message(chat, "$1", "Never mind", Alice, isEdited: true));
         await Assert.That(room.Timeline.Items.OfType<MessageViewModel>().Select(m => m.EventId)).IsEquivalentTo(["$1"]);
     }
 
@@ -139,10 +139,10 @@ public class MessageFilterTests
 
     private static ChatViewModel CreateChat(MessageFilterSettings filters)
     {
-        var chat = new ChatViewModel(new TestChatSession(), _ => { }, getNow: () => Noon);
+        var chat = new ChatViewModel(new DesktopTestContext().Client, _ => { }, getNow: () => Noon);
         chat.ApplyMessageFilters(filters);
         chat.Join(Games);
-        chat.Apply(new ConnectionChanged(ConnectionState.Online, null));
+        chat.SetConnection(ConnectionState.Online);
         return chat;
     }
 

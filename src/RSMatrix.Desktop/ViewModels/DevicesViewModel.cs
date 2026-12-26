@@ -121,7 +121,7 @@ public sealed partial class DevicesViewModel(ChatViewModel chat) : ObservableObj
     }
 
     private Task CreateNewRecoveryKeyAsync()
-        => RunAndShowRecoveryKeyAsync(() => chat.Session.CreateRecoveryKeyAsync(chat.Lifetime), "Creating a recovery key", reloadDevices: false);
+        => RunAndShowRecoveryKeyAsync(() => chat.Client.CreateRecoveryKeyAsync(chat.Lifetime), "Creating a recovery key", reloadDevices: false);
 
     [RelayCommand]
     private void AskToResetEncryption()
@@ -156,7 +156,7 @@ public sealed partial class DevicesViewModel(ChatViewModel chat) : ObservableObj
         string recoveryKey;
         try
         {
-            var reset = await chat.Session.StartEncryptionResetAsync(cts.Token);
+            var reset = await chat.Client.StartEncryptionResetAsync(cts.Token);
             if (reset.ApprovalUrl != null)
             {
                 if (!chat.CanOpenBrowser)
@@ -167,7 +167,7 @@ public sealed partial class DevicesViewModel(ChatViewModel chat) : ObservableObj
                 ApprovalUrl = reset.ApprovalUrl.AbsoluteUri;
                 chat.OpenBrowser(reset.ApprovalUrl);
             }
-            recoveryKey = await reset.CompleteAsync(cts.Token);
+            recoveryKey = await chat.KeepRecoveryKeyAsync(await reset.CompleteAsync(cts.Token));
         }
         catch (OperationCanceledException) when (cts.IsCancellationRequested)
         {
@@ -196,7 +196,7 @@ public sealed partial class DevicesViewModel(ChatViewModel chat) : ObservableObj
             ErrorText = "Enter your password to reset encryption.";
             return Task.CompletedTask;
         }
-        return RunAndShowRecoveryKeyAsync(() => chat.Session.ResetEncryptionAsync(password, chat.Lifetime), "Resetting encryption", reloadDevices: true);
+        return RunAndShowRecoveryKeyAsync(() => chat.Client.ResetEncryptionAsync(password, chat.Lifetime), "Resetting encryption", reloadDevices: true);
     }
 
     private async Task RunAndShowRecoveryKeyAsync(Func<Task<string>> action, string what, bool reloadDevices)
@@ -206,7 +206,7 @@ public sealed partial class DevicesViewModel(ChatViewModel chat) : ObservableObj
         string recoveryKey;
         try
         {
-            recoveryKey = await action();
+            recoveryKey = await chat.KeepRecoveryKeyAsync(await action());
         }
         catch (OperationCanceledException) when (chat.Lifetime.IsCancellationRequested)
         {

@@ -1,6 +1,6 @@
 <Styles xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:chat="using:RSMatrix.Desktop.Chat"
+        xmlns:models="using:RSMatrix.Models"
         xmlns:controls="using:RSMatrix.Desktop.Controls">
 
   <Style Selector="ToolTip">
@@ -304,7 +304,7 @@
       </ItemsPanelTemplate>
     </Setter>
     <Setter Property="ItemTemplate">
-      <DataTemplate x:DataType="chat:VerificationEmoji">
+      <DataTemplate x:DataType="models:VerificationEmoji">
         <StackPanel Spacing="4">
           <TextBlock Classes="emoji" Text="{Binding Symbol}" FontSize="{DynamicResource FontSizeEmojiVerification}" TextWrapping="NoWrap" HorizontalAlignment="Center" />
           <TextBlock Classes="caption" Text="{Binding Name}" TextWrapping="Wrap" TextAlignment="Center" HorizontalAlignment="Center" />

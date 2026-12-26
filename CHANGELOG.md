@@ -12,8 +12,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Changed
 - Desktop app: incoming messages no longer rebuild room details or scan the member list.
 - SDK: `RoomChanged` reports changes to the server notice tag and newly discovered memberships when loading the full member list.
+- **Big one** dropped the IChatSession abstraction and make the desktop tests and app use the SDK directly. Simplifies the code but required a huge amount of changes.
 
 ### Fixed
+- Desktop app: messages in a newly joined room appear in sync order, without showing the newest one first.
 - SDK: restoring a room key from backup alone no longer counts as confirming the sender.
 - SDK: malformed device keys are skipped without stopping sync.
 - SDK: opening several member lists in parallel now loads the room’s members only once.

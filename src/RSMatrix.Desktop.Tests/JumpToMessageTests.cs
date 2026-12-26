@@ -4,7 +4,7 @@ using RSMatrix.Desktop.Chat;
 using RSMatrix.Desktop.Content;
 using RSMatrix.Desktop.Storage;
 using RSMatrix.Desktop.ViewModels;
-using static RSMatrix.Desktop.Tests.TestChatSession;
+using static RSMatrix.Desktop.Tests.DesktopTestContext;
 
 namespace RSMatrix.Desktop.Tests;
 
@@ -18,7 +18,7 @@ public class JumpToMessageTests
     [Test]
     public async Task JumpingToLoadedMessageScrollsAndHighlightsWithoutLoadingAroundIt()
     {
-        var session = new TestChatSession();
+        using var session = new DesktopTestContext();
         await using var chat = CreateChat(session);
         var room = chat.Rooms.Single();
         chat.Receive(Room, Message(chat, "$loaded", Alice, "Already here"));
@@ -34,7 +34,7 @@ public class JumpToMessageTests
     [Test]
     public async Task JumpingToUnloadedMessageReplacesTheTimelineAndMarksNewerMessages()
     {
-        var session = new TestChatSession();
+        using var session = new DesktopTestContext();
         var lookup = session.DelayResponse("/event/$unread");
         session.RespondOnce("/context/$target", new
         {
@@ -63,7 +63,7 @@ public class JumpToMessageTests
     [Test]
     public async Task LoadingOlderAfterJump_ReusesContextTokenWithoutExtraContextLookup()
     {
-        var session = new TestChatSession();
+        using var session = new DesktopTestContext();
         session.RespondOnce("/context/$target", new
         {
             start = "before-context", events_before = new[] { TextEvent("$before", "Before") }, @event = TextEvent("$target", "Target"),
@@ -85,8 +85,8 @@ public class JumpToMessageTests
     [Test]
     public async Task LiveMessagesWhileAwayWaitBelowTheTimelineButUpdateThePreview()
     {
-        var session = new TestChatSession();
-        session.CacheMessage(Room, "$target", "Target");
+        using var session = new DesktopTestContext();
+        session.Client.CacheMessage(Room, "$target", "Target");
         await using var chat = CreateChat(session);
         var room = chat.Rooms.Single();
         await room.JumpToMessageAsync("$target");
@@ -103,8 +103,8 @@ public class JumpToMessageTests
     [Test]
     public async Task LoadingNewerMessagesAddsThreadRepliesWhenTheNewestMessageIsReached()
     {
-        var session = new TestChatSession();
-        session.CacheMessage(Room, "$newest", "Newest");
+        using var session = new DesktopTestContext();
+        session.Client.CacheMessage(Room, "$newest", "Newest");
         session.RespondOnce("/context/$target", new
         {
             end = "after-context", events_before = new[] { TextEvent("$root", "Root") }, @event = TextEvent("$target", "Target"),
@@ -134,7 +134,7 @@ public class JumpToMessageTests
     [Arguments(true)]
     public async Task ReturningFromAJumpReloadsNewestMessagesBeforeAnyLocalSend(bool send)
     {
-        var session = new TestChatSession();
+        using var session = new DesktopTestContext();
         session.RespondOnce("/context/$target", new { @event = TextEvent("$target", "Target") });
         await using var chat = CreateChat(session);
         var room = chat.Rooms.Single();
@@ -142,7 +142,7 @@ public class JumpToMessageTests
         await WaitForCommandAsync(room.LoadOlderMessagesCommand);
         await room.JumpToMessageAsync("$target");
         await Assert.That(room.HasNewerMessages).IsTrue();
-        session.CacheMessage(Room, "$newest", "Newest");
+        session.Client.CacheMessage(Room, "$newest", "Newest");
 
         if (send)
         {
@@ -167,8 +167,8 @@ public class JumpToMessageTests
     [Test]
     public async Task JumpingToReplyScrollsToLoadedTargetAndLoadsAroundUnloadedTarget()
     {
-        var session = new TestChatSession();
-        session.CacheMessage(Room, "$older", "Way back");
+        using var session = new DesktopTestContext();
+        session.Client.CacheMessage(Room, "$older", "Way back");
         await using var chat = CreateChat(session);
         var room = chat.Rooms.Single();
         chat.Receive(Room, Message(chat, "$first", Alice, "First"));
@@ -190,7 +190,7 @@ public class JumpToMessageTests
     [Test]
     public async Task ReplyCardAndJumpRespectMessageFilters()
     {
-        var session = new TestChatSession();
+        using var session = new DesktopTestContext();
         await using var chat = CreateChat(session, new MessageFilterSettings
         {
             Mode = MessageFilterMode.Hide,
@@ -220,7 +220,7 @@ public class JumpToMessageTests
     [Test]
     public async Task JumpingToReplyInThreadScrollsWithinThreadOrSwitchesToRoom()
     {
-        var session = new TestChatSession();
+        using var session = new DesktopTestContext();
         await using var chat = CreateChat(session);
         var room = chat.Rooms.Single();
         chat.Receive(Room, Message(chat, "$main", Alice, "Outside"));
@@ -249,7 +249,7 @@ public class JumpToMessageTests
     [Test]
     public async Task ReplyCardFormatsEarlierDatesAndJumpsToTheReferencedMessage()
     {
-        var session = new TestChatSession();
+        using var session = new DesktopTestContext();
         await using var chat = CreateChat(session);
         var room = chat.Rooms.Single();
         chat.SelectedConversation = room;
@@ -269,9 +269,9 @@ public class JumpToMessageTests
         await Assert.That(room.ScrollTarget?.EventId).IsEqualTo("$yesterday");
     }
 
-    private static ChatViewModel CreateChat(TestChatSession session, MessageFilterSettings? filters = null)
+    private static ChatViewModel CreateChat(DesktopTestContext session, MessageFilterSettings? filters = null)
     {
-        var chat = new ChatViewModel(session, _ => { }, getNow: () => Noon);
+        var chat = new ChatViewModel(session.Client, _ => { }, getNow: () => Noon);
         if (filters != null)
             chat.ApplyMessageFilters(filters);
         chat.Join(Room);

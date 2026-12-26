@@ -93,12 +93,12 @@ public class PresenceTests
     [Test]
     public async Task Members_Follow_Presence_Changes()
     {
-        var session = new TestChatSession();
+        using var session = new DesktopTestContext();
         var daveUser = new ChatUser("@dave:example.org", "Dave");
         var user = session.Client.GetOrAddUser(daveUser.MatrixId);
         user.UpdatePresence(Models.Presence.Offline, null, false, 0);
         var now = user.LastActiveAt!.Value.ToLocalTime().AddDays(1);
-        await using var chat = new ChatViewModel(session, _ => { }, getNow: () => now);
+        await using var chat = new ChatViewModel(session.Client, _ => { }, getNow: () => now);
         chat.Join(new TestRoom("!general:example.org", "General") { Members = [daveUser], InvitedMembers = [new("@frank:example.org", "Frank")] });
         chat.SelectedConversation = chat.Rooms.Single();
         chat.ToggleMemberListCommand.Execute(null);
@@ -108,7 +108,8 @@ public class PresenceTests
         await Assert.That(dave.IsOffline).IsTrue();
         await Assert.That(dave.PresenceLine).IsEqualTo("Offline, last seen yesterday");
 
-        chat.Apply(new PresenceChanged("@dave:example.org", new ChatPresence(Models.Presence.Online, "back")));
+        user.UpdatePresence(Models.Presence.Online, "back", true, 0);
+        chat.Apply(new Models.PresenceChanged(user));
         await Assert.That(dave.IsOnline).IsTrue();
         await Assert.That(dave.StatusMessage).IsEqualTo("back");
         await Assert.That(chat.Members.Single(m => m.User.DisplayName == "Frank").HasPresence).IsFalse();

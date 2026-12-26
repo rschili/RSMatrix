@@ -17,7 +17,7 @@ public class PowerLevelsTests
     [Test]
     public async Task PermissionsPage_OrdersMembers_LocksCreatorsAndPeers_AndSavesRoleChanges()
     {
-        var session = new PowerLevelsSession
+        using var session = new PowerLevelsSession
         {
             InitialLevels = new RoomPowerLevels
             {
@@ -28,7 +28,7 @@ public class PowerLevelsTests
                     .Add(UserId.Parse(Alice.UserId), 50),
             },
         };
-        await using var chat = new ChatViewModel(session, _ => { });
+        await using var chat = new ChatViewModel(session.Client, _ => { });
         chat.Join(General with
         {
             Members = [Me, Alice, Bob, Carol, Creator],
@@ -71,7 +71,7 @@ public class PowerLevelsTests
     [Test]
     public async Task PermissionsPage_ConfirmsAdminPromotion_AndRevertsOnCancel()
     {
-        var session = new PowerLevelsSession
+        using var session = new PowerLevelsSession
         {
             InitialLevels = new RoomPowerLevels
             {
@@ -80,7 +80,7 @@ public class PowerLevelsTests
                     .Add(UserId.Parse(Alice.UserId), 50),
             },
         };
-        await using var chat = new ChatViewModel(session, _ => { });
+        await using var chat = new ChatViewModel(session.Client, _ => { });
         chat.Join(General with
         {
             Members = [Me, Alice],
@@ -111,7 +111,7 @@ public class PowerLevelsTests
     [Test]
     public async Task PermissionsPage_ConfirmsSelfDemotion_WarnsWhenLastAdmin()
     {
-        var session = new PowerLevelsSession
+        using var session = new PowerLevelsSession
         {
             InitialLevels = new RoomPowerLevels
             {
@@ -119,7 +119,7 @@ public class PowerLevelsTests
                 Events = ImmutableDictionary<string, long>.Empty.Add("m.room.power_levels", 100),
             },
         };
-        await using var chat = new ChatViewModel(session, _ => { });
+        await using var chat = new ChatViewModel(session.Client, _ => { });
         chat.Join(General with
         {
             Members = [Me, Alice],
@@ -142,7 +142,7 @@ public class PowerLevelsTests
     [Test]
     public async Task PermissionsPage_UpdatesActionLevels_PreservesCustomLevels_AndRevertsOnError()
     {
-        var session = new PowerLevelsSession
+        using var session = new PowerLevelsSession
         {
             InitialLevels = new RoomPowerLevels
             {
@@ -155,7 +155,7 @@ public class PowerLevelsTests
                     .Add("m.room.name", 50),
             },
         };
-        await using var chat = new ChatViewModel(session, _ => { });
+        await using var chat = new ChatViewModel(session.Client, _ => { });
         chat.Join(General with
         {
             Members = [Me],
@@ -198,7 +198,7 @@ public class PowerLevelsTests
     [Test]
     public async Task PermissionsPage_ForSpace_ShowsManageRooms_AndHidesMessages()
     {
-        var session = new PowerLevelsSession
+        using var session = new PowerLevelsSession
         {
             InitialLevels = new RoomPowerLevels
             {
@@ -206,7 +206,7 @@ public class PowerLevelsTests
                 StateDefault = 50,
             },
         };
-        await using var chat = new ChatViewModel(session, _ => { });
+        await using var chat = new ChatViewModel(session.Client, _ => { });
         var model = new TestRoom("!space:example.org", "Team")
         {
             Members = [Me],
@@ -229,8 +229,8 @@ public class PowerLevelsTests
     [Test]
     public async Task PermissionsPage_ReadOnlyWithoutChangePowerLevelsPermission()
     {
-        var session = new PowerLevelsSession();
-        await using var chat = new ChatViewModel(session, _ => { });
+        using var session = new PowerLevelsSession();
+        await using var chat = new ChatViewModel(session.Client, _ => { });
         chat.Join(General with
         {
             Members = [Me],
@@ -251,7 +251,7 @@ public class PowerLevelsTests
     [Test]
     public async Task PermissionsPage_SendMessagesReadsEventOverrideForPlainAndEncryptedRooms()
     {
-        var session = new PowerLevelsSession
+        using var session = new PowerLevelsSession
         {
             InitialLevels = new RoomPowerLevels
             {
@@ -262,7 +262,7 @@ public class PowerLevelsTests
                     .Add("m.room.encrypted", 100),
             },
         };
-        await using var chat = new ChatViewModel(session, _ => { });
+        await using var chat = new ChatViewModel(session.Client, _ => { });
         chat.Join(General with { Members = [Me], PowerLevels = session.InitialLevels });
         chat.Join(General with
         {
@@ -293,7 +293,7 @@ public class PowerLevelsTests
     public async Task PermissionsPage_IgnoresOverlappingSaveWhileSaving()
     {
         var firstSave = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var session = new PowerLevelsSession
+        using var session = new PowerLevelsSession
         {
             InitialLevels = new RoomPowerLevels
             {
@@ -301,7 +301,7 @@ public class PowerLevelsTests
             },
             HoldSave = firstSave,
         };
-        await using var chat = new ChatViewModel(session, _ => { });
+        await using var chat = new ChatViewModel(session.Client, _ => { });
         chat.Join(General with
         {
             Members = [Me, Bob],
@@ -328,7 +328,7 @@ public class PowerLevelsTests
         await Assert.That(settings.Room.Model.PowerLevels.Users[UserId.Parse(Bob.UserId)]).IsEqualTo(50);
     }
 
-    private sealed class PowerLevelsSession : TestChatSession
+    private sealed class PowerLevelsSession : DesktopTestContext
     {
         public PowerLevelsSession() => Context.Send = RespondAsync;
 

@@ -242,7 +242,7 @@ public sealed partial class ChatViewModel
     public partial DeviceVerificationRequestViewModel? DeviceVerificationRequest { get; private set; }
 
     /// <summary>Requests that come while one is open are ignored; the other device can ask again.</summary>
-    private void AskAboutDeviceVerification(IDeviceVerificationRequest request)
+    private void AskAboutDeviceVerification(Models.DeviceVerificationRequest request)
     {
         if (DeviceVerificationRequest != null || request.Expired.IsCancellationRequested)
             return;
@@ -254,7 +254,7 @@ public sealed partial class ChatViewModel
     [ObservableProperty]
     public partial UserVerificationBannerViewModel? IncomingUserVerification { get; private set; }
 
-    private void OfferUserVerification(IUserVerificationRequest request)
+    private void OfferUserVerification(Models.UserVerificationRequest request)
     {
         if (IncomingUserVerification != null || UserVerification != null || request.Expired.IsCancellationRequested)
             return;
@@ -271,7 +271,7 @@ public sealed partial class ChatViewModel
     [ObservableProperty]
     public partial UserVerificationViewModel? UserVerification { get; private set; }
 
-    private void AcceptUserVerification(IUserVerificationRequest request)
+    private void AcceptUserVerification(Models.UserVerificationRequest request)
         => OpenDialog(() => UserVerification, value => UserVerification = value, close => new UserVerificationViewModel(request, close));
 
     internal void StartUserVerification(ChatUser user)
@@ -281,7 +281,7 @@ public sealed partial class ChatViewModel
         if (UserVerification is { IsDone: false, IsFailed: false, IsIntro: false })
             return;
         OpenDialog(() => UserVerification, value => UserVerification = value,
-            close => new UserVerificationViewModel(user, ct => Session.VerifyUserAsync(user.UserId, ct), close));
+            close => new UserVerificationViewModel(user, ct => Client.VerifyUserAsync(user.MatrixId, ct), close));
     }
 
     /// <summary>The dialog showing a new recovery key created or reset from settings, if any.</summary>

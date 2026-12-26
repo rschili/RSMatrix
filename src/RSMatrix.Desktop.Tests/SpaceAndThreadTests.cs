@@ -1,7 +1,7 @@
 using System.Text.Json;
 using RSMatrix.Desktop.Chat;
 using RSMatrix.Desktop.ViewModels;
-using static RSMatrix.Desktop.Tests.TestChatSession;
+using static RSMatrix.Desktop.Tests.DesktopTestContext;
 using UnreadCount = RSMatrix.Models.UnreadCount;
 
 namespace RSMatrix.Desktop.Tests;
@@ -14,14 +14,15 @@ public class SpaceAndThreadTests
     [Test]
     public async Task NestedSpaces_ShowRootInSpaceBar_AndCollapsibleSubspacesInSidebar()
     {
-        await using var chat = new ChatViewModel(new TestChatSession(), _ => { });
+        using var session = new DesktopTestContext();
+        await using var chat = new ChatViewModel(session.Client, _ => { });
         chat.Join(new TestRoom("!welcome:example.org", "welcome"));
         chat.Join(new TestRoom("!bruecke:example.org", "bruecke", NotificationCount: 2, HasUnread: true));
-        chat.Apply(new SpacesChanged([
+        chat.ApplySpaces([
             chat.Space("!nein:example.org", "Nein", ["!welcome:example.org"], subspaces: ["!piraten:example.org"]),
             chat.Space("!piraten:example.org", "Piratenbucht", ["!bruecke:example.org"], parentSpaces: ["!nein:example.org"]),
-        ]));
-        chat.Apply(new ConnectionChanged(ConnectionState.Online, null));
+        ]);
+        chat.SetConnection(ConnectionState.Online);
 
         // Only root space appears in the space bar, not the nested subspace.
         var spaceGroups = chat.RoomGroups.Where(g => g.IsSpace).ToList();
@@ -48,12 +49,13 @@ public class SpaceAndThreadTests
     public async Task CyclicSpaces_RenderOncePerPathAndExcludeAncestorsFromThePicker()
     {
         const string a = "!a:example.org", b = "!b:example.org", c = "!c:example.org";
-        await using var chat = new ChatViewModel(new TestChatSession(), _ => { });
-        chat.Apply(new SpacesChanged([
+        using var session = new DesktopTestContext();
+        await using var chat = new ChatViewModel(session.Client, _ => { });
+        chat.ApplySpaces([
             chat.Space(a, "A", [], subspaces: [b], parentSpaces: [b]),
             chat.Space(b, "B", [], subspaces: [a], parentSpaces: [a]),
             chat.Space(c, "C", []),
-        ]));
+        ]);
         chat.OpenManageRoomsCommand.Execute(null);
         var manage = chat.ManageRooms!;
         await Assert.That(manage.SpaceTreeEntries.Select(e => (e.RoomId, e.Depth)))
@@ -65,14 +67,14 @@ public class SpaceAndThreadTests
     [Test]
     public async Task CreateRoomInSubspace_DefaultsToRootSpaceMembersAndLinksToSubspace()
     {
-        var session = new TestChatSession();
+        using var session = new DesktopTestContext();
         session.RespondOnce("/createRoom", new { room_id = "!created:example.org" });
-        await using var chat = new ChatViewModel(session, _ => { });
-        chat.Apply(new SpacesChanged([
+        await using var chat = new ChatViewModel(session.Client, _ => { });
+        chat.ApplySpaces([
             chat.Space("!nein:example.org", "Nein", [], subspaces: ["!piraten:example.org"]),
             chat.Space("!piraten:example.org", "Piratenbucht", [], parentSpaces: ["!nein:example.org"]),
-        ]));
-        chat.Apply(new ConnectionChanged(ConnectionState.Online, null));
+        ]);
+        chat.SetConnection(ConnectionState.Online);
 
         chat.AskToCreateRoomInSpace("!piraten:example.org");
         var dialog = chat.CreateRoom!;
@@ -104,14 +106,15 @@ public class SpaceAndThreadTests
     [Test]
     public async Task ManageRooms_MyRooms_RefreshesTreeAndChildPickerAndExcludesDms()
     {
-        await using var chat = new ChatViewModel(new TestChatSession(), _ => { });
+        using var session = new DesktopTestContext();
+        await using var chat = new ChatViewModel(session.Client, _ => { });
         chat.Join(new TestRoom("!a:example.org", "Alpha"));
         chat.Join(new TestRoom("!b:example.org", "Beta"));
         chat.Join(new TestRoom("!dm:example.org", "Alice", IsDirect: true));
-        chat.Apply(new SpacesChanged([
+        chat.ApplySpaces([
             chat.Space("!space:example.org", "Team", ["!a:example.org"]),
-        ]));
-        chat.Apply(new ConnectionChanged(ConnectionState.Online, null));
+        ]);
+        chat.SetConnection(ConnectionState.Online);
 
         chat.OpenManageRoomsCommand.Execute(null);
         var manage = chat.ManageRooms!;
@@ -133,9 +136,9 @@ public class SpaceAndThreadTests
         await Assert.That(manage.AvailableRoomsToAdd.Select(c => c.RoomId.Full)).IsEquivalentTo(["!b:example.org"]);
 
         // Live sync update refreshes the open Manage rooms tree.
-        chat.Apply(new SpacesChanged([
+        chat.ApplySpaces([
             chat.Space("!space:example.org", "Team", ["!a:example.org", "!b:example.org"]),
-        ]));
+        ]);
         await Assert.That(manage.SpaceTreeEntries.Select(e => e.RoomId))
             .IsEquivalentTo(["!space:example.org", "!a:example.org", "!b:example.org"],
                 TUnit.Assertions.Enums.CollectionOrdering.Matching);
@@ -147,7 +150,7 @@ public class SpaceAndThreadTests
     [Test]
     public async Task ManageRooms_Discover_LoadsSpacePagesAndJoinsSuggestedRooms()
     {
-        var session = new TestChatSession();
+        using var session = new DesktopTestContext();
         var content = new { via = new[] { "example.org" }, suggested = true };
         var suggested = new { type = "m.space.child", state_key = "!r1:example.org", content };
         session.RespondOnce("/hierarchy", new
@@ -162,9 +165,9 @@ public class SpaceAndThreadTests
         session.RespondOnce("/hierarchy", new { rooms = new[] { new { room_id = "!r2:example.org", join_rule = "public" } } });
         session.RespondOnce("/join/!r1:example.org", new { room_id = "!r1:example.org" });
 
-        await using var chat = new ChatViewModel(session, _ => { });
-        chat.Apply(new SpacesChanged([chat.Space("!space:example.org", "Team", [])]));
-        chat.Apply(new ConnectionChanged(ConnectionState.Online, null));
+        await using var chat = new ChatViewModel(session.Client, _ => { });
+        chat.ApplySpaces([chat.Space("!space:example.org", "Team", [])]);
+        chat.SetConnection(ConnectionState.Online);
 
         chat.OpenManageRooms(ManageRoomsPage.JoinRooms);
         var manage = chat.ManageRooms!;
@@ -191,10 +194,10 @@ public class SpaceAndThreadTests
     public async Task SpaceRefresh_ReplacesPendingPaginationAndRechecksRestrictedAccess()
     {
         const string team = "!team:example.org";
-        var session = new TestChatSession();
-        await using var chat = new ChatViewModel(session, _ => { });
+        using var session = new DesktopTestContext();
+        await using var chat = new ChatViewModel(session.Client, _ => { });
         var space = chat.Space(team, "Team", []);
-        chat.Apply(new SpacesChanged([space]));
+        chat.ApplySpaces([space]);
         session.RespondOnce("/hierarchy", new { rooms = new[] { new { room_id = team } }, next_batch = "old" });
         chat.OpenManageRooms(ManageRoomsPage.JoinRooms);
         var manage = chat.ManageRooms!;
@@ -202,7 +205,7 @@ public class SpaceAndThreadTests
         var loading = manage.LoadMoreSpaceRoomsAsync();
         var club = new { room_id = "!club:example.org", join_rule = "knock_restricted", allowed_room_ids = new[] { team } };
         session.RespondOnce("/hierarchy", new { rooms = new[] { club }, next_batch = "new" });
-        chat.Apply(new SpacesChanged([space]));
+        chat.ApplySpaces([space]);
         await Assert.That(manage.CanLoadMoreSpaceRooms).IsTrue();
         stale.SetException(new InvalidOperationException("Stale failure"));
         await loading;
@@ -211,7 +214,7 @@ public class SpaceAndThreadTests
         await Assert.That(entry.ActionText).IsEqualTo("Join");
         entry.PreviewRoomCommand.Execute(null);
         await Assert.That(chat.RoomPreview!.CanJoin).IsTrue();
-        chat.Apply(new SpacesChanged([]));
+        chat.ApplySpaces([]);
         await Assert.That(chat.RoomPreview.CanKnock).IsTrue();
         await Assert.That(manage.CanLoadMoreSpaceRooms).IsFalse();
     }
@@ -219,7 +222,7 @@ public class SpaceAndThreadTests
     [Test]
     public async Task ManageRooms_Discover_FiltersJoinedAndReplacedRooms_AndMarksUpgradedAndPending()
     {
-        var session = new TestChatSession();
+        using var session = new DesktopTestContext();
         session.Context.Room("!old:example.org").IsReplaced = true;
         session.Context.Room("!joined:example.org").IsJoined = true;
         session.Context.Room("!up:example.org").ReplacementRoomId = Models.RoomId.Parse("!next:example.org");
@@ -234,9 +237,9 @@ public class SpaceAndThreadTests
             },
         });
 
-        await using var chat = new ChatViewModel(session, _ => { });
-        chat.Apply(new SpacesChanged([chat.Space("!space:example.org", "Team", [])]));
-        chat.Apply(new ConnectionChanged(ConnectionState.Online, null));
+        await using var chat = new ChatViewModel(session.Client, _ => { });
+        chat.ApplySpaces([chat.Space("!space:example.org", "Team", [])]);
+        chat.SetConnection(ConnectionState.Online);
 
         chat.OpenManageRooms(ManageRoomsPage.JoinRooms);
         var manage = chat.ManageRooms!;
@@ -259,13 +262,13 @@ public class SpaceAndThreadTests
     [Test]
     public async Task LeaveSpace_DetectsLastOwner_AndLeavesSelectedRoomsAndSpace()
     {
-        var session = new TestChatSession();
-        await using var chat = new ChatViewModel(session, _ => { });
+        using var session = new DesktopTestContext();
+        await using var chat = new ChatViewModel(session.Client, _ => { });
         var admins = new Models.RoomPowerLevels { UsersDefault = 100 };
         chat.Join(new TestRoom("!r1:example.org", "Solo") { Members = [session.CurrentUser], PowerLevels = admins });
         chat.Join(new TestRoom("!r2:example.org", "Shared") { Members = [session.CurrentUser, Alice], PowerLevels = admins });
-        chat.Apply(new SpacesChanged([chat.Space("!space:example.org", "Team", ["!r2:example.org", "!r1:example.org"])]));
-        chat.Apply(new ConnectionChanged(ConnectionState.Online, null));
+        chat.ApplySpaces([chat.Space("!space:example.org", "Team", ["!r2:example.org", "!r1:example.org"])]);
+        chat.SetConnection(ConnectionState.Online);
 
         chat.OpenLeaveSpace("!space:example.org");
         var dialog = chat.LeaveSpace!;
@@ -284,12 +287,12 @@ public class SpaceAndThreadTests
     [Test]
     public async Task ThreadsPopup_ListsThreadsWithUnreadBadges_AndOpensAndMarksThreadRead()
     {
-        var session = new TestChatSession();
+        using var session = new DesktopTestContext();
         var root = TextEvent("$root1", "Deploy plan");
         var thread = new Models.BundledThread { Count = 2, LatestEvent = TextEvent("$r2", "Ready!", "$root1") };
         root.Unsigned = new() { Relations = new() { Thread = thread } };
         session.RespondOnce("/threads", new { chunk = new[] { root } });
-        await using var chat = new ChatViewModel(session, _ => { });
+        await using var chat = new ChatViewModel(session.Client, _ => { });
         chat.IsWindowActive = true;
         chat.Join(new TestRoom("!room:example.org", "General")
         {
@@ -298,7 +301,7 @@ public class SpaceAndThreadTests
                 ["$root1"] = new(2, 1),
             },
         });
-        chat.Apply(new ConnectionChanged(ConnectionState.Online, null));
+        chat.SetConnection(ConnectionState.Online);
 
         var room = chat.Rooms.Single();
         await Assert.That(room.HasUnreadThreads).IsTrue();
@@ -326,12 +329,12 @@ public class SpaceAndThreadTests
     [Test]
     public async Task ThreadsPopup_PaginatesAndFiltersParticipatedThreads()
     {
-        var session = new TestChatSession();
+        using var session = new DesktopTestContext();
         session.RespondOnce("/threads", new { chunk = new[] { TextEvent("$t1", "First thread") }, next_batch = "page-2" });
         session.RespondOnce("/threads", new { chunk = new[] { TextEvent("$t2", "Second thread") } });
         session.RespondOnce("/threads", new { chunk = new[] { TextEvent("$mine", "My thread") } });
 
-        await using var chat = new ChatViewModel(session, _ => { });
+        await using var chat = new ChatViewModel(session.Client, _ => { });
         chat.Join(new TestRoom("!room:example.org", "General"));
         chat.SelectedConversation = chat.Rooms.Single();
 
@@ -353,7 +356,8 @@ public class SpaceAndThreadTests
     [Test]
     public async Task ThreadedReceipt_DoesNotOverwriteMainTimelineReceipt()
     {
-        await using var chat = new ChatViewModel(new TestChatSession(), _ => { });
+        using var session = new DesktopTestContext();
+        await using var chat = new ChatViewModel(session.Client, _ => { });
         var roomInfo = new TestRoom("!room:example.org", "General");
         var mainMsg = chat.Message(roomInfo, "$main", Bob, "Main", DateTimeOffset.UtcNow);
         var threadReply = chat.Message(roomInfo, "$reply", Bob, "Reply", DateTimeOffset.UtcNow, threadRootId: "$main");
@@ -361,9 +365,12 @@ public class SpaceAndThreadTests
         chat.Join(roomInfo);
         chat.Receive(roomInfo, mainMsg);
         chat.Receive(roomInfo, threadReply);
-        chat.Apply(new ReceiptReceived("!room:example.org", "$main", Alice));
-        chat.Apply(new ReceiptReceived("!room:example.org", "$reply", Alice, ThreadRootId: "$main"));
-        chat.Apply(new ConnectionChanged(ConnectionState.Online, null));
+        var model = mainMsg.Room;
+        var reader = TestRoomExtensions.ToRoomUser(model, Alice);
+        model.ReadReceipts = [new(reader, "$main", DateTimeOffset.UtcNow)];
+        model.ThreadReadReceiptsByThread = model.ThreadReadReceiptsByThread.Add("$main", [new(reader, "$reply", DateTimeOffset.UtcNow)]);
+        chat.Apply(new Models.RoomChanged(model, Models.RoomChange.Receipts));
+        chat.SetConnection(ConnectionState.Online);
 
         var room = chat.Rooms.Single();
         var mainVm = room.Timeline.Messages.Find("$main")!;
@@ -375,16 +382,17 @@ public class SpaceAndThreadTests
     [Test]
     public async Task SpaceRemoval_ShowsRemovalNotice_AndClosesOpenSpaceSettings()
     {
-        await using var chat = new ChatViewModel(new TestChatSession(), _ => { });
+        using var session = new DesktopTestContext();
+        await using var chat = new ChatViewModel(session.Client, _ => { });
         var space = chat.Space("!team:example.org", "Team", []);
-        chat.Apply(new SpacesChanged([space]));
+        chat.ApplySpaces([space]);
         chat.OpenSpaceSettings(space.SpaceId);
         var spaceSettings = chat.RoomSettings!;
         var spaceSettingsChanged = false;
         spaceSettings.PropertyChanged += (_, _) => spaceSettingsChanged = true;
 
-        chat.Apply(new RoomLeft(space.SpaceId, new Models.RoomRemoval(TestRoomExtensions.ToRoomUser(space.Space, Bob), "cleaning up", IsBanned: true)));
-        chat.Apply(new SpacesChanged([]));
+        chat.Leave(space.SpaceId, new Models.RoomRemoval(TestRoomExtensions.ToRoomUser(space.Space, Bob), "cleaning up", IsBanned: true));
+        chat.ApplySpaces([]);
 
         await Assert.That(chat.Issue).IsEqualTo("Bob banned you from Team: cleaning up");
         await Assert.That(chat.RoomSettings).IsNull();

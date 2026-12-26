@@ -340,12 +340,12 @@ public class UploadTests
     [Arguments(false)]
     public async Task Upload_ClearsProgressOnCompletion_AndRemovesTheRowOnCancel(bool cancel)
     {
-        var session = new TestChatSession();
+        using var session = new DesktopTestContext();
         if (cancel)
             session.Context.Send = (_, token) => new TaskCompletionSource<HttpResponseMessage>().Task.WaitAsync(token);
         else
             session.RespondOnce("/upload", new { content_uri = "mxc://example.org/report" });
-        await using var chat = new ChatViewModel(session, _ => { });
+        await using var chat = new ChatViewModel(session.Client, _ => { });
         chat.Join(new TestRoom("!room:example.org", "General"));
         var room = chat.Rooms.Single();
         var sending = room.SendFileAsync(new OutgoingFile("report.pdf", "application/pdf", 4096, () => new MemoryStream(new byte[4096])));

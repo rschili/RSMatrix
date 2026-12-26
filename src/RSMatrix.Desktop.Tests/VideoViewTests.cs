@@ -66,8 +66,8 @@ public class VideoViewTests
     [Test]
     public async Task VideoMessage_IsNotEditable_AndShowsVideoInPreviews()
     {
-        var session = new TestChatSession();
-        await using var chat = new ChatViewModel(session, _ => { });
+        using var session = new DesktopTestContext();
+        await using var chat = new ChatViewModel(session.Client, _ => { });
         var roomInfo = new TestRoom("!room:example.org", "Room");
         var attachment = Attachment.FromContent(session.Context.Client, MessageKind.Video, new MessageBodyContent
         {

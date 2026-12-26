@@ -1,41 +1,94 @@
-using Microsoft.Extensions.Logging.Abstractions;
-using RSMatrix.Desktop.Chat;
 using RSMatrix.Desktop.Content;
-using RSMatrix.Desktop.Matrix;
 using RSMatrix.Desktop.ViewModels;
 using RSMatrix.Models;
 using RSMatrix.Tests;
 
 namespace RSMatrix.Desktop.Tests;
 
-public class MatrixChatSessionTests
+public class ChatUpdateTests
 {
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task Joining_Replays_In_Order_And_Only_Live_Mentions_Alert(bool buffered)
+    {
+        using var context = new MatrixTestContext();
+        await context.Process("""{"next_batch":"start"}""");
+        var sounds = 0;
+        await using var chat = new ChatViewModel(context.Client, _ => { }, playNotificationSound: () => sounds++) { IsWindowActive = false };
+        if (!buffered)
+            await chat.ApplyPendingUpdatesAsync();
+        await context.Process("""
+            {"next_batch":"join","rooms":{"join":{"!room:example.org":{"timeline":{"events":[
+              {"type":"m.room.message","sender":"@alice:example.org","event_id":"$one","origin_server_ts":1000,
+               "content":{"msgtype":"m.text","body":"First"}},
+              {"type":"m.room.message","sender":"@alice:example.org","event_id":"$two","origin_server_ts":2000,
+               "content":{"msgtype":"m.text","body":"Second","m.mentions":{"user_ids":["@bot:example.org"]}}}
+            ]}}}}}
+            """);
+        await chat.ApplyPendingUpdatesAsync();
+
+        var room = chat.Rooms.Single();
+        var ids = room.Timeline.Items.OfType<MessageViewModel>().Select(m => m.EventId);
+        await Assert.That(ids).IsEquivalentTo(["$one", "$two"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        await Assert.That(room.LastMessagePreview).Contains("Second");
+        await Assert.That(chat.IsOnline).IsTrue();
+        await Assert.That(sounds).IsEqualTo(buffered ? 0 : 1);
+        await Assert.That(chat.HasMessagesWhileAway).IsEqualTo(!buffered);
+    }
+
+    [Test]
+    public async Task Startup_Uses_Cached_Preview_And_Preserves_A_Buffered_Disconnect()
+    {
+        using var context = new MatrixTestContext();
+        var room = new TestRoom("!room:example.org", "Room");
+        context.Room(room.RoomId).IsJoined = true;
+        context.Client.CacheMessage(room, "$cached", "Cached");
+        context.Client.UpdateWriter.TryWrite(new ConnectionChanged(false, new HttpRequestException("Offline")));
+        await using var chat = new ChatViewModel(context.Client, _ => { }) { IsWindowActive = false };
+        await chat.ApplyPendingUpdatesAsync();
+
+        await Assert.That(chat.Rooms.Single().LastMessagePreview).Contains("Cached");
+        await Assert.That(chat.IsOnline).IsFalse();
+        await Assert.That(chat.ConnectionDetail).IsEqualTo("Offline");
+        context.Client.UpdateWriter.TryWrite(new ConnectionChanged(true, null));
+        await chat.ApplyPendingUpdatesAsync();
+        await Assert.That(chat.IsOnline).IsTrue();
+        await Assert.That(chat.ConnectionDetail).IsNull();
+    }
+
+    [Test]
+    public async Task Closing_Chat_Stops_The_Update_Reader_While_Waiting_For_Sync()
+    {
+        using var context = new MatrixTestContext();
+        await using var chat = new ChatViewModel(context.Client, _ => { });
+        var reading = chat.RunAsync();
+        await Wait.UntilAsync(() => chat.IsOnline);
+        await chat.DisposeAsync();
+        await reading.WaitAsync(TimeSpan.FromSeconds(5));
+        await Assert.That(chat.IsStopped).IsFalse();
+    }
+
     [Test]
     public async Task QueuedRoomChanges_ReadTheLatestName_AndMessagesKeepTheirOwnContent()
     {
         using var context = new MatrixTestContext();
         await context.Process("""{"next_batch":"start","rooms":{"join":{"!room:example.org":{}}}}""");
-        var session = new MatrixChatSession(context.Client, NullLogger.Instance, recoveryKeyFile: null);
-        await using var chat = new ChatViewModel(session, _ => { });
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        var events = session.ReadEventsAsync(timeout.Token);
-        chat.Apply(await events.OfType<RoomJoined>().FirstAsync());
+        await using var chat = new ChatViewModel(context.Client, _ => { }) { IsWindowActive = false };
+        await chat.ApplyPendingUpdatesAsync();
         var room = chat.Rooms.Single();
 
         await context.Process(RenameAndSend("one", "First", "Hello"));
-        var rename = await events.OfType<RoomUpdated>().FirstAsync();
+        var first = context.ReadUpdates();
         await context.Process(RenameAndSend("two", "Second", "World"));
-        chat.Apply(rename);
+        chat.Apply(first.First(u => u.Value is RoomChanged { Change: RoomChange.Name }));
         await Assert.That(room.Name).IsEqualTo("Second");
 
         var changed = new List<string?>();
         room.PropertyChanged += (_, args) => changed.Add(args.PropertyName);
-        await foreach (var update in events)
-        {
+        foreach (var update in first.Where(u => u.Value is not RoomChanged { Change: RoomChange.Name }))
             chat.Apply(update);
-            if (update is MessageReceived { Message.Id: "$two" })
-                break;
-        }
+        await chat.ApplyPendingUpdatesAsync();
         await Assert.That(room.Timeline.Messages.Find("$one")!.Body).IsEqualTo("Hello");
         await Assert.That(room.Timeline.Messages.Find("$two")!.Body).IsEqualTo("World");
         await Assert.That(room.HasUnread).IsTrue();
@@ -69,11 +122,8 @@ public class MatrixChatSessionTests
         alice.EncryptionNotice = new(UserEncryptionNoticeKind.IdentityChanged, "Changed");
         bob.EncryptionNotice = new(UserEncryptionNoticeKind.VerifiedIdentityChanged, "Changed");
 
-        var session = new MatrixChatSession(context.Client, NullLogger.Instance, recoveryKeyFile: null);
-        await using var chat = new ChatViewModel(session, _ => { });
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        var joined = await session.ReadEventsAsync(timeout.Token).OfType<RoomJoined>().FirstAsync();
-        chat.Apply(joined);
+        await using var chat = new ChatViewModel(context.Client, _ => { });
+        await chat.ApplyPendingUpdatesAsync();
         var displayed = chat.Rooms.Single();
         await Assert.That(displayed.Model).IsSameReferenceAs(room);
         await Assert.That(displayed.DirectPartner?.UserId).IsEqualTo(alice.UserId.Full);
@@ -95,10 +145,8 @@ public class MatrixChatSessionTests
                "content":{"msgtype":"m.video","body":"clip.mp4","url":"mxc://example.org/clip","info":{"thumbnail_url":"mxc://example.org/second"}}}
             ]}}}}}
             """);
-        await using var session = new MatrixChatSession(context.Client, NullLogger.Instance, recoveryKeyFile: null);
-        using var loader = new MediaLoader(session.Client);
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        await foreach (var received in session.ReadEventsAsync(timeout.Token).OfType<MessageReceived>().Take(2))
+        using var loader = new MediaLoader(context.Client);
+        foreach (var received in context.ReadUpdates().Select(u => u.Value).OfType<NewMessage>())
         {
             var video = MessageDocument.From(received.Message).Blocks.OfType<VideoBlock>().Single();
             await loader.LoadThumbnailAsync(video.Media);
@@ -114,9 +162,8 @@ public class MatrixChatSessionTests
     public async Task EditThatReplacesTheImage_LoadsTheNewImage()
     {
         using var context = new MatrixTestContext();
-        await using var session = new MatrixChatSession(context.Client, NullLogger.Instance, recoveryKeyFile: null);
-        using var loader = new MediaLoader(session.Client);
-        var (original, edited) = await ReceiveAndEditAsync(context, session,
+        using var loader = new MediaLoader(context.Client);
+        var (original, edited) = await ReceiveAndEditAsync(context,
             """{"msgtype":"m.image","body":"picture.png","url":"mxc://example.org/old"}""",
             """{"msgtype":"m.image","body":"picture.png","url":"mxc://example.org/new"}""");
         context.Requests.Clear();
@@ -132,9 +179,8 @@ public class MatrixChatSessionTests
     public async Task EditThatReplacesTheVideo_UsesTheNewThumbnailAndFile()
     {
         using var context = new MatrixTestContext();
-        await using var session = new MatrixChatSession(context.Client, NullLogger.Instance, recoveryKeyFile: null);
-        using var loader = new MediaLoader(session.Client);
-        var (original, edited) = await ReceiveAndEditAsync(context, session,
+        using var loader = new MediaLoader(context.Client);
+        var (original, edited) = await ReceiveAndEditAsync(context,
             """{"msgtype":"m.video","body":"clip.mp4","url":"mxc://example.org/old","info":{"thumbnail_url":"mxc://example.org/oldthumb"}}""",
             """{"msgtype":"m.video","body":"clip.mp4","url":"mxc://example.org/new","info":{"thumbnail_url":"mxc://example.org/newthumb"}}""");
         // The server answers each download with the path it was asked for.
@@ -180,16 +226,8 @@ public class MatrixChatSessionTests
                "content":{"msgtype":"m.text","body":"Before gap"}}
             ]}}}}}
             """);
-        var session = new MatrixChatSession(context.Client, NullLogger.Instance, recoveryKeyFile: null);
-        await using var chat = new ChatViewModel(session, _ => { });
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        var events = session.ReadEventsAsync(timeout.Token);
-        await foreach (var update in events)
-        {
-            chat.Apply(update);
-            if (update is MessageReceived { Message.Id: "$before" })
-                break;
-        }
+        await using var chat = new ChatViewModel(context.Client, _ => { });
+        await chat.ApplyPendingUpdatesAsync();
         var room = chat.Rooms.Single();
         chat.SelectedConversation = room;
         room.Timeline.Append(room.CreateLocalMessageViewModel(DateTimeOffset.FromUnixTimeMilliseconds(2500),
@@ -201,12 +239,7 @@ public class MatrixChatSessionTests
                "content":{"msgtype":"m.text","body":"After gap"}}
             ]}}}}}
             """);
-        await foreach (var update in events)
-        {
-            chat.Apply(update);
-            if (update is MessageReceived { Message.Id: "$after" })
-                break;
-        }
+        await chat.ApplyPendingUpdatesAsync();
         if (room.LoadOlderMessagesCommand.ExecutionTask is { } loading)
             await loading;
 
@@ -230,16 +263,8 @@ public class MatrixChatSessionTests
                "content":{"msgtype":"m.text","body":"Latest from Alice"}}
             ]}}}}}
             """);
-        var session = new MatrixChatSession(context.Client, NullLogger.Instance, recoveryKeyFile: null);
-        await using var chat = new ChatViewModel(session, _ => { });
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        var events = session.ReadEventsAsync(timeout.Token);
-        await foreach (var update in events)
-        {
-            chat.Apply(update);
-            if (update is MessageReceived { Message.Id: "$latest" })
-                break;
-        }
+        await using var chat = new ChatViewModel(context.Client, _ => { });
+        await chat.ApplyPendingUpdatesAsync();
         var room = chat.Rooms.Single();
         await Assert.That(room.LastMessagePreview).Contains("Latest from Alice");
 
@@ -248,22 +273,20 @@ public class MatrixChatSessionTests
               {"type":"m.ignored_user_list","content":{"ignored_users":{"@alice:example.org":{}}}}
             ]}}
             """);
-        chat.Apply(await events.OfType<Chat.IgnoredUsersChanged>().FirstAsync());
+        await chat.ApplyPendingUpdatesAsync();
 
         await Assert.That(room.LastMessagePreview).Contains("Earlier from Bob");
     }
 
     private static async Task<(Message Original, Message Edited)> ReceiveAndEditAsync(MatrixTestContext context,
-        MatrixChatSession session, string content, string newContent)
+        string content, string newContent)
     {
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        var events = session.ReadEventsAsync(timeout.Token);
         await context.Process(Sync("$one", content));
-        var original = (await events.OfType<MessageReceived>().FirstAsync()).Message;
+        var original = context.ReadUpdates().Select(u => u.Value).OfType<NewMessage>().Single().Message;
         await context.Process(Sync("$edit", $$$"""
             {"msgtype":"m.text","body":"* edited","m.new_content":{{{newContent}}},"m.relates_to":{"rel_type":"m.replace","event_id":"$one"}}
             """));
-        var edited = (await events.OfType<MessageUpdated>().FirstAsync()).Message!;
+        var edited = context.ReadUpdates().Select(u => u.Value).OfType<MessageChanged>().Single().Message!;
         return (original, edited);
 
         static string Sync(string eventId, string content) => $$$"""

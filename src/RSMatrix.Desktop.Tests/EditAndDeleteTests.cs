@@ -1,7 +1,7 @@
 using RSMatrix.Desktop.Chat;
 using RSMatrix.Desktop.Content;
 using RSMatrix.Desktop.ViewModels;
-using static RSMatrix.Desktop.Tests.TestChatSession;
+using static RSMatrix.Desktop.Tests.DesktopTestContext;
 using MessageEncryptionSource = RSMatrix.Models.MessageEncryptionSource;
 
 namespace RSMatrix.Desktop.Tests;
@@ -101,7 +101,7 @@ public class EditAndDeleteTests
     [Arguments(true, true)]
     public async Task Failed_Changes_Roll_Back_Unless_A_Newer_Edit_Arrived(bool delete, bool newerEdit)
     {
-        var session = new TestChatSession();
+        using var session = new DesktopTestContext();
         await using var chat = Chat(session);
         var room = chat.Rooms.Single();
         var mine = Find(room, "$mine");
@@ -117,7 +117,7 @@ public class EditAndDeleteTests
         }
         await Assert.That(delete ? mine.IsDeleted : mine.IsEdited).IsTrue();
         if (newerEdit)
-            chat.Apply(new MessageUpdated(Room.RoomId, "$mine", chat.Message(Room, "$mine", Me, "Server edit", Noon, isEdited: true)));
+            chat.ChangeMessage(chat.Message(Room, "$mine", Me, "Server edit", Noon, isEdited: true));
         response.SetException(new InvalidOperationException("Refused."));
         await changing;
         await Assert.That(mine.IsDeleted).IsFalse();
@@ -129,8 +129,8 @@ public class EditAndDeleteTests
     [Test]
     public async Task A_Late_Echo_Confirms_A_Failed_Send()
     {
-        var session = new TestChatSession();
-        await using var chat = new ChatViewModel(session, _ => { });
+        using var session = new DesktopTestContext();
+        await using var chat = new ChatViewModel(session.Client, _ => { });
         chat.Join(Room);
         var room = chat.Rooms.Single();
         room.Draft = "Hello";
@@ -155,8 +155,8 @@ public class EditAndDeleteTests
     [Arguments(false)]
     public async Task The_Echo_Sets_The_Encryption_Indicator_And_Regroups_The_Local_Message(bool echoFirst)
     {
-        var session = new TestChatSession();
-        await using var chat = new ChatViewModel(session, _ => { });
+        using var session = new DesktopTestContext();
+        await using var chat = new ChatViewModel(session.Client, _ => { });
         var encrypted = Room with { IsEncrypted = true };
         chat.Receive(encrypted, chat.Message(encrypted, "$previous", Me, "Hello", DateTimeOffset.Now,
             encryptionSource: MessageEncryptionSource.SenderDevice));
@@ -187,8 +187,8 @@ public class EditAndDeleteTests
     [Test]
     public async Task The_Sync_Echo_Confirms_A_Message_Before_The_Send_Returns()
     {
-        var session = new TestChatSession();
-        await using var chat = new ChatViewModel(session, _ => { });
+        using var session = new DesktopTestContext();
+        await using var chat = new ChatViewModel(session.Client, _ => { });
         chat.Receive(Room, Text(chat, "$alice", Alice, "Hi"));
         var room = chat.Rooms.Single();
         room.Draft = "Hello";
@@ -216,8 +216,8 @@ public class EditAndDeleteTests
     [Test]
     public async Task LateEcho_DoesNotOverwriteOptimisticEdit_AndFailedEditKeepsEchoEncryptionSource()
     {
-        var session = new TestChatSession();
-        await using var chat = new ChatViewModel(session, _ => { });
+        using var session = new DesktopTestContext();
+        await using var chat = new ChatViewModel(session.Client, _ => { });
         chat.Join(Room);
         var room = chat.Rooms.Single();
         room.Draft = "Original";
@@ -245,9 +245,9 @@ public class EditAndDeleteTests
         await Assert.That(room.LastMessagePreview).IsEqualTo("You: Original");
     }
 
-    private static ChatViewModel Chat(TestChatSession? session = null)
+    private static ChatViewModel Chat(DesktopTestContext? session = null)
     {
-        var chat = new ChatViewModel(session ?? new TestChatSession(), _ => { });
+        var chat = new ChatViewModel((session ?? new DesktopTestContext()).Client, _ => { });
         chat.Receive(Room, Text(chat, "$alice", Alice, "Hi"));
         chat.Receive(Room, Text(chat, "$mine", Me, "Hello"));
         chat.Receive(Room, chat.Message(Room, "$file", Me, "notes.txt", Noon, Models.MessageKind.File));

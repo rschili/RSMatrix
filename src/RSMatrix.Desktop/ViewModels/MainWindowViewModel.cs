@@ -3,7 +3,6 @@ using Avalonia;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.Extensions.Logging;
-using RSMatrix.Desktop.Chat;
 using RSMatrix.Desktop.Storage;
 
 namespace RSMatrix.Desktop.ViewModels;
@@ -96,12 +95,13 @@ public sealed partial class MainWindowViewModel : ObservableObject
             Login = login;
     }
 
-    public void OpenSession(IChatSession session)
+    private void OpenSession(MatrixClient client, string? recoveryKeyFile)
     {
         Login = null;
         var settings = _localData.LoadSettings();
-        Chat = new ChatViewModel(session, OnSessionEnded, OpenSettings, OpenAbout, avatarCache: new AvatarCache(_localData.AvatarCacheDirectory),
-            playNotificationSound: NotificationSound.Play, openBrowser: _openBrowser)
+        Chat = new ChatViewModel(client, OnSessionEnded, OpenSettings, OpenAbout, avatarCache: new AvatarCache(_localData.AvatarCacheDirectory),
+            playNotificationSound: NotificationSound.Play, openBrowser: _openBrowser,
+            recoveryKeyFile: recoveryKeyFile, logger: _loggerFactory.CreateLogger<ChatViewModel>())
         {
             IsWindowActive = IsWindowActive,
             PlaySound = settings.PlaySound,

@@ -8,9 +8,9 @@ using RSMatrix.Tests;
 namespace RSMatrix.Desktop.Tests;
 
 /// <summary>
-/// View model tests use real rooms from <see cref="Context"/> and override the session operations they need.
+/// Offline SDK client with queued HTTP responses for Desktop tests.
 /// </summary>
-internal class TestChatSession : IChatSession
+internal class DesktopTestContext : IDisposable
 {
     private readonly Queue<(string PathSuffix, Task<HttpResponseMessage> Response)> _responses = [];
     private MatrixTestContext? _context;
@@ -83,19 +83,6 @@ internal class TestChatSession : IChatSession
         return Json(new { event_id = id });
     }
 
-    internal void CacheMessage(TestRoom room, string id, string body, string? threadRootId = null,
-        bool deleted = false, ServerNotice? notice = null)
-    {
-        var model = Context.Room(room.RoomId);
-        var alice = Context.Client.GetOrAddUser(UserId.Parse("@alice:example.org"));
-        var sender = Context.Client.GetOrAddUser(alice, model);
-        var content = new MessageContent(notice == null ? MessageKind.Text : MessageKind.ServerNotice, body, null, [], ServerNotice: notice);
-        var entry = new MessageEntry(id, sender, DateTimeOffset.UnixEpoch, false, MessageEncryptionSource.Unencrypted,
-            null, threadRootId, content, deleted, null, null);
-        lock (model.TimelineLock)
-            model.Cache.Append(entry);
-    }
-
     internal static RoomEvent TextEvent(string id, string body, string? threadRootId = null) => new()
     {
         EventId = id, Type = "m.room.message", Sender = "@alice:example.org", OriginServerTs = 1,
@@ -106,31 +93,5 @@ internal class TestChatSession : IChatSession
         }),
     };
 
-    public virtual DeviceSecurity Security => DeviceSecurity.Verified;
-    public virtual KeyBackupState KeyBackupState => KeyBackupState.None;
-
-    internal void SetUserEncryption(ChatUser user, ChatUserEncryption encryption)
-    {
-        var known = Client.GetOrAddUser(user.MatrixId);
-        known.IsVerified = encryption.IsVerified;
-        known.EncryptionNotice = encryption.Notice;
-    }
-    public virtual Task AcceptUserEncryptionChangeAsync(string userId, CancellationToken cancellationToken) => Task.CompletedTask;
-
-    public virtual IAsyncEnumerable<ChatEvent> ReadEventsAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
-
-    public virtual bool HasRecoveryKey => true;
-    public virtual Task<string> SetUpEncryptionAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
-    public virtual Task VerifyWithRecoveryKeyAsync(string recoveryKey, CancellationToken cancellationToken) => throw new NotSupportedException();
-    public virtual Task<string> ResetEncryptionAsync(string password, CancellationToken cancellationToken) => throw new NotSupportedException();
-    public virtual Task<IEncryptionReset> StartEncryptionResetAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
-    public virtual Task<string> CreateRecoveryKeyAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
-    public virtual Task<IEmojiVerification> VerifyFromOtherDeviceAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
-    public virtual Task<IEmojiVerification> VerifyUserAsync(string userId, CancellationToken cancellationToken) => throw new NotSupportedException();
-
-    public virtual ValueTask DisposeAsync()
-    {
-        _context?.Dispose();
-        return ValueTask.CompletedTask;
-    }
+    public void Dispose() => _context?.Dispose();
 }
