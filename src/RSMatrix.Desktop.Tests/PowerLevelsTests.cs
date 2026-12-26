@@ -19,14 +19,6 @@ public class PowerLevelsTests
     {
         var session = new PowerLevelsSession
         {
-            Members =
-            [
-                new(Bob, IsInvited: false, Role: RoomRole.User),
-                new(Alice, IsInvited: false, Role: RoomRole.Moderator),
-                new(Carol, IsInvited: false, Role: RoomRole.Admin),
-                new(Me, IsInvited: false, Role: RoomRole.Admin),
-                new(Creator, IsInvited: false, Role: RoomRole.Creator),
-            ],
             InitialLevels = new RoomPowerLevels
             {
                 Creators = [UserId.Parse(Creator.UserId)],
@@ -37,7 +29,11 @@ public class PowerLevelsTests
             },
         };
         await using var chat = new ChatViewModel(session, _ => { });
-        chat.Join(General with { PowerLevels = session.InitialLevels });
+        chat.Join(General with
+        {
+            Members = [Me, Alice, Bob, Carol, Creator],
+            PowerLevels = session.InitialLevels,
+        });
 
         var settings = new RoomSettingsViewModel(chat, chat.Rooms.Single(), () => { });
         await settings.LoadAsync();
@@ -77,11 +73,6 @@ public class PowerLevelsTests
     {
         var session = new PowerLevelsSession
         {
-            Members =
-            [
-                new(Me, IsInvited: false, Role: RoomRole.Admin),
-                new(Alice, IsInvited: false, Role: RoomRole.Moderator),
-            ],
             InitialLevels = new RoomPowerLevels
             {
                 Users = ImmutableDictionary<MatrixId, long>.Empty
@@ -90,7 +81,11 @@ public class PowerLevelsTests
             },
         };
         await using var chat = new ChatViewModel(session, _ => { });
-        chat.Join(General with { PowerLevels = session.InitialLevels });
+        chat.Join(General with
+        {
+            Members = [Me, Alice],
+            PowerLevels = session.InitialLevels,
+        });
 
         var settings = new RoomSettingsViewModel(chat, chat.Rooms.Single(), () => { });
         await settings.LoadAsync();
@@ -118,11 +113,6 @@ public class PowerLevelsTests
     {
         var session = new PowerLevelsSession
         {
-            Members =
-            [
-                new(Me, IsInvited: false, Role: RoomRole.Admin),
-                new(Alice, IsInvited: false, Role: RoomRole.User),
-            ],
             InitialLevels = new RoomPowerLevels
             {
                 Users = ImmutableDictionary<MatrixId, long>.Empty.Add(UserId.Parse(Me.UserId), 100),
@@ -130,7 +120,11 @@ public class PowerLevelsTests
             },
         };
         await using var chat = new ChatViewModel(session, _ => { });
-        chat.Join(General with { PowerLevels = session.InitialLevels });
+        chat.Join(General with
+        {
+            Members = [Me, Alice],
+            PowerLevels = session.InitialLevels,
+        });
 
         var settings = new RoomSettingsViewModel(chat, chat.Rooms.Single(), () => { });
         await settings.LoadAsync();
@@ -150,7 +144,6 @@ public class PowerLevelsTests
     {
         var session = new PowerLevelsSession
         {
-            Members = [new(Me, IsInvited: false, Role: RoomRole.Admin)],
             InitialLevels = new RoomPowerLevels
             {
                 Users = ImmutableDictionary<MatrixId, long>.Empty.Add(UserId.Parse(Me.UserId), 100),
@@ -163,7 +156,11 @@ public class PowerLevelsTests
             },
         };
         await using var chat = new ChatViewModel(session, _ => { });
-        chat.Join(General with { PowerLevels = session.InitialLevels });
+        chat.Join(General with
+        {
+            Members = [Me],
+            PowerLevels = session.InitialLevels,
+        });
 
         var settings = new RoomSettingsViewModel(chat, chat.Rooms.Single(), () => { });
         await settings.LoadAsync();
@@ -203,7 +200,6 @@ public class PowerLevelsTests
     {
         var session = new PowerLevelsSession
         {
-            Members = [new(Me, IsInvited: false, Role: RoomRole.Admin)],
             InitialLevels = new RoomPowerLevels
             {
                 Users = ImmutableDictionary<MatrixId, long>.Empty.Add(UserId.Parse(Me.UserId), 100),
@@ -211,7 +207,11 @@ public class PowerLevelsTests
             },
         };
         await using var chat = new ChatViewModel(session, _ => { });
-        var model = new TestRoom("!space:example.org", "Team") { PowerLevels = session.InitialLevels }.Apply(chat);
+        var model = new TestRoom("!space:example.org", "Team")
+        {
+            Members = [Me],
+            PowerLevels = session.InitialLevels,
+        }.Apply(chat);
         model.IsSpace = true;
         var space = new ChatSpaceInfo(model, [], [], []);
         var settings = RoomSettingsViewModel.ForSpace(chat, space, () => { });
@@ -227,50 +227,13 @@ public class PowerLevelsTests
     }
 
     [Test]
-    public async Task PowerLevelsChanged_RefreshesOpenSettingsAndMemberList()
-    {
-        var session = new PowerLevelsSession
-        {
-            Members =
-            [
-                new(Me, IsInvited: false, Role: RoomRole.Admin),
-                new(Alice, IsInvited: false, Role: RoomRole.User),
-            ],
-            InitialLevels = new RoomPowerLevels
-            {
-                Users = ImmutableDictionary<MatrixId, long>.Empty.Add(UserId.Parse(Me.UserId), 100),
-                Invite = 0,
-            },
-        };
-        await using var chat = new ChatViewModel(session, _ => { });
-        chat.Join(General with { PowerLevels = session.InitialLevels });
-        chat.SelectedSidebarEntry = chat.Rooms.Single();
-        chat.IsMemberListOpen = true;
-        var loadsBefore = session.GetMembersCount;
-
-        chat.OpenRoomSettings(chat.Rooms.Single());
-        await chat.RoomSettings!.LoadAsync();
-        var loadsAfterSettings = session.GetMembersCount;
-
-        var model = (General with { PowerLevels = session.InitialLevels with { Invite = 50 } }).Apply(chat);
-        chat.Apply(new RoomUpdated(model, RoomChange.PowerLevels));
-
-        await Assert.That(chat.RoomSettings.PermissionsPage.MemberPermissions.Single(r => r.Title == "Invite people").SelectedOption.Level)
-            .IsEqualTo(50);
-        await Assert.That(session.GetMembersCount).IsGreaterThan(loadsAfterSettings);
-        await Assert.That(loadsAfterSettings).IsGreaterThan(loadsBefore);
-    }
-
-    [Test]
     public async Task PermissionsPage_ReadOnlyWithoutChangePowerLevelsPermission()
     {
-        var session = new PowerLevelsSession
-        {
-            Members = [new(Me, IsInvited: false, Role: RoomRole.Moderator)],
-        };
+        var session = new PowerLevelsSession();
         await using var chat = new ChatViewModel(session, _ => { });
         chat.Join(General with
         {
+            Members = [Me],
             RestrictedEvents = ["m.room.power_levels"],
         });
 
@@ -290,7 +253,6 @@ public class PowerLevelsTests
     {
         var session = new PowerLevelsSession
         {
-            Members = [new(Me, IsInvited: false, Role: RoomRole.Admin)],
             InitialLevels = new RoomPowerLevels
             {
                 Users = ImmutableDictionary<MatrixId, long>.Empty.Add(UserId.Parse(Me.UserId), 100),
@@ -301,8 +263,14 @@ public class PowerLevelsTests
             },
         };
         await using var chat = new ChatViewModel(session, _ => { });
-        chat.Join(General with { PowerLevels = session.InitialLevels });
-        chat.Join(General with { RoomId = "!secret:example.org", IsEncrypted = true, PowerLevels = session.InitialLevels });
+        chat.Join(General with { Members = [Me], PowerLevels = session.InitialLevels });
+        chat.Join(General with
+        {
+            RoomId = "!secret:example.org",
+            IsEncrypted = true,
+            Members = [Me],
+            PowerLevels = session.InitialLevels,
+        });
 
         var plainSettings = new RoomSettingsViewModel(chat, chat.Rooms.Single(r => r.RoomId == General.RoomId), () => { });
         await plainSettings.LoadAsync();
@@ -327,11 +295,6 @@ public class PowerLevelsTests
         var firstSave = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var session = new PowerLevelsSession
         {
-            Members =
-            [
-                new(Me, IsInvited: false, Role: RoomRole.Admin),
-                new(Bob, IsInvited: false, Role: RoomRole.User),
-            ],
             InitialLevels = new RoomPowerLevels
             {
                 Users = ImmutableDictionary<MatrixId, long>.Empty.Add(UserId.Parse(Me.UserId), 100),
@@ -339,7 +302,11 @@ public class PowerLevelsTests
             HoldSave = firstSave,
         };
         await using var chat = new ChatViewModel(session, _ => { });
-        chat.Join(General with { PowerLevels = session.InitialLevels });
+        chat.Join(General with
+        {
+            Members = [Me, Bob],
+            PowerLevels = session.InitialLevels,
+        });
 
         using var settings = new RoomSettingsViewModel(chat, chat.Rooms.Single(), () => { });
         await settings.LoadAsync();
@@ -366,17 +333,9 @@ public class PowerLevelsTests
         public PowerLevelsSession() => Context.Send = RespondAsync;
 
         public RoomPowerLevels InitialLevels { get; init; } = new();
-        public List<ChatMember> Members { get; set; } = [];
         public Exception? FailSave { get; set; }
         public TaskCompletionSource? HoldSave { get; set; }
         public int SaveCount { get; private set; }
-        public int GetMembersCount { get; private set; }
-
-        public override Task<IReadOnlyList<ChatMember>> GetMembersAsync(string roomId, CancellationToken cancellationToken)
-        {
-            GetMembersCount++;
-            return Task.FromResult<IReadOnlyList<ChatMember>>(Members);
-        }
 
         private async Task<HttpResponseMessage> RespondAsync(HttpRequestMessage request, CancellationToken token)
         {

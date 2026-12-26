@@ -170,7 +170,7 @@ public class RoomManagementTests
     [Test]
     public async Task RoomSettings_UpgradeRoom_Confirms_Upgrades_AndOpensReplacement()
     {
-        var session = new RoomManagementSession { ServerDefaultVersion = "11" };
+        var session = new TestChatSession { Capabilities = new() { RoomVersions = new() { Default = "11", Available = [] } } };
         await using var chat = new ChatViewModel(session, _ => { });
         chat.Join(General);
 
@@ -306,11 +306,8 @@ public class RoomManagementTests
 
     private sealed class RoomManagementSession : TestChatSession
     {
-        public string? ServerDefaultVersion { get; set; }
         public CreateRoomRequest? CreatedRequest { get; private set; }
         public Exception? FailCreate { get; set; }
-
-        public override string? DefaultRoomVersion => ServerDefaultVersion;
 
         public override Task<string> CreateRoomAsync(CreateRoomRequest request, CancellationToken cancellationToken)
         {

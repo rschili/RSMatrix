@@ -1,25 +1,12 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using RSMatrix.Desktop.Chat;
 
 namespace RSMatrix.Desktop.ViewModels;
 
 /// <summary>Dialog for permanently deactivating the account with password confirmation and optional data erasure.</summary>
-public sealed partial class DeactivateAccountViewModel : ObservableObject
+public sealed partial class DeactivateAccountViewModel(MatrixClient client, CancellationToken cancellationToken,
+    Action onDeactivated, Action close) : ObservableObject
 {
-    private readonly IChatSession _session;
-    private readonly CancellationToken _cancellationToken;
-    private readonly Action _onDeactivated;
-    private readonly Action _close;
-
-    public DeactivateAccountViewModel(IChatSession session, CancellationToken cancellationToken, Action onDeactivated, Action close)
-    {
-        _session = session;
-        _cancellationToken = cancellationToken;
-        _onDeactivated = onDeactivated;
-        _close = close;
-    }
-
     public string WarningText =>
         "This permanently deletes your account on this server. You won't be able to sign in again or recover this username.";
 
@@ -46,11 +33,11 @@ public sealed partial class DeactivateAccountViewModel : ObservableObject
         ErrorText = null;
         try
         {
-            await _session.DeactivateAccountAsync(CurrentPassword, Erase, _cancellationToken);
-            _close();
-            _onDeactivated();
+            await client.DeactivateAccountAsync(CurrentPassword, Erase, cancellationToken);
+            close();
+            onDeactivated();
         }
-        catch (OperationCanceledException) when (_cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
         }
         catch (Exception ex)
@@ -64,5 +51,5 @@ public sealed partial class DeactivateAccountViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private void Cancel() => _close();
+    private void Cancel() => close();
 }

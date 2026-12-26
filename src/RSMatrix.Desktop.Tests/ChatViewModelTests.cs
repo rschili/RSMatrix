@@ -206,17 +206,9 @@ public class ChatViewModelTests
     [Test]
     public async Task The_Member_List_Follows_The_Selected_Room()
     {
-        var general = Room with { RoomId = "!general:example.org", Name = "General" };
-        var builds = Room with { RoomId = "!builds:example.org", Name = "Builds" };
-        var session = new MembersSession
-        {
-            Members =
-            {
-                [general.RoomId] = [Joined("Me"), Joined("Bob"), Joined("Alice"), new(User("Frank"), IsInvited: true)],
-                [builds.RoomId] = [Joined("Build Bot"), Joined("Me"), Joined("Bob")],
-            },
-        };
-        await using var chat = new ChatViewModel(session, _ => { });
+        var general = Room with { RoomId = "!general:example.org", Name = "General", Members = [User("Me"), User("Bob"), Alice], InvitedMembers = [User("Frank")] };
+        var builds = Room with { RoomId = "!builds:example.org", Name = "Builds", Members = [User("Build Bot"), User("Me"), User("Bob")] };
+        await using var chat = CreateChat();
         chat.Receive(general, Message(chat, general, "$1", Noon, "Hi"));
         chat.Receive(builds, Message(chat, builds, "$2", Noon, "Build passed"));
         chat.SelectedConversation = chat.Rooms.First(r => r.Name == "General");
@@ -448,7 +440,6 @@ public class ChatViewModelTests
         var session = new EncryptionStatusSession();
         var encryptedRoom = Room with { IsEncrypted = true, Members = [Alice] };
         var otherRoom = encryptedRoom with { RoomId = "!other:example.org", Name = "Other" };
-        session.MembersByRoom[encryptedRoom.RoomId] = [new ChatMember(Alice, IsInvited: false)];
 
         await using var chat = new ChatViewModel(session, _ => { }, getNow: () => Noon);
         chat.IsMemberListOpen = true;
@@ -457,9 +448,9 @@ public class ChatViewModelTests
         chat.SelectedConversation = chat.Rooms.Single(r => r.RoomId == encryptedRoom.RoomId);
         chat.Receive(encryptedRoom, Message(chat, encryptedRoom, "$m1", Noon, "hello", encryptionSource: MessageEncryptionSource.KeyBackup));
 
-        var notice = new ChatUserEncryptionNotice(ChatUserEncryptionNoticeKind.IdentityChanged, "Alice's keys changed.");
+        var notice = new Models.UserEncryptionNotice(Models.UserEncryptionNoticeKind.IdentityChanged, "Alice's keys changed.");
         var flagged = new ChatUserEncryption(IsVerified: false, notice);
-        session.UserEncryption[Alice.UserId] = flagged;
+        session.SetUserEncryption(Alice, flagged);
         chat.UpdateRoom(encryptedRoom);
         chat.UpdateRoom(otherRoom);
         chat.Apply(new UserEncryptionChanged(Alice.UserId, flagged));
@@ -492,8 +483,7 @@ public class ChatViewModelTests
         var session = new EncryptionStatusSession();
         var encryptedRoom = Room with { IsEncrypted = true, Members = [Alice] };
         var verified = new ChatUserEncryption(IsVerified: true);
-        session.UserEncryption[Alice.UserId] = verified;
-        session.MembersByRoom[encryptedRoom.RoomId] = [new ChatMember(Alice, IsInvited: false, Encryption: verified)];
+        session.SetUserEncryption(Alice, verified);
 
         await using var chat = new ChatViewModel(session, _ => { }, getNow: () => Noon);
         chat.IsMemberListOpen = true;
@@ -506,8 +496,8 @@ public class ChatViewModelTests
 
         // Changing a verified user's keys drops the verified shield and marks the warning severe.
         var broken = new ChatUserEncryption(IsVerified: false,
-            new ChatUserEncryptionNotice(ChatUserEncryptionNoticeKind.VerifiedIdentityChanged, "Verified keys changed."));
-        session.UserEncryption[Alice.UserId] = broken;
+            new Models.UserEncryptionNotice(Models.UserEncryptionNoticeKind.VerifiedIdentityChanged, "Verified keys changed."));
+        session.SetUserEncryption(Alice, broken);
         chat.UpdateRoom(encryptedRoom);
         chat.Apply(new UserEncryptionChanged(Alice.UserId, broken));
 
@@ -527,11 +517,10 @@ public class ChatViewModelTests
     public async Task StandaloneUserCard_Refreshes_After_Review_And_Accept()
     {
         var session = new EncryptionStatusSession();
-        var encryptedRoom = Room with { IsEncrypted = true };
-        var notice = new ChatUserEncryptionNotice(ChatUserEncryptionNoticeKind.IdentityChanged, "Alice's keys changed.");
+        var encryptedRoom = Room with { IsEncrypted = true, Members = [Alice] };
+        var notice = new Models.UserEncryptionNotice(Models.UserEncryptionNoticeKind.IdentityChanged, "Alice's keys changed.");
         var flagged = new ChatUserEncryption(IsVerified: false, notice);
-        session.UserEncryption[Alice.UserId] = flagged;
-        session.MembersByRoom[encryptedRoom.RoomId] = [new ChatMember(Alice, IsInvited: false, Encryption: flagged)];
+        session.SetUserEncryption(Alice, flagged);
 
         await using var chat = new ChatViewModel(session, _ => { }, getNow: () => Noon);
         // Member sidebar is closed, so GetUserCard creates a standalone MemberViewModel.
@@ -564,7 +553,7 @@ public class ChatViewModelTests
         }
 
         // Key backup mismatch sets the indicator and opens Devices settings without locking chat.
-        var healthy = new EncryptionStatusSession { CurrentBackupState = ChatKeyBackupState.Mismatched };
+        var healthy = new EncryptionStatusSession { CurrentBackupState = Models.KeyBackupState.Mismatched };
         await using (var chat = new ChatViewModel(healthy, _ => { }, getNow: () => Noon))
         {
             await Assert.That(chat.SecurityScreen).IsNull();
@@ -574,8 +563,8 @@ public class ChatViewModelTests
             await Assert.That(chat.AccountSettings!.SelectedPageIndex).IsEqualTo(3);
             await Assert.That(chat.AccountSettings.Devices.IsKeyBackupMismatched).IsTrue();
 
-            healthy.CurrentBackupState = ChatKeyBackupState.Active;
-            chat.Apply(new DeviceSecurityChanged(DeviceSecurity.Verified, ChatKeyBackupState.Active));
+            healthy.CurrentBackupState = Models.KeyBackupState.Active;
+            chat.Apply(new DeviceSecurityChanged(DeviceSecurity.Verified, Models.KeyBackupState.Active));
             await Assert.That(chat.HasKeyBackupWarning).IsFalse();
             await Assert.That(chat.AccountSettings.Devices.IsKeyBackupMismatched).IsFalse();
         }
@@ -584,30 +573,24 @@ public class ChatViewModelTests
     private sealed class EncryptionStatusSession : TestChatSession
     {
         public DeviceSecurity CurrentSecurity { get; set; } = DeviceSecurity.Verified;
-        public ChatKeyBackupState CurrentBackupState { get; set; } = ChatKeyBackupState.Active;
-        public Dictionary<string, ChatUserEncryption> UserEncryption { get; } = new(StringComparer.Ordinal);
-        public Dictionary<string, IReadOnlyList<ChatMember>> MembersByRoom { get; } = new(StringComparer.Ordinal);
+        public Models.KeyBackupState CurrentBackupState { get; set; } = Models.KeyBackupState.Active;
         public List<string> AcceptedUserIds { get; } = [];
 
         public override DeviceSecurity Security => CurrentSecurity;
-        public override ChatKeyBackupState KeyBackupState => CurrentBackupState;
-        public override ChatUserEncryption? GetUserEncryption(string userId) => UserEncryption.GetValueOrDefault(userId);
+        public override Models.KeyBackupState KeyBackupState => CurrentBackupState;
         public override Task AcceptUserEncryptionChangeAsync(string userId, CancellationToken cancellationToken)
         {
             AcceptedUserIds.Add(userId);
-            UserEncryption[userId] = new ChatUserEncryption(IsVerified: false, Notice: null);
+            Client.GetKnownUser(Models.UserId.Parse(userId))!.EncryptionNotice = null;
             return Task.CompletedTask;
         }
-        public override Task<IReadOnlyList<ChatMember>> GetMembersAsync(string roomId, CancellationToken cancellationToken)
-            => Task.FromResult(MembersByRoom.GetValueOrDefault(roomId) ?? []);
     }
 
     [Test]
     public async Task StaleAsyncReloads_DoNotOverwriteNewerMembersMessageOrReactions()
     {
-        var members1 = new TaskCompletionSource<IReadOnlyList<ChatMember>>();
-        var members2 = new TaskCompletionSource<IReadOnlyList<ChatMember>>();
-        var session = new OverlappingReloadSession([members1.Task, members2.Task]);
+        var session = new TestChatSession();
+        var members = session.DelayResponse("/members");
         var msg1 = session.DelayResponse("/event/$m1");
         var msg2 = session.DelayResponse("/event/$m1");
 
@@ -616,12 +599,13 @@ public class ChatViewModelTests
         var room = chat.Rooms.Single();
         chat.SelectedConversation = room;
 
-        // Trigger two member loads for the same room: second finishes first, then stale first finishes.
+        // Switch rooms while the first room's members are loading.
         chat.ToggleMemberListCommand.Execute(null);
-        chat.Apply(new RoomUpdated(room.Model, Models.RoomChange.PowerLevels));
-        members2.SetResult([Joined("Carol")]);
-        members1.SetResult([Joined("Bob")]);
-        await Assert.That(chat.Members.Select(m => m.User.DisplayName).ToList()).IsEquivalentTo(["Carol"]);
+        chat.Join(Room with { RoomId = "!other:example.org", Members = [User("Carol")] });
+        chat.SelectedConversation = chat.Rooms.Single(r => r != room);
+        members.SetResult(Json(new { chunk = Array.Empty<object>() }));
+        await Assert.That(chat.Members.Single().User.DisplayName).IsEqualTo("Carol");
+        chat.SelectedConversation = room;
 
         // Trigger two message reloads for the same event: second finishes first, then stale first finishes.
         chat.Apply(new MessageUpdated(Room.RoomId, "$m1", null));
@@ -695,28 +679,10 @@ public class ChatViewModelTests
         await Assert.That(chat.Lifetime.IsCancellationRequested).IsTrue();
     }
 
-    private sealed class OverlappingReloadSession(IEnumerable<Task<IReadOnlyList<ChatMember>>> loads) : TestChatSession
-    {
-        private readonly Queue<Task<IReadOnlyList<ChatMember>>> _members = new(loads);
-
-        public override Task<IReadOnlyList<ChatMember>> GetMembersAsync(string roomId, CancellationToken cancellationToken)
-            => _members.Count > 0 ? _members.Dequeue() : Task.FromResult<IReadOnlyList<ChatMember>>([]);
-    }
-
     private static ChatViewModel CreateChat(string? roomIdToOpenAtStart = null)
         => new(new TestChatSession(), _ => { }, getNow: () => Noon) { RoomIdToOpenAtStart = roomIdToOpenAtStart };
 
     private static ChatUser User(string name) => new($"@{name.ToLowerInvariant().Replace(' ', '-')}:example.org", name);
-
-    private static ChatMember Joined(string name) => new(User(name), IsInvited: false);
-
-    private sealed class MembersSession : TestChatSession
-    {
-        public Dictionary<string, IReadOnlyList<ChatMember>> Members { get; } = [];
-
-        public override Task<IReadOnlyList<ChatMember>> GetMembersAsync(string roomId, CancellationToken cancellationToken)
-            => Task.FromResult(Members.GetValueOrDefault(roomId, []));
-    }
 
     private static Models.Message Message(ChatViewModel chat, TestRoom room, string eventId, DateTimeOffset timestamp, string body,
         string? threadRootId = null, MessageEncryptionSource encryptionSource = MessageEncryptionSource.Unencrypted,

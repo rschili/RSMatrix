@@ -84,7 +84,7 @@ public sealed partial class DeviceSecurityViewModel : ObservableObject
 
     public bool HasRecoveryKey => _session.HasRecoveryKey;
 
-    public bool ManagesAccountInBrowser => _session.ManagesAccountInBrowser;
+    public bool ManagesAccountInBrowser => _session.Client.ManagesAccountInBrowser;
 
     /// <summary>The page where the user confirms the reset, while waiting for that. Null otherwise.</summary>
     [ObservableProperty]

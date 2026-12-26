@@ -3,136 +3,18 @@ using RSMatrix.Models;
 
 namespace RSMatrix.Desktop.Chat;
 
-/// <summary>
-/// What the UI needs from a Matrix connection. <see cref="Matrix.MatrixChatSession"/> implements it with RSMatrix; tests
-/// use fakes.
-/// </summary>
 public interface IChatSession : IAsyncDisposable
 {
-    /// <summary>The user's name and picture from their profile. Changes from other apps come as <see cref="ProfileChanged"/>.</summary>
-    ChatUser CurrentUser { get; }
-
-    /// <summary>What others see of the current user, or null while the server hasn't told. Changes come as <see cref="PresenceChanged"/>.</summary>
-    ChatPresence? CurrentUserPresence { get; }
-
-    string ServerName { get; }
-
-    /// <summary>The homeserver's address and the Matrix versions it supports, or null when unknown.</summary>
-    ChatServer? Server { get; }
-
-    /// <summary>
-    /// The server manages the account on its own web pages: password, email addresses, other devices, deactivating
-    /// the account and confirming new encryption keys.
-    /// </summary>
-    bool ManagesAccountInBrowser { get; }
-
-    /// <summary>The server's account page, opened at <paramref name="action"/> when it offers that. Null without an account page.</summary>
-    Uri? GetAccountManagementUrl(ChatAccountManagementAction? action = null, string? deviceId = null);
+    MatrixClient Client { get; }
 
     /// <summary>Single reader. Completes when the session ends.</summary>
     IAsyncEnumerable<ChatEvent> ReadEventsAsync(CancellationToken cancellationToken);
-
-    /// <summary>The largest file in bytes the server accepts, or null when it doesn't say.</summary>
-    long? MaxUploadSize { get; }
-
-    /// <summary>Joined and invited members of the room, in no particular order.</summary>
-    Task<IReadOnlyList<ChatMember>> GetMembersAsync(string roomId, CancellationToken cancellationToken);
-
-    /// <summary>The users the current user ignores, in every room. Changes from other apps come as <see cref="IgnoredUsersChanged"/>.</summary>
-    IReadOnlyList<ChatUser> IgnoredUsers { get; }
-
-    /// <summary>Hides the user's messages and reactions in every room. Loaded timelines need loading again.</summary>
-    Task IgnoreUserAsync(string userId, CancellationToken cancellationToken);
-
-    /// <summary>Shows the user's messages again, except those sent while they were ignored.</summary>
-    Task UnignoreUserAsync(string userId, CancellationToken cancellationToken);
-
-    /// <summary>Whether the server enforces blocking all invites.</summary>
-    bool CanBlockInvites { get; }
-
-    /// <summary>Whether room invites are blocked for the account. Changes from other apps come as <see cref="InvitesBlockedChanged"/>.</summary>
-    bool InvitesBlocked { get; }
-
-    /// <summary>Blocks or allows room invites for the account, across all apps and devices.</summary>
-    Task SetInvitesBlockedAsync(bool blocked, CancellationToken cancellationToken);
-
-    /// <summary>Returns the whole file, or null when it is not available.</summary>
-    Task<byte[]?> DownloadMediaAsync(MediaReference media, CancellationToken cancellationToken);
-
-    /// <summary>
-    /// Writes the whole file into <paramref name="destination"/>, for files too large to hold in memory. Throws when
-    /// the file is not available or turns out damaged, possibly after writing part of it.
-    /// </summary>
-    Task DownloadMediaAsync(MediaReference media, Stream destination, CancellationToken cancellationToken);
-
-    /// <summary>
-    /// Returns a smaller version of an image for display, or null when there is none. It can be smaller or larger
-    /// than asked, for example when the sender made it.
-    /// </summary>
-    /// <param name="crop">Cuts the image to the aspect ratio of <paramref name="width"/> and <paramref name="height"/>, for avatars.</param>
-    Task<byte[]?> DownloadThumbnailAsync(MediaReference media, int width, int height, bool crop, CancellationToken cancellationToken);
-
-    /// <summary>Sets whether others see the current user online, away or offline. It stays until changed.</summary>
-    Task SetPresenceAsync(PresenceState state, CancellationToken cancellationToken);
-
-    /// <summary>Sets the text others see with the current user's presence. Null clears it.</summary>
-    Task SetStatusMessageAsync(string? statusMessage, CancellationToken cancellationToken);
-
-    /// <summary>Sets the name in the user's profile, which shows in every room.</summary>
-    Task SetDisplayNameAsync(string name, CancellationToken cancellationToken);
-
-    /// <summary>Uploads a picture and sets it in the user's profile, which shows in every room.</summary>
-    Task SetAvatarAsync(EncodedImage picture, CancellationToken cancellationToken);
-
-    /// <summary>Removes the picture from the user's profile.</summary>
-    Task RemoveAvatarAsync(CancellationToken cancellationToken);
-
-    /// <summary>Whether the server allows changing the account's password through the app.</summary>
-    bool CanChangePassword { get; }
-
-    /// <summary>
-    /// Changes the account's password. Throws <see cref="ArgumentException"/> when <paramref name="currentPassword"/> is wrong.
-    /// </summary>
-    Task ChangePasswordAsync(string currentPassword, string newPassword, bool signOutOtherDevices, CancellationToken cancellationToken);
-
-    /// <summary>Whether the server lets the user add or remove contact addresses (emails).</summary>
-    bool CanChangeContactAddresses { get; }
-
-    /// <summary>Contact addresses (emails, phone numbers) attached to this account on the homeserver.</summary>
-    Task<IReadOnlyList<ContactAddress>> GetContactAddressesAsync(CancellationToken cancellationToken);
-
-    /// <summary>Starts verifying an email address to attach to the account.</summary>
-    Task<IEmailVerification> StartAddEmailAsync(string email, CancellationToken cancellationToken);
-
-    /// <summary>Removes an attached contact address from the account.</summary>
-    Task RemoveContactAddressAsync(ContactAddress contact, CancellationToken cancellationToken);
-
-    /// <summary>Permanently deactivates the account and clears local session data.</summary>
-    Task DeactivateAccountAsync(string currentPassword, bool erase, CancellationToken cancellationToken);
-
-    /// <summary>Fetches server administrator contacts and support page, or null when not published.</summary>
-    Task<ChatServerSupport?> GetServerSupportAsync(CancellationToken cancellationToken);
-
-    /// <summary>The user's devices, this one first, then by last activity.</summary>
-    Task<IReadOnlyList<ChatDevice>> GetDevicesAsync(CancellationToken cancellationToken);
-
-    /// <summary>Changes the name of one of the user's devices, this one included.</summary>
-    Task RenameDeviceAsync(string deviceId, string name, CancellationToken cancellationToken);
-
-    /// <summary>
-    /// Signs out another device of the user. Throws <see cref="ArgumentException"/> when the password is wrong.
-    /// <see cref="SignOutAsync"/> signs out this one.
-    /// </summary>
-    Task SignOutDeviceAsync(string deviceId, string password, CancellationToken cancellationToken);
 
     /// <summary>Whether this device can take part in chats, or what the user has to do first. Changes come as <see cref="DeviceSecurityChanged"/>.</summary>
     DeviceSecurity Security { get; }
 
     /// <summary>Health of the account's server-side room key backup. Changes come as <see cref="DeviceSecurityChanged"/>.</summary>
-    ChatKeyBackupState KeyBackupState { get; }
-
-    /// <summary>The user's current encryption verification and warning state, or null when nothing notable is known.</summary>
-    ChatUserEncryption? GetUserEncryption(string userId);
+    KeyBackupState KeyBackupState { get; }
 
     /// <summary>Accepts the user's current encryption keys, clearing any active encryption warning across restarts.</summary>
     Task AcceptUserEncryptionChangeAsync(string userId, CancellationToken cancellationToken);
@@ -199,38 +81,11 @@ public interface IChatSession : IAsyncDisposable
     /// <summary>Creates a room and returns its ID. The room comes as <see cref="RoomJoined"/>.</summary>
     Task<string> CreateRoomAsync(CreateRoomRequest request, CancellationToken cancellationToken);
 
-    /// <summary>The server's default version for new rooms, or null when the server didn't report one.</summary>
-    string? DefaultRoomVersion { get; }
-
     /// <summary>
     /// Returns the ID of the direct chat with the user, or creates one, invites them and returns its ID. A new chat is
     /// unencrypted and comes as <see cref="RoomJoined"/>. Throws <see cref="ArgumentException"/> when the text isn't a user ID.
     /// </summary>
     Task<string> OpenDirectChatAsync(string userId, CancellationToken cancellationToken);
-
-    /// <summary>
-    /// The notification settings of the account, shared with the user's other apps. Changes come as
-    /// <see cref="NotificationSettingsChanged"/>.
-    /// </summary>
-    ChatNotificationSettings NotificationSettings { get; }
-
-    /// <summary>Users whose messages stay visible without notifying, counting as unread or triggering mentions.</summary>
-    IReadOnlyList<ChatUser> MutedUsers { get; }
-
-    /// <summary>Turns notifications on or off for the whole account, on all the user's apps and devices.</summary>
-    Task SetNotificationsEnabledAsync(bool enabled, CancellationToken cancellationToken);
-
-    /// <summary>Sets whether messages from bots notify like other messages, on all the user's apps and devices.</summary>
-    Task SetBotMessagesNotifyAsync(bool notify, CancellationToken cancellationToken);
-
-    /// <summary>Stops messages from the user from notifying, counting as unread or triggering mentions on all devices.</summary>
-    Task MuteUserAsync(string userId, CancellationToken cancellationToken);
-
-    /// <summary>Lets messages from the user notify again.</summary>
-    Task UnmuteUserAsync(string userId, CancellationToken cancellationToken);
-
-    /// <summary>Removes this device from the account. The session ends; dispose it afterwards.</summary>
-    Task SignOutAsync(CancellationToken cancellationToken);
 }
 
 /// <summary>
@@ -292,12 +147,6 @@ public interface IUserVerificationRequest
     Task DeclineAsync(CancellationToken cancellationToken);
 }
 
-/// <summary>A device of the user's account. Each sign-in creates one.</summary>
-/// <param name="Name">The device's name, or null if it has none.</param>
-/// <param name="LastSeen">When it last talked to the server, if the server knows.</param>
-/// <param name="IsVerified">Whether it's verified, so it can read and send encrypted messages.</param>
-public sealed record ChatDevice(string Id, string? Name, DateTimeOffset? LastSeen, string? LastSeenIp, bool IsCurrent, bool IsVerified);
-
 public sealed record VerificationEmoji(string Symbol, string Name);
 
 /// <summary>Whether this device can take part in chats.</summary>
@@ -315,25 +164,10 @@ public enum DeviceSecurity
     IdentityChanged,
 }
 
-/// <summary>Health of the account's server-side room key backup.</summary>
-public enum ChatKeyBackupState
+public sealed record ChatUserEncryption(bool IsVerified, UserEncryptionNotice? Notice = null)
 {
-    None,
-    Active,
-    Disabled,
-    Mismatched,
+    public static ChatUserEncryption From(User user) => new(user.IsVerified, user.EncryptionNotice);
 }
-
-/// <summary>Why a user's encryption state needs attention.</summary>
-public enum ChatUserEncryptionNoticeKind
-{
-    IdentityChanged,
-    VerifiedIdentityChanged,
-}
-
-public sealed record ChatUserEncryptionNotice(ChatUserEncryptionNoticeKind Kind, string Message);
-
-public sealed record ChatUserEncryption(bool IsVerified, ChatUserEncryptionNotice? Notice = null);
 
 /// <summary>A file to send.</summary>
 /// <param name="OpenContent">Opens the content for reading; called again when sending is retried.</param>
@@ -346,6 +180,7 @@ public sealed record OutgoingImage(int Width, int Height, EncodedImage? Thumbnai
 /// <param name="AvatarUrl">The user's picture as an mxc:// URI, or null to show a letter.</param>
 public sealed record ChatUser(string UserId, string DisplayName, string? AvatarUrl = null)
 {
+    public static ChatUser From(User user) => new(user.UserId.Full, user.DisplayName, user.AvatarUrl);
     public static ChatUser From(RoomUser user) => new(user.User.UserId.Full, user.DisplayName, user.AvatarUrl);
 
     internal MatrixId MatrixId => ToUserId(UserId);
@@ -354,9 +189,6 @@ public sealed record ChatUser(string UserId, string DisplayName, string? AvatarU
         => Models.UserId.TryParse(userId.Trim(), out var id) && id != null
             ? id : throw new ArgumentException($"\"{userId}\" isn't a Matrix ID like @alice:example.org.", nameof(userId));
 }
-
-/// <param name="SpecVersions">The Matrix versions the server supports, oldest first, like "r0.6.1", "v1.1" … "v1.12".</param>
-public sealed record ChatServer(string Address, IReadOnlyList<string> SpecVersions);
 
 /// <param name="Presence">Null while the server hasn't told.</param>
 /// <param name="CanKick">The current user may remove the member, or withdraw their invite.</param>
@@ -372,19 +204,16 @@ public sealed record CreateSpaceRequest(string Name, string? Topic = null, bool 
     string? AliasLocalpart = null, bool ListInDirectory = false, IReadOnlyList<string>? InviteUserIds = null,
     string? ParentSpaceId = null);
 
-public enum PresenceState
-{
-    Online,
-    Away,
-    Offline,
-}
-
 /// <summary>A user's presence as the server reported it.</summary>
 /// <param name="StatusMessage">A text the user set, like "lunch".</param>
 /// <param name="LastActiveAt">When the user was last active, as of the report.</param>
 /// <param name="IsCurrentlyActive">The user is active right now, whatever <paramref name="LastActiveAt"/> says.</param>
-public sealed record ChatPresence(PresenceState State, string? StatusMessage = null, DateTimeOffset? LastActiveAt = null,
-    bool IsCurrentlyActive = false);
+public sealed record ChatPresence(Presence State, string? StatusMessage = null, DateTimeOffset? LastActiveAt = null,
+    bool IsCurrentlyActive = false)
+{
+    public static ChatPresence? From(User user) => user.Presence is { } state
+        ? new(state, user.StatusMessage, user.LastActiveAt, user.CurrentlyActive == true) : null;
+}
 
 public enum ChatRoomDirectoryKind
 {
@@ -410,10 +239,6 @@ public sealed record ChatSpaceDirectoryPage(IReadOnlyList<ChatSpaceDirectoryEntr
 public sealed record ChatKnockedRoom(string RoomId, string DisplayName, string? Topic, string? AvatarUrl,
     string? CanonicalAlias, bool IsEncrypted, bool IsSpace);
 
-/// <param name="Enabled">False when the user turned off notifications for the account.</param>
-/// <param name="BotMessagesNotify">Messages from bots (notices) notify like other messages.</param>
-public sealed record ChatNotificationSettings(bool Enabled, bool BotMessagesNotify);
-
 /// <summary>A joined space and its position in the sidebar hierarchy.</summary>
 public sealed record ChatSpaceInfo(Room Space, IReadOnlyList<string> RoomIds, IReadOnlyList<string> Subspaces,
     IReadOnlyList<string> ParentSpaces)
@@ -436,43 +261,11 @@ public enum ConnectionState
     Locked,
 }
 
-public interface IEmailVerification
-{
-    string Email { get; }
-    bool RequiresCode { get; }
-    Task ResendAsync(CancellationToken cancellationToken);
-    Task SubmitCodeAsync(string code, CancellationToken cancellationToken);
-    Task CompleteAsync(string currentPassword, CancellationToken cancellationToken);
-}
-
-public interface IPasswordReset : IDisposable
-{
-    string Email { get; }
-    bool RequiresCode { get; }
-    Task ResendAsync(CancellationToken cancellationToken);
-    Task SubmitCodeAsync(string code, CancellationToken cancellationToken);
-    Task CompleteAsync(string newPassword, bool signOutOtherDevices, CancellationToken cancellationToken);
-}
-
-public enum ChatAccountManagementAction
-{
-    Profile,
-    DevicesList,
-    DeviceView,
-    DeviceDelete,
-    AccountDeactivate,
-    CrossSigningReset,
-}
-
 public interface IEncryptionReset
 {
     Uri? ApprovalUrl { get; }
     Task<string> CompleteAsync(CancellationToken cancellationToken);
 }
-
-public sealed record ChatServerSupport(Uri? SupportPage, IReadOnlyList<ChatServerContact> Contacts);
-
-public sealed record ChatServerContact(string Role, string? UserId, string? EmailAddress);
 
 public abstract record ChatEvent;
 
@@ -528,10 +321,10 @@ public sealed record IgnoredUsersChanged : ChatEvent;
 public sealed record NotificationSettingsChanged : ChatEvent;
 
 /// <summary>Another app changed whether room invites are blocked for the account.</summary>
-public sealed record InvitesBlockedChanged(bool Blocked) : ChatEvent;
+public sealed record InvitesBlockedChanged : ChatEvent;
 
 /// <summary>The current user changed their name or picture in another app.</summary>
-public sealed record ProfileChanged(ChatUser User) : ChatEvent;
+public sealed record ProfileChanged : ChatEvent;
 
 /// <summary>A user's presence or status text changed. Comes for the current user too.</summary>
 public sealed record PresenceChanged(string UserId, ChatPresence Presence) : ChatEvent;
@@ -543,7 +336,7 @@ public sealed record DeviceVerificationRequested(IDeviceVerificationRequest Requ
 public sealed record UserVerificationRequested(IUserVerificationRequest Request) : ChatEvent;
 
 /// <summary>The account's encryption state or key backup state changed.</summary>
-public sealed record DeviceSecurityChanged(DeviceSecurity Security, ChatKeyBackupState KeyBackupState = ChatKeyBackupState.None) : ChatEvent;
+public sealed record DeviceSecurityChanged(DeviceSecurity Security, KeyBackupState KeyBackupState = KeyBackupState.None) : ChatEvent;
 
 /// <summary>A user's encryption verification or warning state changed.</summary>
 public sealed record UserEncryptionChanged(string UserId, ChatUserEncryption Encryption) : ChatEvent;

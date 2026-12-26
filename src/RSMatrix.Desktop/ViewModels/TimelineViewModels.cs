@@ -84,7 +84,7 @@ public sealed partial class MessageViewModel : TimelineItemViewModel
 
     public bool ShowSenderEncryptionWarning => EncryptionSource != MessageEncryptionSource.Unencrypted && SenderEncryption?.Notice != null;
 
-    public bool IsSenderSevereEncryptionWarning => SenderEncryption?.Notice?.Kind == ChatUserEncryptionNoticeKind.VerifiedIdentityChanged;
+    public bool IsSenderSevereEncryptionWarning => SenderEncryption?.Notice?.Kind == UserEncryptionNoticeKind.VerifiedIdentityChanged;
 
     public string? SenderEncryptionWarningToolTip => SenderEncryption?.Notice?.Message;
 

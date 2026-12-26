@@ -1,7 +1,7 @@
 using System.Net;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using RSMatrix.Desktop.Chat;
+using RSMatrix.Models;
 
 namespace RSMatrix.Desktop.ViewModels;
 
@@ -44,7 +44,7 @@ public sealed partial class DevicesViewModel(ChatViewModel chat) : ObservableObj
         IsLoading = true;
         try
         {
-            var devices = await chat.Session.GetDevicesAsync(chat.Lifetime);
+            var devices = await chat.Client.GetDevicesAsync(chat.Lifetime);
             var now = DateTimeOffset.Now;
             CurrentDevice = devices.Where(d => d.IsCurrent).Select(d => CreateRow(d, now)).FirstOrDefault();
             OtherDevices = devices.Where(d => !d.IsCurrent).Select(d => CreateRow(d, now)).ToList();
@@ -62,15 +62,15 @@ public sealed partial class DevicesViewModel(ChatViewModel chat) : ObservableObj
         }
     }
 
-    private DeviceRowViewModel CreateRow(ChatDevice device, DateTimeOffset now)
+    private DeviceRowViewModel CreateRow(Device device, DateTimeOffset now)
         => new(device, now, AskToRename, device.IsCurrent ? null : GetSignOut(device));
 
     /// <summary>Asks for the password, or opens the server's page when the server manages the account there.</summary>
-    private Action<DeviceRowViewModel>? GetSignOut(ChatDevice device)
+    private Action<DeviceRowViewModel>? GetSignOut(Device device)
     {
-        if (!chat.Session.ManagesAccountInBrowser)
+        if (!chat.Client.ManagesAccountInBrowser)
             return AskToSignOut;
-        return chat.Session.GetAccountManagementUrl(ChatAccountManagementAction.DeviceDelete, device.Id) is { } url
+        return chat.Client.GetAccountManagementUrl(AccountManagementAction.DeviceDelete, device.DeviceId) is { } url
             ? _ => chat.OpenBrowser(url)
             : null;
     }
@@ -80,16 +80,16 @@ public sealed partial class DevicesViewModel(ChatViewModel chat) : ObservableObj
         QuestionViewModel? question = null;
         question = new QuestionViewModel("Rename device", "The name shows in your list of devices, here and in other apps.",
             [QuestionChoice.Cancel(), new("Rename", () => RenameAsync(row, question!.InputText), IsAccent: true)],
-            inputPlaceholder: row.Name) { InputText = row.Device.Name ?? "" };
+            inputPlaceholder: row.Name) { InputText = row.Device.DisplayName ?? "" };
         chat.Ask(question);
     }
 
     private Task RenameAsync(DeviceRowViewModel row, string name)
     {
         name = name.Trim();
-        if (name.Length == 0 || name == row.Device.Name)
+        if (name.Length == 0 || name == row.Device.DisplayName)
             return Task.CompletedTask;
-        return RunAsync(() => chat.Session.RenameDeviceAsync(row.Device.Id, name, chat.Lifetime), "Renaming");
+        return RunAsync(() => chat.Client.RenameDeviceAsync(row.Id, name, chat.Lifetime), "Renaming");
     }
 
     private void AskToSignOut(DeviceRowViewModel row)
@@ -109,7 +109,7 @@ public sealed partial class DevicesViewModel(ChatViewModel chat) : ObservableObj
             ErrorText = "Enter your password to sign out a device.";
             return Task.CompletedTask;
         }
-        return RunAsync(() => chat.Session.SignOutDeviceAsync(row.Device.Id, password, chat.Lifetime), "Signing out");
+        return RunAsync(() => chat.Client.DeleteDeviceAsync(row.Id, password, chat.Lifetime), "Signing out");
     }
 
     [RelayCommand]
@@ -127,7 +127,7 @@ public sealed partial class DevicesViewModel(ChatViewModel chat) : ObservableObj
     private void AskToResetEncryption()
     {
         const string warning = "Only reset if you can't verify from another device and you've lost your recovery key. Your older encrypted messages will be lost, the people you chat with will see a notice that your encryption changed, and devices where you're still signed in need to be verified again.";
-        if (chat.Session.ManagesAccountInBrowser)
+        if (chat.Client.ManagesAccountInBrowser)
         {
             chat.Ask(new QuestionViewModel("Reset encryption?",
                 "Confirm in your browser to replace your encryption keys.",
@@ -248,17 +248,17 @@ public sealed partial class DevicesViewModel(ChatViewModel chat) : ObservableObj
 }
 
 /// <summary>A device in the list, with its state on one line below the name.</summary>
-public sealed partial class DeviceRowViewModel(ChatDevice device, DateTimeOffset now, Action<DeviceRowViewModel> rename,
+public sealed partial class DeviceRowViewModel(Device device, DateTimeOffset now, Action<DeviceRowViewModel> rename,
     Action<DeviceRowViewModel>? signOut) : ObservableObject
 {
     /// <summary>Devices unused for this long are probably forgotten.</summary>
     internal static readonly TimeSpan InactiveAfter = TimeSpan.FromDays(90);
 
-    public ChatDevice Device => device;
+    public Device Device => device;
 
-    public string Name => device.Name ?? device.Id;
+    public string Name => device.DisplayName ?? device.DeviceId;
 
-    public string Id => device.Id;
+    public string Id => device.DeviceId;
 
     public string Details => string.Join(" · ", new[]
     {
@@ -282,7 +282,7 @@ public sealed partial class DeviceRowViewModel(ChatDevice device, DateTimeOffset
         => IPAddress.TryParse(address, out var parsed) && parsed.IsIPv4MappedToIPv6 ? parsed.MapToIPv4().ToString() : address;
 
     /// <summary>A rough time like "Active 2 hours ago", or null when the server doesn't know.</summary>
-    internal static string? DescribeActivity(ChatDevice device, DateTimeOffset now)
+    internal static string? DescribeActivity(Device device, DateTimeOffset now)
     {
         if (device.IsCurrent)
             return "Active now";

@@ -1,9 +1,11 @@
 using System.Buffers.Binary;
+using System.Net;
 using RSMatrix.Desktop.Chat;
 using RSMatrix.Desktop.Content;
 using RSMatrix.Desktop.Storage;
 using RSMatrix.Desktop.ViewModels;
 using RSMatrix.Models;
+using RSMatrix.Tests;
 using SkiaSharp;
 
 namespace RSMatrix.Desktop.Tests;
@@ -32,19 +34,17 @@ public class MediaLoaderTests
     [Test]
     public async Task ImageCache_KeepsTheMostRecentlyUsedImages()
     {
-        var session = new MediaSession();
-        using var loader = new MediaLoader(session);
+        using var context = new MatrixTestContext();
+        using var loader = new MediaLoader(context.Client);
         for (var i = 0; i < MediaLoader.MaxCachedImages; i++)
             await loader.LoadImageAsync(Image(i));
         await loader.LoadImageAsync(Image(0));
 
         await loader.LoadImageAsync(Image(MediaLoader.MaxCachedImages));
-        await Assert.That(session.Thumbnails).IsEqualTo(MediaLoader.MaxCachedImages + 1);
-
         await loader.LoadImageAsync(Image(0));
-        await Assert.That(session.Thumbnails).IsEqualTo(MediaLoader.MaxCachedImages + 1);
+        await Assert.That(context.Requests.Count).IsEqualTo(MediaLoader.MaxCachedImages + 1);
         await loader.LoadImageAsync(Image(1));
-        await Assert.That(session.Thumbnails).IsEqualTo(MediaLoader.MaxCachedImages + 2);
+        await Assert.That(context.Requests.Count).IsEqualTo(MediaLoader.MaxCachedImages + 2);
     }
 
     [Test]
@@ -52,7 +52,7 @@ public class MediaLoaderTests
     [Arguments(false)]
     public async Task SentImage_ShowsTheServersCopy_OnceItArrives(bool echoBeforeTheSendReturns)
     {
-        var session = new MediaSession();
+        var session = new TestChatSession();
         await using var chat = new ChatViewModel(session, _ => { });
         chat.Receive(Room, chat.Message(Room, "$alice", new ChatUser("@alice:example.org", "Alice"), "Hi", DateTimeOffset.Now));
         var room = chat.Rooms.Single();
@@ -63,7 +63,7 @@ public class MediaLoaderTests
         var sent = room.Timeline.Items.OfType<MessageViewModel>().Last();
         var localUri = ((ImageBlock)sent.Content.Blocks.Single()).Image.MxcUri;
         await chat.Media.LoadImageAsync(new MediaReference(localUri));
-        var attachment = Attachment.FromContent(session.Context.Client, MessageKind.Image, new MessageBodyContent
+        var attachment = Attachment.FromContent(session.Client, MessageKind.Image, new MessageBodyContent
         {
             MsgType = "m.image", Body = "cat.png", Url = ServerUri, Info = new MediaInfoContent { Width = 10, Height = 10 },
         });
@@ -82,7 +82,7 @@ public class MediaLoaderTests
         await Assert.That(room.Timeline.MessageCount).IsEqualTo(2);
         // The picture moved to the server's URI and isn't downloaded again; the local file is gone.
         await chat.Media.LoadImageAsync(serverMedia);
-        await Assert.That(session.Thumbnails).IsEqualTo(0);
+        await Assert.That(session.Context.Requests.Where(r => r.Path.Contains("/example.org/cat"))).IsEmpty();
         await Assert.That(chat.Media.HandOverLocalFile(localUri, "mxc://example.org/other")).IsFalse();
     }
 
@@ -92,13 +92,13 @@ public class MediaLoaderTests
         var directory = NewDirectory();
         try
         {
-            var session = new AvatarSession();
-            using (var loader = new MediaLoader(session, new AvatarCache(directory)))
+            using var context = Serving(Png);
+            using (var loader = new MediaLoader(context.Client, new AvatarCache(directory)))
                 await loader.LoadAvatarAsync(AvatarUri);
-            using (var loader = new MediaLoader(session, new AvatarCache(directory)))
+            using (var loader = new MediaLoader(context.Client, new AvatarCache(directory)))
                 await loader.LoadAvatarAsync(AvatarUri);
 
-            await Assert.That(session.Thumbnails).IsEqualTo(1);
+            await Assert.That(context.Requests.Single().Path).Contains("method=crop");
         }
         finally
         {
@@ -114,14 +114,13 @@ public class MediaLoaderTests
         {
             var cache = new AvatarCache(directory);
             cache.Write(AvatarUri, [1, 2, 3]);
-            var session = new AvatarSession();
-            using (var loader = new MediaLoader(session, cache))
+            using var context = Serving(Png);
+            using (var loader = new MediaLoader(context.Client, cache))
                 await loader.LoadAvatarAsync(AvatarUri);
-            await Assert.That(session.Thumbnails).IsEqualTo(1);
-            await Assert.That(cache.TryRead(AvatarUri)).IsEquivalentTo(AvatarSession.Png);
+            await Assert.That(cache.TryRead(AvatarUri)).IsEquivalentTo(Png);
 
-            var broken = new AvatarSession { Content = [4, 5, 6] };
-            using (var loader = new MediaLoader(broken, cache))
+            using var broken = Serving([4, 5, 6]);
+            using (var loader = new MediaLoader(broken.Client, cache))
                 await loader.LoadAvatarAsync("mxc://example.org/broken");
             await Assert.That(cache.TryRead("mxc://example.org/broken")).IsNull();
         }
@@ -159,11 +158,11 @@ public class MediaLoaderTests
     [Test]
     public async Task RemoveLocalFile_WhileLoadIsInFlight_CancelsResultWithoutLeaking()
     {
-        var session = new MediaSession();
-        using var loader = new MediaLoader(session);
+        using var context = new MatrixTestContext();
+        using var loader = new MediaLoader(context.Client);
         var readStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var releaseRead = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var localUri = loader.AddLocalFile(() => new BlockingStream(AvatarSession.Png, readStarted, releaseRead));
+        var localUri = loader.AddLocalFile(() => new IncompleteStream(Png, releaseRead.Task, readStarted));
 
         var loadTask = loader.LoadImageAsync(new MediaReference(localUri));
         await readStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
@@ -175,42 +174,45 @@ public class MediaLoaderTests
     }
 
     [Test]
-    public async Task LoadThumbnailAsync_DoesNotDownloadFullFile_WhenNoThumbnailExists()
+    public async Task MissingThumbnail_OnlyImagesFallBackToTheFullFile()
     {
-        var session = new VideoMediaSession();
-        var media = new MediaReference("mxc://example.org/video");
-        using var loader = new MediaLoader(session);
+        using var context = new MatrixTestContext
+        {
+            Send = (_, _) => Task.FromResult(MatrixTestContext.Json("""{"errcode":"M_NOT_FOUND","error":"Not found"}""", HttpStatusCode.NotFound)),
+        };
+        using var loader = new MediaLoader(context.Client);
+        var video = new MediaReference("mxc://example.org/video");
+        await loader.LoadThumbnailAsync(video);
+        await loader.LoadThumbnailAsync(video);
+        await Assert.That(context.Requests.Single().Path).Contains("/thumbnail/example.org/video");
 
-        var first = await loader.LoadThumbnailAsync(media);
-        var second = await loader.LoadThumbnailAsync(media);
-
-        await Assert.That(first).IsNull();
-        await Assert.That(second).IsNull();
-        await Assert.That(session.Thumbnails).IsEqualTo(1);
-        await Assert.That(session.FullDownloads).IsEqualTo(0);
+        await loader.LoadImageAsync(Image(1));
+        await Assert.That(context.Requests[1].Path).Contains("/thumbnail/example.org/1");
+        await Assert.That(context.Requests[2].Path).EndsWith("/download/example.org/1");
     }
 
     [Test]
     public async Task DownloadToTempAsync_CachesForTheSession_AndCleansUpOnDispose()
     {
         var tempDirectory = NewDirectory();
-        var session = new VideoMediaSession { FileBytes = [10, 20, 30, 40] };
-        string path;
-        var media = new MediaReference("mxc://example.org/clip");
-        using (var loader = new MediaLoader(session, tempDirectory: tempDirectory))
+        byte[] content = [10, 20, 30, 40];
+        using var context = Serving(content);
+        var attachment = Attachment.FromContent(context.Client, MessageKind.Video, new MessageBodyContent
+        {
+            MsgType = "m.video", Body = "clip.mp4", Url = "mxc://example.org/clip",
+        });
+        var media = new MediaReference(attachment!, "$clip");
+        using (var loader = new MediaLoader(context.Client, tempDirectory: tempDirectory))
         {
             await Assert.That(loader.TryGetTempFile(media, "clip.mp4", "video/mp4")).IsNull();
 
-            var reported = new List<long>();
-            path = await loader.DownloadToTempAsync(media, "clip.mp4", "video/mp4",
-                new Progress<long>(reported.Add), CancellationToken.None);
-            var second = await loader.DownloadToTempAsync(media, "clip.mp4", "video/mp4",
-                new Progress<long>(_ => { }), CancellationToken.None);
+            var path = await loader.DownloadToTempAsync(media, "clip.mp4", "video/mp4", new Progress<long>(), CancellationToken.None);
+            var second = await loader.DownloadToTempAsync(media, "clip.mp4", "video/mp4", new Progress<long>(), CancellationToken.None);
 
             await Assert.That(second).IsEqualTo(path);
             await Assert.That(loader.TryGetTempFile(media, "clip.mp4", "video/mp4")).IsEqualTo(path);
-            await Assert.That(session.StreamDownloads).IsEqualTo(1);
-            await Assert.That(await File.ReadAllBytesAsync(path)).IsEquivalentTo(session.FileBytes);
+            await Assert.That(context.Requests.Count).IsEqualTo(1);
+            await Assert.That(await File.ReadAllBytesAsync(path)).IsEquivalentTo(content);
         }
 
         await Assert.That(Directory.Exists(tempDirectory)).IsFalse();
@@ -220,138 +222,65 @@ public class MediaLoaderTests
     public async Task DownloadToTempAsync_DeletesPartialFile_WhenDownloadFails()
     {
         var tempDirectory = NewDirectory();
-        try
-        {
-            var session = new VideoMediaSession { FailStreamDownload = true };
-            var media = new MediaReference("mxc://example.org/bad");
-            using var loader = new MediaLoader(session, tempDirectory: tempDirectory);
+        using var context = new MatrixTestContext();
+        using var loader = new MediaLoader(context.Client, tempDirectory: tempDirectory);
+        var localUri = loader.AddLocalFile(() => new IncompleteStream([1, 2, 3], Task.FromException(new InvalidDataException())));
+        var media = new MediaReference(localUri);
 
-            await Assert.ThrowsAsync<InvalidDataException>(() =>
-                loader.DownloadToTempAsync(media, "bad.mp4", "video/mp4",
-                    new Progress<long>(_ => { }), CancellationToken.None));
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            loader.DownloadToTempAsync(media, "bad.mp4", "video/mp4", new Progress<long>(), CancellationToken.None));
 
-            await Assert.That(loader.TryGetTempFile(media, "bad.mp4", "video/mp4")).IsNull();
-            var remainingFiles = Directory.Exists(tempDirectory) ? Directory.GetFiles(tempDirectory, "*", SearchOption.AllDirectories) : [];
-            await Assert.That(remainingFiles).IsEmpty();
-        }
-        finally
-        {
-            if (Directory.Exists(tempDirectory))
-                Directory.Delete(tempDirectory, recursive: true);
-        }
+        await Assert.That(Directory.GetFiles(tempDirectory, "*", SearchOption.AllDirectories)).IsEmpty();
     }
 
     [Test]
     public async Task DownloadToTempAsync_RejectsUnsupportedVideoFormat_WithoutDownloading()
     {
         var tempDirectory = NewDirectory();
-        var session = new VideoMediaSession();
+        using var context = new MatrixTestContext();
         var media = new MediaReference("mxc://example.org/evil");
-        using var loader = new MediaLoader(session, tempDirectory: tempDirectory);
+        using var loader = new MediaLoader(context.Client, tempDirectory: tempDirectory);
 
         await Assert.ThrowsAsync<NotSupportedException>(() =>
-            loader.DownloadToTempAsync(media, "holiday.mp4.exe", "application/octet-stream",
-                new Progress<long>(_ => { }), CancellationToken.None));
+            loader.DownloadToTempAsync(media, "holiday.mp4.exe", "application/octet-stream", new Progress<long>(), CancellationToken.None));
 
         await Assert.That(loader.TryGetTempFile(media, "holiday.mp4.exe", "application/octet-stream")).IsNull();
-        await Assert.That(session.StreamDownloads).IsEqualTo(0);
+        await Assert.That(context.Requests).IsEmpty();
         await Assert.That(Directory.Exists(tempDirectory)).IsFalse();
     }
 
-    private sealed class VideoMediaSession : TestChatSession
+    private sealed class IncompleteStream(byte[] data, Task finish, TaskCompletionSource? copied = null) : MemoryStream(data)
     {
-        public int Thumbnails { get; private set; }
-        public int FullDownloads { get; private set; }
-        public int StreamDownloads { get; private set; }
-        public byte[] FileBytes { get; init; } = [1, 2, 3];
-        public bool FailStreamDownload { get; init; }
-
-        public override Task<byte[]?> DownloadThumbnailAsync(MediaReference media, int width, int height, bool crop, CancellationToken cancellationToken)
+        public override async Task CopyToAsync(Stream destination, int bufferSize, CancellationToken cancellationToken)
         {
-            Thumbnails++;
-            return Task.FromResult<byte[]?>(null);
+            await base.CopyToAsync(destination, bufferSize, cancellationToken);
+            copied?.SetResult();
+            await finish.WaitAsync(cancellationToken);
         }
-
-        public override Task<byte[]?> DownloadMediaAsync(MediaReference media, CancellationToken cancellationToken)
-        {
-            FullDownloads++;
-            return Task.FromResult<byte[]?>(FileBytes);
-        }
-
-        public override async Task DownloadMediaAsync(MediaReference media, Stream destination, CancellationToken cancellationToken)
-        {
-            StreamDownloads++;
-            await destination.WriteAsync(FileBytes, cancellationToken);
-            if (FailStreamDownload)
-                throw new InvalidDataException("Hash mismatch.");
-        }
-    }
-
-    private sealed class BlockingStream(byte[] data, TaskCompletionSource started, TaskCompletionSource release) : Stream
-    {
-        private readonly MemoryStream _inner = new(data);
-        public override bool CanRead => true;
-        public override bool CanSeek => false;
-        public override bool CanWrite => false;
-        public override long Length => _inner.Length;
-        public override long Position { get => _inner.Position; set => throw new NotSupportedException(); }
-        public override void Flush() { }
-        public override int Read(byte[] buffer, int offset, int count) => _inner.Read(buffer, offset, count);
-        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
-        {
-            started.TrySetResult();
-            await release.Task.WaitAsync(cancellationToken);
-            return await _inner.ReadAsync(buffer, cancellationToken);
-        }
-        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
-        public override void SetLength(long value) => throw new NotSupportedException();
-        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 
     private const string AvatarUri = "mxc://example.org/avatar";
 
     private static string NewDirectory() => Path.Combine(Path.GetTempPath(), $"rsmatrix-avatars-{Guid.NewGuid():N}");
 
-    /// <summary>Counts thumbnail downloads, which return <see cref="Content"/>.</summary>
-    private sealed class AvatarSession : TestChatSession
+    private static MatrixTestContext Serving(byte[] content) => new()
     {
-        public static readonly byte[] Png = CreatePng();
+        Send = (_, _) => Task.FromResult(new HttpResponseMessage { Content = new ByteArrayContent(content) }),
+    };
 
-        public int Thumbnails { get; private set; }
-        public byte[] Content { get; init; } = Png;
+    private static readonly byte[] Png = CreatePng();
 
-        public override Task<byte[]?> DownloadThumbnailAsync(MediaReference media, int width, int height, bool crop,
-            CancellationToken cancellationToken)
-        {
-            Thumbnails++;
-            return Task.FromResult<byte[]?>(Content);
-        }
-
-        private static byte[] CreatePng()
-        {
-            using var bitmap = new SKBitmap(2, 2);
-            using var png = bitmap.Encode(SKEncodedImageFormat.Png, 100);
-            return png.ToArray();
-        }
+    private static byte[] CreatePng()
+    {
+        using var bitmap = new SKBitmap(2, 2);
+        using var png = bitmap.Encode(SKEncodedImageFormat.Png, 100);
+        return png.ToArray();
     }
 
     private const string ServerUri = "mxc://example.org/cat";
     private static readonly TestRoom Room = new("!room:example.org", "Room");
 
     private static MediaReference Image(int number) => new($"mxc://example.org/{number}");
-
-    /// <summary>Counts thumbnail downloads, which find nothing.</summary>
-    private sealed class MediaSession : TestChatSession
-    {
-        public int Thumbnails { get; private set; }
-
-        public override Task<byte[]?> DownloadThumbnailAsync(MediaReference media, int width, int height, bool crop,
-            CancellationToken cancellationToken)
-        {
-            Thumbnails++;
-            return Task.FromResult<byte[]?>(null);
-        }
-    }
 
     /// <summary>Writes another size into the PNG's header and fixes the header's checksum. The pixel data stays as it is.</summary>
     private static byte[] WithPngSize(byte[] png, int width, int height)

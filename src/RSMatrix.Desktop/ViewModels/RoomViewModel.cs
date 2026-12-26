@@ -110,11 +110,11 @@ public sealed partial class RoomViewModel : ConversationViewModel
     {
         get
         {
-            if (!IsDirect || DirectPartner is not { } partner || Chat.IsUserIgnored(partner.UserId))
+            if (!IsDirect || DirectPartner is not { } partner || Chat.Client.IgnoredUsers.Contains(partner.MatrixId))
                 return false;
-            var encryption = Chat.GetUserEncryption(partner.UserId);
+            var encryption = Chat.GetUserEncryption(partner);
             var isVerified = encryption is { IsVerified: true, Notice: null };
-            var isSevere = encryption?.Notice?.Kind == ChatUserEncryptionNoticeKind.VerifiedIdentityChanged;
+            var isSevere = encryption?.Notice?.Kind == UserEncryptionNoticeKind.VerifiedIdentityChanged;
             return !isVerified && !isSevere;
         }
     }

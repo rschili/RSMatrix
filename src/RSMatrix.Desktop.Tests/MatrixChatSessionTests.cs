@@ -96,7 +96,7 @@ public class MatrixChatSessionTests
             ]}}}}}
             """);
         await using var session = new MatrixChatSession(context.Client, NullLogger.Instance, recoveryKeyFile: null);
-        using var loader = new MediaLoader(session);
+        using var loader = new MediaLoader(session.Client);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         await foreach (var received in session.ReadEventsAsync(timeout.Token).OfType<MessageReceived>().Take(2))
         {
@@ -115,7 +115,7 @@ public class MatrixChatSessionTests
     {
         using var context = new MatrixTestContext();
         await using var session = new MatrixChatSession(context.Client, NullLogger.Instance, recoveryKeyFile: null);
-        using var loader = new MediaLoader(session);
+        using var loader = new MediaLoader(session.Client);
         var (original, edited) = await ReceiveAndEditAsync(context, session,
             """{"msgtype":"m.image","body":"picture.png","url":"mxc://example.org/old"}""",
             """{"msgtype":"m.image","body":"picture.png","url":"mxc://example.org/new"}""");
@@ -133,7 +133,7 @@ public class MatrixChatSessionTests
     {
         using var context = new MatrixTestContext();
         await using var session = new MatrixChatSession(context.Client, NullLogger.Instance, recoveryKeyFile: null);
-        using var loader = new MediaLoader(session);
+        using var loader = new MediaLoader(session.Client);
         var (original, edited) = await ReceiveAndEditAsync(context, session,
             """{"msgtype":"m.video","body":"clip.mp4","url":"mxc://example.org/old","info":{"thumbnail_url":"mxc://example.org/oldthumb"}}""",
             """{"msgtype":"m.video","body":"clip.mp4","url":"mxc://example.org/new","info":{"thumbnail_url":"mxc://example.org/newthumb"}}""");

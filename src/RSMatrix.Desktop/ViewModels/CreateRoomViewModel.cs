@@ -58,7 +58,7 @@ public sealed partial class CreateRoomViewModel : ObservableObject
     public string CreateButtonText => IsSpace ? "Create space" : "Create room";
     public string SpaceMembersLabel => $"Space members (anyone in {RestrictedSpaceName} can join)";
 
-    public string ServerDomain => _session.ServerName;
+    public string ServerDomain => _session.Client.CurrentUser.UserId.Domain.ToString();
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(CreateCommand))]

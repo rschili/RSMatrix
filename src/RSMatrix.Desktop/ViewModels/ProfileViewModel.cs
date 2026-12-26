@@ -12,7 +12,7 @@ public sealed partial class ProfileViewModel : ObservableObject
     /// <summary>Pictures are scaled to fit into a square of this size; avatars show much smaller.</summary>
     internal const int PictureSize = 512;
 
-    private readonly IChatSession _session;
+    private readonly MatrixClient _client;
     private readonly ChatUser _saved;
     private readonly CancellationToken _cancellationToken;
     private readonly Action _onSaved;
@@ -23,12 +23,12 @@ public sealed partial class ProfileViewModel : ObservableObject
     private readonly Action<Uri>? _openBrowser;
     private bool _removePicture;
 
-    public ProfileViewModel(IChatSession session, CancellationToken cancellationToken, Action onSaved,
+    public ProfileViewModel(MatrixClient client, CancellationToken cancellationToken, Action onSaved,
         Action? openChangePassword = null, Action? openAddEmail = null, Action? openDeactivateAccount = null,
         Action<QuestionViewModel>? ask = null, Action<Uri>? openBrowser = null)
     {
-        _session = session;
-        _saved = session.CurrentUser;
+        _client = client;
+        _saved = ChatUser.From(client.CurrentUser);
         _cancellationToken = cancellationToken;
         _onSaved = onSaved;
         _openChangePassword = openChangePassword;
@@ -42,34 +42,34 @@ public sealed partial class ProfileViewModel : ObservableObject
     public string UserId => _saved.UserId;
 
     /// <summary>The server manages the account on its own web pages, which the buttons below open.</summary>
-    public bool CanManageAccountInBrowser => _session.ManagesAccountInBrowser && _openBrowser != null
-        && _session.GetAccountManagementUrl() != null;
+    public bool CanManageAccountInBrowser => _client.ManagesAccountInBrowser && _openBrowser != null
+        && _client.GetAccountManagementUrl() != null;
 
     [RelayCommand]
-    private void ManageAccountInBrowser() => OpenAccountPage(ChatAccountManagementAction.Profile);
+    private void ManageAccountInBrowser() => OpenAccountPage(AccountManagementAction.Profile);
 
     [RelayCommand]
-    private void DeactivateInBrowser() => OpenAccountPage(ChatAccountManagementAction.AccountDeactivate);
+    private void DeactivateInBrowser() => OpenAccountPage(AccountManagementAction.AccountDeactivate);
 
-    private void OpenAccountPage(ChatAccountManagementAction action)
+    private void OpenAccountPage(AccountManagementAction action)
     {
-        if (_session.GetAccountManagementUrl(action) is { } url)
+        if (_client.GetAccountManagementUrl(action) is { } url)
             _openBrowser?.Invoke(url);
     }
 
-    public bool CanChangePassword => !_session.ManagesAccountInBrowser && _session.CanChangePassword && _openChangePassword != null;
+    public bool CanChangePassword => !_client.ManagesAccountInBrowser && _client.Capabilities.ChangePassword && _openChangePassword != null;
 
     [RelayCommand]
     private void ChangePassword() => _openChangePassword?.Invoke();
 
-    public bool CanChangeContactAddresses => !_session.ManagesAccountInBrowser && _session.CanChangeContactAddresses;
+    public bool CanChangeContactAddresses => !_client.ManagesAccountInBrowser && _client.Capabilities.ChangeContactAddresses;
 
     public bool CanAddEmail => CanChangeContactAddresses && _openAddEmail != null;
 
     [RelayCommand]
     private void AddEmail() => _openAddEmail?.Invoke();
 
-    public bool CanDeactivateAccount => !_session.ManagesAccountInBrowser && _openDeactivateAccount != null;
+    public bool CanDeactivateAccount => !_client.ManagesAccountInBrowser && _openDeactivateAccount != null;
 
     [RelayCommand]
     private void DeactivateAccount() => _openDeactivateAccount?.Invoke();
@@ -95,7 +95,7 @@ public sealed partial class ProfileViewModel : ObservableObject
         ContactsErrorText = null;
         try
         {
-            var addresses = await _session.GetContactAddressesAsync(_cancellationToken);
+            var addresses = await _client.GetContactAddressesAsync(_cancellationToken);
             ContactAddresses = addresses.Select(a => new ContactAddressRowViewModel(a, AskToRemoveContact)).ToList();
         }
         catch (OperationCanceledException) when (_cancellationToken.IsCancellationRequested)
@@ -128,7 +128,7 @@ public sealed partial class ProfileViewModel : ObservableObject
         ContactsErrorText = null;
         try
         {
-            await _session.RemoveContactAddressAsync(contact, _cancellationToken);
+            await _client.RemoveContactAddressAsync(contact, _cancellationToken);
         }
         catch (OperationCanceledException) when (_cancellationToken.IsCancellationRequested)
         {
@@ -205,11 +205,14 @@ public sealed partial class ProfileViewModel : ObservableObject
         try
         {
             if (ChangedName is { } name)
-                await _session.SetDisplayNameAsync(name, _cancellationToken);
+                await _client.SetDisplayNameAsync(name, _cancellationToken);
             if (NewPicture is { } picture)
-                await _session.SetAvatarAsync(picture, _cancellationToken);
+            {
+                using var content = new MemoryStream(picture.Content, writable: false);
+                await _client.SetAvatarAsync(content, picture.MimeType, cancellationToken: _cancellationToken);
+            }
             else if (IsPictureRemoved)
-                await _session.RemoveAvatarAsync(_cancellationToken);
+                await _client.RemoveAvatarAsync(_cancellationToken);
             _onSaved();
         }
         catch (Exception ex) when (ex is not OperationCanceledException)

@@ -2,7 +2,6 @@ using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
 using Avalonia.Media.Imaging;
-using RSMatrix.Desktop.Chat;
 using RSMatrix.Desktop.Content;
 using RSMatrix.Desktop.Controls;
 using RSMatrix.Desktop.Storage;
@@ -16,7 +15,7 @@ namespace RSMatrix.Desktop.ViewModels;
 /// </summary>
 public sealed class MediaLoader : IDisposable
 {
-    private readonly IChatSession _session;
+    private readonly MatrixClient _client;
     private readonly AvatarCache? _avatarCache;
     private readonly string _tempDirectory;
     private readonly CancellationTokenSource _lifetime = new();
@@ -24,9 +23,9 @@ public sealed class MediaLoader : IDisposable
     private bool _tempDirectoryCreated;
     private bool _disposed;
 
-    public MediaLoader(IChatSession session, AvatarCache? avatarCache = null, string? tempDirectory = null)
+    public MediaLoader(MatrixClient client, AvatarCache? avatarCache = null, string? tempDirectory = null)
     {
-        _session = session;
+        _client = client;
         _avatarCache = avatarCache;
         _tempDirectory = tempDirectory ?? Path.Combine(Path.GetTempPath(), $"rsmatrix-media-{Guid.NewGuid():N}");
         _lifetimeToken = _lifetime.Token;
@@ -100,24 +99,23 @@ public sealed class MediaLoader : IDisposable
     }
 
     /// <summary>An image in a message. Call on the UI thread. Returns null when the image is not available.</summary>
-    public Task<Bitmap?> LoadImageAsync(MediaReference media)
-    {
-        if (!_images.Remove(media.CacheKey, out var image))
-            image = LoadImagePreviewAsync(media);
-        _images.Add(media.CacheKey, image);
-        if (_images.Count > MaxCachedImages)
-            _images.RemoveAt(0);
-        return image;
-    }
+    public Task<Bitmap?> LoadImageAsync(MediaReference media) => LoadPreviewAsync(media, thumbnailOnly: false);
 
     /// <summary>
     /// A preview thumbnail only, without falling back to downloading the full file. Used for videos, where a missing
     /// thumbnail should never pull a large file just to inspect it. Call on the UI thread.
     /// </summary>
-    public Task<Bitmap?> LoadThumbnailAsync(MediaReference media)
+    public Task<Bitmap?> LoadThumbnailAsync(MediaReference media) => LoadPreviewAsync(media, thumbnailOnly: true);
+
+    private Task<Bitmap?> LoadPreviewAsync(MediaReference media, bool thumbnailOnly)
     {
         if (!_images.Remove(media.CacheKey, out var image))
-            image = DecodeAsync(token => _session.DownloadThumbnailAsync(media, ImageThumbnailWidth, ImageThumbnailHeight, crop: false, token));
+        {
+            var local = thumbnailOnly ? null : _localFiles.GetValueOrDefault(media.MxcUri);
+            image = local != null
+                ? DecodeAsync(token => ReadLocalAsync(local, token), local)
+                : DecodeAsync(token => DownloadPreviewAsync(media, thumbnailOnly, token));
+        }
         _images.Add(media.CacheKey, image);
         if (_images.Count > MaxCachedImages)
             _images.RemoveAt(0);
@@ -136,7 +134,7 @@ public sealed class MediaLoader : IDisposable
                 return kept;
             _avatarCache.Delete(mxcUri);
         }
-        var downloaded = await _session.DownloadThumbnailAsync(new MediaReference(mxcUri), AvatarSize, AvatarSize, crop: true, cancellationToken).ConfigureAwait(false);
+        var downloaded = await _client.DownloadThumbnailAsync(mxcUri, AvatarSize, AvatarSize, crop: true, cancellationToken).ConfigureAwait(false);
         // Only pictures that can be read are kept; anything else is asked for again next time.
         if (downloaded != null && _avatarCache != null && IsReadable(downloaded))
             _avatarCache.Write(mxcUri, downloaded);
@@ -164,7 +162,9 @@ public sealed class MediaLoader : IDisposable
     {
         try
         {
-            var content = await DownloadAsync(media, _lifetimeToken).ConfigureAwait(false);
+            var content = _localFiles.TryGetValue(media.MxcUri, out var local)
+                ? await ReadLocalAsync(local, _lifetimeToken).ConfigureAwait(false)
+                : await DownloadAsync(media, _lifetimeToken).ConfigureAwait(false);
             if (content == null)
                 return null;
             var bitmap = await Task.Run(() => Decode(content, MaxFullDecodeWidth)).ConfigureAwait(false);
@@ -195,7 +195,14 @@ public sealed class MediaLoader : IDisposable
             await content.CopyToAsync(output, linked.Token).ConfigureAwait(false);
             return;
         }
-        await _session.DownloadMediaAsync(media, output, linked.Token).ConfigureAwait(false);
+        if (media.Attachment is { } attachment)
+        {
+            await attachment.DownloadAsync(output, linked.Token).ConfigureAwait(false);
+            return;
+        }
+        var file = await _client.DownloadAsync(media.MxcUri, linked.Token).ConfigureAwait(false)
+            ?? throw new FileNotFoundException("The server doesn't have this file.");
+        await output.WriteAsync(file.Content, linked.Token).ConfigureAwait(false);
     }
 
     /// <summary>Returns the session temp path of a file already downloaded for playback, or null if not cached yet.</summary>
@@ -334,22 +341,20 @@ public sealed class MediaLoader : IDisposable
         return image;
     }
 
-    // An image without a thumbnail, like an encrypted one whose sender didn't attach one, loads whole.
-    private Task<Bitmap?> LoadImagePreviewAsync(MediaReference media)
+    private async Task<byte[]?> DownloadPreviewAsync(MediaReference media, bool thumbnailOnly, CancellationToken token)
     {
-        var local = _localFiles.GetValueOrDefault(media.MxcUri);
-        return DecodeAsync(async token =>
-            local != null ? await ReadLocalAsync(local, token).ConfigureAwait(false)
-            : await _session.DownloadThumbnailAsync(media, ImageThumbnailWidth, ImageThumbnailHeight, crop: false, token).ConfigureAwait(false)
-              ?? await _session.DownloadMediaAsync(media, token).ConfigureAwait(false), local);
+        var thumbnail = media.Attachment is { } attachment
+            ? await attachment.DownloadThumbnailAsync(ImageThumbnailWidth, ImageThumbnailHeight, token).ConfigureAwait(false)
+            : await _client.DownloadThumbnailAsync(media.MxcUri, ImageThumbnailWidth, ImageThumbnailHeight, crop: false, token).ConfigureAwait(false);
+        if (thumbnail != null || thumbnailOnly)
+            return thumbnail;
+        return await DownloadAsync(media, token).ConfigureAwait(false);
     }
 
     private async Task<byte[]?> DownloadAsync(MediaReference media, CancellationToken cancellationToken)
-    {
-        if (!_localFiles.TryGetValue(media.MxcUri, out var local))
-            return await _session.DownloadMediaAsync(media, cancellationToken).ConfigureAwait(false);
-        return await ReadLocalAsync(local, cancellationToken).ConfigureAwait(false);
-    }
+        => media.Attachment is { } attachment
+            ? await attachment.DownloadAsync(cancellationToken).ConfigureAwait(false)
+            : (await _client.DownloadAsync(media.MxcUri, cancellationToken).ConfigureAwait(false))?.Content;
 
     private static async Task<byte[]?> ReadLocalAsync(LocalFile local, CancellationToken cancellationToken)
     {

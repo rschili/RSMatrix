@@ -145,7 +145,7 @@ public sealed partial class RoomPermissionsViewModel : ObservableObject
     private readonly ChatViewModel _chat;
     private readonly RoomViewModel _room;
     private readonly bool _isSpace;
-    private IReadOnlyList<ChatMember> _members = [];
+    private IReadOnlyList<RoomUser> _members = [];
     private RoomPowerLevels _powerLevels = new();
 
     public RoomPermissionsViewModel(ChatViewModel chat, RoomViewModel room, bool isSpace)
@@ -180,7 +180,7 @@ public sealed partial class RoomPermissionsViewModel : ObservableObject
     [ObservableProperty]
     public partial IReadOnlyList<PermissionRowViewModel> DetailPermissions { get; private set; } = [];
 
-    internal void Load(IReadOnlyList<ChatMember> members)
+    internal void Load(IReadOnlyList<RoomUser> members)
     {
         _members = members;
         Refresh();
@@ -195,7 +195,7 @@ public sealed partial class RoomPermissionsViewModel : ObservableObject
 
     private void Rebuild()
     {
-        var ownId = UserId.Parse(_chat.CurrentUser.UserId);
+        var ownId = _chat.Client.CurrentUser.UserId;
         var ownLevel = _powerLevels.GetLevel(ownId);
         var canEdit = _room.Permissions.ChangePowerLevels;
 
@@ -240,16 +240,16 @@ public sealed partial class RoomPermissionsViewModel : ObservableObject
         DetailPermissions = details;
     }
 
-    private MemberRoleRowViewModel BuildMemberRow(ChatMember member, MatrixId ownId, long ownLevel, bool canEdit)
+    private MemberRoleRowViewModel BuildMemberRow(RoomUser member, MatrixId ownId, long ownLevel, bool canEdit)
     {
-        var userId = UserId.Parse(member.User.UserId);
+        var userId = member.User.UserId;
         var isCreator = _powerLevels.Creators.Contains(userId);
         var isSelf = userId.Equals(ownId);
         var level = _powerLevels.GetLevel(userId);
         var canChange = !isCreator && canEdit && (isSelf ? level > MemberLevel : level < ownLevel);
         var maxSelectable = isSelf ? level : ownLevel;
         var (options, current) = BuildOptions(level, maxSelectable);
-        return new MemberRoleRowViewModel(member.User, member.IsInvited, isSelf, isCreator, options, current, canChange, OnMemberRoleSelected);
+        return new MemberRoleRowViewModel(ChatUser.From(member), member.Membership == Membership.Invite, isSelf, isCreator, options, current, canChange, OnMemberRoleSelected);
     }
 
     private PermissionRowViewModel BuildPermissionRow(string title, long currentLevel, long ownLevel, bool canEdit,
@@ -262,7 +262,7 @@ public sealed partial class RoomPermissionsViewModel : ObservableObject
 
     private void OnMemberRoleSelected(MemberRoleRowViewModel row, PowerLevelOption option)
     {
-        var ownLevel = _powerLevels.GetLevel(UserId.Parse(_chat.CurrentUser.UserId));
+        var ownLevel = _powerLevels.GetLevel(_chat.Client.CurrentUser.UserId);
         if (row.IsSelf)
         {
             var adminThreshold = _powerLevels.GetRequiredLevel("m.room.power_levels", isState: true);

@@ -1,13 +1,21 @@
 using RSMatrix.Desktop.Chat;
 using RSMatrix.Desktop.ViewModels;
-using RoomRole = RSMatrix.Models.RoomRole;
+using System.Collections.Immutable;
 
 namespace RSMatrix.Desktop.Tests;
 
 public class ModerationTests
 {
-    private static readonly TestRoom General = new("!general:example.org", "General");
-    private static readonly TestRoom AliceDirect = new("!alice:example.org", "Alice", IsEncrypted: true, IsDirect: true);
+    private static readonly ChatUser Me = new("@me:example.org", "Me");
+    private static readonly ChatUser Alice = new("@alice:example.org", "Alice");
+    private static readonly ChatUser Erin = new("@erin:example.org", "Erin");
+    private static readonly TestRoom General = new("!general:example.org", "General")
+    {
+        Members = [Me, Alice, new("@dave:example.org", "Dave"), Erin],
+        InvitedMembers = [new("@frank:example.org", "Frank")],
+        PowerLevels = new() { Users = ImmutableDictionary<Models.MatrixId, long>.Empty.Add(Me.MatrixId, 100).Add(Alice.MatrixId, 100) },
+    };
+    private static readonly TestRoom AliceDirect = new("!alice:example.org", "Alice", IsEncrypted: true, IsDirect: true) { Members = [Alice] };
     private static readonly TestRoom DaveDirect = new("!dave:example.org", "Dave", IsDirect: true);
 
     private static async Task<ChatViewModel> OpenMemberListAsync(TestRoom room, ModerationSession? session = null)
@@ -59,18 +67,16 @@ public class ModerationTests
     [Test]
     public async Task Direct_Room_Colors_Follow_And_Update_The_Other_Person()
     {
-        var alice = new ChatUser("@alice:example.org", "Alice");
-        var directWithAlice = AliceDirect with { Members = [alice] };
-        await using var chat = await OpenMemberListAsync(directWithAlice);
+        await using var chat = await OpenMemberListAsync(AliceDirect);
         chat.Join(General);
         chat.Join(DaveDirect);
 
-        var directRoom = chat.Rooms.Single(r => r.RoomId == directWithAlice.RoomId);
+        var directRoom = chat.Rooms.Single(r => r.RoomId == AliceDirect.RoomId);
         var generalRoom = chat.Rooms.Single(r => r.RoomId == General.RoomId);
         var groupOrEmptyDirect = chat.Rooms.Single(r => r.RoomId == DaveDirect.RoomId);
 
-        await Assert.That(directRoom.DirectPartnerUserId).IsEqualTo(alice.UserId);
-        await Assert.That(directRoom.TitleColorUserId).IsEqualTo(alice.UserId);
+        await Assert.That(directRoom.DirectPartnerUserId).IsEqualTo(Alice.UserId);
+        await Assert.That(directRoom.TitleColorUserId).IsEqualTo(Alice.UserId);
         await Assert.That(directRoom.CanSetDirectPartnerColor).IsTrue();
         await Assert.That(directRoom.HasCustomDirectPartnerColor).IsFalse();
         await Assert.That(generalRoom.DirectPartnerUserId).IsNull();
@@ -153,13 +159,13 @@ public class ModerationTests
     public async Task Unbanning_And_Canceling_An_Invite_Ask_First_And_Take_The_Row_Away()
     {
         var session = new ModerationSession();
-        await using var chat = await OpenMemberListAsync(General with { Members = [session.CurrentUser] }, session);
         var ban = new
         {
             type = "m.room.member", state_key = "@mallory:example.org", sender = session.CurrentUser.UserId, event_id = "$ban", origin_server_ts = 1,
             content = new { membership = "ban", displayname = "Mallory", reason = "Spam links" },
         };
         session.RespondOnce("/members", new { chunk = new[] { ban } });
+        await using var chat = await OpenMemberListAsync(General, session);
         chat.OpenRoomSettings(chat.Rooms.Single());
         var settings = chat.RoomSettings!;
         await Wait.UntilAsync(() => !settings.IsLoading);
@@ -184,6 +190,7 @@ public class ModerationTests
         var session = new ModerationSession();
         await using var chat = await OpenMemberListAsync(General, session);
 
+        session.Client.GetKnownUser(Erin.MatrixId)!.ProfileName = "Erin's profile";
         Member(chat, "Erin").ToggleIgnoreCommand.Execute(null);
         await chat.AnswerCommand.ExecuteAsync(Choice(chat, "Ignore"));
         await Wait.UntilAsync(() => Member(chat, "Erin").IsIgnored);
@@ -191,11 +198,11 @@ public class ModerationTests
 
         chat.OpenAccountSettingsCommand.Execute(null);
         var settings = chat.AccountSettings!;
-        await Assert.That(settings.IgnoredUsers.Select(u => u.User.DisplayName)).IsEquivalentTo(["Best Deals", "Erin"]);
-        settings.IgnoredUsers.Single(u => u.User.DisplayName == "Erin").ActCommand.Execute(null);
-        await Wait.UntilAsync(() => settings.IgnoredUsers.Count == 1);
+        await Assert.That(settings.IgnoredUsers.Select(u => u.User.DisplayName)).IsEquivalentTo(["Erin's profile"]);
+        settings.IgnoredUsers.Single().ActCommand.Execute(null);
+        await Wait.UntilAsync(() => settings.IgnoredUsers.Count == 0);
 
-        await Assert.That(session.IgnoredUsers.Select(u => u.UserId)).IsEquivalentTo(["@deals:example.org"]);
+        await Assert.That(session.Client.IgnoredUsers).IsEmpty();
         await Wait.UntilAsync(() => !Member(chat, "Erin").IsIgnored);
         await Assert.That(Member(chat, "Erin").IsIgnored).IsFalse();
     }
@@ -208,7 +215,12 @@ public class ModerationTests
 
         var erin = Member(chat, "Erin");
         await Assert.That(erin.MuteText).IsEqualTo("Mute notifications");
+        session.Client.GetKnownUser(Erin.MatrixId)!.ProfileName = "Erin";
+        var mute = session.DelayResponse(Erin.UserId);
         erin.ToggleMuteCommand.Execute(null);
+        var condition = new { kind = "event_match", key = "sender", pattern = Erin.UserId };
+        session.SetPushRules(new { @override = new[] { new { rule_id = Erin.UserId, conditions = new[] { condition } } } });
+        mute.SetResult(TestChatSession.Json(new { }));
         await Wait.UntilAsync(() => Member(chat, "Erin").IsMuted);
         await Assert.That(Member(chat, "Erin").MuteText).IsEqualTo("Unmute notifications");
         await Assert.That(Member(chat, "Erin").ShowMutedBadge).IsTrue();
@@ -216,10 +228,13 @@ public class ModerationTests
         chat.OpenAccountSettingsCommand.Execute(null);
         var settings = chat.AccountSettings!;
         await Assert.That(settings.MutedUsers.Select(u => u.User.DisplayName)).IsEquivalentTo(["Erin"]);
+        var unmute = session.DelayResponse(Erin.UserId);
         settings.MutedUsers.Single().ActCommand.Execute(null);
+        session.Client.PushRules = Models.PushRules.Empty;
+        unmute.SetResult(TestChatSession.Json(new { }));
         await Wait.UntilAsync(() => settings.MutedUsers.Count == 0);
 
-        await Assert.That(session.MutedUsers).IsEmpty();
+        await Assert.That(session.Client.NotificationSettings.MutedUsers).IsEmpty();
         await Wait.UntilAsync(() => !Member(chat, "Erin").IsMuted);
     }
 
@@ -240,34 +255,6 @@ public class ModerationTests
 
     private sealed class ModerationSession : TestChatSession
     {
-        private static readonly ChatUser Alice = new("@alice:example.org", "Alice");
-        private static readonly ChatUser Dave = new("@dave:example.org", "Dave");
-        private static readonly ChatUser Erin = new("@erin:example.org", "Erin");
-        private static readonly ChatUser Frank = new("@frank:example.org", "Frank");
-
-        private readonly List<ChatUser> _ignored = [new("@deals:example.org", "Best Deals")];
-        private readonly List<ChatUser> _muted = [];
-
-        public override IReadOnlyList<ChatUser> IgnoredUsers => [.. _ignored];
-
-        public override IReadOnlyList<ChatUser> MutedUsers => [.. _muted];
-
-        public override Task<IReadOnlyList<ChatMember>> GetMembersAsync(string roomId, CancellationToken cancellationToken)
-        {
-            IReadOnlyList<ChatMember> members = roomId == General.RoomId
-                ? [Member(CurrentUser, RoomRole.Admin), Member(Alice, RoomRole.Admin), Member(Dave, RoomRole.User),
-                    Member(Erin, RoomRole.User), Member(Frank, RoomRole.User, isInvited: true)]
-                : [Member(CurrentUser, RoomRole.User), Member(Alice, RoomRole.User)];
-            return Task.FromResult(members);
-
-            ChatMember Member(ChatUser user, RoomRole role, bool isInvited = false)
-            {
-                var canRemove = roomId == General.RoomId && role < RoomRole.Admin;
-                return new(user, isInvited, Role: role, IsIgnored: _ignored.Any(u => u.UserId == user.UserId),
-                    CanKick: canRemove, CanBan: canRemove, IsMuted: _muted.Any(u => u.UserId == user.UserId));
-            }
-        }
-
         public List<string> Calls { get; } = [];
 
         public override Task<string> OpenDirectChatAsync(string userId, CancellationToken cancellationToken)
@@ -275,31 +262,5 @@ public class ModerationTests
             Calls.Add($"direct {userId}");
             return Task.FromResult(DaveDirect.RoomId);
         }
-
-        public override Task IgnoreUserAsync(string userId, CancellationToken cancellationToken)
-        {
-            _ignored.Add(Find(userId));
-            return Task.CompletedTask;
-        }
-
-        public override Task UnignoreUserAsync(string userId, CancellationToken cancellationToken)
-        {
-            _ignored.RemoveAll(u => u.UserId == userId);
-            return Task.CompletedTask;
-        }
-
-        public override Task MuteUserAsync(string userId, CancellationToken cancellationToken)
-        {
-            _muted.Add(Find(userId));
-            return Task.CompletedTask;
-        }
-
-        public override Task UnmuteUserAsync(string userId, CancellationToken cancellationToken)
-        {
-            _muted.RemoveAll(u => u.UserId == userId);
-            return Task.CompletedTask;
-        }
-
-        private static ChatUser Find(string userId) => new[] { Alice, Dave, Erin, Frank }.Single(u => u.UserId == userId);
     }
 }

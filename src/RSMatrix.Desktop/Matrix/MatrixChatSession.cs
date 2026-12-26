@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.Runtime.CompilerServices;
 using System.Threading.Channels;
 using Microsoft.Extensions.Logging;
 using RSMatrix.Desktop.Chat;
@@ -31,7 +30,6 @@ public sealed record MatrixRegistration(string Server, string Username, string P
 /// <summary>Connects the UI to a homeserver through <see cref="MatrixClient"/>.</summary>
 public sealed class MatrixChatSession : IChatSession
 {
-    private readonly MatrixClient _client;
     private readonly CancellationTokenSource _lifetime = new();
     private readonly ILogger _logger;
     private readonly Channel<ChatEvent> _events = Channel.CreateUnbounded<ChatEvent>(new() { SingleReader = true });
@@ -46,10 +44,9 @@ public sealed class MatrixChatSession : IChatSession
 
     internal MatrixChatSession(MatrixClient client, ILogger logger, string? recoveryKeyFile)
     {
-        _client = client;
+        Client = client;
         _logger = logger;
         _recoveryKeyFile = recoveryKeyFile;
-        ServerName = client.CurrentUser.UserId.Domain.ToString();
         // Drain updates already buffered by the initial or resumed sync before announcing Online, so offline messages
         // arrive in chronological order and don't trigger live alerts.
         List<Update> initialUpdates = [];
@@ -74,37 +71,10 @@ public sealed class MatrixChatSession : IChatSession
         _pumps = ForwardUpdatesAsync();
     }
 
-    public ChatUser CurrentUser => new(_client.CurrentUser.UserId.Full, _client.CurrentUser.DisplayName, _client.CurrentUser.AvatarUrl);
-
-    public ChatPresence? CurrentUserPresence => ToChatPresence(_client.CurrentUser);
-
-    public string ServerName { get; }
+    public MatrixClient Client { get; }
 
     private static readonly OAuthClientInfo DesktopOAuthClient =
         new("RSMatrix", new Uri("https://github.com/rschili/RSMatrix"));
-
-    public ChatServer Server => new(_client.Homeserver.AbsoluteUri.TrimEnd('/'), _client.ServerSpecVersions);
-
-    public bool ManagesAccountInBrowser => _client.ManagesAccountInBrowser;
-
-    public Uri? GetAccountManagementUrl(ChatAccountManagementAction? action = null, string? deviceId = null)
-    {
-        AccountManagementAction? sdkAction = action switch
-        {
-            null => null,
-            ChatAccountManagementAction.Profile => AccountManagementAction.Profile,
-            ChatAccountManagementAction.DevicesList => AccountManagementAction.DevicesList,
-            ChatAccountManagementAction.DeviceView => AccountManagementAction.DeviceView,
-            ChatAccountManagementAction.DeviceDelete => AccountManagementAction.DeviceDelete,
-            ChatAccountManagementAction.AccountDeactivate => AccountManagementAction.AccountDeactivate,
-            ChatAccountManagementAction.CrossSigningReset => AccountManagementAction.CrossSigningReset,
-            _ => throw new ArgumentOutOfRangeException(nameof(action)),
-        };
-        return _client.GetAccountManagementUrl(sdkAction, deviceId);
-    }
-
-    public static Task<ServerAuthOptions> GetAuthOptionsAsync(string server, ILoggerFactory loggerFactory, CancellationToken cancellationToken)
-        => MatrixClient.GetAuthOptionsAsync(server, loggerFactory.CreateLogger<MatrixClient>(), cancellationToken);
 
     /// <summary>Signs in or creates an account through the OAuth 2.0 browser flow using a local loopback callback.</summary>
     public static async Task<MatrixChatSession> ConnectOAuthAsync(string server, bool createAccount, string? loginHint,
@@ -181,92 +151,32 @@ public sealed class MatrixChatSession : IChatSession
     public IAsyncEnumerable<ChatEvent> ReadEventsAsync(CancellationToken cancellationToken)
         => _events.Reader.ReadAllAsync(cancellationToken);
 
-    public long? MaxUploadSize => _client.MaxUploadSize;
+    public DeviceSecurity Security => ToDeviceSecurity(Client.EncryptionState);
 
-    public async Task<IReadOnlyList<ChatMember>> GetMembersAsync(string roomId, CancellationToken cancellationToken)
-    {
-        var room = GetRoom(roomId);
-        var members = await room.GetMembersAsync(cancellationToken).ConfigureAwait(false);
-        var permissions = room.Permissions;
-        return members.Select(u => new ChatMember(ChatUser.From(u), u.Membership == Membership.Invite,
-            ToChatPresence(u.User), u.Role, _client.IgnoredUsers.Contains(u.User.UserId), permissions.CanKick(u.User.UserId), permissions.CanBan(u.User.UserId),
-            _client.NotificationSettings.MutedUsers.Contains(u.User.UserId), ToChatUserEncryption(u.User))).ToList();
-    }
-
-    /// <summary>People the client knows show with their name; others with their ID.</summary>
-    public IReadOnlyList<ChatUser> IgnoredUsers => ResolveUsers(_client.IgnoredUsers);
-
-    private IReadOnlyList<ChatUser> ResolveUsers(IEnumerable<MatrixId> userIds) => userIds
-        .Select(id => _client.Rooms.Select(room => room.Users.GetValueOrDefault(id)).OfType<RoomUser>().FirstOrDefault() is { } known
-            ? new ChatUser(id.Full, known.User.DisplayName, known.User.AvatarUrl ?? known.AvatarUrl)
-            : new ChatUser(id.Full, id.Full))
-        .ToList();
-
-    public Task IgnoreUserAsync(string userId, CancellationToken cancellationToken)
-        => _client.IgnoreUserAsync(ToUserId(userId), cancellationToken);
-
-    public Task UnignoreUserAsync(string userId, CancellationToken cancellationToken)
-        => _client.UnignoreUserAsync(ToUserId(userId), cancellationToken);
-
-    public bool CanBlockInvites => _client.Capabilities.BlockInvites;
-
-    public bool InvitesBlocked => _client.InvitesBlocked;
-
-    public Task SetInvitesBlockedAsync(bool blocked, CancellationToken cancellationToken)
-        => _client.SetInvitesBlockedAsync(blocked, cancellationToken);
-
-    public Task SetPresenceAsync(PresenceState state, CancellationToken cancellationToken)
-        => _client.SetPresenceAsync(state switch
-        {
-            PresenceState.Away => Presence.Unavailable,
-            PresenceState.Offline => Presence.Offline,
-            _ => Presence.Online,
-        }, cancellationToken);
-
-    public Task SetStatusMessageAsync(string? statusMessage, CancellationToken cancellationToken)
-        => _client.SetStatusMessageAsync(statusMessage, cancellationToken);
-
-    public Task SetDisplayNameAsync(string name, CancellationToken cancellationToken)
-        => _client.SetDisplayNameAsync(name, cancellationToken);
-
-    public async Task SetAvatarAsync(EncodedImage picture, CancellationToken cancellationToken)
-    {
-        using var content = new MemoryStream(picture.Content, writable: false);
-        await _client.SetAvatarAsync(content, picture.MimeType, cancellationToken: cancellationToken).ConfigureAwait(false);
-    }
-
-    public Task RemoveAvatarAsync(CancellationToken cancellationToken)
-        => _client.RemoveAvatarAsync(cancellationToken);
-
-    public DeviceSecurity Security => ToDeviceSecurity(_client.EncryptionState);
-
-    public ChatKeyBackupState KeyBackupState => ToChatKeyBackupState(_client.KeyBackupState);
-
-    public ChatUserEncryption? GetUserEncryption(string userId)
-        => TryFindUser(userId) is { } user ? ToChatUserEncryption(user) : null;
+    public KeyBackupState KeyBackupState => Client.KeyBackupState;
 
     public Task AcceptUserEncryptionChangeAsync(string userId, CancellationToken cancellationToken)
         => TryFindUser(userId) is { } user ? user.AcceptEncryptionChangeAsync(cancellationToken) : Task.CompletedTask;
 
     private User? TryFindUser(string userId)
-        => UserId.TryParse(userId, out var id) && id != null ? _client.GetKnownUser(id) : null;
+        => UserId.TryParse(userId, out var id) && id != null ? Client.GetKnownUser(id) : null;
 
-    public bool HasRecoveryKey => _client.HasRecoveryKey;
+    public bool HasRecoveryKey => Client.HasRecoveryKey;
 
     public async Task<string> SetUpEncryptionAsync(CancellationToken cancellationToken)
-        => await KeepRecoveryKeyAsync(await _client.SetUpEncryptionAsync(cancellationToken).ConfigureAwait(false)).ConfigureAwait(false);
+        => await KeepRecoveryKeyAsync(await Client.SetUpEncryptionAsync(cancellationToken).ConfigureAwait(false)).ConfigureAwait(false);
 
     public async Task VerifyWithRecoveryKeyAsync(string recoveryKey, CancellationToken cancellationToken)
     {
-        await _client.VerifyWithRecoveryKeyAsync(recoveryKey, cancellationToken).ConfigureAwait(false);
+        await Client.VerifyWithRecoveryKeyAsync(recoveryKey, cancellationToken).ConfigureAwait(false);
         await KeepRecoveryKeyAsync(recoveryKey).ConfigureAwait(false);
     }
 
     public async Task<string> ResetEncryptionAsync(string password, CancellationToken cancellationToken)
-        => await KeepRecoveryKeyAsync(await _client.ResetEncryptionAsync(password, cancellationToken).ConfigureAwait(false)).ConfigureAwait(false);
+        => await KeepRecoveryKeyAsync(await Client.ResetEncryptionAsync(password, cancellationToken).ConfigureAwait(false)).ConfigureAwait(false);
 
     public async Task<IEncryptionReset> StartEncryptionResetAsync(CancellationToken cancellationToken)
-        => new MatrixEncryptionReset(await _client.StartEncryptionResetAsync(cancellationToken).ConfigureAwait(false), KeepRecoveryKeyAsync);
+        => new MatrixEncryptionReset(await Client.StartEncryptionResetAsync(cancellationToken).ConfigureAwait(false), KeepRecoveryKeyAsync);
 
     private sealed class MatrixEncryptionReset(EncryptionReset reset, Func<string, Task<string>> keepRecoveryKey) : IEncryptionReset
     {
@@ -277,13 +187,13 @@ public sealed class MatrixChatSession : IChatSession
     }
 
     public async Task<string> CreateRecoveryKeyAsync(CancellationToken cancellationToken)
-        => await KeepRecoveryKeyAsync(await _client.CreateRecoveryKeyAsync(cancellationToken).ConfigureAwait(false)).ConfigureAwait(false);
+        => await KeepRecoveryKeyAsync(await Client.CreateRecoveryKeyAsync(cancellationToken).ConfigureAwait(false)).ConfigureAwait(false);
 
     public async Task<IEmojiVerification> VerifyFromOtherDeviceAsync(CancellationToken cancellationToken)
     {
         try
         {
-            return new EmojiVerificationAdapter(await _client.RequestDeviceVerificationAsync(cancellationToken).ConfigureAwait(false),
+            return new EmojiVerificationAdapter(await Client.RequestDeviceVerificationAsync(cancellationToken).ConfigureAwait(false),
                 isUserVerification: false);
         }
         catch (InvalidOperationException ex)
@@ -295,7 +205,7 @@ public sealed class MatrixChatSession : IChatSession
 
     public async Task<IEmojiVerification> VerifyUserAsync(string userId, CancellationToken cancellationToken)
     {
-        var verification = await _client.VerifyUserAsync(MatrixId.Parse(userId), cancellationToken).ConfigureAwait(false);
+        var verification = await Client.VerifyUserAsync(MatrixId.Parse(userId), cancellationToken).ConfigureAwait(false);
         return new EmojiVerificationAdapter(verification, isUserVerification: true);
     }
 
@@ -340,189 +250,8 @@ public sealed class MatrixChatSession : IChatSession
         }, ex);
     }
 
-    public Task SignOutAsync(CancellationToken cancellationToken) => _client.LogoutAsync(cancellationToken);
-
-    public async Task<IReadOnlyList<ChatDevice>> GetDevicesAsync(CancellationToken cancellationToken)
-        => (await _client.GetDevicesAsync(cancellationToken).ConfigureAwait(false))
-            .Select(d => new ChatDevice(d.DeviceId, d.DisplayName, d.LastSeen, d.LastSeenIp, d.IsCurrent, d.IsVerified))
-            .ToList();
-
-    public Task RenameDeviceAsync(string deviceId, string name, CancellationToken cancellationToken)
-        => _client.RenameDeviceAsync(deviceId, name, cancellationToken);
-
-    public Task SignOutDeviceAsync(string deviceId, string password, CancellationToken cancellationToken)
-        => _client.DeleteDeviceAsync(deviceId, password, cancellationToken);
-
-    public bool CanChangePassword => _client.Capabilities.ChangePassword;
-
-    public async Task ChangePasswordAsync(string currentPassword, string newPassword, bool signOutOtherDevices, CancellationToken cancellationToken)
-    {
-        try
-        {
-            await _client.ChangePasswordAsync(currentPassword, newPassword, signOutOtherDevices, cancellationToken).ConfigureAwait(false);
-        }
-        catch (MatrixResponseException ex) when (TryDescribePasswordError(ex) is { } message)
-        {
-            throw new InvalidOperationException(message, ex);
-        }
-    }
-
-    public bool CanChangeContactAddresses => _client.Capabilities.ChangeContactAddresses;
-
-    public Task<IReadOnlyList<ContactAddress>> GetContactAddressesAsync(CancellationToken cancellationToken)
-        => _client.GetContactAddressesAsync(cancellationToken);
-
-    public async Task<IEmailVerification> StartAddEmailAsync(string email, CancellationToken cancellationToken)
-    {
-        try
-        {
-            return new MatrixEmailVerification(await _client.StartAddEmailAsync(email, cancellationToken).ConfigureAwait(false));
-        }
-        catch (MatrixResponseException ex) when (TryDescribeAccountError(ex, requiresCode: false) is { } message)
-        {
-            throw new InvalidOperationException(message, ex);
-        }
-    }
-
-    public Task RemoveContactAddressAsync(ContactAddress contact, CancellationToken cancellationToken)
-        => _client.RemoveContactAddressAsync(contact, cancellationToken);
-
-    public Task DeactivateAccountAsync(string currentPassword, bool erase, CancellationToken cancellationToken)
-        => _client.DeactivateAccountAsync(currentPassword, erase, cancellationToken);
-
-    public async Task<ChatServerSupport?> GetServerSupportAsync(CancellationToken cancellationToken)
-    {
-        var support = await _client.GetServerSupportAsync(cancellationToken).ConfigureAwait(false);
-        if (support == null)
-            return null;
-        return new ChatServerSupport(support.SupportPage,
-            support.Contacts.Select(c => new ChatServerContact(c.Role, c.UserId?.Full, c.EmailAddress)).ToList());
-    }
-
-    private sealed class MatrixEmailVerification(EmailVerification inner) : IEmailVerification
-    {
-        public string Email => inner.Email;
-        public bool RequiresCode => inner.RequiresCode;
-
-        public async Task ResendAsync(CancellationToken cancellationToken)
-        {
-            try
-            {
-                await inner.ResendAsync(cancellationToken).ConfigureAwait(false);
-            }
-            catch (MatrixResponseException ex) when (TryDescribeAccountError(ex, RequiresCode) is { } message)
-            {
-                throw new InvalidOperationException(message, ex);
-            }
-        }
-
-        public async Task SubmitCodeAsync(string code, CancellationToken cancellationToken)
-        {
-            try
-            {
-                await inner.SubmitCodeAsync(code, cancellationToken).ConfigureAwait(false);
-            }
-            catch (MatrixResponseException ex) when (TryDescribeAccountError(ex, RequiresCode) is { } message)
-            {
-                throw new InvalidOperationException(message, ex);
-            }
-        }
-
-        public async Task CompleteAsync(string currentPassword, CancellationToken cancellationToken)
-        {
-            try
-            {
-                await inner.CompleteAsync(currentPassword, cancellationToken).ConfigureAwait(false);
-            }
-            catch (MatrixResponseException ex) when (TryDescribeAccountError(ex, RequiresCode) is { } message)
-            {
-                throw new InvalidOperationException(message, ex);
-            }
-        }
-    }
-
-    internal static async Task<IPasswordReset> StartPasswordResetAsync(string server, string email, ILogger? logger,
-        CancellationToken cancellationToken)
-    {
-        try
-        {
-            return new MatrixPasswordReset(await MatrixClient.StartPasswordResetAsync(server, email, logger, cancellationToken).ConfigureAwait(false));
-        }
-        catch (MatrixResponseException ex) when (TryDescribeAccountError(ex, requiresCode: false) is { } message)
-        {
-            throw new InvalidOperationException(message, ex);
-        }
-    }
-
-    private sealed class MatrixPasswordReset(PasswordReset inner) : IPasswordReset
-    {
-        public string Email => inner.Email;
-        public bool RequiresCode => inner.RequiresCode;
-
-        public async Task ResendAsync(CancellationToken cancellationToken)
-        {
-            try
-            {
-                await inner.ResendAsync(cancellationToken).ConfigureAwait(false);
-            }
-            catch (MatrixResponseException ex) when (TryDescribeAccountError(ex, RequiresCode) is { } message)
-            {
-                throw new InvalidOperationException(message, ex);
-            }
-        }
-
-        public async Task SubmitCodeAsync(string code, CancellationToken cancellationToken)
-        {
-            try
-            {
-                await inner.SubmitCodeAsync(code, cancellationToken).ConfigureAwait(false);
-            }
-            catch (MatrixResponseException ex) when (TryDescribeAccountError(ex, RequiresCode) is { } message)
-            {
-                throw new InvalidOperationException(message, ex);
-            }
-        }
-
-        public async Task CompleteAsync(string newPassword, bool signOutOtherDevices, CancellationToken cancellationToken)
-        {
-            try
-            {
-                await inner.CompleteAsync(newPassword, signOutOtherDevices, cancellationToken).ConfigureAwait(false);
-            }
-            catch (MatrixResponseException ex) when (TryDescribeAccountError(ex, RequiresCode) is { } message)
-            {
-                throw new InvalidOperationException(message, ex);
-            }
-        }
-
-        public void Dispose() => inner.Dispose();
-    }
-
-    internal static string? TryDescribePasswordError(MatrixResponseException ex) => ex.ErrorCode switch
-    {
-        "M_WEAK_PASSWORD" => "That password is too weak. Choose a stronger password.",
-        _ => null,
-    };
-
-    internal static string? TryDescribeAccountError(MatrixResponseException ex, bool requiresCode) => ex.ErrorCode switch
-    {
-        "M_THREEPID_AUTH_FAILED" or "M_SESSION_NOT_VALIDATED" or "M_UNAUTHORIZED" => requiresCode
-            ? "Email isn't confirmed yet. Check the verification code and try again."
-            : "Email isn't confirmed yet. Click the link in the confirmation email, then try again.",
-        "M_THREEPID_IN_USE" => "That email address is already attached to an account on this server.",
-        "M_THREEPID_NOT_FOUND" => "No account on this server uses that email address.",
-        "M_THREEPID_DENIED" => "This server doesn't allow that email address.",
-        "M_THREEPID_MEDIUM_NOT_SUPPORTED" => "This server doesn't support email verification.",
-        "M_INVALID_PARAM" => "Enter a valid email address.",
-        "M_EMAIL_SEND_ERROR" => "The server couldn't send the email. Try again later.",
-        "M_WEAK_PASSWORD" => "That password is too weak. Choose a stronger password.",
-        _ => null,
-    };
-
     public async Task<string> JoinRoomAsync(string roomIdAliasOrLink, CancellationToken cancellationToken)
-        => (await _client.JoinRoomAsync(roomIdAliasOrLink, cancellationToken).ConfigureAwait(false)).RoomId.Full;
-
-    public string? DefaultRoomVersion => _client.Capabilities.DefaultRoomVersion;
+        => (await Client.JoinRoomAsync(roomIdAliasOrLink, cancellationToken).ConfigureAwait(false)).RoomId.Full;
 
     public async Task<string> CreateRoomAsync(CreateRoomRequest request, CancellationToken cancellationToken)
     {
@@ -535,7 +264,7 @@ public sealed class MatrixChatSession : IChatSession
         var joinRule = request.JoinRule ?? (request.IsPublic ? JoinRule.Public : JoinRule.Invite);
         try
         {
-            var room = await _client.CreateRoomAsync(
+            var room = await Client.CreateRoomAsync(
                 request.Name,
                 topic: string.IsNullOrWhiteSpace(request.Topic) ? null : request.Topic.Trim(),
                 invite: invites,
@@ -565,7 +294,7 @@ public sealed class MatrixChatSession : IChatSession
             : null;
         try
         {
-            var space = await _client.CreateSpaceAsync(
+            var space = await Client.CreateSpaceAsync(
                 request.Name,
                 topic: string.IsNullOrWhiteSpace(request.Topic) ? null : request.Topic.Trim(),
                 invite: invites,
@@ -595,7 +324,7 @@ public sealed class MatrixChatSession : IChatSession
     {
         try
         {
-            return (await _client.GetOrCreateDirectRoomAsync(ToUserId(userId), cancellationToken).ConfigureAwait(false)).RoomId.Full;
+            return (await Client.GetOrCreateDirectRoomAsync(ToUserId(userId), cancellationToken).ConfigureAwait(false)).RoomId.Full;
         }
         catch (MatrixResponseException ex) when (ex.ErrorCode == "M_INVITE_BLOCKED")
         {
@@ -603,35 +332,18 @@ public sealed class MatrixChatSession : IChatSession
         }
     }
 
-    public ChatNotificationSettings NotificationSettings
-        => new(_client.NotificationSettings.Enabled, _client.NotificationSettings.BotMessagesNotify);
-
-    public IReadOnlyList<ChatUser> MutedUsers => ResolveUsers(_client.NotificationSettings.MutedUsers);
-
-    public Task SetNotificationsEnabledAsync(bool enabled, CancellationToken cancellationToken)
-        => _client.NotificationSettings.SetEnabledAsync(enabled, cancellationToken);
-
-    public Task SetBotMessagesNotifyAsync(bool notify, CancellationToken cancellationToken)
-        => _client.NotificationSettings.SetBotMessagesNotifyAsync(notify, cancellationToken);
-
-    public Task MuteUserAsync(string userId, CancellationToken cancellationToken)
-        => _client.NotificationSettings.MuteUserAsync(ToUserId(userId), cancellationToken);
-
-    public Task UnmuteUserAsync(string userId, CancellationToken cancellationToken)
-        => _client.NotificationSettings.UnmuteUserAsync(ToUserId(userId), cancellationToken);
-
     public IReadOnlyList<ChatKnockedRoom> KnockedRooms
-        => _client.KnockedRooms.Select(ToChatKnockedRoom).ToList();
+        => Client.KnockedRooms.Select(ToChatKnockedRoom).ToList();
 
     public async Task<ChatRoomPreview> GetRoomPreviewAsync(string roomIdAliasOrLink, CancellationToken cancellationToken)
-        => ToChatRoomPreview(await _client.GetRoomPreviewAsync(roomIdAliasOrLink, cancellationToken).ConfigureAwait(false));
+        => ToChatRoomPreview(await Client.GetRoomPreviewAsync(roomIdAliasOrLink, cancellationToken).ConfigureAwait(false));
 
     public async Task KnockRoomAsync(string roomIdAliasOrLink, string? reason, CancellationToken cancellationToken)
-        => await _client.KnockAsync(roomIdAliasOrLink, reason, cancellationToken).ConfigureAwait(false);
+        => await Client.KnockAsync(roomIdAliasOrLink, reason, cancellationToken).ConfigureAwait(false);
 
     public async Task WithdrawKnockAsync(string roomId, CancellationToken cancellationToken)
     {
-        if (_client.KnockedRooms.FirstOrDefault(k => k.RoomId.Full == roomId) is { } knocked)
+        if (Client.KnockedRooms.FirstOrDefault(k => k.RoomId.Full == roomId) is { } knocked)
             await knocked.WithdrawAsync(cancellationToken).ConfigureAwait(false);
     }
 
@@ -644,7 +356,7 @@ public sealed class MatrixChatSession : IChatSession
             ChatRoomDirectoryKind.Spaces => RoomDirectoryKind.Spaces,
             _ => RoomDirectoryKind.All,
         };
-        var page = await _client.BrowseRoomDirectoryAsync(searchTerm, server, sdkKind, limit, cancellationToken).ConfigureAwait(false);
+        var page = await Client.BrowseRoomDirectoryAsync(searchTerm, server, sdkKind, limit, cancellationToken).ConfigureAwait(false);
         return ToChatRoomDirectoryPage(page);
     }
 
@@ -655,7 +367,7 @@ public sealed class MatrixChatSession : IChatSession
     public async Task<ChatSpaceDirectoryPage> BrowseSpaceAsync(string spaceId, int? maxDepth, bool suggestedOnly, int limit,
         CancellationToken cancellationToken)
     {
-        var page = await _client.BrowseSpaceAsync(ToRoomId(spaceId), maxDepth, suggestedOnly, limit, cancellationToken)
+        var page = await Client.BrowseSpaceAsync(ToRoomId(spaceId), maxDepth, suggestedOnly, limit, cancellationToken)
             .ConfigureAwait(false);
         return ToChatSpaceDirectoryPage(page);
     }
@@ -672,10 +384,10 @@ public sealed class MatrixChatSession : IChatSession
     {
         var roomId = preview.RoomId.Full;
         var isJoined = preview.Membership == Membership.Join || _rooms.ContainsKey(roomId)
-            || _client.Spaces.Any(s => s.RoomId.Full == roomId);
-        var isKnocked = preview.Membership == Membership.Knock || _client.KnockedRooms.Any(k => k.RoomId.Full == roomId);
+            || Client.Spaces.Any(s => s.RoomId.Full == roomId);
+        var isKnocked = preview.Membership == Membership.Knock || Client.KnockedRooms.Any(k => k.RoomId.Full == roomId);
         var canJoinRestricted = preview.AllowedRoomIds.Any(id => _rooms.ContainsKey(id.Full)
-            || _client.Spaces.Any(s => s.RoomId.Full == id.Full));
+            || Client.Spaces.Any(s => s.RoomId.Full == id.Full));
         return new ChatRoomPreview(roomId, preview.DisplayName, preview.Topic, preview.AvatarUrl, preview.CanonicalAlias?.Full,
             preview.MemberCount, preview.JoinRule, preview.IsSpace, preview.IsWorldReadable, preview.IsEncrypted,
             isJoined, isKnocked, canJoinRestricted);
@@ -756,49 +468,9 @@ public sealed class MatrixChatSession : IChatSession
         _ => DeviceSecurity.Verified,
     };
 
-    private static ChatKeyBackupState ToChatKeyBackupState(Models.KeyBackupState state) => state switch
-    {
-        Models.KeyBackupState.Active => ChatKeyBackupState.Active,
-        Models.KeyBackupState.Disabled => ChatKeyBackupState.Disabled,
-        Models.KeyBackupState.Mismatched => ChatKeyBackupState.Mismatched,
-        _ => ChatKeyBackupState.None,
-    };
-
-    private static ChatUserEncryption ToChatUserEncryption(User user) => new(
-        user.IsVerified,
-        user.EncryptionNotice is { } notice
-            ? new ChatUserEncryptionNotice(notice.Kind switch
-            {
-                UserEncryptionNoticeKind.VerifiedIdentityChanged => ChatUserEncryptionNoticeKind.VerifiedIdentityChanged,
-                _ => ChatUserEncryptionNoticeKind.IdentityChanged,
-            }, notice.Message)
-            : null);
-
-    public async Task<byte[]?> DownloadMediaAsync(MediaReference media, CancellationToken cancellationToken)
-        => media.Attachment is { } attachment
-            ? await attachment.DownloadAsync(cancellationToken).ConfigureAwait(false)
-            : (await _client.DownloadAsync(media.MxcUri, cancellationToken).ConfigureAwait(false))?.Content;
-
-    public async Task DownloadMediaAsync(MediaReference media, Stream destination, CancellationToken cancellationToken)
-    {
-        if (media.Attachment is { } attachment)
-        {
-            await attachment.DownloadAsync(destination, cancellationToken).ConfigureAwait(false);
-            return;
-        }
-        var file = await _client.DownloadAsync(media.MxcUri, cancellationToken).ConfigureAwait(false)
-            ?? throw new FileNotFoundException("The server doesn't have this file.");
-        await destination.WriteAsync(file.Content, cancellationToken).ConfigureAwait(false);
-    }
-
-    public Task<byte[]?> DownloadThumbnailAsync(MediaReference media, int width, int height, bool crop, CancellationToken cancellationToken)
-        => media.Attachment is { } attachment
-            ? attachment.DownloadThumbnailAsync(width, height, cancellationToken)
-            : _client.DownloadThumbnailAsync(media.MxcUri, width, height, crop, cancellationToken);
-
     public async ValueTask DisposeAsync()
     {
-        await _client.DisposeAsync().ConfigureAwait(false);
+        await Client.DisposeAsync().ConfigureAwait(false);
         await _lifetime.CancelAsync().ConfigureAwait(false);
         try
         {
@@ -813,7 +485,7 @@ public sealed class MatrixChatSession : IChatSession
     private Room GetRoom(string roomId)
         => _rooms.TryGetValue(roomId, out var room)
             ? room
-            : _client.Spaces.FirstOrDefault(s => s.RoomId.Full == roomId)
+            : Client.Spaces.FirstOrDefault(s => s.RoomId.Full == roomId)
               ?? throw new InvalidOperationException($"Unknown room {roomId}.");
 
     private async Task ForwardUpdatesAsync()
@@ -822,7 +494,7 @@ public sealed class MatrixChatSession : IChatSession
         var isLocked = false;
         try
         {
-            await foreach (var update in _client.Updates.ReadAllAsync(_lifetime.Token).ConfigureAwait(false))
+            await foreach (var update in Client.Updates.ReadAllAsync(_lifetime.Token).ConfigureAwait(false))
                 ForwardUpdate(update);
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
@@ -858,7 +530,7 @@ public sealed class MatrixChatSession : IChatSession
                 _events.Writer.TryWrite(ToChatEvent(request));
                 break;
             case Models.UserEncryptionChanged { User: var changedUser }:
-                _events.Writer.TryWrite(new Chat.UserEncryptionChanged(changedUser.UserId.Full, ToChatUserEncryption(changedUser)));
+                _events.Writer.TryWrite(new Chat.UserEncryptionChanged(changedUser.UserId.Full, ChatUserEncryption.From(changedUser)));
                 break;
             case ClientIssue issue:
                 _logger.LogWarning("{Issue}", issue);
@@ -868,13 +540,13 @@ public sealed class MatrixChatSession : IChatSession
                 _events.Writer.TryWrite(new IssueReported(issueText, issue.Room?.RoomId.Full));
                 break;
             case EncryptionChanged changed:
-                _events.Writer.TryWrite(new DeviceSecurityChanged(ToDeviceSecurity(changed.State), ToChatKeyBackupState(_client.KeyBackupState)));
+                _events.Writer.TryWrite(new DeviceSecurityChanged(ToDeviceSecurity(changed.State), Client.KeyBackupState));
                 break;
             case Models.IgnoredUsersChanged:
                 _events.Writer.TryWrite(new Chat.IgnoredUsersChanged());
                 break;
             case Models.InvitesBlockedChanged:
-                _events.Writer.TryWrite(new Chat.InvitesBlockedChanged(_client.InvitesBlocked));
+                _events.Writer.TryWrite(new Chat.InvitesBlockedChanged());
                 break;
             case Models.KnockedRoomsChanged:
                 WriteKnockedRooms();
@@ -883,7 +555,7 @@ public sealed class MatrixChatSession : IChatSession
                 _events.Writer.TryWrite(new Chat.NotificationSettingsChanged());
                 break;
             case Models.ProfileChanged:
-                _events.Writer.TryWrite(new ProfileChanged(CurrentUser));
+                _events.Writer.TryWrite(new ProfileChanged());
                 break;
             case Models.ConnectionChanged changed:
                 _events.Writer.TryWrite(new ConnectionChanged(
@@ -901,7 +573,7 @@ public sealed class MatrixChatSession : IChatSession
             case MessageChanged:
                 // Thread summaries come from the thread replies themselves.
                 break;
-            case Models.PresenceChanged { User: var user } when ToChatPresence(user) is { } presence:
+            case Models.PresenceChanged { User: var user } when ChatPresence.From(user) is { } presence:
                 _events.Writer.TryWrite(new PresenceChanged(user.UserId.Full, presence));
                 break;
             case RoomChanged { Room: var room } when !room.IsJoined || room.IsReplaced:
@@ -979,7 +651,7 @@ public sealed class MatrixChatSession : IChatSession
 
     private void WriteSpaces()
     {
-        var spaces = _client.Spaces;
+        var spaces = Client.Spaces;
         _joinedSpaceIds.Clear();
         foreach (var space in spaces)
             _joinedSpaceIds.Add(space.RoomId.Full);
@@ -991,12 +663,4 @@ public sealed class MatrixChatSession : IChatSession
 
     private void WriteKnockedRooms()
         => _events.Writer.TryWrite(new Chat.KnockedRoomsChanged(KnockedRooms));
-
-    private static ChatPresence? ToChatPresence(User user)
-        => user.Presence is not { } presence ? null : new ChatPresence(presence switch
-        {
-            Presence.Unavailable => PresenceState.Away,
-            Presence.Offline => PresenceState.Offline,
-            _ => PresenceState.Online,
-        }, user.StatusMessage, user.LastActiveAt, user.CurrentlyActive == true);
 }

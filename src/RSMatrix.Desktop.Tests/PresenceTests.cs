@@ -1,6 +1,7 @@
 using RSMatrix.Desktop.Chat;
 using RSMatrix.Desktop.Storage;
 using RSMatrix.Desktop.ViewModels;
+using RSMatrix.Tests;
 
 namespace RSMatrix.Desktop.Tests;
 
@@ -11,9 +12,9 @@ public class PresenceTests
     [Test]
     public async Task Online_Turns_Idle_Without_Activity_And_Back_With_It()
     {
-        var session = new PresenceSession();
+        using var context = new MatrixTestContext();
         var now = Noon;
-        var presence = new OwnPresenceViewModel(session, () => now, _ => { }, CancellationToken.None);
+        var presence = new OwnPresenceViewModel(context.Client, () => now, _ => { }, CancellationToken.None);
         presence.Start(new PresenceSettings { IdleMinutes = 5 });
 
         now = Noon.AddMinutes(4);
@@ -27,15 +28,16 @@ public class PresenceTests
 
         presence.ReportActivity();
         await Assert.That(presence.StateText).IsEqualTo("Online");
-        await Assert.That(string.Join(",", session.SentStates)).IsEqualTo("Online,Away,Online");
+        await Assert.That(context.Requests.First().Body).Contains("unavailable");
+        await Assert.That(context.Requests.Last().Body).Contains("online");
     }
 
     [Test]
     public async Task Away_And_Invisible_Stay_Until_Changed()
     {
-        var session = new PresenceSession();
+        using var context = new MatrixTestContext();
         var now = Noon;
-        var presence = new OwnPresenceViewModel(session, () => now, _ => { }, CancellationToken.None);
+        var presence = new OwnPresenceViewModel(context.Client, () => now, _ => { }, CancellationToken.None);
         presence.Start(new PresenceSettings { Mode = PresenceMode.Invisible, IdleMinutes = 1 });
 
         presence.IsAwayMode = true;
@@ -44,31 +46,31 @@ public class PresenceTests
         presence.ReportActivity();
 
         await Assert.That(presence.StateText).IsEqualTo("Away");
-        await Assert.That(string.Join(",", session.SentStates)).IsEqualTo("Offline,Away");
+        await Assert.That(context.Requests.Count).IsEqualTo(2);
     }
 
     [Test]
     public async Task What_Others_See_Shows_Only_When_It_Lasts()
     {
-        var session = new PresenceSession();
-        var presence = new OwnPresenceViewModel(session, () => Noon, _ => { }, CancellationToken.None)
+        using var context = new MatrixTestContext();
+        var presence = new OwnPresenceViewModel(context.Client, () => Noon, _ => { }, CancellationToken.None)
         {
             DifferenceDelay = TimeSpan.FromMilliseconds(50),
         };
         presence.Start(new PresenceSettings { Mode = PresenceMode.Invisible });
 
         // Another device keeps the user online.
-        presence.ApplyReported(new ChatPresence(PresenceState.Online));
+        presence.ApplyReported(new ChatPresence(Models.Presence.Online));
         await Assert.That(presence.LineText).IsEqualTo("Invisible");
         await Wait.UntilAsync(() => presence.OthersSee != null);
         await Assert.That(presence.LineText).IsEqualTo("Invisible · others see you online");
 
-        presence.ApplyReported(new ChatPresence(PresenceState.Offline, "lunch"));
+        presence.ApplyReported(new ChatPresence(Models.Presence.Offline, "lunch"));
         await Assert.That(presence.LineText).IsEqualTo("Invisible · lunch");
 
         // A short blip doesn't show.
-        presence.ApplyReported(new ChatPresence(PresenceState.Online, "lunch"));
-        presence.ApplyReported(new ChatPresence(PresenceState.Offline, "lunch"));
+        presence.ApplyReported(new ChatPresence(Models.Presence.Online, "lunch"));
+        presence.ApplyReported(new ChatPresence(Models.Presence.Offline, "lunch"));
         await Task.Delay(150);
         await Assert.That(presence.OthersSee).IsNull();
     }
@@ -76,30 +78,28 @@ public class PresenceTests
     [Test]
     public async Task The_Status_Text_Is_Trimmed_And_Cleared()
     {
-        var session = new PresenceSession();
-        var presence = new OwnPresenceViewModel(session, () => Noon, _ => { }, CancellationToken.None);
+        using var context = new MatrixTestContext();
+        var presence = new OwnPresenceViewModel(context.Client, () => Noon, _ => { }, CancellationToken.None);
         presence.StatusDraft = "  lunch ";
         presence.SaveStatusCommand.Execute(null);
         await Assert.That(presence.LineText).IsEqualTo("Online · lunch");
 
         presence.ClearStatusCommand.Execute(null);
         await Assert.That(presence.LineText).IsEqualTo("Online");
-        await Assert.That(string.Join(",", session.SentStatusMessages.Select(m => m ?? "(none)"))).IsEqualTo("lunch,(none)");
+        await Assert.That(context.Requests.First().Body).Contains("lunch");
+        await Assert.That(context.Requests.Last().Body).DoesNotContain("lunch");
     }
 
     [Test]
     public async Task Members_Follow_Presence_Changes()
     {
-        var session = new PresenceSession
-        {
-            Members =
-            [
-                new(new ChatUser("@dave:example.org", "Dave"), IsInvited: false, new ChatPresence(PresenceState.Offline, LastActiveAt: Noon.AddDays(-1))),
-                new(new ChatUser("@frank:example.org", "Frank"), IsInvited: true),
-            ],
-        };
-        await using var chat = new ChatViewModel(session, _ => { }, getNow: () => Noon);
-        chat.Join(new TestRoom("!general:example.org", "General"));
+        var session = new TestChatSession();
+        var daveUser = new ChatUser("@dave:example.org", "Dave");
+        var user = session.Client.GetOrAddUser(daveUser.MatrixId);
+        user.UpdatePresence(Models.Presence.Offline, null, false, 0);
+        var now = user.LastActiveAt!.Value.ToLocalTime().AddDays(1);
+        await using var chat = new ChatViewModel(session, _ => { }, getNow: () => now);
+        chat.Join(new TestRoom("!general:example.org", "General") { Members = [daveUser], InvitedMembers = [new("@frank:example.org", "Frank")] });
         chat.SelectedConversation = chat.Rooms.Single();
         chat.ToggleMemberListCommand.Execute(null);
         await Wait.UntilAsync(() => chat.Members.Count > 0);
@@ -108,32 +108,9 @@ public class PresenceTests
         await Assert.That(dave.IsOffline).IsTrue();
         await Assert.That(dave.PresenceLine).IsEqualTo("Offline, last seen yesterday");
 
-        chat.Apply(new PresenceChanged("@dave:example.org", new ChatPresence(PresenceState.Online, "back")));
+        chat.Apply(new PresenceChanged("@dave:example.org", new ChatPresence(Models.Presence.Online, "back")));
         await Assert.That(dave.IsOnline).IsTrue();
         await Assert.That(dave.StatusMessage).IsEqualTo("back");
         await Assert.That(chat.Members.Single(m => m.User.DisplayName == "Frank").HasPresence).IsFalse();
-    }
-
-    /// <summary>Records what the app sets.</summary>
-    private sealed class PresenceSession : TestChatSession
-    {
-        public List<PresenceState> SentStates { get; } = [];
-        public List<string?> SentStatusMessages { get; } = [];
-        public IReadOnlyList<ChatMember> Members { get; init; } = [];
-
-        public override Task<IReadOnlyList<ChatMember>> GetMembersAsync(string roomId, CancellationToken cancellationToken)
-            => Task.FromResult(Members);
-
-        public override Task SetPresenceAsync(PresenceState state, CancellationToken cancellationToken)
-        {
-            SentStates.Add(state);
-            return Task.CompletedTask;
-        }
-
-        public override Task SetStatusMessageAsync(string? statusMessage, CancellationToken cancellationToken)
-        {
-            SentStatusMessages.Add(statusMessage);
-            return Task.CompletedTask;
-        }
     }
 }

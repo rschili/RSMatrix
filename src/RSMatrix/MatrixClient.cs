@@ -951,10 +951,14 @@ public sealed class MatrixClient : IAsyncDisposable
     /// Creates a MatrixClient for testing purposes without connecting to a server.
     /// </summary>
     internal static MatrixClient CreateForTesting(HttpClientParameters parameters, MatrixId userId, string? deviceId = null,
-        Capabilities? capabilities = null)
+        Capabilities? capabilities = null, OAuthServerMetadata? authMetadata = null)
     {
         var versions = new List<SpecVersion> { CurrentSpecVersion };
-        return new MatrixClient(parameters, userId, versions, capabilities ?? new Capabilities()) { _deviceId = deviceId };
+        return new MatrixClient(parameters, userId, versions, capabilities ?? new Capabilities())
+        {
+            _deviceId = deviceId,
+            _authMetadata = authMetadata,
+        };
     }
 
     /// <summary>

@@ -21,6 +21,7 @@ internal sealed record TestRoom(string RoomId, string Name, bool IsEncrypted = f
     public IReadOnlyList<string> RestrictedEvents { get; init; } = [];
     public IReadOnlyList<string> PinnedMessageIds { get; init; } = [];
     public IReadOnlyList<ChatUser> Members { get; init; } = [];
+    public IReadOnlyList<ChatUser> InvitedMembers { get; init; } = [];
     public JoinRule JoinRule { get; init; } = JoinRule.Invite;
     public HistoryVisibility HistoryVisibility { get; init; }
     public RoomNotificationMode NotificationMode { get; init; }
@@ -44,15 +45,11 @@ internal sealed record TestRoom(string RoomId, string Name, bool IsEncrypted = f
         room.JoinedMemberCount = JoinedMemberCount;
         room.InvitedMemberCount = InvitedMemberCount;
         room.UsersMap = room.UsersMap.Clear();
-        foreach (var member in Members)
+        foreach (var member in Members.Concat(InvitedMembers))
         {
             var user = room.Client.GetOrAddUser(UserId.Parse(member.UserId));
-            user.EncryptionNotice = session.GetUserEncryption(member.UserId)?.Notice is { } notice
-                ? new UserEncryptionNotice(notice.Kind == ChatUserEncryptionNoticeKind.VerifiedIdentityChanged
-                    ? UserEncryptionNoticeKind.VerifiedIdentityChanged : UserEncryptionNoticeKind.IdentityChanged, notice.Message)
-                : null;
             var joined = room.Client.GetOrAddUser(user, room);
-            joined.Membership = Membership.Join;
+            joined.Membership = InvitedMembers.Contains(member) ? Membership.Invite : Membership.Join;
             joined.RoomName = member.DisplayName;
             joined.AvatarUrl = member.AvatarUrl;
         }

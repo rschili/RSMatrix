@@ -194,8 +194,9 @@ public abstract partial class ConversationViewModel : ObservableObject
     {
         try
         {
-            var members = await Chat.Session.GetMembersAsync(Room.RoomId, Chat.Lifetime);
-            return members.Where(m => !m.IsInvited && m.User.UserId != Chat.CurrentUser.UserId).Select(m => m.User).ToList();
+            var members = await Room.Model.GetMembersAsync(Chat.Lifetime);
+            return members.Where(m => m.Membership == Membership.Join && m.User.UserId != Chat.Client.CurrentUser.UserId)
+                .Select(ChatUser.From).ToList();
         }
         catch (OperationCanceledException)
         {
@@ -624,12 +625,12 @@ public abstract partial class ConversationViewModel : ObservableObject
 
     internal MessageViewModel CreateMessageViewModel(Message message)
         => new(message, Chat.CurrentUser.UserId, ToggleReactionAsync, Chat.MessageFilters,
-            Chat.GetUserEncryption(message.Sender.User.UserId.Full));
+            ChatUserEncryption.From(message.Sender.User));
 
     internal MessageViewModel CreateLocalMessageViewModel(DateTimeOffset timestamp, MessageKind kind, string body,
         MessageDocument content, string? replyToEventId = null, string? transactionId = null)
         => new(Chat.CurrentUser, timestamp, new DisplayedMessageContent(kind, body, content, LocalEncryptionSource),
-            ThreadRootId, replyToEventId, transactionId, ToggleReactionAsync, Chat.GetUserEncryption(Chat.CurrentUser.UserId));
+            ThreadRootId, replyToEventId, transactionId, ToggleReactionAsync, ChatUserEncryption.From(Chat.Client.CurrentUser));
 
     [RelayCommand]
     private void ReviewSenderEncryption(MessageViewModel? message)

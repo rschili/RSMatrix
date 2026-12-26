@@ -89,7 +89,7 @@ public sealed partial class LoginViewModel : ObservableObject
         _onForgotPasswordRequested = onForgotPasswordRequested;
         _openBrowser = openBrowser;
         _getAuthOptions = getAuthOptions
-            ?? ((server, ct) => MatrixChatSession.GetAuthOptionsAsync(server, _loggerFactory, ct));
+            ?? ((server, ct) => MatrixClient.GetAuthOptionsAsync(server, _loggerFactory.CreateLogger<MatrixClient>(), ct));
         _connectOAuth = connectOAuth
             ?? (async (server, createAccount, loginHint, deviceName, recoveryKeyFile, open, ct) =>
                 await MatrixChatSession.ConnectOAuthAsync(server, createAccount, loginHint, deviceName, recoveryKeyFile, open,
@@ -429,7 +429,7 @@ public sealed partial class LoginViewModel : ObservableObject
                 _openBrowser(uri);
             }, cancellationToken);
         var settings = _localData.LoadSettings();
-        settings.LastUserId = session.CurrentUser.UserId;
+        settings.LastUserId = session.Client.CurrentUser.UserId.Full;
         settings.LastHomeserver = explicitServerUrl;
         _localData.SaveSettings(settings);
         _onConnected(session);
@@ -545,7 +545,7 @@ public sealed partial class LoginViewModel : ObservableObject
                 new MatrixRegistration(server, username, Password, token, acceptTerms, RecoveryKeyFile, DefaultDeviceName),
                 cancellationToken);
             var settings = _localData.LoadSettings();
-            settings.LastUserId = session.CurrentUser.UserId;
+            settings.LastUserId = session.Client.CurrentUser.UserId.Full;
             settings.LastHomeserver = _explicitServerUrl;
             _localData.SaveSettings(settings);
             Password = "";
@@ -795,7 +795,7 @@ public sealed partial class LoginViewModel : ObservableObject
             var session = await _connectLegacy(login, cancellationToken);
             // The server may spell the user ID differently, and the stored session is kept under its spelling.
             var settings = _localData.LoadSettings();
-            settings.LastUserId = session.CurrentUser.UserId;
+            settings.LastUserId = session.Client.CurrentUser.UserId.Full;
             if (saveLastHomeserver)
                 settings.LastHomeserver = _explicitServerUrl;
             _localData.SaveSettings(settings);

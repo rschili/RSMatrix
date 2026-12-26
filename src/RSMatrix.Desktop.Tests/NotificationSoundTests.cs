@@ -82,7 +82,7 @@ public class NotificationSoundTests
         Receive(chat, AliceChat, "$1", kind: Models.MessageKind.Notice);
         await Assert.That(_sounds).IsEqualTo(0);
 
-        session.NotificationSettings = session.NotificationSettings with { BotMessagesNotify = true };
+        session.SetPushRules(new { @override = new[] { new { rule_id = ".m.rule.suppress_notices", enabled = false } } });
         Receive(chat, AliceChat, "$2", kind: Models.MessageKind.Notice);
         await Assert.That(_sounds).IsEqualTo(1);
     }
@@ -96,7 +96,7 @@ public class NotificationSoundTests
         chat.PlaySound = false;
         Receive(chat, AliceChat, "$1");
         chat.PlaySound = true;
-        session.NotificationSettings = session.NotificationSettings with { Enabled = false };
+        session.SetPushRules(new { @override = new[] { new { rule_id = ".m.rule.master", enabled = true } } });
         Receive(chat, AliceChat, "$2");
 
         await Assert.That(_sounds).IsEqualTo(0);
@@ -133,18 +133,18 @@ public class NotificationSoundTests
     [Test]
     public async Task Muted_Users_Stay_Silent_In_Sound_And_Window_Title()
     {
-        var session = new MutedUserSession([Alice]);
+        var session = new TestChatSession();
         await using var chat = CreateChat(session);
         chat.IsWindowActive = false;
 
+        session.SetPushRules(new { sender = new[] { new { rule_id = Alice.UserId } } });
         Receive(chat, AliceChat, "$1", mentionsMe: true);
-        chat.UpdateRoom(Lounge with { NotificationMode = RoomNotificationMode.AllMessages });
         Receive(chat, Lounge, "$2", mentionsMe: true);
 
         await Assert.That(_sounds).IsEqualTo(0);
         await Assert.That(chat.HasMessagesWhileAway).IsFalse();
 
-        session.Muted = [];
+        session.Client.PushRules = Models.PushRules.Empty;
         Receive(chat, AliceChat, "$3");
         await Assert.That(_sounds).IsEqualTo(1);
         await Assert.That(chat.HasMessagesWhileAway).IsTrue();
@@ -173,12 +173,6 @@ public class NotificationSoundTests
         Receive(chat, AliceChat, "$3", body: "Wordle 🟩🟩🟩");
         await Assert.That(_sounds).IsEqualTo(2);
         await Assert.That(chat.HasMessagesWhileAway).IsTrue();
-    }
-
-    private sealed class MutedUserSession(List<ChatUser> muted) : TestChatSession
-    {
-        public List<ChatUser> Muted { get; set; } = muted;
-        public override IReadOnlyList<ChatUser> MutedUsers => Muted;
     }
 
     private ChatViewModel CreateChat(TestChatSession session)

@@ -43,7 +43,7 @@ public sealed partial class ChatViewModel
     private void OpenUpload(ConversationViewModel conversation, IReadOnlyList<UploadSource> sources, int index)
     {
         UploadViewModel? upload = null;
-        upload = new UploadViewModel(sources[index], _session.MaxUploadSize, conversation.SendFileAsync, () =>
+        upload = new UploadViewModel(sources[index], Client.MaxUploadSize, conversation.SendFileAsync, () =>
         {
             if (Upload != upload)
                 return;
@@ -227,7 +227,7 @@ public sealed partial class ChatViewModel
                 restrictedSpaceName = _spacesById.TryGetValue(restrictedSpaceId, out var root) ? root.Name : parent.Name;
             }
         }
-        OpenDialog(() => CreateRoom, value => CreateRoom = value, close => new CreateRoomViewModel(_session, _lifetimeToken, createdId =>
+        OpenDialog(() => CreateRoom, value => CreateRoom = value, close => new CreateRoomViewModel(Session, _lifetimeToken, createdId =>
         {
             if (isSpace)
             {
@@ -296,7 +296,7 @@ public sealed partial class ChatViewModel
         if (UserVerification is { IsDone: false, IsFailed: false, IsIntro: false })
             return;
         OpenDialog(() => UserVerification, value => UserVerification = value,
-            close => new UserVerificationViewModel(user, ct => _session.VerifyUserAsync(user.UserId, ct), close));
+            close => new UserVerificationViewModel(user, ct => Session.VerifyUserAsync(user.UserId, ct), close));
     }
 
     /// <summary>The dialog showing a new recovery key created or reset from settings, if any.</summary>
@@ -312,7 +312,7 @@ public sealed partial class ChatViewModel
 
     internal void OpenChangePassword()
         => OpenDialog(() => ChangePassword, value => ChangePassword = value,
-            close => new ChangePasswordViewModel(_session, _lifetimeToken, signedOutOthers =>
+            close => new ChangePasswordViewModel(Client, _lifetimeToken, signedOutOthers =>
             {
                 if (signedOutOthers && AccountSettings != null)
                     _ = AccountSettings.Devices.LoadAsync();
@@ -324,7 +324,7 @@ public sealed partial class ChatViewModel
 
     internal void OpenAddEmail()
         => OpenDialog(() => AddEmail, value => AddEmail = value,
-            close => new AddEmailViewModel(_session, _lifetimeToken, () =>
+            close => new AddEmailViewModel(Client, _lifetimeToken, () =>
             {
                 if (AccountSettings != null)
                     _ = AccountSettings.Profile.LoadContactAddressesAsync();
@@ -336,7 +336,7 @@ public sealed partial class ChatViewModel
 
     internal void OpenDeactivateAccount()
         => OpenDialog(() => DeactivateAccount, value => DeactivateAccount = value,
-            close => new DeactivateAccountViewModel(_session, _lifetimeToken, () => _ = FinishDeactivationAsync(), close));
+            close => new DeactivateAccountViewModel(Client, _lifetimeToken, () => _ = FinishDeactivationAsync(), close));
 
     private async Task FinishDeactivationAsync()
     {

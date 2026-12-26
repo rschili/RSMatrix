@@ -295,7 +295,7 @@ public sealed partial class RoomSettingsViewModel : ObservableObject, IDisposabl
 
     // --- Room upgrade ---
 
-    public string? DefaultRoomVersion => _chat.Session.DefaultRoomVersion;
+    public string? DefaultRoomVersion => _chat.Client.Capabilities.DefaultRoomVersion;
 
     public bool CanUpgradeRoom => Room.Permissions.Upgrade && !Room.IsUpgraded && !IsUpgrading
         && DefaultRoomVersion != null && Room.RoomVersion != DefaultRoomVersion;
@@ -737,7 +737,7 @@ public sealed partial class RoomSettingsViewModel : ObservableObject, IDisposabl
         IsLoading = true;
         try
         {
-            var membersTask = _chat.Session.GetMembersAsync(Room.RoomId, _chat.Lifetime);
+            var membersTask = Room.Model.GetMembersAsync(_chat.Lifetime);
             var bansTask = Room.Model.GetBannedUsersAsync(_chat.Lifetime);
             var joinRequestsTask = Room.Model.GetJoinRequestsAsync(_chat.Lifetime);
             var aliasesTask = LoadAliasesSafeAsync();
@@ -753,11 +753,12 @@ public sealed partial class RoomSettingsViewModel : ObservableObject, IDisposabl
             PermissionsPage.Load(members);
 
             ApplyJoinRequests(joinRequests);
-            Invited = members.Where(m => m.IsInvited)
-                .OrderBy(m => m.User.DisplayName, StringComparer.CurrentCultureIgnoreCase)
-                .Select(m => new PersonRowViewModel(m.User, null, "Cancel invite…", m.CanKick ? row => AskToCancelInvite(row) : null))
-                .ToList();
             var permissions = Room.Model.Permissions;
+            Invited = members.Where(m => m.Membership == Membership.Invite)
+                .OrderBy(m => m.DisplayName, StringComparer.CurrentCultureIgnoreCase)
+                .Select(m => new PersonRowViewModel(ChatUser.From(m), null, "Cancel invite…",
+                    permissions.CanKick(m.User.UserId) ? AskToCancelInvite : null))
+                .ToList();
             Banned = bans
                 .OrderBy(b => b.User.DisplayName, StringComparer.CurrentCultureIgnoreCase)
                 .Select(b => new PersonRowViewModel(ChatUser.From(b.User), DescribeBan(b), "Unban…",

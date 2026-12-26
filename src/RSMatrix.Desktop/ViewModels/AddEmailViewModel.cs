@@ -1,25 +1,14 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using RSMatrix.Desktop.Chat;
+using RSMatrix.Models;
 
 namespace RSMatrix.Desktop.ViewModels;
 
 /// <summary>Two-step dialog for adding and verifying a contact email address on the homeserver.</summary>
-public sealed partial class AddEmailViewModel : ObservableObject
+public sealed partial class AddEmailViewModel(MatrixClient client, CancellationToken cancellationToken,
+    Action onAdded, Action close) : ObservableObject
 {
-    private readonly IChatSession _session;
-    private readonly CancellationToken _cancellationToken;
-    private readonly Action _onAdded;
-    private readonly Action _close;
-    private IEmailVerification? _verification;
-
-    public AddEmailViewModel(IChatSession session, CancellationToken cancellationToken, Action onAdded, Action close)
-    {
-        _session = session;
-        _cancellationToken = cancellationToken;
-        _onAdded = onAdded;
-        _close = close;
-    }
+    private EmailVerification? _verification;
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(SendCommand))]
@@ -61,84 +50,55 @@ public sealed partial class AddEmailViewModel : ObservableObject
     private bool CanSend() => !IsBusy && !IsWaitingForConfirmation && !string.IsNullOrWhiteSpace(Email);
 
     [RelayCommand(CanExecute = nameof(CanSend))]
-    private async Task SendAsync()
+    private Task SendAsync() => RunAsync(async () =>
     {
-        IsBusy = true;
-        ErrorText = null;
-        StatusText = null;
-        try
-        {
-            _verification = await _session.StartAddEmailAsync(Email.Trim(), _cancellationToken);
-            IsWaitingForConfirmation = true;
-        }
-        catch (OperationCanceledException) when (_cancellationToken.IsCancellationRequested)
-        {
-        }
-        catch (Exception ex)
-        {
-            ErrorText = ex.Message;
-        }
-        finally
-        {
-            IsBusy = false;
-        }
-    }
+        _verification = await client.StartAddEmailAsync(Email.Trim(), cancellationToken);
+        IsWaitingForConfirmation = true;
+    });
 
-    private bool CanResend() => !IsBusy && IsWaitingForConfirmation && _verification != null;
+    private bool CanResend() => !IsBusy && _verification != null;
 
     [RelayCommand(CanExecute = nameof(CanResend))]
-    private async Task ResendAsync()
+    private Task ResendAsync() => RunAsync(async () =>
     {
         if (_verification == null)
             return;
-        IsBusy = true;
-        ErrorText = null;
-        StatusText = null;
-        try
-        {
-            await _verification.ResendAsync(_cancellationToken);
-            OnPropertyChanged(nameof(RequiresCode));
-            OnPropertyChanged(nameof(InstructionText));
-            StatusText = "Verification email sent again.";
-        }
-        catch (OperationCanceledException) when (_cancellationToken.IsCancellationRequested)
-        {
-        }
-        catch (Exception ex)
-        {
-            ErrorText = ex.Message;
-        }
-        finally
-        {
-            IsBusy = false;
-        }
-    }
+        await _verification.ResendAsync(cancellationToken);
+        OnPropertyChanged(nameof(RequiresCode));
+        OnPropertyChanged(nameof(InstructionText));
+        StatusText = "Verification email sent again.";
+    });
 
-    private bool CanComplete() => !IsBusy && IsWaitingForConfirmation && _verification != null
+    private bool CanComplete() => !IsBusy && _verification != null
         && CurrentPassword.Length > 0 && (!RequiresCode || !string.IsNullOrWhiteSpace(VerificationCode));
 
     [RelayCommand(CanExecute = nameof(CanComplete))]
-    private async Task CompleteAsync()
+    private Task CompleteAsync() => RunAsync(async () =>
     {
         if (_verification == null)
             return;
+        if (_verification.RequiresCode)
+            await _verification.SubmitCodeAsync(VerificationCode.Trim(), cancellationToken);
+        await _verification.CompleteAsync(CurrentPassword, cancellationToken);
+        close();
+        onAdded();
+    });
+
+    private async Task RunAsync(Func<Task> action)
+    {
         IsBusy = true;
         ErrorText = null;
         StatusText = null;
         try
         {
-            if (_verification.RequiresCode)
-                await _verification.SubmitCodeAsync(VerificationCode.Trim(), _cancellationToken);
-            await _verification.CompleteAsync(CurrentPassword, _cancellationToken);
-            _close();
-            _onAdded();
+            await action();
         }
-        catch (OperationCanceledException) when (_cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
         }
         catch (Exception ex)
         {
-            ErrorText = ex.Message;
+            ErrorText = AccountErrors.ForEmail(ex, RequiresCode);
         }
         finally
         {
@@ -147,5 +107,5 @@ public sealed partial class AddEmailViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private void Cancel() => _close();
+    private void Cancel() => close();
 }

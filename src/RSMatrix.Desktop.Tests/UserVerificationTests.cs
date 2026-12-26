@@ -139,11 +139,11 @@ public class UserVerificationTests
         await Assert.That(member.CanVerify).IsFalse();
 
         member.Encryption = new ChatUserEncryption(IsVerified: false,
-            new ChatUserEncryptionNotice(ChatUserEncryptionNoticeKind.VerifiedIdentityChanged, "Keys changed"));
+            new Models.UserEncryptionNotice(Models.UserEncryptionNoticeKind.VerifiedIdentityChanged, "Keys changed"));
         await Assert.That(member.CanVerify).IsFalse();
 
         member.Encryption = new ChatUserEncryption(IsVerified: false,
-            new ChatUserEncryptionNotice(ChatUserEncryptionNoticeKind.IdentityChanged, "Keys changed"));
+            new Models.UserEncryptionNotice(Models.UserEncryptionNoticeKind.IdentityChanged, "Keys changed"));
         await Assert.That(member.CanVerify).IsTrue();
     }
 
@@ -175,7 +175,7 @@ public class UserVerificationTests
     [Test]
     public async Task DirectRoom_CanVerifyDirectPartner_Follows_Partner_Encryption_And_Starts_Verification()
     {
-        var session = new DirectVerifySession();
+        var session = new TestChatSession();
         await using var chat = new ChatViewModel(session, _ => { });
 
         var groupRoom = new TestRoom("!group:example.org", "Group", IsEncrypted: true);
@@ -190,32 +190,26 @@ public class UserVerificationTests
 
         // Verified partner hides Verify….
         var verified = new ChatUserEncryption(IsVerified: true);
-        session.UserEncryption[Alice.UserId] = verified;
+        session.SetUserEncryption(Alice, verified);
         chat.Apply(new UserEncryptionChanged(Alice.UserId, verified));
         await Assert.That(dmVm.CanVerifyDirectPartner).IsFalse();
 
         // VerifiedIdentityChanged stays hidden until accepted.
         var severe = new ChatUserEncryption(IsVerified: false,
-            new ChatUserEncryptionNotice(ChatUserEncryptionNoticeKind.VerifiedIdentityChanged, "Keys changed"));
-        session.UserEncryption[Alice.UserId] = severe;
+            new Models.UserEncryptionNotice(Models.UserEncryptionNoticeKind.VerifiedIdentityChanged, "Keys changed"));
+        session.SetUserEncryption(Alice, severe);
         chat.Apply(new UserEncryptionChanged(Alice.UserId, severe));
         await Assert.That(dmVm.CanVerifyDirectPartner).IsFalse();
 
         // Once accepted back to unverified, Verify… returns and starts verification.
         var unverified = new ChatUserEncryption(IsVerified: false);
-        session.UserEncryption[Alice.UserId] = unverified;
+        session.SetUserEncryption(Alice, unverified);
         chat.Apply(new UserEncryptionChanged(Alice.UserId, unverified));
         await Assert.That(dmVm.CanVerifyDirectPartner).IsTrue();
 
         dmVm.VerifyDirectPartnerCommand.Execute(null);
         await Assert.That(chat.UserVerification).IsNotNull();
         await Assert.That(chat.UserVerification!.User.UserId).IsEqualTo(Alice.UserId);
-    }
-
-    private sealed class DirectVerifySession : TestChatSession
-    {
-        public Dictionary<string, ChatUserEncryption> UserEncryption { get; } = new(StringComparer.Ordinal);
-        public override ChatUserEncryption? GetUserEncryption(string userId) => UserEncryption.GetValueOrDefault(userId);
     }
 
     private sealed class BlockingStartSession(Func<CancellationToken, Task<IEmojiVerification>> start) : TestChatSession

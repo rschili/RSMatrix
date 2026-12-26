@@ -143,7 +143,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         ForgotPasswordViewModel? dialog = null;
         dialog = new ForgotPasswordViewModel(
             initialServer,
-            (server, email, ct) => Matrix.MatrixChatSession.StartPasswordResetAsync(server, email, _loggerFactory.CreateLogger<MatrixClient>(), ct),
+            (server, email, ct) => MatrixClient.StartPasswordResetAsync(server, email, _loggerFactory.CreateLogger<MatrixClient>(), ct),
             () => Login?.OnPasswordReset(),
             () =>
             {

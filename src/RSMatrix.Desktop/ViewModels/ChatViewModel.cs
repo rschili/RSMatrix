@@ -14,7 +14,6 @@ namespace RSMatrix.Desktop.ViewModels;
 public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
 {
     private const int ThreadsShownPerRoom = 3;
-    private readonly IChatSession _session;
     private readonly Action<string?> _onSessionEnded;
     private readonly Action? _onSettingsRequested;
     private readonly Action? _onAboutRequested;
@@ -48,14 +47,15 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     {
         _playNotificationSound = playNotificationSound ?? (() => { });
         _openBrowser = openBrowser;
-        _session = session;
+        Session = session;
+        ServerName = Client.CurrentUser.UserId.Domain.ToString();
         _onSessionEnded = onSessionEnded;
         _onSettingsRequested = onSettingsRequested;
         _onAboutRequested = onAboutRequested;
         _getNow = getNow ?? (() => DateTimeOffset.Now);
         _lifetimeToken = _lifetime.Token;
-        Media = new MediaLoader(session, avatarCache);
-        Presence = new OwnPresenceViewModel(session, _getNow, message => ReportIssue(message), _lifetimeToken);
+        Media = new MediaLoader(Client, avatarCache);
+        Presence = new OwnPresenceViewModel(Client, _getNow, message => ReportIssue(message), _lifetimeToken);
         Search = new SearchViewModel(this);
         PinnedMessages = new PinnedMessagesViewModel(this);
         Threads = new ThreadsPopupViewModel(this);
@@ -69,13 +69,13 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasKeyBackupWarning))]
-    public partial ChatKeyBackupState KeyBackupState { get; private set; }
+    public partial Models.KeyBackupState KeyBackupState { get; private set; }
 
-    public bool HasKeyBackupWarning => KeyBackupState == ChatKeyBackupState.Mismatched;
+    public bool HasKeyBackupWarning => KeyBackupState == Models.KeyBackupState.Mismatched;
 
     internal void RefreshKeyBackupState()
     {
-        KeyBackupState = _session.KeyBackupState;
+        KeyBackupState = Session.KeyBackupState;
         AccountSettings?.Devices.RefreshKeyBackupState();
     }
 
@@ -99,7 +99,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         }
         CloseSecurityScreen();
         DeviceSecurityViewModel? screen = null;
-        screen = new DeviceSecurityViewModel(_session, _security, notice, () =>
+        screen = new DeviceSecurityViewModel(Session, _security, notice, () =>
         {
             if (SecurityScreen != screen)
                 return;
@@ -121,17 +121,19 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
 
     private async Task SignOutAsync()
     {
-        await _session.SignOutAsync(_lifetimeToken);
+        await Client.LogoutAsync(_lifetimeToken);
         await DisposeAsync();
         _onSessionEnded(null);
     }
 
-    public ChatUser CurrentUser => _session.CurrentUser;
+    public ChatUser CurrentUser => ChatUser.From(Client.CurrentUser);
 
     /// <summary>The current user's presence and status text.</summary>
     public OwnPresenceViewModel Presence { get; }
 
-    internal IChatSession Session => _session;
+    internal MatrixClient Client => Session.Client;
+
+    internal IChatSession Session { get; }
 
     /// <summary>Canceled when the chat closes.</summary>
     internal CancellationToken Lifetime => _lifetimeToken;
@@ -164,7 +166,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         OnPropertyChanged(nameof(Issue));
     }
 
-    public string ServerName => _session.ServerName;
+    public string ServerName { get; }
 
     public MediaLoader Media { get; }
 
@@ -273,17 +275,17 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     /// </summary>
     internal bool ShouldAlert(RoomViewModel room, Models.Message message)
     {
-        var settings = _session.NotificationSettings;
+        var settings = Client.NotificationSettings;
         if (!settings.Enabled)
             return false;
-        var senderId = message.Sender.User.UserId.Full;
-        if (IsUserMuted(senderId))
+        var senderId = message.Sender.User.UserId;
+        if (settings.MutedUsers.Contains(senderId))
             return false;
         if (MessageDocument.DisplayKind(message) == Models.MessageKind.Notice && !settings.BotMessagesNotify)
             return false;
-        if (!message.IsDeleted && MessageFilters.Matches(MessageDocument.DisplayBody(message), senderId))
+        if (!message.IsDeleted && MessageFilters.Matches(MessageDocument.DisplayBody(message), senderId.Full))
             return false;
-        var mentionsCurrentUser = message.Mentions.Any(user => user.User.UserId.Full == CurrentUser.UserId);
+        var mentionsCurrentUser = message.Mentions.Any(user => user.User.UserId == Client.CurrentUser.UserId);
         return room.NotificationMode switch
         {
             RoomNotificationMode.Mute => false,
@@ -300,9 +302,6 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     /// </summary>
     internal bool ShouldPlaySound(RoomViewModel room, Models.Message message)
         => PlaySound && !(IsWindowActive && IsShowing(room, message.ThreadRoot?.Id)) && ShouldAlert(room, message);
-
-    private bool IsUserMuted(string userId)
-        => _session.MutedUsers.Any(u => u.UserId == userId);
 
     private bool IsShowing(RoomViewModel room, string? threadRootId) => threadRootId == null
         ? SelectedConversation == room
@@ -633,7 +632,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
 
     private void NotifyRequest(Models.RoomUser from)
     {
-        if (_isInitialSyncDone && _session.NotificationSettings.Enabled && !IsUserMuted(from.User.UserId.Full))
+        if (_isInitialSyncDone && Client.NotificationSettings.Enabled && !Client.NotificationSettings.MutedUsers.Contains(from.User.UserId))
         {
             if (!IsWindowActive)
                 HasMessagesWhileAway = true;
@@ -859,7 +858,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         }
         try
         {
-            OpenWhenJoined(await _session.OpenDirectChatAsync(userId, _lifetimeToken));
+            OpenWhenJoined(await Session.OpenDirectChatAsync(userId, _lifetimeToken));
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -1006,9 +1005,9 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         try
         {
             if (mute)
-                await _session.MuteUserAsync(user.UserId, _lifetimeToken);
+                await Client.NotificationSettings.MuteUserAsync(user.MatrixId, _lifetimeToken);
             else
-                await _session.UnmuteUserAsync(user.UserId, _lifetimeToken);
+                await Client.NotificationSettings.UnmuteUserAsync(user.MatrixId, _lifetimeToken);
             OnNotificationSettingsChanged();
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -1037,9 +1036,9 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         try
         {
             if (ignore)
-                await _session.IgnoreUserAsync(user.UserId, _lifetimeToken);
+                await Client.IgnoreUserAsync(user.MatrixId, _lifetimeToken);
             else
-                await _session.UnignoreUserAsync(user.UserId, _lifetimeToken);
+                await Client.UnignoreUserAsync(user.MatrixId, _lifetimeToken);
             OnIgnoredUsersChanged();
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -1062,8 +1061,6 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             _ = LoadMembersAsync();
         AccountSettings?.RefreshIgnoredUsers();
     }
-
-    internal bool IsUserIgnored(string userId) => _session.IgnoredUsers.Any(u => u.UserId == userId);
 
     internal void AskToKick(RoomViewModel room, MemberViewModel member)
     {
@@ -1127,7 +1124,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     private void AskToSignOut()
     {
         var text = "Signing out removes this device from your account.";
-        if (!_session.ManagesAccountInBrowser)
+        if (!Client.ManagesAccountInBrowser)
             text += " You'll need your password to sign in again.";
         var question = new QuestionViewModel("Sign out?", text,
             [QuestionChoice.Cancel(), new("Sign out", SignOutFromMenuAsync, IsAccent: true)]);
@@ -1141,14 +1138,17 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             return;
         try
         {
-            var devices = await _session.GetDevicesAsync(_lifetimeToken);
-            if (Question == question && devices.Any(d => d.IsCurrent && d.IsVerified) && !devices.Any(d => !d.IsCurrent && d.IsVerified))
+            var devices = await Client.GetDevicesAsync(_lifetimeToken);
+            if (Question == question && IsLastVerifiedDevice(devices))
                 question.Warning = "You'll need your recovery key to read encrypted chats after signing in again.";
         }
         catch (Exception)
         {
         }
     }
+
+    internal static bool IsLastVerifiedDevice(IReadOnlyList<Models.Device> devices)
+        => devices.Any(d => d.IsCurrent && d.IsVerified) && !devices.Any(d => !d.IsCurrent && d.IsVerified);
 
     private async Task SignOutFromMenuAsync()
     {
@@ -1186,15 +1186,15 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
 
     private WeakReference<MemberViewModel>? _standaloneUserCard;
 
-    internal ChatUserEncryption? GetUserEncryption(string userId) => _session.GetUserEncryption(userId);
+    internal ChatUserEncryption? GetUserEncryption(ChatUser user)
+        => Client.GetKnownUser(user.MatrixId) is { } known ? ChatUserEncryption.From(known) : null;
 
-    internal async Task AcceptUserEncryptionChangeAsync(string userId)
+    private async Task AcceptUserEncryptionChangeAsync(ChatUser user)
     {
         try
         {
-            await _session.AcceptUserEncryptionChangeAsync(userId, _lifetimeToken);
-            var updated = _session.GetUserEncryption(userId) ?? new ChatUserEncryption(IsVerified: false, Notice: null);
-            ApplyUserEncryption(userId, updated);
+            await Session.AcceptUserEncryptionChangeAsync(user.UserId, _lifetimeToken);
+            ApplyUserEncryption(user.UserId, GetUserEncryption(user) ?? new ChatUserEncryption(IsVerified: false));
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -1202,20 +1202,20 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         }
     }
 
-    internal void AskToReviewEncryptionNotice(ChatUser user, ChatUserEncryptionNotice? notice, RoomViewModel? continueRoom = null)
+    internal void AskToReviewEncryptionNotice(ChatUser user, Models.UserEncryptionNotice? notice, RoomViewModel? continueRoom = null)
     {
-        notice ??= _session.GetUserEncryption(user.UserId)?.Notice;
+        notice ??= GetUserEncryption(user)?.Notice;
         if (notice == null)
             return;
 
-        var title = notice.Kind == ChatUserEncryptionNoticeKind.VerifiedIdentityChanged
+        var title = notice.Kind == Models.UserEncryptionNoticeKind.VerifiedIdentityChanged
             ? $"{user.DisplayName}'s verified keys changed"
             : $"{user.DisplayName}'s encryption keys changed";
-        var body = notice.Kind == ChatUserEncryptionNoticeKind.VerifiedIdentityChanged
+        var body = notice.Kind == Models.UserEncryptionNoticeKind.VerifiedIdentityChanged
             ? $"{notice.Message}\n\nAccepting clears this warning and marks {user.DisplayName} as unverified on this device. You can verify them again afterwards."
             : $"{notice.Message}\n\nAccepting marks {user.DisplayName}'s new keys as expected on this device.";
         List<QuestionChoice> choices = [QuestionChoice.Cancel()];
-        if (notice.Kind == ChatUserEncryptionNoticeKind.IdentityChanged && user.UserId != CurrentUser.UserId)
+        if (notice.Kind == Models.UserEncryptionNoticeKind.IdentityChanged && user.UserId != CurrentUser.UserId)
         {
             choices.Add(new QuestionChoice("Verify", () =>
             {
@@ -1225,7 +1225,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         }
         choices.Add(new QuestionChoice("Accept new keys", async () =>
         {
-            await AcceptUserEncryptionChangeAsync(user.UserId);
+            await AcceptUserEncryptionChangeAsync(user);
             if (continueRoom != null)
                 ReviewRoomEncryptionWarnings(continueRoom, skipUserId: user.UserId);
         }, IsAccent: true));
@@ -1237,7 +1237,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         var next = room.FlaggedMembers.FirstOrDefault(u => u.UserId != skipUserId);
         if (next == null)
             return;
-        AskToReviewEncryptionNotice(next, _session.GetUserEncryption(next.UserId)?.Notice, continueRoom: room);
+        AskToReviewEncryptionNotice(next, null, continueRoom: room);
     }
 
     private void ApplyUserEncryption(string userId, ChatUserEncryption encryption)
@@ -1264,7 +1264,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         _ = RefreshTimesAsync(clock);
         try
         {
-            await foreach (var chatEvent in _session.ReadEventsAsync(_lifetimeToken))
+            await foreach (var chatEvent in Session.ReadEventsAsync(_lifetimeToken))
                 Apply(chatEvent);
         }
         catch (OperationCanceledException) when (_lifetimeToken.IsCancellationRequested)
@@ -1815,12 +1815,13 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             return;
         try
         {
-            var members = await _session.GetMembersAsync(room.RoomId, _lifetimeToken);
+            var members = await room.Model.GetMembersAsync(_lifetimeToken);
             if (generation != _membersLoadGeneration || _membersRoom != room)
                 return;
-            Members = members.OrderBy(m => m.IsInvited)
-                .ThenBy(m => m.User.DisplayName, StringComparer.CurrentCultureIgnoreCase)
-                .Select(m => new MemberViewModel(m, _getNow, this, room))
+            var permissions = room.Model.Permissions;
+            Members = members.OrderBy(m => m.Membership == Models.Membership.Invite)
+                .ThenBy(m => m.DisplayName, StringComparer.CurrentCultureIgnoreCase)
+                .Select(m => new MemberViewModel(ToMember(m, permissions), _getNow, this, room))
                 .ToList();
         }
         catch (OperationCanceledException) when (_lifetimeToken.IsCancellationRequested)
@@ -1851,7 +1852,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
 
     /// <summary>The card for the user's own badge, without a room.</summary>
     internal MemberViewModel GetOwnCard()
-        => new(new ChatMember(CurrentUser, IsInvited: false, _session.CurrentUserPresence), _getNow, this);
+        => new(new ChatMember(CurrentUser, IsInvited: false, ChatPresence.From(Client.CurrentUser)), _getNow, this);
 
     /// <summary>The preview card for a referenced message. Null when hidden by a filter or there's no open conversation.</summary>
     internal ReplyCardViewModel? GetReplyCard(MessageViewModel target)
@@ -1861,13 +1862,21 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         return new ReplyCardViewModel(target, GetToday(), () => _ = conversation.JumpToMessageAsync(target.EventId));
     }
 
+    private ChatMember ToMember(Models.RoomUser member, Models.RoomPermissions permissions)
+    {
+        var id = member.User.UserId;
+        return new(ChatUser.From(member), member.Membership == Models.Membership.Invite, ChatPresence.From(member.User),
+            member.Role, Client.IgnoredUsers.Contains(id), permissions.CanKick(id), permissions.CanBan(id),
+            Client.NotificationSettings.MutedUsers.Contains(id), ChatUserEncryption.From(member.User));
+    }
+
     private async Task LoadUserCardAsync(MemberViewModel card, RoomViewModel room)
     {
         try
         {
-            var members = await _session.GetMembersAsync(room.RoomId, _lifetimeToken);
-            if (members.FirstOrDefault(m => m.User.UserId == card.User.UserId) is { } member)
-                card.Update(member);
+            var members = await room.Model.GetMembersAsync(_lifetimeToken);
+            if (members.FirstOrDefault(m => m.User.UserId.Full == card.User.UserId) is { } member)
+                card.Update(ToMember(member, room.Model.Permissions));
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -1898,7 +1907,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         ManageRooms?.Dispose();
         LeaveSpace?.Dispose();
         await _lifetime.CancelAsync();
-        await _session.DisposeAsync();
+        await Session.DisposeAsync();
         Media.Dispose();
         _lifetime.Dispose();
     }
