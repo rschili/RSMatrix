@@ -60,28 +60,6 @@ public interface IChatSession : IAsyncDisposable
     /// <summary>Deletes a message. Others see that a message was there. Comes back as <see cref="MessageUpdated"/>.</summary>
     Task DeleteMessageAsync(string roomId, string eventId, CancellationToken cancellationToken);
 
-    /// <param name="beforeEventId">The oldest message loaded so far, or null to start at the newest message.</param>
-    Task<HistoryPage> LoadHistoryAsync(string roomId, string? beforeEventId, int limit, CancellationToken cancellationToken);
-
-    /// <summary>
-    /// The message with this ID and the messages around it, oldest first, to jump to a message far back. Messages there
-    /// may miss some reactions.
-    /// </summary>
-    Task<IReadOnlyList<ChatMessage>> LoadMessagesAroundAsync(string roomId, string eventId, int limit, CancellationToken cancellationToken);
-
-    /// <param name="afterEventId">The newest message loaded so far.</param>
-    /// <returns>A page whose <see cref="HistoryPage.HasMore"/> is false once it reached the newest message.</returns>
-    Task<HistoryPage> LoadNewerHistoryAsync(string roomId, string afterEventId, int limit, CancellationToken cancellationToken);
-
-    /// <summary>
-    /// Searches the room's messages on the server, newest first. Servers can't search encrypted rooms. Thread replies
-    /// come with <see cref="ChatMessage.ThreadRootId"/>.
-    /// </summary>
-    Task<ChatSearchPage> SearchMessagesAsync(string roomId, string searchTerm, CancellationToken cancellationToken);
-
-    /// <summary>One message, for reply previews and thread roots outside the loaded history. Null when it can't be loaded.</summary>
-    Task<ChatMessage?> GetMessageAsync(string roomId, string eventId, CancellationToken cancellationToken);
-
     /// <summary>
     /// The first message from someone else in the room's main timeline that the user hasn't read, or null. Call it before
     /// marking the room as read.
@@ -99,9 +77,6 @@ public interface IChatSession : IAsyncDisposable
     /// state backwards. The new counts come back as <see cref="RoomUpdated"/>.
     /// </summary>
     Task MarkAsReadUpToAsync(string roomId, string eventId, CancellationToken cancellationToken);
-
-    /// <summary>Lists threads in a room from the server, newest activity first, page by page.</summary>
-    Task<ChatThreadsPage> GetThreadsAsync(string roomId, bool participatedOnly, int limit, CancellationToken cancellationToken);
 
     /// <summary>Marks a thread as read up to its newest reply from others.</summary>
     Task MarkThreadAsReadAsync(string roomId, string threadRootId, CancellationToken cancellationToken);
@@ -122,12 +97,6 @@ public interface IChatSession : IAsyncDisposable
     Task BanAsync(string roomId, string userId, string? reason, CancellationToken cancellationToken);
 
     Task UnbanAsync(string roomId, string userId, CancellationToken cancellationToken);
-
-    /// <summary>
-    /// The room's newest message the session holds, leaving out ignored users, or null when it holds none. The room list
-    /// reads it again after ignoring someone.
-    /// </summary>
-    ChatMessage? GetLatestMessage(string roomId);
 
     /// <summary>The users the current user ignores, in every room. Changes from other apps come as <see cref="IgnoredUsersChanged"/>.</summary>
     IReadOnlyList<ChatUser> IgnoredUsers { get; }
@@ -523,7 +492,11 @@ public sealed record ChatPresence(PresenceState State, string? StatusMessage = n
     bool IsCurrentlyActive = false);
 
 /// <param name="Key">Usually an emoji. A user reacts at most once with the same key.</param>
-public sealed record ChatReaction(string Key, IReadOnlyList<ChatUser> Users);
+public sealed record ChatReaction(string Key, IReadOnlyList<ChatUser> Users)
+{
+    public static ChatReaction From(Reaction reaction)
+        => new(reaction.Key, reaction.Users.Select(ChatUser.From).ToList());
+}
 
 public enum ChatRoomDirectoryKind
 {
@@ -545,9 +518,6 @@ public sealed record ChatSpaceDirectoryEntry(ChatRoomPreview Room, string Parent
 
 public sealed record ChatSpaceDirectoryPage(IReadOnlyList<ChatSpaceDirectoryEntry> Rooms, bool HasMore,
     Func<CancellationToken, Task<ChatSpaceDirectoryPage>>? NextPage);
-
-public sealed record ChatThreadsPage(IReadOnlyList<ChatMessage> Threads, bool HasMore,
-    Func<CancellationToken, Task<ChatThreadsPage>>? NextPage);
 
 public sealed record ChatKnockedRoom(string RoomId, string DisplayName, string? Topic, string? AvatarUrl,
     string? CanonicalAlias, bool IsEncrypted, bool IsSpace);
@@ -615,19 +585,66 @@ public sealed record ChatMessage(
     string? TransactionId = null,
     bool MentionsCurrentUser = false,
     ChatServerNotice? ServerNotice = null,
-    ChatThreadSummary? Thread = null);
-
-/// <param name="Messages">Oldest first.</param>
-/// <param name="HasMore">False when the page reached the start of the room, or the newest message when loading newer ones.</param>
-public sealed record HistoryPage(IReadOnlyList<ChatMessage> Messages, bool HasMore);
-
-/// <summary>One page of search results.</summary>
-/// <param name="Messages">Newest first.</param>
-/// <param name="Highlights">Words to highlight in the results, including forms of the searched words the server matched.</param>
-/// <param name="TotalEstimate">About how many messages match, if the server says.</param>
-/// <param name="LoadMoreAsync">Loads the next page, or null when this is the last one.</param>
-public sealed record ChatSearchPage(IReadOnlyList<ChatMessage> Messages, IReadOnlyList<string> Highlights, int? TotalEstimate,
-    Func<CancellationToken, Task<ChatSearchPage>>? LoadMoreAsync);
+    ChatThreadSummary? Thread = null)
+{
+    public static ChatMessage From(Message message, string currentUserId)
+    {
+        var sender = ChatUser.From(message.Sender);
+        var kind = message.Kind switch
+        {
+            MessageKind.Notice => ChatMessageKind.Notice,
+            MessageKind.ServerNotice => ChatMessageKind.ServerNotice,
+            MessageKind.Emote => ChatMessageKind.Emote,
+            MessageKind.Sticker => ChatMessageKind.Sticker,
+            _ => ChatMessageKind.Text,
+        };
+        var content = message.Html is { } html ? MatrixHtmlParser.Parse(html) : PlainTextParser.Parse(message.Body);
+        var serverNotice = message.ServerNotice is { } notice
+            ? new ChatServerNotice(notice.Type, notice.LimitType, notice.AdminContact)
+            : null;
+        var threadSummary = message.Thread is { } thread
+            ? new ChatThreadSummary(thread.ReplyCount, thread.LatestReply is { } latest ? From(latest, currentUserId) : null,
+                thread.CurrentUserParticipated)
+            : null;
+        var chatMessage = new ChatMessage(message.Room.RoomId.Full, message.Id, sender, message.Timestamp, kind,
+            message.Body, content, message.EncryptionSource, message.ThreadRoot?.Id, message.ReplyTo?.Id,
+            Reactions: message.Reactions.Select(ChatReaction.From).ToList(), IsEdited: message.EditedAt != null,
+            IsDeleted: message.IsDeleted, TransactionId: message.TransactionId,
+            MentionsCurrentUser: message.Mentions.Any(user => user.User.UserId.Full == currentUserId),
+            ServerNotice: serverNotice, Thread: threadSummary);
+        if (message.Attachment is not { } attachment)
+            return chatMessage;
+        var media = new MediaReference(attachment, message.Id);
+        if (message.Kind == MessageKind.Sticker)
+        {
+            var sticker = new ImageBlock(media with { Description = message.Body }, IsSticker: true);
+            return chatMessage with { Kind = ChatMessageKind.Sticker, Content = new MessageDocument([sticker]) };
+        }
+        var caption = chatMessage.Content.Blocks;
+        if (message.Kind == MessageKind.Image)
+        {
+            var picture = new ImageBlock(media);
+            return chatMessage with { Kind = ChatMessageKind.Image, Content = new MessageDocument([picture, .. caption]) };
+        }
+        if (message.Kind == MessageKind.Video)
+        {
+            var video = new VideoBlock(media, attachment.FileName, attachment.Size, attachment.Width, attachment.Height,
+                attachment.Duration, attachment.MimeType);
+            return chatMessage with
+            {
+                Kind = ChatMessageKind.Video,
+                Body = message.Body.Length > 0 ? message.Body : attachment.FileName,
+                Content = new MessageDocument([video, .. caption]),
+            };
+        }
+        // Files and audio. The file name stands in for a missing caption in previews.
+        return chatMessage with
+        {
+            Body = message.Body.Length > 0 ? message.Body : attachment.FileName,
+            Content = new MessageDocument([new FileBlock(media, attachment.FileName, attachment.Size), .. caption]),
+        };
+    }
+}
 
 public enum ConnectionState
 {

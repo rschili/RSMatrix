@@ -1,7 +1,9 @@
+using System.Text.Json;
 using RSMatrix.Desktop.Chat;
 using RSMatrix.Desktop.Content;
 using RSMatrix.Desktop.Controls;
 using RSMatrix.Desktop.ViewModels;
+using RSMatrix.Tests;
 
 namespace RSMatrix.Desktop.Tests;
 
@@ -55,12 +57,8 @@ public class SearchTests
     [Test]
     public async Task Search_OpensThePanelShowsNewestFirstAndSummarizesTheEstimate()
     {
-        var session = new SearchSession
-        {
-            InitialPage = new ChatSearchPage(
-                [Message("$new", "newest result"), Message("$old", "older result")],
-                ["result"], TotalEstimate: 5, LoadMoreAsync: null),
-        };
+        var session = new SearchSession();
+        session.EnqueueSearch([Message("$new", "newest result"), Message("$old", "older result")], ["result"], totalEstimate: 5);
         await using var chat = CreateChat(session, Room);
         chat.SelectedConversation = chat.Rooms.Single();
 
@@ -77,8 +75,8 @@ public class SearchTests
     public async Task Search_ShowsNoResultsAndOneResult()
     {
         var session = new SearchSession();
-        session.Pages.Enqueue(new ChatSearchPage([], [], TotalEstimate: 0, LoadMoreAsync: null));
-        session.Pages.Enqueue(new ChatSearchPage([Message("$one", "one")], [], TotalEstimate: 1, LoadMoreAsync: null));
+        session.EnqueueSearch([], [], totalEstimate: 0);
+        session.EnqueueSearch([Message("$one", "one")], [], totalEstimate: 1);
         await using var chat = CreateChat(session, Room);
         chat.SelectedConversation = chat.Rooms.Single();
 
@@ -122,12 +120,9 @@ public class SearchTests
     [Test]
     public async Task LoadMore_AppendsTheNextPageAndTracksHasMore()
     {
-        var session = new SearchSession
-        {
-            InitialPage = new ChatSearchPage([Message("$first", "first")], [], TotalEstimate: null,
-                LoadMoreAsync: _ => Task.FromResult(new ChatSearchPage([Message("$second", "second")], [],
-                    TotalEstimate: null, LoadMoreAsync: null))),
-        };
+        var session = new SearchSession();
+        session.EnqueueSearch([Message("$first", "first")], [], totalEstimate: null, nextBatch: "page-2");
+        session.EnqueueSearch([Message("$second", "second")], [], totalEstimate: null);
         await using var chat = CreateChat(session, Room);
         chat.SelectedConversation = chat.Rooms.Single();
         chat.Search.Query = "result";
@@ -145,10 +140,8 @@ public class SearchTests
     [Test]
     public async Task Close_EmptiesTheQueryAndResults()
     {
-        var session = new SearchSession
-        {
-            InitialPage = new ChatSearchPage([Message("$one", "one")], [], TotalEstimate: 1, LoadMoreAsync: null),
-        };
+        var session = new SearchSession();
+        session.EnqueueSearch([Message("$one", "one")], [], totalEstimate: 1);
         await using var chat = CreateChat(session, Room);
         chat.SelectedConversation = chat.Rooms.Single();
         chat.Search.Query = "one";
@@ -164,10 +157,8 @@ public class SearchTests
     [Test]
     public async Task SwitchingRoomsClearsResultsKeepsTheQueryAndClosesForEncryptedRooms()
     {
-        var session = new SearchSession
-        {
-            InitialPage = new ChatSearchPage([Message("$one", "one")], [], TotalEstimate: 1, LoadMoreAsync: null),
-        };
+        var session = new SearchSession();
+        session.EnqueueSearch([Message("$one", "one")], [], totalEstimate: 1);
         await using var chat = CreateChat(session, Room, OtherRoom, EncryptedRoom);
         var room = chat.Rooms.Single(r => r.RoomId == Room.RoomId);
         chat.SelectedConversation = room;
@@ -189,10 +180,9 @@ public class SearchTests
     {
         var session = new SearchSession
         {
-            InitialPage = new ChatSearchPage([Message("$reply", "reply", threadRootId: "$root")], [],
-                TotalEstimate: 1, LoadMoreAsync: null),
             AroundMessages = [Message("$root", "root")],
         };
+        session.EnqueueSearch([Message("$reply", "reply", threadRootId: "$root")], [], totalEstimate: 1);
         await using var chat = CreateChat(session, Room);
         var room = chat.Rooms.Single();
         chat.SelectedConversation = room;
@@ -209,7 +199,7 @@ public class SearchTests
     [Test]
     public async Task SearchThatCompletesAfterSwitchingRoomsDoesNotShowStaleResults()
     {
-        var pending = new TaskCompletionSource<ChatSearchPage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var pending = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
         var session = new SearchSession { PendingSearch = pending.Task };
         await using var chat = CreateChat(session, Room, OtherRoom);
         chat.SelectedConversation = chat.Rooms.Single(r => r.RoomId == Room.RoomId);
@@ -217,7 +207,7 @@ public class SearchTests
 
         var searching = chat.Search.SearchCommand.ExecuteAsync(null);
         chat.SelectedConversation = chat.Rooms.Single(r => r.RoomId == OtherRoom.RoomId);
-        pending.SetResult(new ChatSearchPage([Message("$old", "stale")], [], TotalEstimate: 1, LoadMoreAsync: null));
+        pending.SetResult(SearchSession.SearchResponse([Message("$old", "stale")], [], totalEstimate: 1));
         await searching;
 
         await Assert.That(chat.Search.Results).IsEmpty();
@@ -244,32 +234,65 @@ public class SearchTests
 
     private sealed class SearchSession : TestChatSession
     {
-        public ChatSearchPage? InitialPage { get; init; }
-        public Task<ChatSearchPage>? PendingSearch { get; init; }
-        public Queue<ChatSearchPage> Pages { get; } = [];
+        public Task<HttpResponseMessage>? PendingSearch { get; init; }
+        public Queue<HttpResponseMessage> SearchResponses { get; } = [];
         public Exception? Failure { get; init; }
         public IReadOnlyList<ChatMessage> AroundMessages { get; init; } = [];
         public List<string> AroundEventIds { get; } = [];
         public int SearchCalls { get; private set; }
 
-        public override Task<ChatSearchPage> SearchMessagesAsync(string roomId, string searchTerm,
-            CancellationToken cancellationToken)
+        public void EnqueueSearch(IReadOnlyList<ChatMessage> messages, IReadOnlyList<string> highlights,
+            int? totalEstimate, string? nextBatch = null)
+            => SearchResponses.Enqueue(SearchResponse(messages, highlights, totalEstimate, nextBatch));
+
+        public static HttpResponseMessage SearchResponse(IReadOnlyList<ChatMessage> messages, IReadOnlyList<string> highlights,
+            int? totalEstimate, string? nextBatch = null)
         {
-            SearchCalls++;
-            if (PendingSearch is { } pending)
-                return pending;
-            if (Failure is { } failure)
-                return Task.FromException<ChatSearchPage>(failure);
-            if (InitialPage is { } initial)
-                return Task.FromResult(initial);
-            return Task.FromResult(Pages.Dequeue());
+            var results = messages.Select(m =>
+            {
+                var ev = RoomEvent(m.EventId, m.Sender.UserId, m.Body, m.Timestamp, m.ThreadRootId);
+                ev["room_id"] = m.RoomId;
+                return new { result = ev };
+            }).ToList();
+            return MatrixTestContext.Json(JsonSerializer.Serialize(new
+            {
+                search_categories = new
+                {
+                    room_events = new
+                    {
+                        count = totalEstimate,
+                        highlights,
+                        next_batch = nextBatch,
+                        results,
+                    },
+                },
+            }));
         }
 
-        public override Task<IReadOnlyList<ChatMessage>> LoadMessagesAroundAsync(string roomId, string eventId, int limit,
-            CancellationToken cancellationToken)
+        internal override Task<HttpResponseMessage> DefaultSendAsync(HttpRequestMessage request, CancellationToken token)
         {
-            AroundEventIds.Add(eventId);
-            return Task.FromResult(AroundMessages);
+            var path = request.RequestUri!.AbsolutePath;
+            if (request.Method == HttpMethod.Post && path.EndsWith("/search", StringComparison.Ordinal))
+            {
+                SearchCalls++;
+                if (PendingSearch is { } pending)
+                    return pending;
+                if (Failure is { } failure)
+                    return Task.FromException<HttpResponseMessage>(failure);
+                if (SearchResponses.Count > 0)
+                    return Task.FromResult(SearchResponses.Dequeue());
+            }
+            var parts = path.Split('/');
+            if (request.Method == HttpMethod.Get && parts is [.., "rooms", _, "context", var rawEvent])
+            {
+                AroundEventIds.Add(Uri.UnescapeDataString(rawEvent));
+                var target = AroundMessages.FirstOrDefault();
+                var payload = target == null
+                    ? "{}"
+                    : JsonSerializer.Serialize(new { @event = RoomEvent(target.EventId, target.Sender.UserId, target.Body, target.Timestamp) });
+                return Task.FromResult(MatrixTestContext.Json(payload));
+            }
+            return base.DefaultSendAsync(request, token);
         }
     }
 }

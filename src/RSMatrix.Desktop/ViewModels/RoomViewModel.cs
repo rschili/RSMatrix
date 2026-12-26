@@ -13,8 +13,8 @@ public sealed partial class RoomViewModel : ConversationViewModel
     // Further back, the room opens at the newest message even with the setting to open at the first unread one.
     private const int MaxMessagesToFirstUnread = 300;
     private readonly Dictionary<string, ThreadViewModel> _threadsByRootId = new(StringComparer.Ordinal);
-    private string? _oldestLoadedEventId;
-    private string? _newestLoadedEventId;
+    private Message? _oldestLoadedMessage;
+    private Message? _newestLoadedMessage;
     // Thread replies loaded while the timeline ends before the newest message. They go to their threads once it reaches it.
     private readonly List<ChatMessage> _threadRepliesWhileAway = [];
     // Messages not sent yet, set aside while the timeline shows messages far back.
@@ -722,13 +722,19 @@ public sealed partial class RoomViewModel : ConversationViewModel
     {
         try
         {
-            return await Chat.Session.GetMessageAsync(RoomId, eventId, Chat.Lifetime);
+            var currentUserId = Chat.CurrentUser.UserId;
+            return await LoadMessageCoreAsync(eventId, currentUserId, Chat.Lifetime);
         }
         catch (Exception)
         {
             return null;
         }
     }
+
+    private async Task<ChatMessage?> LoadMessageCoreAsync(string eventId, string currentUserId, CancellationToken cancellationToken)
+        => await Model.GetMessageAsync(eventId, cancellationToken).ConfigureAwait(false) is { } message
+            ? ChatMessage.From(message, currentUserId)
+            : null;
 
     /// <summary>Adds a message to the main timeline or its thread. Returns false for duplicates.</summary>
     internal bool AddReceivedMessage(ChatMessage message)
@@ -754,10 +760,12 @@ public sealed partial class RoomViewModel : ConversationViewModel
             ScrollTo(loaded);
             return;
         }
-        IReadOnlyList<ChatMessage> messages;
+        var currentUserId = Chat.CurrentUser.UserId;
+        IReadOnlyList<Message> raw;
+        List<ChatMessage> messages;
         try
         {
-            messages = await Chat.Session.LoadMessagesAroundAsync(RoomId, eventId, HistoryPageSize, Chat.Lifetime);
+            (raw, messages) = await LoadMessagesAroundAsync(eventId, currentUserId, Chat.Lifetime);
         }
         catch (OperationCanceledException)
         {
@@ -779,8 +787,8 @@ public sealed partial class RoomViewModel : ConversationViewModel
         HistoryError = null;
         HasMoreHistory = true;
         HasNewerMessages = true;
-        _oldestLoadedEventId = messages.FirstOrDefault()?.EventId;
-        _newestLoadedEventId = messages.LastOrDefault()?.EventId;
+        _oldestLoadedMessage = raw.FirstOrDefault();
+        _newestLoadedMessage = raw.LastOrDefault();
         var mainViewModels = messages.Where(m => m.ThreadRootId == null).Select(CreateMessageViewModel).ToList();
         Timeline.Prepend(mainViewModels);
         foreach (var message in mainViewModels)
@@ -807,8 +815,8 @@ public sealed partial class RoomViewModel : ConversationViewModel
         Timeline.Clear();
         foreach (var thread in _threadsByRootId.Values)
             thread.ClearMessages();
-        _oldestLoadedEventId = null;
-        _newestLoadedEventId = null;
+        _oldestLoadedMessage = null;
+        _newestLoadedMessage = null;
         _newestSeenWhileScrolledUp = null;
         _threadRepliesWhileAway.Clear();
         AppendUnsentWhileAway();
@@ -822,19 +830,20 @@ public sealed partial class RoomViewModel : ConversationViewModel
     protected override async Task LoadOlderAsync(CancellationToken cancellationToken)
     {
         // Pages can come back without text messages for the main timeline, so keep going until something new shows up.
+        var currentUserId = Chat.CurrentUser.UserId;
         var added = 0;
         while (added == 0 && HasMoreHistory)
         {
             var reloadCount = _reloadCount;
-            var page = await Chat.Session.LoadHistoryAsync(RoomId, _oldestLoadedEventId, HistoryPageSize, cancellationToken);
+            var (raw, messages) = await LoadOlderPageAsync(_oldestLoadedMessage, currentUserId, cancellationToken);
             // The messages were reloaded meanwhile, so the page may not fit to them. Load the newest page instead.
             if (reloadCount != _reloadCount)
                 continue;
-            if (page.Messages.Count > 0)
-                _oldestLoadedEventId = page.Messages[0].EventId;
-            HasMoreHistory = page.HasMore;
+            if (raw.Count > 0)
+                _oldestLoadedMessage = raw[0];
+            HasMoreHistory = raw.Count == HistoryPageSize;
 
-            var mainMessages = page.Messages.Where(m => m.ThreadRootId == null).ToList();
+            var mainMessages = messages.Where(m => m.ThreadRootId == null).ToList();
             var mainViewModels = mainMessages.Select(CreateMessageViewModel).ToList();
             added = Timeline.Prepend(mainViewModels);
             foreach (var message in mainViewModels)
@@ -842,7 +851,7 @@ public sealed partial class RoomViewModel : ConversationViewModel
             if (mainMessages.Count > 0)
                 OnMessageAdded(mainMessages[^1]);
 
-            var threadReplies = page.Messages.Where(m => m.ThreadRootId != null).ToList();
+            var threadReplies = messages.Where(m => m.ThreadRootId != null).ToList();
             if (HasNewerMessages)
                 _threadRepliesWhileAway.InsertRange(0, threadReplies);
             else
@@ -856,18 +865,20 @@ public sealed partial class RoomViewModel : ConversationViewModel
 
     protected override async Task LoadNewerAsync(CancellationToken cancellationToken)
     {
+        var currentUserId = Chat.CurrentUser.UserId;
         var newestChecks = 0;
-        while (HasNewerMessages && _newestLoadedEventId is { } afterEventId)
+        while (HasNewerMessages && _newestLoadedMessage is { } after)
         {
             var reloadCount = _reloadCount;
-            var page = await Chat.Session.LoadNewerHistoryAsync(RoomId, afterEventId, HistoryPageSize, cancellationToken);
+            var (raw, messages) = await LoadNewerPageAsync(after, currentUserId, cancellationToken);
             if (reloadCount != _reloadCount)
                 return;
-            if (page.Messages.Count > 0)
-                _newestLoadedEventId = page.Messages[^1].EventId;
+            if (raw.Count > 0)
+                _newestLoadedMessage = raw[^1];
+            var hasMore = raw.Count == HistoryPageSize;
 
             var added = 0;
-            var mainMessages = page.Messages.Where(m => m.ThreadRootId == null).ToList();
+            var mainMessages = messages.Where(m => m.ThreadRootId == null).ToList();
             foreach (var message in mainMessages)
             {
                 var viewModel = CreateMessageViewModel(message);
@@ -878,23 +889,44 @@ public sealed partial class RoomViewModel : ConversationViewModel
             }
             if (mainMessages.Count > 0)
                 OnMessageAdded(mainMessages[^1]);
-            _threadRepliesWhileAway.AddRange(page.Messages.Where(m => m.ThreadRootId != null));
+            _threadRepliesWhileAway.AddRange(messages.Where(m => m.ThreadRootId != null));
 
             // Live messages that came while the page loaded weren't added, so make sure the newest one is here.
-            if (!page.HasMore && (IsNewestLoaded() || ++newestChecks >= MaxNewestChecks))
+            if (!hasMore && (IsNewestLoaded() || ++newestChecks >= MaxNewestChecks))
             {
                 ReachNewest();
                 break;
             }
-            if (added > 0 && page.HasMore)
+            if (added > 0 && hasMore)
                 break;
         }
         Chat.RefreshSidebar();
     }
 
+    private async Task<(IReadOnlyList<Message> Raw, List<ChatMessage> Converted)> LoadMessagesAroundAsync(
+        string eventId, string currentUserId, CancellationToken cancellationToken)
+    {
+        var messages = await Model.GetMessagesAroundAsync(eventId, HistoryPageSize, cancellationToken).ConfigureAwait(false);
+        return (messages, messages.Select(m => ChatMessage.From(m, currentUserId)).ToList());
+    }
+
+    private async Task<(IReadOnlyList<Message> Raw, List<ChatMessage> Converted)> LoadOlderPageAsync(
+        Message? before, string currentUserId, CancellationToken cancellationToken)
+    {
+        var messages = await Model.GetMessagesAsync(HistoryPageSize, before, cancellationToken).ConfigureAwait(false);
+        return (messages, messages.Select(m => ChatMessage.From(m, currentUserId)).ToList());
+    }
+
+    private async Task<(IReadOnlyList<Message> Raw, List<ChatMessage> Converted)> LoadNewerPageAsync(
+        Message after, string currentUserId, CancellationToken cancellationToken)
+    {
+        var messages = await Model.GetNewerMessagesAsync(HistoryPageSize, after, cancellationToken).ConfigureAwait(false);
+        return (messages, messages.Select(m => ChatMessage.From(m, currentUserId)).ToList());
+    }
+
     private bool IsNewestLoaded()
-        => Chat.Session.GetLatestMessage(RoomId) is not { } latest || Timeline.Messages.Contains(latest.EventId)
-            || _threadRepliesWhileAway.Any(m => m.EventId == latest.EventId);
+        => Model.LatestMessage is not { IsDeleted: false } latest || Timeline.Messages.Contains(latest.Id)
+            || _threadRepliesWhileAway.Any(m => m.EventId == latest.Id);
 
     /// <summary>The loaded messages reach the newest one again; live messages show from now on.</summary>
     private void ReachNewest()
@@ -936,8 +968,8 @@ public sealed partial class RoomViewModel : ConversationViewModel
     /// <summary>Shows the newest message the session holds, after ignoring someone or no longer ignoring them.</summary>
     internal void RefreshPreview()
     {
-        if (Chat.Session.GetLatestMessage(RoomId) is { } latest && latest.EventId != _previewEventId)
-            SetPreview(latest);
+        if (Model.LatestMessage is { IsDeleted: false } latest && latest.Id != _previewEventId)
+            SetPreview(ChatMessage.From(latest, Chat.CurrentUser.UserId));
     }
 
     private void SetPreview(ChatMessage message)

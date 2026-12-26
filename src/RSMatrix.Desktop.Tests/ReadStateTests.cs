@@ -1,6 +1,8 @@
+using System.Text.Json;
 using RSMatrix.Desktop.Chat;
 using RSMatrix.Desktop.Content;
 using RSMatrix.Desktop.ViewModels;
+using RSMatrix.Tests;
 using RoomNotificationMode = RSMatrix.Models.RoomNotificationMode;
 
 namespace RSMatrix.Desktop.Tests;
@@ -377,12 +379,26 @@ public class ReadStateTests
         /// <summary>The history of every room, oldest first.</summary>
         public List<ChatMessage> History { get; } = [];
 
-        public override async Task<HistoryPage> LoadHistoryAsync(string roomId, string? beforeEventId, int limit, CancellationToken cancellationToken)
+        internal override async Task<HttpResponseMessage> DefaultSendAsync(HttpRequestMessage request, CancellationToken token)
         {
-            await Task.Yield();
-            var end = beforeEventId == null ? History.Count : History.FindIndex(m => m.EventId == beforeEventId);
-            var start = Math.Max(0, end - limit);
-            return new HistoryPage(History[start..end], HasMore: start > 0);
+            if (request.Method == HttpMethod.Get && request.RequestUri!.AbsolutePath.EndsWith("/messages", StringComparison.Ordinal))
+            {
+                await Task.Yield();
+                var query = ParseQuery(request.RequestUri);
+                var limit = query.TryGetValue("limit", out var rawLimit) ? int.Parse(rawLimit) : 50;
+                var end = query.TryGetValue("from", out var from) ? int.Parse(from) : History.Count;
+                var start = Math.Max(0, end - limit);
+                var chunk = History[start..end].AsEnumerable().Reverse()
+                    .Select(m => RoomEvent(m.EventId, m.Sender.UserId, m.Body, m.Timestamp))
+                    .ToList();
+                return MatrixTestContext.Json(JsonSerializer.Serialize(new
+                {
+                    start = end.ToString(),
+                    end = start > 0 ? start.ToString() : null,
+                    chunk,
+                }));
+            }
+            return await base.DefaultSendAsync(request, token);
         }
 
         public override Task<string?> GetFirstUnreadEventIdAsync(string roomId, CancellationToken cancellationToken)

@@ -157,6 +157,102 @@ public class MatrixChatSessionTests
         await Assert.That(await File.ReadAllTextAsync(newPath)).EndsWith("/example.org/new");
     }
 
+    [Test]
+    public async Task GapAfterReconnect_ReloadsHistoryFromSdk_AndKeepsPendingLocalMessage()
+    {
+        using var context = new MatrixTestContext();
+        context.Send = (request, _) =>
+        {
+            if (request.Method == HttpMethod.Get && request.RequestUri!.AbsolutePath.EndsWith("/messages", StringComparison.Ordinal))
+            {
+                return Task.FromResult(MatrixTestContext.Json("""
+                    {"start":"gap-prev","chunk":[
+                      {"type":"m.room.message","sender":"@alice:example.org","event_id":"$missed","origin_server_ts":1500,
+                       "content":{"msgtype":"m.text","body":"Missed while offline"}}
+                    ]}
+                    """));
+            }
+            return Task.FromResult(MatrixTestContext.Json("{}"));
+        };
+        await context.Process("""
+            {"next_batch":"s1","rooms":{"join":{"!room:example.org":{"timeline":{"events":[
+              {"type":"m.room.message","sender":"@alice:example.org","event_id":"$before","origin_server_ts":1000,
+               "content":{"msgtype":"m.text","body":"Before gap"}}
+            ]}}}}}
+            """);
+        var session = new MatrixChatSession(context.Client, NullLogger.Instance, recoveryKeyFile: null);
+        await using var chat = new ChatViewModel(session, _ => { });
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var events = session.ReadEventsAsync(timeout.Token);
+        await foreach (var update in events)
+        {
+            chat.Apply(update);
+            if (update is MessageReceived { Message.EventId: "$before" })
+                break;
+        }
+        var room = chat.Rooms.Single();
+        chat.SelectedConversation = room;
+        room.Timeline.Append(room.CreateMessageViewModel(new ChatMessage(room.RoomId, "", session.CurrentUser,
+            DateTimeOffset.FromUnixTimeMilliseconds(2500), ChatMessageKind.Text, "Pending", PlainTextParser.Parse("Pending"))));
+
+        await context.Process("""
+            {"next_batch":"s2","rooms":{"join":{"!room:example.org":{"timeline":{"limited":true,"prev_batch":"gap-prev","events":[
+              {"type":"m.room.message","sender":"@alice:example.org","event_id":"$after","origin_server_ts":2000,
+               "content":{"msgtype":"m.text","body":"After gap"}}
+            ]}}}}}
+            """);
+        await foreach (var update in events)
+        {
+            chat.Apply(update);
+            if (update is MessageReceived { Message.EventId: "$after" })
+                break;
+        }
+        if (room.LoadOlderMessagesCommand.ExecutionTask is { } loading)
+            await loading;
+
+        var bodies = room.Timeline.Items.OfType<MessageViewModel>().Select(m => m.Body).ToList();
+        await Assert.That(bodies).IsEquivalentTo(["Missed while offline", "After gap", "Pending"],
+            TUnit.Assertions.Enums.CollectionOrdering.Matching);
+    }
+
+    [Test]
+    public async Task IgnoringNewestSender_RefreshesPreviewToPreviousNonIgnoredMessage()
+    {
+        using var context = new MatrixTestContext();
+        context.Send = (request, _) => request.RequestUri!.AbsolutePath.EndsWith("/messages", StringComparison.Ordinal)
+            ? Task.FromResult(MatrixTestContext.Json("""{"start":"s","chunk":[]}"""))
+            : Task.FromResult(MatrixTestContext.Json("{}"));
+        await context.Process("""
+            {"next_batch":"s1","rooms":{"join":{"!room:example.org":{"timeline":{"events":[
+              {"type":"m.room.message","sender":"@bob:example.org","event_id":"$earlier","origin_server_ts":1000,
+               "content":{"msgtype":"m.text","body":"Earlier from Bob"}},
+              {"type":"m.room.message","sender":"@alice:example.org","event_id":"$latest","origin_server_ts":2000,
+               "content":{"msgtype":"m.text","body":"Latest from Alice"}}
+            ]}}}}}
+            """);
+        var session = new MatrixChatSession(context.Client, NullLogger.Instance, recoveryKeyFile: null);
+        await using var chat = new ChatViewModel(session, _ => { });
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var events = session.ReadEventsAsync(timeout.Token);
+        await foreach (var update in events)
+        {
+            chat.Apply(update);
+            if (update is MessageReceived { Message.EventId: "$latest" })
+                break;
+        }
+        var room = chat.Rooms.Single();
+        await Assert.That(room.LastMessagePreview).Contains("Latest from Alice");
+
+        await context.Process("""
+            {"next_batch":"s2","account_data":{"events":[
+              {"type":"m.ignored_user_list","content":{"ignored_users":{"@alice:example.org":{}}}}
+            ]}}
+            """);
+        chat.Apply(await events.OfType<Chat.IgnoredUsersChanged>().FirstAsync());
+
+        await Assert.That(room.LastMessagePreview).Contains("Earlier from Bob");
+    }
+
     private static async Task<(ChatMessage Original, ChatMessage Edited)> ReceiveAndEditAsync(MatrixTestContext context,
         MatrixChatSession session, string content, string newContent)
     {

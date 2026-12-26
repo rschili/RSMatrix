@@ -4,6 +4,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using RSMatrix.Desktop.Chat;
 using RSMatrix.Desktop.Content;
+using RSMatrix.Models;
 
 namespace RSMatrix.Desktop.ViewModels;
 
@@ -134,7 +135,7 @@ public sealed partial class PinnedMessagesViewModel(ChatViewModel chat) : Observ
         {
             // Matrix stores oldest pinned first; show newest pinned at the top.
             var newestFirst = ids.Reverse().ToList();
-            var messages = await LoadMessagesAsync(room.RoomId, newestFirst, load.Token);
+            var messages = await LoadMessagesAsync(room.Model, newestFirst, load.Token);
             if (load != _load)
                 return;
 
@@ -172,8 +173,9 @@ public sealed partial class PinnedMessagesViewModel(ChatViewModel chat) : Observ
         }
     }
 
-    private async Task<ChatMessage?[]> LoadMessagesAsync(string roomId, IReadOnlyList<string> eventIds, CancellationToken ct)
+    private async Task<ChatMessage?[]> LoadMessagesAsync(Room room, IReadOnlyList<string> eventIds, CancellationToken ct)
     {
+        var currentUserId = chat.CurrentUser.UserId;
         var results = new ChatMessage?[eventIds.Count];
         using var gate = new SemaphoreSlim(MaxConcurrentLoads);
         var tasks = Enumerable.Range(0, eventIds.Count).Select(async index =>
@@ -181,7 +183,7 @@ public sealed partial class PinnedMessagesViewModel(ChatViewModel chat) : Observ
             await gate.WaitAsync(ct);
             try
             {
-                results[index] = await chat.Session.GetMessageAsync(roomId, eventIds[index], ct);
+                results[index] = await LoadMessageAsync(room, eventIds[index], currentUserId, ct);
             }
             finally
             {
@@ -191,6 +193,11 @@ public sealed partial class PinnedMessagesViewModel(ChatViewModel chat) : Observ
         await Task.WhenAll(tasks);
         return results;
     }
+
+    private static async Task<ChatMessage?> LoadMessageAsync(Room room, string eventId, string currentUserId, CancellationToken ct)
+        => await room.GetMessageAsync(eventId, ct).ConfigureAwait(false) is { } message
+            ? ChatMessage.From(message, currentUserId)
+            : null;
 
     private void ReplaceItems(List<PinnedMessageItemViewModel> items)
     {

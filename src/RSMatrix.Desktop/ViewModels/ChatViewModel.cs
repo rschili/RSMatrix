@@ -1759,15 +1759,15 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             var noticeIds = new List<string>();
             foreach (var eventId in room.PinnedMessageIds.Reverse())
             {
-                var message = await _session.GetMessageAsync(room.RoomId, eventId, _lifetimeToken);
+                var message = await room.Model.GetMessageAsync(eventId, _lifetimeToken);
                 if (_serverNoticeLoadGenerations.GetValueOrDefault(room.RoomId) != generation || !_roomsById.ContainsKey(room.RoomId))
                     return;
-                if (message is not { Kind: ChatMessageKind.ServerNotice, IsDeleted: false })
+                if (message is not { Kind: Models.MessageKind.ServerNotice, IsDeleted: false })
                     continue;
-                noticeIds.Add(message.EventId);
+                noticeIds.Add(message.Id);
                 var adminContact = string.IsNullOrWhiteSpace(message.ServerNotice?.AdminContact)
                     ? null : message.ServerNotice.AdminContact.Trim();
-                notices.Add(new ServerNoticeBanner(room.RoomId, message.EventId, message.Body, adminContact));
+                notices.Add(new ServerNoticeBanner(room.RoomId, message.Id, message.Body, adminContact));
             }
             if (_serverNoticeLoadGenerations.GetValueOrDefault(room.RoomId) != generation || !_roomsById.ContainsKey(room.RoomId))
                 return;
@@ -1807,7 +1807,8 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         _messageReloadGenerations[key] = generation;
         try
         {
-            if (await _session.GetMessageAsync(room.RoomId, eventId, _lifetimeToken) is { } message &&
+            var currentUserId = CurrentUser.UserId;
+            if (await LoadChatMessageAsync(room.Model, eventId, currentUserId, _lifetimeToken) is { } message &&
                 _messageReloadGenerations.GetValueOrDefault(key) == generation &&
                 _roomsById.ContainsKey(room.RoomId))
             {
@@ -1828,6 +1829,12 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
                 _messageReloadGenerations.Remove(key);
         }
     }
+
+    private static async Task<ChatMessage?> LoadChatMessageAsync(Models.Room room, string eventId, string currentUserId,
+        CancellationToken cancellationToken)
+        => await room.GetMessageAsync(eventId, cancellationToken).ConfigureAwait(false) is { } message
+            ? ChatMessage.From(message, currentUserId)
+            : null;
 
     private async Task ReloadReactionsAsync(RoomViewModel room, string eventId)
     {

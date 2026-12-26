@@ -1,6 +1,8 @@
+using System.Text.Json;
 using RSMatrix.Desktop.Chat;
 using RSMatrix.Desktop.Content;
 using RSMatrix.Desktop.ViewModels;
+using RSMatrix.Tests;
 
 namespace RSMatrix.Desktop.Tests;
 
@@ -27,16 +29,30 @@ public class PinnedMessagesTests
         public Dictionary<(string RoomId, string EventId), ChatMessage> Messages { get; } = [];
         public List<(string RoomId, string EventId)> JumpedTo { get; } = [];
 
-        public override Task<ChatMessage?> GetMessageAsync(string roomId, string eventId, CancellationToken cancellationToken)
-            => Task.FromResult(Messages.GetValueOrDefault((roomId, eventId)));
-
-        public override Task<IReadOnlyList<ChatMessage>> LoadMessagesAroundAsync(string roomId, string eventId, int limit,
-            CancellationToken cancellationToken)
+        internal override Task<HttpResponseMessage> DefaultSendAsync(HttpRequestMessage request, CancellationToken token)
         {
-            JumpedTo.Add((roomId, eventId));
-            return Task.FromResult<IReadOnlyList<ChatMessage>>(
-                Messages.TryGetValue((roomId, eventId), out var message) ? [message] : []);
+            var parts = request.RequestUri!.AbsolutePath.Split('/');
+            if (request.Method == HttpMethod.Get && parts is [.., "rooms", var rawRoom, "event", var rawEvent])
+            {
+                var key = (Uri.UnescapeDataString(rawRoom), Uri.UnescapeDataString(rawEvent));
+                if (Messages.TryGetValue(key, out var message))
+                    return Task.FromResult(MatrixTestContext.Json(JsonSerializer.Serialize(ToEvent(message))));
+            }
+            if (request.Method == HttpMethod.Get && parts is [.., "rooms", var rawContextRoom, "context", var rawContextEvent])
+            {
+                var key = (Uri.UnescapeDataString(rawContextRoom), Uri.UnescapeDataString(rawContextEvent));
+                JumpedTo.Add(key);
+                var payload = Messages.TryGetValue(key, out var message)
+                    ? JsonSerializer.Serialize(new { @event = ToEvent(message) })
+                    : "{}";
+                return Task.FromResult(MatrixTestContext.Json(payload));
+            }
+            return base.DefaultSendAsync(request, token);
         }
+
+        private static Dictionary<string, object?> ToEvent(ChatMessage m)
+            => RoomEvent(m.EventId, m.Sender.UserId, m.Body, m.Timestamp, m.ThreadRootId, m.ReplyToEventId,
+                m.IsDeleted, m.Kind, m.ServerNotice);
     }
 
     [Test]

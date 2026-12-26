@@ -204,31 +204,6 @@ public sealed class MatrixChatSession : IChatSession
             .ConfigureAwait(false);
     }
 
-    public async Task<HistoryPage> LoadHistoryAsync(string roomId, string? beforeEventId, int limit, CancellationToken cancellationToken)
-    {
-        var room = GetRoom(roomId);
-        var messages = beforeEventId == null
-            ? await room.GetMessagesAsync(limit, cancellationToken: cancellationToken).ConfigureAwait(false)
-            : await room.GetMessagesAsync(limit, beforeEventId, cancellationToken).ConfigureAwait(false);
-        return new HistoryPage(messages.Select(ToChatMessage).ToList(), messages.Count == limit);
-    }
-
-    public async Task<IReadOnlyList<ChatMessage>> LoadMessagesAroundAsync(string roomId, string eventId, int limit, CancellationToken cancellationToken)
-        => (await GetRoom(roomId).GetMessagesAroundAsync(eventId, limit, cancellationToken).ConfigureAwait(false)).Select(ToChatMessage).ToList();
-
-    public async Task<HistoryPage> LoadNewerHistoryAsync(string roomId, string afterEventId, int limit, CancellationToken cancellationToken)
-    {
-        var messages = await GetRoom(roomId).GetNewerMessagesAsync(limit, afterEventId, cancellationToken).ConfigureAwait(false);
-        return new HistoryPage(messages.Select(ToChatMessage).ToList(), messages.Count == limit);
-    }
-
-    public async Task<ChatSearchPage> SearchMessagesAsync(string roomId, string searchTerm, CancellationToken cancellationToken)
-        => ToChatSearchPage(await GetRoom(roomId).SearchMessagesAsync(searchTerm, cancellationToken: cancellationToken).ConfigureAwait(false));
-
-    private ChatSearchPage ToChatSearchPage(MessageSearchPage page)
-        => new(page.Messages.Select(ToChatMessage).ToList(), page.Highlights, page.TotalEstimate,
-            page.HasMore ? async ct => ToChatSearchPage(await page.GetNextAsync(ct).ConfigureAwait(false)) : null);
-
     public Task EditMessageAsync(string roomId, string eventId, string text, IReadOnlyList<TextMention> mentions,
         CancellationToken cancellationToken)
         => GetRoom(roomId).EditMessageAsync(eventId, text, ToHtml(text, mentions), ToUserIds(mentions), cancellationToken);
@@ -242,11 +217,6 @@ public sealed class MatrixChatSession : IChatSession
 
     public Task DeleteMessageAsync(string roomId, string eventId, CancellationToken cancellationToken)
         => GetRoom(roomId).RedactEventAsync(eventId, cancellationToken: cancellationToken);
-
-    public async Task<ChatMessage?> GetMessageAsync(string roomId, string eventId, CancellationToken cancellationToken)
-        => await GetRoom(roomId).GetMessageAsync(eventId, cancellationToken).ConfigureAwait(false) is { } message
-            ? ToChatMessage(message)
-            : null;
 
     public async Task<string?> GetFirstUnreadEventIdAsync(string roomId, CancellationToken cancellationToken)
     {
@@ -273,16 +243,6 @@ public sealed class MatrixChatSession : IChatSession
         if (await GetRoom(roomId).GetMessageAsync(eventId, cancellationToken).ConfigureAwait(false) is { } message)
             await message.MarkAsReadAsync(cancellationToken).ConfigureAwait(false);
     }
-
-    public async Task<ChatThreadsPage> GetThreadsAsync(string roomId, bool participatedOnly, int limit, CancellationToken cancellationToken)
-    {
-        var page = await GetRoom(roomId).GetThreadsAsync(participatedOnly, limit, cancellationToken).ConfigureAwait(false);
-        return ToChatThreadsPage(page);
-    }
-
-    private ChatThreadsPage ToChatThreadsPage(ThreadsPage page)
-        => new(page.Threads.Select(ToChatMessage).ToList(), page.HasMore,
-            page.HasMore ? async ct => ToChatThreadsPage(await page.GetNextAsync(ct).ConfigureAwait(false)) : null);
 
     public Task MarkThreadAsReadAsync(string roomId, string threadRootId, CancellationToken cancellationToken)
         => GetRoom(roomId).MarkThreadAsReadAsync(threadRootId, cancellationToken);
@@ -1179,9 +1139,6 @@ public sealed class MatrixChatSession : IChatSession
         }
     }
 
-    public ChatMessage? GetLatestMessage(string roomId)
-        => _rooms.TryGetValue(roomId, out var room) ? GetLatestMessage(room) : null;
-
     private ChatMessage? GetLatestMessage(Room room)
         => room.LatestMessage is { IsDeleted: false } message ? ToChatMessage(message) : null;
 
@@ -1226,65 +1183,10 @@ public sealed class MatrixChatSession : IChatSession
         => _events.Writer.TryWrite(new Chat.KnockedRoomsChanged(KnockedRooms));
 
     private ChatMessage ToChatMessage(Message message)
-    {
-        var sender = ChatUser.From(message.Sender);
-        var kind = message.Kind switch
-        {
-            MessageKind.Notice => ChatMessageKind.Notice,
-            MessageKind.ServerNotice => ChatMessageKind.ServerNotice,
-            MessageKind.Emote => ChatMessageKind.Emote,
-            MessageKind.Sticker => ChatMessageKind.Sticker,
-            _ => ChatMessageKind.Text,
-        };
-        var content = message.Html is { } html ? MatrixHtmlParser.Parse(html) : PlainTextParser.Parse(message.Body);
-        var serverNotice = message.ServerNotice is { } notice
-            ? new ChatServerNotice(notice.Type, notice.LimitType, notice.AdminContact)
-            : null;
-        var threadSummary = message.Thread is { } thread
-            ? new ChatThreadSummary(thread.ReplyCount, thread.LatestReply is { } latest ? ToChatMessage(latest) : null,
-                thread.CurrentUserParticipated)
-            : null;
-        var chatMessage = new ChatMessage(message.Room.RoomId.Full, message.Id, sender, message.Timestamp, kind,
-            message.Body, content, message.EncryptionSource, message.ThreadRoot?.Id, message.ReplyTo?.Id,
-            Reactions: ToChatReactions(message.Reactions), IsEdited: message.EditedAt != null, IsDeleted: message.IsDeleted,
-            TransactionId: message.TransactionId,
-            MentionsCurrentUser: message.Mentions.Any(user => user.User.UserId.Equals(_client.CurrentUser.UserId)),
-            ServerNotice: serverNotice, Thread: threadSummary);
-        if (message.Attachment is not { } attachment)
-            return chatMessage;
-        var media = new MediaReference(attachment, message.Id);
-        if (message.Kind == MessageKind.Sticker)
-        {
-            var sticker = new ImageBlock(media with { Description = message.Body }, IsSticker: true);
-            return chatMessage with { Kind = ChatMessageKind.Sticker, Content = new MessageDocument([sticker]) };
-        }
-        var caption = chatMessage.Content.Blocks;
-        if (message.Kind == MessageKind.Image)
-        {
-            var picture = new ImageBlock(media);
-            return chatMessage with { Kind = ChatMessageKind.Image, Content = new MessageDocument([picture, .. caption]) };
-        }
-        if (message.Kind == MessageKind.Video)
-        {
-            var video = new VideoBlock(media, attachment.FileName, attachment.Size, attachment.Width, attachment.Height,
-                attachment.Duration, attachment.MimeType);
-            return chatMessage with
-            {
-                Kind = ChatMessageKind.Video,
-                Body = message.Body.Length > 0 ? message.Body : attachment.FileName,
-                Content = new MessageDocument([video, .. caption]),
-            };
-        }
-        // Files and audio. The file name stands in for a missing caption in previews.
-        return chatMessage with
-        {
-            Body = message.Body.Length > 0 ? message.Body : attachment.FileName,
-            Content = new MessageDocument([new FileBlock(media, attachment.FileName, attachment.Size), .. caption]),
-        };
-    }
+        => ChatMessage.From(message, _client.CurrentUser.UserId.Full);
 
     private static List<ChatReaction> ToChatReactions(IReadOnlyList<Reaction> reactions)
-        => reactions.Select(r => new ChatReaction(r.Key, r.Users.Select(ChatUser.From).ToList())).ToList();
+        => reactions.Select(ChatReaction.From).ToList();
 
     private static ChatPresence? ToChatPresence(User user)
         => user.Presence is not { } presence ? null : new ChatPresence(presence switch

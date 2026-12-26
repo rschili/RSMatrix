@@ -1,7 +1,9 @@
 using System.Collections.ObjectModel;
+using System.Text.Json;
 using RSMatrix.Desktop.Chat;
 using RSMatrix.Desktop.Content;
 using RSMatrix.Desktop.ViewModels;
+using RSMatrix.Tests;
 using MessageEncryptionSource = RSMatrix.Models.MessageEncryptionSource;
 
 namespace RSMatrix.Desktop.Tests;
@@ -614,8 +616,8 @@ public class ChatViewModelTests
     {
         var members1 = new TaskCompletionSource<IReadOnlyList<ChatMember>>();
         var members2 = new TaskCompletionSource<IReadOnlyList<ChatMember>>();
-        var msg1 = new TaskCompletionSource<ChatMessage?>();
-        var msg2 = new TaskCompletionSource<ChatMessage?>();
+        var msg1 = new TaskCompletionSource<HttpResponseMessage>();
+        var msg2 = new TaskCompletionSource<HttpResponseMessage>();
         var react1 = new TaskCompletionSource<IReadOnlyList<ChatReaction>?>();
         var react2 = new TaskCompletionSource<IReadOnlyList<ChatReaction>?>();
         var session = new OverlappingReloadSession(
@@ -638,8 +640,8 @@ public class ChatViewModelTests
         // Trigger two message reloads for the same event: second finishes first, then stale first finishes.
         chat.Apply(new MessageUpdated(Room.RoomId, "$m1", null));
         chat.Apply(new MessageUpdated(Room.RoomId, "$m1", null));
-        msg2.SetResult(Message("$m1", Noon, "Second edit") with { IsEdited = true });
-        msg1.SetResult(Message("$m1", Noon, "First edit") with { IsEdited = true });
+        msg2.SetResult(MatrixTestContext.Json(JsonSerializer.Serialize(TestChatSession.RoomEvent("$m1", Alice.UserId, "Second edit", Noon))));
+        msg1.SetResult(MatrixTestContext.Json(JsonSerializer.Serialize(TestChatSession.RoomEvent("$m1", Alice.UserId, "First edit", Noon))));
         await Assert.That(room.Timeline.Messages.Find("$m1")!.Body).IsEqualTo("Second edit");
 
         // Trigger two reaction reloads for the same event: second finishes first, then stale first finishes.
@@ -691,15 +693,15 @@ public class ChatViewModelTests
 
     private sealed class OverlappingReloadSession(
         Queue<Task<IReadOnlyList<ChatMember>>> members,
-        Queue<Task<ChatMessage?>> messages,
+        Queue<Task<HttpResponseMessage>> messages,
         Queue<Task<IReadOnlyList<ChatReaction>?>> reactions) : TestChatSession
     {
         public OverlappingReloadSession(
             IEnumerable<Task<IReadOnlyList<ChatMember>>> members,
-            IEnumerable<Task<ChatMessage?>> messages,
+            IEnumerable<Task<HttpResponseMessage>> messages,
             IEnumerable<Task<IReadOnlyList<ChatReaction>?>> reactions)
             : this(new Queue<Task<IReadOnlyList<ChatMember>>>(members),
-                new Queue<Task<ChatMessage?>>(messages),
+                new Queue<Task<HttpResponseMessage>>(messages),
                 new Queue<Task<IReadOnlyList<ChatReaction>?>>(reactions))
         {
         }
@@ -707,8 +709,15 @@ public class ChatViewModelTests
         public override Task<IReadOnlyList<ChatMember>> GetMembersAsync(string roomId, CancellationToken cancellationToken)
             => members.Count > 0 ? members.Dequeue() : Task.FromResult<IReadOnlyList<ChatMember>>([]);
 
-        public override Task<ChatMessage?> GetMessageAsync(string roomId, string eventId, CancellationToken cancellationToken)
-            => messages.Count > 0 ? messages.Dequeue() : Task.FromResult<ChatMessage?>(null);
+        internal override Task<HttpResponseMessage> DefaultSendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            if (request.Method == HttpMethod.Get && request.RequestUri!.AbsolutePath.Contains("/event/", StringComparison.Ordinal) &&
+                messages.Count > 0)
+            {
+                return messages.Dequeue();
+            }
+            return base.DefaultSendAsync(request, token);
+        }
 
         public override Task<IReadOnlyList<ChatReaction>?> GetReactionsAsync(string roomId, string eventId, CancellationToken cancellationToken)
             => reactions.Count > 0 ? reactions.Dequeue() : Task.FromResult<IReadOnlyList<ChatReaction>?>(null);

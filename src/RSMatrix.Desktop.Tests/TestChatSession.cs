@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text.Json;
 using RSMatrix.Desktop.Chat;
 using RSMatrix.Desktop.Content;
@@ -12,14 +13,33 @@ namespace RSMatrix.Desktop.Tests;
 internal class TestChatSession : IChatSession
 {
     private MatrixTestContext? _context;
-    internal MatrixTestContext Context => _context ??= new(userId: CurrentUser.UserId);
+    internal MatrixTestContext Context => _context ??= new(userId: CurrentUser.UserId) { Send = DefaultSendAsync };
+
+    internal virtual Task<HttpResponseMessage> DefaultSendAsync(HttpRequestMessage request, CancellationToken token)
+    {
+        var path = request.RequestUri!.AbsolutePath;
+        if (request.Method == HttpMethod.Get)
+        {
+            if (path.EndsWith("/messages", StringComparison.Ordinal))
+                return Task.FromResult(MatrixTestContext.Json("""{"start":"start","chunk":[]}"""));
+            if (path.EndsWith("/threads", StringComparison.Ordinal))
+                return Task.FromResult(MatrixTestContext.Json("""{"chunk":[]}"""));
+            if (path.Contains("/context/", StringComparison.Ordinal))
+                return Task.FromResult(MatrixTestContext.Json("{}"));
+            if (path.Contains("/event/", StringComparison.Ordinal))
+                return Task.FromResult(MatrixTestContext.Json("""{"errcode":"M_NOT_FOUND","error":"Not found"}""", HttpStatusCode.NotFound));
+        }
+        if (request.Method == HttpMethod.Post && path.EndsWith("/search", StringComparison.Ordinal))
+            return Task.FromResult(MatrixTestContext.Json("""{"search_categories":{"room_events":{"count":0,"highlights":[],"results":[]}}}"""));
+        return Task.FromResult(MatrixTestContext.Json("""{"event_id":"$sent","room_id":"!invite:example.org"}"""));
+    }
 
     // Room state writes complete once the sync has delivered the change.
     internal async Task<HttpResponseMessage> EchoStateAsync(HttpRequestMessage request, CancellationToken token)
     {
         var parts = request.RequestUri!.AbsolutePath.Split('/');
         if (request.Method != HttpMethod.Put || parts is not [.., "rooms", var room, "state", var type, ""])
-            return MatrixTestContext.Json("{}");
+            return await DefaultSendAsync(request, token);
         var content = JsonSerializer.Deserialize<JsonElement>(await request.Content!.ReadAsStringAsync(token));
         var id = $"$state{Context.Requests.Count}";
         var state = new { type, state_key = "", event_id = id, sender = CurrentUser.UserId, origin_server_ts = 1, content };
@@ -27,6 +47,72 @@ internal class TestChatSession : IChatSession
         await Context.Process(JsonSerializer.Serialize(new { next_batch = id, rooms = new { join = joined } }));
         return MatrixTestContext.Json(JsonSerializer.Serialize(new { event_id = id }));
     }
+
+    internal static Dictionary<string, object?> RoomEvent(string eventId, string sender, string body, DateTimeOffset timestamp,
+        string? threadRootId = null, string? replyToEventId = null, bool isDeleted = false,
+        ChatMessageKind kind = ChatMessageKind.Text, ChatServerNotice? serverNotice = null)
+    {
+        var ts = timestamp.ToUnixTimeMilliseconds();
+        if (isDeleted)
+        {
+            return new Dictionary<string, object?>
+            {
+                ["type"] = "m.room.message",
+                ["event_id"] = eventId,
+                ["sender"] = sender,
+                ["origin_server_ts"] = ts,
+                ["content"] = new { },
+                ["unsigned"] = new
+                {
+                    redacted_because = new { type = "m.room.redaction", event_id = $"{eventId}-redaction", sender, origin_server_ts = ts, content = new { } },
+                },
+            };
+        }
+        var content = new Dictionary<string, object?>
+        {
+            ["msgtype"] = kind == ChatMessageKind.ServerNotice || serverNotice != null ? "m.server_notice" : "m.text",
+            ["body"] = body,
+        };
+        if (serverNotice != null)
+        {
+            if (serverNotice.Type != null)
+                content["server_notice_type"] = serverNotice.Type;
+            if (serverNotice.LimitType != null)
+                content["limit_type"] = serverNotice.LimitType;
+            if (serverNotice.AdminContact != null)
+                content["admin_contact"] = serverNotice.AdminContact;
+        }
+        if (threadRootId != null)
+        {
+            content["m.relates_to"] = new Dictionary<string, object?>
+            {
+                ["rel_type"] = "m.thread",
+                ["event_id"] = threadRootId,
+                ["m.in_reply_to"] = new Dictionary<string, object?> { ["event_id"] = replyToEventId ?? threadRootId },
+            };
+        }
+        else if (replyToEventId != null)
+        {
+            content["m.relates_to"] = new Dictionary<string, object?>
+            {
+                ["m.in_reply_to"] = new Dictionary<string, object?> { ["event_id"] = replyToEventId },
+            };
+        }
+        return new Dictionary<string, object?>
+        {
+            ["type"] = "m.room.message",
+            ["event_id"] = eventId,
+            ["sender"] = sender,
+            ["origin_server_ts"] = ts,
+            ["content"] = content,
+        };
+    }
+
+    internal static Dictionary<string, string> ParseQuery(Uri uri)
+        => uri.Query.TrimStart('?')
+            .Split('&', StringSplitOptions.RemoveEmptyEntries)
+            .Select(pair => pair.Split('=', 2))
+            .ToDictionary(parts => Uri.UnescapeDataString(parts[0]), parts => parts.Length > 1 ? Uri.UnescapeDataString(parts[1]) : "");
 
     public virtual ChatUser CurrentUser { get; protected set; } = new("@me:example.org", "Me");
     public virtual ChatPresence? CurrentUserPresence => null;
@@ -51,17 +137,6 @@ internal class TestChatSession : IChatSession
         CancellationToken cancellationToken) => Task.CompletedTask;
     public virtual Task DeleteMessageAsync(string roomId, string eventId, CancellationToken cancellationToken) => Task.CompletedTask;
 
-    public virtual Task<HistoryPage> LoadHistoryAsync(string roomId, string? beforeEventId, int limit, CancellationToken cancellationToken)
-        => Task.FromResult(new HistoryPage([], HasMore: false));
-    public virtual Task<IReadOnlyList<ChatMessage>> LoadMessagesAroundAsync(string roomId, string eventId, int limit, CancellationToken cancellationToken)
-        => Task.FromResult<IReadOnlyList<ChatMessage>>([]);
-    public virtual Task<HistoryPage> LoadNewerHistoryAsync(string roomId, string afterEventId, int limit, CancellationToken cancellationToken)
-        => Task.FromResult(new HistoryPage([], HasMore: false));
-    public virtual Task<ChatSearchPage> SearchMessagesAsync(string roomId, string searchTerm, CancellationToken cancellationToken)
-        => Task.FromResult(new ChatSearchPage([], [], 0, null));
-    public virtual Task<ChatMessage?> GetMessageAsync(string roomId, string eventId, CancellationToken cancellationToken)
-        => Task.FromResult<ChatMessage?>(null);
-    public virtual ChatMessage? GetLatestMessage(string roomId) => null;
     public virtual Task<IReadOnlyList<ChatReaction>?> GetReactionsAsync(string roomId, string eventId, CancellationToken cancellationToken)
         => Task.FromResult<IReadOnlyList<ChatReaction>?>(null);
     public virtual Task<string?> GetFirstUnreadEventIdAsync(string roomId, CancellationToken cancellationToken)
@@ -72,8 +147,6 @@ internal class TestChatSession : IChatSession
     public virtual Task RenameDeviceAsync(string deviceId, string name, CancellationToken cancellationToken) => Task.CompletedTask;
     public virtual Task SignOutDeviceAsync(string deviceId, string password, CancellationToken cancellationToken) => Task.CompletedTask;
     public virtual Task MarkAsReadUpToAsync(string roomId, string eventId, CancellationToken cancellationToken) => Task.CompletedTask;
-    public virtual Task<ChatThreadsPage> GetThreadsAsync(string roomId, bool participatedOnly, int limit, CancellationToken cancellationToken)
-        => Task.FromResult(new ChatThreadsPage([], HasMore: false, NextPage: null));
     public virtual Task MarkThreadAsReadAsync(string roomId, string threadRootId, CancellationToken cancellationToken) => Task.CompletedTask;
     public virtual Task SetTypingAsync(string roomId, bool isTyping, CancellationToken cancellationToken) => Task.CompletedTask;
 
