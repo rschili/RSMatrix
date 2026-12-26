@@ -134,8 +134,7 @@ public class MentionTests
     private static ChatViewModel Chat(MentionSession session)
     {
         var chat = new ChatViewModel(session, _ => { });
-        chat.Receive(Room,
-            new ChatMessage(Room.RoomId, "$hi", Sikk, Noon, Models.MessageKind.Text, "Hi", PlainTextParser.Parse("Hi")));
+        chat.Receive(Room, chat.Message(Room, "$hi", Sikk, "Hi", Noon));
         return chat;
     }
 

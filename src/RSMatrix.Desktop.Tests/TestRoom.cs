@@ -2,6 +2,7 @@ using System.Text.Json;
 using RSMatrix.Desktop.Chat;
 using RSMatrix.Desktop.ViewModels;
 using RSMatrix.Models;
+using RSMatrix.Tests;
 
 namespace RSMatrix.Desktop.Tests;
 
@@ -121,17 +122,60 @@ internal sealed record TestRoom(string RoomId, string Name, bool IsEncrypted = f
 
 internal static class TestRoomExtensions
 {
-    public static void Join(this ChatViewModel chat, TestRoom room, ChatMessage? latest = null)
-        => chat.Apply(new RoomJoined(room.Apply(chat), latest == null ? null : latest with { RoomId = room.RoomId }));
+    public static void Join(this ChatViewModel chat, TestRoom room, Message? latest = null)
+        => chat.Apply(new RoomJoined(room.Apply(chat), latest));
 
     public static void UpdateRoom(this ChatViewModel chat, TestRoom room)
         => chat.Apply(new RoomUpdated(room.Apply(chat)));
 
-    public static void Receive(this ChatViewModel chat, TestRoom room, ChatMessage message)
+    public static void Receive(this ChatViewModel chat, TestRoom room, Message message)
     {
         if (!chat.Rooms.Any(r => r.RoomId == room.RoomId))
             chat.Join(room);
-        chat.Apply(new MessageReceived(message with { RoomId = room.RoomId }));
+        chat.Apply(new MessageReceived(message));
+    }
+
+    public static Message Message(this ChatViewModel chat, TestRoom room, string eventId, ChatUser sender, string body,
+        DateTimeOffset? timestamp = null, MessageKind kind = MessageKind.Text, string? html = null,
+        MessageEncryptionSource encryptionSource = MessageEncryptionSource.Unencrypted,
+        string? threadRootId = null, string? replyToEventId = null, string? transactionId = null,
+        bool isEdited = false, bool isDeleted = false, bool mentionsMe = false, Attachment? attachment = null)
+    {
+        var session = (TestChatSession)chat.Session;
+        return session.Context.BuildMessage(room.RoomId, eventId, sender, body, timestamp, kind, html, encryptionSource,
+            threadRootId, replyToEventId, transactionId, isEdited, isDeleted,
+            mentions: mentionsMe ? [session.CurrentUser] : null, attachment: attachment);
+    }
+
+    internal static Message BuildMessage(this MatrixTestContext context, string roomId, string eventId, ChatUser sender, string body,
+        DateTimeOffset? timestamp = null, MessageKind kind = MessageKind.Text, string? html = null,
+        MessageEncryptionSource encryptionSource = MessageEncryptionSource.Unencrypted,
+        string? threadRootId = null, string? replyToEventId = null, string? transactionId = null,
+        bool isEdited = false, bool isDeleted = false, IReadOnlyList<ChatUser>? mentions = null,
+        IReadOnlyList<Reaction>? reactions = null, Attachment? attachment = null)
+    {
+        var room = context.Room(roomId);
+        var roomSender = ToRoomUser(room, sender);
+        var mentioned = mentions?.Select(u => ToRoomUser(room, u)).ToList() ?? [];
+        var content = isDeleted ? MessageContent.Deleted : new MessageContent(kind, body, html, mentioned, attachment);
+        var edit = isEdited ? new MessageEdit("$edit", timestamp ?? DateTimeOffset.UnixEpoch, content, encryptionSource) : null;
+        var reactionEvents = reactions?
+            .SelectMany((r, ri) => r.Users.Select((u, ui) => new ReactionEvent($"$r{ri}-{ui}", r.Key, u)))
+            .ToList();
+        return new Message(eventId, room, roomSender, timestamp ?? DateTimeOffset.UnixEpoch,
+            isOwn: roomSender.User.UserId == context.Client.CurrentUser.UserId,
+            encryptionSource, replyToEventId, threadRootId, content, edit, reactionEvents,
+            isDeleted: isDeleted, transactionId: transactionId);
+    }
+
+    internal static RoomUser ToRoomUser(Room room, ChatUser user)
+    {
+        var sdkUser = room.Client.GetOrAddUser(UserId.Parse(user.UserId));
+        var roomUser = room.Client.GetOrAddUser(sdkUser, room);
+        roomUser.RoomName = user.DisplayName;
+        if (user.AvatarUrl != null)
+            roomUser.AvatarUrl = user.AvatarUrl;
+        return roomUser;
     }
 
     public static ChatSpaceInfo Space(this ChatViewModel chat, string id, string name, IReadOnlyList<string> rooms,

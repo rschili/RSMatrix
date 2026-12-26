@@ -16,7 +16,7 @@ public sealed partial class RoomViewModel : ConversationViewModel
     private Message? _oldestLoadedMessage;
     private Message? _newestLoadedMessage;
     // Thread replies loaded while the timeline ends before the newest message. They go to their threads once it reaches it.
-    private readonly List<ChatMessage> _threadRepliesWhileAway = [];
+    private readonly List<Message> _threadRepliesWhileAway = [];
     // Messages not sent yet, set aside while the timeline shows messages far back.
     private readonly List<MessageViewModel> _unsentWhileAway = [];
     private int _jumpRequest;
@@ -658,28 +658,31 @@ public sealed partial class RoomViewModel : ConversationViewModel
                 _ = LoadThreadRootAsync(thread);
         }
         if (thread.Root == null && loadedRoot != null)
-            thread.Root = CreateMessageViewModel(ChatMessage.From(loadedRoot, Chat.CurrentUser.UserId));
+            thread.Root = CreateMessageViewModel(loadedRoot);
         return thread;
     }
 
     /// <summary>Shows an edit or deletion wherever the message appears.</summary>
-    internal void ApplyMessageUpdate(ChatMessage message)
+    internal void ApplyMessageUpdate(Message message)
+        => ApplyMessageUpdate(message.Id, message.ThreadRoot?.Id, DisplayedMessageContent.From(message), fromServer: true);
+
+    internal void ApplyMessageUpdate(string eventId, string? threadRootId, DisplayedMessageContent content, bool fromServer = true)
     {
-        var timeline = message.ThreadRootId is { } rootId && _threadsByRootId.TryGetValue(rootId, out var threadForReply)
+        var timeline = threadRootId is { } rootId && _threadsByRootId.TryGetValue(rootId, out var threadForReply)
             ? threadForReply.Timeline : Timeline;
-        timeline.ApplyUpdate(message, Chat.MessageFilters);
-        if (_threadsByRootId.TryGetValue(message.EventId, out var thread) && thread.Root is { } root)
+        timeline.ApplyUpdate(eventId, content, Chat.MessageFilters, fromServer);
+        if (_threadsByRootId.TryGetValue(eventId, out var thread) && thread.Root is { } root)
         {
             // A thread root loaded on its own isn't in the room's messages.
-            if (root != Timeline.Messages.Find(message.EventId))
+            if (root != Timeline.Messages.Find(eventId))
             {
-                root.ApplyContent(message);
+                root.ApplyContent(content, fromServer);
                 root.ApplyFilter(Chat.MessageFilters);
             }
             thread.RefreshTitle();
         }
-        if (message.EventId == _preview?.EventId)
-            SetPreview(message);
+        if (eventId == _preview?.EventId)
+            SetPreview(_preview.Value with { Kind = content.Kind, Body = content.Body, IsDeleted = content.IsDeleted });
     }
 
     /// <summary>Re-evaluates loaded messages, threads and the room preview against updated message filters.</summary>
@@ -711,12 +714,11 @@ public sealed partial class RoomViewModel : ConversationViewModel
     }
 
     /// <summary>A message outside the loaded history. Null when it can't be loaded; the preview then says so.</summary>
-    private async Task<ChatMessage?> LoadMessageAsync(string eventId)
+    private async Task<Message?> LoadMessageAsync(string eventId)
     {
         try
         {
-            var currentUserId = Chat.CurrentUser.UserId;
-            return await LoadMessageCoreAsync(eventId, currentUserId, Chat.Lifetime);
+            return await MessageDocument.PrepareAsync(Model.GetMessageAsync(eventId, Chat.Lifetime));
         }
         catch (Exception)
         {
@@ -724,14 +726,9 @@ public sealed partial class RoomViewModel : ConversationViewModel
         }
     }
 
-    private async Task<ChatMessage?> LoadMessageCoreAsync(string eventId, string currentUserId, CancellationToken cancellationToken)
-        => await Model.GetMessageAsync(eventId, cancellationToken).ConfigureAwait(false) is { } message
-            ? ChatMessage.From(message, currentUserId)
-            : null;
-
     /// <summary>Adds a message to the main timeline or its thread. Returns false for duplicates.</summary>
-    internal bool AddReceivedMessage(ChatMessage message)
-        => message.ThreadRootId is { } rootId
+    internal bool AddReceivedMessage(Message message)
+        => message.ThreadRoot?.Id is { } rootId
             ? GetOrCreateThread(rootId).AddLiveMessage(message)
             : AddLiveMessage(message);
 
@@ -753,12 +750,10 @@ public sealed partial class RoomViewModel : ConversationViewModel
             ScrollTo(loaded);
             return;
         }
-        var currentUserId = Chat.CurrentUser.UserId;
-        IReadOnlyList<Message> raw;
-        List<ChatMessage> messages;
+        IReadOnlyList<Message> messages;
         try
         {
-            (raw, messages) = await LoadMessagesAroundAsync(eventId, currentUserId, Chat.Lifetime);
+            messages = await MessageDocument.PrepareAsync(Model.GetMessagesAroundAsync(eventId, HistoryPageSize, Chat.Lifetime));
         }
         catch (OperationCanceledException)
         {
@@ -780,13 +775,13 @@ public sealed partial class RoomViewModel : ConversationViewModel
         HistoryError = null;
         HasMoreHistory = true;
         HasNewerMessages = true;
-        _oldestLoadedMessage = raw.FirstOrDefault();
-        _newestLoadedMessage = raw.LastOrDefault();
-        var mainViewModels = messages.Where(m => m.ThreadRootId == null).Select(CreateMessageViewModel).ToList();
+        _oldestLoadedMessage = messages.FirstOrDefault();
+        _newestLoadedMessage = messages.LastOrDefault();
+        var mainViewModels = messages.Where(m => m.ThreadRoot == null).Select(CreateMessageViewModel).ToList();
         Timeline.Prepend(mainViewModels);
         foreach (var message in mainViewModels)
             OnMessageShown(message);
-        _threadRepliesWhileAway.AddRange(messages.Where(m => m.ThreadRootId != null));
+        _threadRepliesWhileAway.AddRange(messages.Where(m => m.ThreadRoot != null));
         if (Timeline.Messages.Find(eventId) is { } target)
             ScrollTo(target);
     }
@@ -823,28 +818,26 @@ public sealed partial class RoomViewModel : ConversationViewModel
     protected override async Task LoadOlderAsync(CancellationToken cancellationToken)
     {
         // Pages can come back without text messages for the main timeline, so keep going until something new shows up.
-        var currentUserId = Chat.CurrentUser.UserId;
         var added = 0;
         while (added == 0 && HasMoreHistory)
         {
             var reloadCount = _reloadCount;
-            var (raw, messages) = await LoadOlderPageAsync(_oldestLoadedMessage, currentUserId, cancellationToken);
+            var messages = await MessageDocument.PrepareAsync(Model.GetMessagesAsync(HistoryPageSize, _oldestLoadedMessage, cancellationToken));
             // The messages were reloaded meanwhile, so the page may not fit to them. Load the newest page instead.
             if (reloadCount != _reloadCount)
                 continue;
-            if (raw.Count > 0)
-                _oldestLoadedMessage = raw[0];
-            HasMoreHistory = raw.Count == HistoryPageSize;
+            if (messages.Count > 0)
+                _oldestLoadedMessage = messages[0];
+            HasMoreHistory = messages.Count == HistoryPageSize;
 
-            var mainMessages = messages.Where(m => m.ThreadRootId == null).ToList();
-            var mainViewModels = mainMessages.Select(CreateMessageViewModel).ToList();
+            var mainViewModels = messages.Where(m => m.ThreadRoot == null).Select(CreateMessageViewModel).ToList();
             added = Timeline.Prepend(mainViewModels);
             foreach (var message in mainViewModels)
                 OnMessageShown(message);
-            if (mainMessages.Count > 0)
-                OnMessageAdded(mainMessages[^1]);
+            if (mainViewModels.Count > 0)
+                OnMessageAdded(mainViewModels[^1]);
 
-            var threadReplies = messages.Where(m => m.ThreadRootId != null).ToList();
+            var threadReplies = messages.Where(m => m.ThreadRoot != null).ToList();
             if (HasNewerMessages)
                 _threadRepliesWhileAway.InsertRange(0, threadReplies);
             else
@@ -858,31 +851,29 @@ public sealed partial class RoomViewModel : ConversationViewModel
 
     protected override async Task LoadNewerAsync(CancellationToken cancellationToken)
     {
-        var currentUserId = Chat.CurrentUser.UserId;
         var newestChecks = 0;
         while (HasNewerMessages && _newestLoadedMessage is { } after)
         {
             var reloadCount = _reloadCount;
-            var (raw, messages) = await LoadNewerPageAsync(after, currentUserId, cancellationToken);
+            var messages = await MessageDocument.PrepareAsync(Model.GetNewerMessagesAsync(HistoryPageSize, after, cancellationToken));
             if (reloadCount != _reloadCount)
                 return;
-            if (raw.Count > 0)
-                _newestLoadedMessage = raw[^1];
-            var hasMore = raw.Count == HistoryPageSize;
+            if (messages.Count > 0)
+                _newestLoadedMessage = messages[^1];
+            var hasMore = messages.Count == HistoryPageSize;
 
             var added = 0;
-            var mainMessages = messages.Where(m => m.ThreadRootId == null).ToList();
-            foreach (var message in mainMessages)
+            var mainViewModels = messages.Where(m => m.ThreadRoot == null).Select(CreateMessageViewModel).ToList();
+            foreach (var viewModel in mainViewModels)
             {
-                var viewModel = CreateMessageViewModel(message);
                 if (!Timeline.Append(viewModel))
                     continue;
                 added++;
                 OnMessageShown(viewModel);
             }
-            if (mainMessages.Count > 0)
-                OnMessageAdded(mainMessages[^1]);
-            _threadRepliesWhileAway.AddRange(messages.Where(m => m.ThreadRootId != null));
+            if (mainViewModels.Count > 0)
+                OnMessageAdded(mainViewModels[^1]);
+            _threadRepliesWhileAway.AddRange(messages.Where(m => m.ThreadRoot != null));
 
             // Live messages that came while the page loaded weren't added, so make sure the newest one is here.
             if (!hasMore && (IsNewestLoaded() || ++newestChecks >= MaxNewestChecks))
@@ -896,30 +887,9 @@ public sealed partial class RoomViewModel : ConversationViewModel
         Chat.RefreshSidebar();
     }
 
-    private async Task<(IReadOnlyList<Message> Raw, List<ChatMessage> Converted)> LoadMessagesAroundAsync(
-        string eventId, string currentUserId, CancellationToken cancellationToken)
-    {
-        var messages = await Model.GetMessagesAroundAsync(eventId, HistoryPageSize, cancellationToken).ConfigureAwait(false);
-        return (messages, messages.Select(m => ChatMessage.From(m, currentUserId)).ToList());
-    }
-
-    private async Task<(IReadOnlyList<Message> Raw, List<ChatMessage> Converted)> LoadOlderPageAsync(
-        Message? before, string currentUserId, CancellationToken cancellationToken)
-    {
-        var messages = await Model.GetMessagesAsync(HistoryPageSize, before, cancellationToken).ConfigureAwait(false);
-        return (messages, messages.Select(m => ChatMessage.From(m, currentUserId)).ToList());
-    }
-
-    private async Task<(IReadOnlyList<Message> Raw, List<ChatMessage> Converted)> LoadNewerPageAsync(
-        Message after, string currentUserId, CancellationToken cancellationToken)
-    {
-        var messages = await Model.GetNewerMessagesAsync(HistoryPageSize, after, cancellationToken).ConfigureAwait(false);
-        return (messages, messages.Select(m => ChatMessage.From(m, currentUserId)).ToList());
-    }
-
     private bool IsNewestLoaded()
         => Model.LatestMessage is not { IsDeleted: false } latest || Timeline.Messages.Contains(latest.Id)
-            || _threadRepliesWhileAway.Any(m => m.EventId == latest.Id);
+            || _threadRepliesWhileAway.Any(m => m.Id == latest.Id);
 
     /// <summary>The loaded messages reach the newest one again; live messages show from now on.</summary>
     private void ReachNewest()
@@ -930,9 +900,9 @@ public sealed partial class RoomViewModel : ConversationViewModel
         AppendUnsentWhileAway();
     }
 
-    private void AddOlderThreadReplies(IEnumerable<ChatMessage> replies)
+    private void AddOlderThreadReplies(IEnumerable<Message> replies)
     {
-        foreach (var threadMessages in replies.GroupBy(m => m.ThreadRootId!))
+        foreach (var threadMessages in replies.GroupBy(m => m.ThreadRoot!.Id))
             GetOrCreateThread(threadMessages.Key).AddOlderMessages(threadMessages.ToList());
     }
 
@@ -944,18 +914,26 @@ public sealed partial class RoomViewModel : ConversationViewModel
         _unsentWhileAway.Clear();
     }
 
+    internal override void ConfirmSent(MessageViewModel pending, string eventId)
+    {
+        var wasUnsent = !pending.IsSent;
+        base.ConfirmSent(pending, eventId);
+        if (wasUnsent && _preview is { EventId: "" } preview && pending == Timeline.LastMessage)
+            _preview = preview with { EventId = eventId };
+    }
+
     internal override void RemovePending(MessageViewModel pending)
     {
         base.RemovePending(pending);
         _unsentWhileAway.Remove(pending);
     }
 
-    protected override void OnMessageAdded(ChatMessage message)
+    protected override void OnMessageAdded(MessageViewModel message)
     {
         if (message.Timestamp < LastActivity)
             return;
         LastActivity = message.Timestamp;
-        SetPreview(message);
+        SetPreview(new Preview(message.EventId, message.Sender, message.Kind, message.Body, message.IsDeleted));
     }
 
     /// <summary>Shows the newest message the session holds, after ignoring someone or no longer ignoring them.</summary>
@@ -967,9 +945,6 @@ public sealed partial class RoomViewModel : ConversationViewModel
     }
 
     private readonly record struct Preview(string EventId, ChatUser Sender, MessageKind Kind, string Body, bool IsDeleted);
-
-    private void SetPreview(ChatMessage message)
-        => SetPreview(new Preview(message.EventId, message.Sender, message.Kind, message.Body, message.IsDeleted));
 
     private void SetPreview(Preview message)
     {

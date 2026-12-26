@@ -307,10 +307,8 @@ public class SpaceAndThreadTests
         var session = new SpaceThreadSession();
         await using var chat = new ChatViewModel(session, _ => { });
         var roomInfo = new TestRoom("!room:example.org", "General");
-        var mainMsg = new ChatMessage("!room:example.org", "$main", Bob, DateTimeOffset.UtcNow, Models.MessageKind.Text,
-            "Main", PlainTextParser.Parse("Main"));
-        var threadReply = new ChatMessage("!room:example.org", "$reply", Bob, DateTimeOffset.UtcNow, Models.MessageKind.Text,
-            "Reply", PlainTextParser.Parse("Reply"), ThreadRootId: "$main");
+        var mainMsg = chat.Message(roomInfo, "$main", Bob, "Main", DateTimeOffset.UtcNow);
+        var threadReply = chat.Message(roomInfo, "$reply", Bob, "Reply", DateTimeOffset.UtcNow, threadRootId: "$main");
 
         chat.Join(roomInfo);
         chat.Receive(roomInfo, mainMsg);

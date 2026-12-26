@@ -103,8 +103,8 @@ internal class TestChatSession : IChatSession
         CancellationToken cancellationToken) => Task.CompletedTask;
     public virtual Task DeleteMessageAsync(string roomId, string eventId, CancellationToken cancellationToken) => Task.CompletedTask;
 
-    public virtual Task<IReadOnlyList<ChatReaction>?> GetReactionsAsync(string roomId, string eventId, CancellationToken cancellationToken)
-        => Task.FromResult<IReadOnlyList<ChatReaction>?>(null);
+    public virtual Task<IReadOnlyList<Reaction>?> GetReactionsAsync(string roomId, string eventId, CancellationToken cancellationToken)
+        => Task.FromResult<IReadOnlyList<Reaction>?>(null);
     public virtual Task<string?> GetFirstUnreadEventIdAsync(string roomId, CancellationToken cancellationToken)
         => Task.FromResult<string?>(null);
     public virtual Task MarkAsReadAsync(string roomId, CancellationToken cancellationToken) => Task.CompletedTask;

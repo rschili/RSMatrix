@@ -3,6 +3,7 @@ using RSMatrix.Desktop.Chat;
 using RSMatrix.Desktop.Content;
 using RSMatrix.Desktop.Storage;
 using RSMatrix.Desktop.ViewModels;
+using RSMatrix.Models;
 using SkiaSharp;
 
 namespace RSMatrix.Desktop.Tests;
@@ -53,17 +54,19 @@ public class MediaLoaderTests
     {
         var session = new MediaSession();
         await using var chat = new ChatViewModel(session, _ => { });
-        chat.Receive(Room, new ChatMessage(Room.RoomId, "$alice", new ChatUser("@alice:example.org", "Alice"),
-            DateTimeOffset.Now, Models.MessageKind.Text, "Hi", PlainTextParser.Parse("Hi")));
+        chat.Receive(Room, chat.Message(Room, "$alice", new ChatUser("@alice:example.org", "Alice"), "Hi", DateTimeOffset.Now));
         var room = chat.Rooms.Single();
         var sending = room.SendFileAsync(new OutgoingFile("cat.png", "image/png", 3, () => new MemoryStream([1, 2, 3]),
             new OutgoingImage(10, 10, null)));
         var sent = room.Timeline.Items.OfType<MessageViewModel>().Last();
         var localUri = ((ImageBlock)sent.Content.Blocks.Single()).Image.MxcUri;
         await chat.Media.LoadImageAsync(new MediaReference(localUri));
-        var echo = new ChatMessage(Room.RoomId, "$cat", session.CurrentUser, DateTimeOffset.Now, Models.MessageKind.Image, "",
-            new MessageDocument([new ImageBlock(new MediaReference(ServerUri, "cat.png", 10, 10))]),
-            TransactionId: sent.TransactionId);
+        var attachment = Attachment.FromContent(session.Context.Client, MessageKind.Image, new MessageBodyContent
+        {
+            MsgType = "m.image", Body = "cat.png", Url = ServerUri, Info = new MediaInfoContent { Width = 10, Height = 10 },
+        });
+        var echo = chat.Message(Room, "$cat", session.CurrentUser, "", DateTimeOffset.Now, Models.MessageKind.Image,
+            transactionId: sent.TransactionId, attachment: attachment);
 
         if (echoBeforeTheSendReturns)
             chat.Receive(Room, echo);
@@ -72,10 +75,11 @@ public class MediaLoaderTests
         if (!echoBeforeTheSendReturns)
             chat.Receive(Room, echo);
 
-        await Assert.That(((ImageBlock)sent.Content.Blocks.Single()).Image.MxcUri).IsEqualTo(ServerUri);
+        var serverMedia = ((ImageBlock)sent.Content.Blocks.Single()).Image;
+        await Assert.That(serverMedia.MxcUri).IsEqualTo(ServerUri);
         await Assert.That(room.Timeline.MessageCount).IsEqualTo(2);
         // The picture moved to the server's URI and isn't downloaded again; the local file is gone.
-        await chat.Media.LoadImageAsync(new MediaReference(ServerUri));
+        await chat.Media.LoadImageAsync(serverMedia);
         await Assert.That(session.Thumbnails).IsEqualTo(0);
         await Assert.That(chat.Media.HandOverLocalFile(localUri, "mxc://example.org/other")).IsFalse();
     }

@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using RSMatrix.Models;
 
 namespace RSMatrix.Desktop.Content;
@@ -8,6 +9,8 @@ namespace RSMatrix.Desktop.Content;
 /// </summary>
 public sealed record MessageDocument(IReadOnlyList<MessageBlock> Blocks)
 {
+    private static readonly ConditionalWeakTable<Message, MessageDocument> Cache = new();
+
     public static MessageDocument Empty { get; } = new([]);
 
     // Without usable media, the sender's fallback text takes the place of the image or video.
@@ -18,7 +21,35 @@ public sealed record MessageDocument(IReadOnlyList<MessageBlock> Blocks)
         => message.Body.Length == 0 && message.Kind is MessageKind.File or MessageKind.Audio or MessageKind.Video
             ? message.Attachment?.FileName ?? "" : message.Body;
 
-    internal static MessageDocument From(Message message)
+    internal static MessageDocument From(Message message) => Cache.GetValue(message, Build);
+
+    internal static void Prepare(Message message) => _ = From(message);
+
+    internal static async Task<Message?> PrepareAsync(Task<Message?> loading)
+    {
+        var message = await loading.ConfigureAwait(false);
+        if (message != null)
+            await RunOffUiThreadAsync(() => Prepare(message)).ConfigureAwait(false);
+        return message;
+    }
+
+    internal static async Task<IReadOnlyList<Message>> PrepareAsync(Task<IReadOnlyList<Message>> loading)
+    {
+        var messages = await loading.ConfigureAwait(false);
+        if (messages.Count > 0)
+            await RunOffUiThreadAsync(() => { foreach (var message in messages) Prepare(message); }).ConfigureAwait(false);
+        return messages;
+    }
+
+    private static Task RunOffUiThreadAsync(Action work)
+    {
+        if (SynchronizationContext.Current != null)
+            return Task.Run(work);
+        work();
+        return Task.CompletedTask;
+    }
+
+    private static MessageDocument Build(Message message)
     {
         if (message.IsDeleted)
             return Empty;

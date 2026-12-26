@@ -33,6 +33,15 @@ public sealed class DaySeparatorViewModel(DateOnly date, DateOnly today) : Timel
 /// <summary>The red "New" line above the first message the user hadn't read when they came to the room.</summary>
 public sealed class UnreadLineViewModel : TimelineItemViewModel;
 
+/// <summary>Displayed content of a message, used to apply edits, deletions and rollbacks without a synthetic SDK message.</summary>
+internal sealed record DisplayedMessageContent(MessageKind Kind, string Body, MessageDocument Content,
+    MessageEncryptionSource EncryptionSource, bool IsEdited = false, bool IsDeleted = false)
+{
+    public static DisplayedMessageContent From(Message message)
+        => new(MessageDocument.DisplayKind(message), MessageDocument.DisplayBody(message), MessageDocument.From(message),
+            message.EncryptionSource, message.EditedAt != null, message.IsDeleted);
+}
+
 public sealed partial class MessageViewModel : TimelineItemViewModel
 {
     private const int MaxReaderAvatars = 3;
@@ -40,22 +49,32 @@ public sealed partial class MessageViewModel : TimelineItemViewModel
     private readonly Func<MessageViewModel, string, Task>? _toggleReaction;
 
     /// <param name="toggleReaction">Adds or takes back the current user's reaction with the given key.</param>
-    public MessageViewModel(ChatMessage message, string currentUserId, Func<MessageViewModel, string, Task>? toggleReaction = null,
+    public MessageViewModel(Message message, string currentUserId, Func<MessageViewModel, string, Task>? toggleReaction = null,
         MessageFilterSettings? filters = null, ChatUserEncryption? senderEncryption = null)
+        : this(ChatUser.From(message.Sender), message.Timestamp, DisplayedMessageContent.From(message),
+            message.ThreadRoot?.Id, message.ReplyTo?.Id, message.TransactionId, toggleReaction, senderEncryption,
+            message.Id, message.IsOwn, fromServer: true, filters)
+    {
+        SetReactions(message.Reactions, currentUserId);
+    }
+
+    internal MessageViewModel(ChatUser sender, DateTimeOffset timestamp, DisplayedMessageContent content,
+        string? threadRootId = null, string? replyToEventId = null, string? transactionId = null,
+        Func<MessageViewModel, string, Task>? toggleReaction = null, ChatUserEncryption? senderEncryption = null,
+        string eventId = "", bool isOwn = true, bool fromServer = false, MessageFilterSettings? filters = null)
     {
         _toggleReaction = toggleReaction;
-        EventId = message.EventId;
-        Sender = message.Sender;
+        EventId = eventId;
+        Sender = sender;
         SenderEncryption = senderEncryption;
-        Timestamp = message.Timestamp;
-        IsOwn = message.Sender.UserId == currentUserId;
-        ApplyContent(message);
+        Timestamp = timestamp;
+        IsOwn = isOwn;
+        ApplyContent(content, fromServer);
         if (filters != null)
             ApplyFilter(filters);
-        ThreadRootId = message.ThreadRootId;
-        ReplyToEventId = message.ReplyToEventId;
-        TransactionId = message.TransactionId;
-        SetReactions(message.Reactions ?? [], currentUserId);
+        ThreadRootId = threadRootId;
+        ReplyToEventId = replyToEventId;
+        TransactionId = transactionId;
     }
 
     [ObservableProperty]
@@ -63,7 +82,7 @@ public sealed partial class MessageViewModel : TimelineItemViewModel
         nameof(IsSenderSevereEncryptionWarning), nameof(SenderEncryptionWarningToolTip))]
     public partial ChatUserEncryption? SenderEncryption { get; set; }
 
-    public bool ShowSenderEncryptionWarning => Message.EncryptionSource != MessageEncryptionSource.Unencrypted && SenderEncryption?.Notice != null;
+    public bool ShowSenderEncryptionWarning => EncryptionSource != MessageEncryptionSource.Unencrypted && SenderEncryption?.Notice != null;
 
     public bool IsSenderSevereEncryptionWarning => SenderEncryption?.Notice?.Kind == ChatUserEncryptionNoticeKind.VerifiedIdentityChanged;
 
@@ -99,9 +118,11 @@ public sealed partial class MessageViewModel : TimelineItemViewModel
     [NotifyCanExecuteChangedFor(nameof(ToggleReactionCommand))]
     public partial bool IsDeleted { get; private set; }
 
-    public bool IsSentInPlaintext => IsSent && !IsDeleted && Message.EncryptionSource == MessageEncryptionSource.Unencrypted;
+    public MessageEncryptionSource EncryptionSource => Displayed.EncryptionSource;
 
-    public bool ShowBackupInfo => IsSent && !IsDeleted && Message.EncryptionSource == MessageEncryptionSource.KeyBackup;
+    public bool IsSentInPlaintext => IsSent && !IsDeleted && EncryptionSource == MessageEncryptionSource.Unencrypted;
+
+    public bool ShowBackupInfo => IsSent && !IsDeleted && EncryptionSource == MessageEncryptionSource.KeyBackup;
 
     public string? ThreadRootId { get; }
 
@@ -114,8 +135,14 @@ public sealed partial class MessageViewModel : TimelineItemViewModel
     /// <summary>The current user can change the text: an own text message, sent and not deleted. Captions of files, videos and stickers can't be edited.</summary>
     public bool CanEdit => IsOwn && IsSent && !IsDeleted && Kind is MessageKind.Text or MessageKind.Notice or MessageKind.Emote or MessageKind.Unknown;
 
-    /// <summary>The message as last shown, to build an edited or deleted version from.</summary>
-    internal ChatMessage Message { get; private set; } = null!;
+    /// <summary>The content as last shown, for optimistic edits, deletions and rollbacks.</summary>
+    internal DisplayedMessageContent Displayed { get; private set; } = null!;
+
+    /// <summary>Bumped on every content change so a failed optimistic edit won't overwrite a newer update.</summary>
+    internal int ContentVersion { get; private set; }
+
+    /// <summary>True once content from the server (initial delivery, edit, deletion or media echo) has been applied.</summary>
+    internal bool HasServerContent { get; private set; }
 
     public bool IsNotice => Kind is MessageKind.Notice or MessageKind.ServerNotice;
 
@@ -264,23 +291,38 @@ public sealed partial class MessageViewModel : TimelineItemViewModel
     private bool CanToggleReaction() => _toggleReaction != null && IsSent && !IsDeleted && !IsCollapsedByFilter;
 
     /// <summary>Shows the message's text after an edit or deletion.</summary>
-    internal void ApplyContent(ChatMessage message)
+    internal void ApplyContent(DisplayedMessageContent content, bool fromServer = true)
     {
-        var previousSource = Message?.EncryptionSource;
-        Message = message;
-        if (previousSource != null && previousSource != message.EncryptionSource)
+        var previousSource = Displayed?.EncryptionSource;
+        Displayed = content;
+        ContentVersion++;
+        if (fromServer)
+            HasServerContent = true;
+        if (previousSource != null && previousSource != content.EncryptionSource)
         {
             OnPropertyChanged(nameof(IsSentInPlaintext));
             OnPropertyChanged(nameof(ShowBackupInfo));
             OnPropertyChanged(nameof(ShowSenderEncryptionWarning));
         }
-        Kind = message.Kind;
-        Body = message.Body;
-        IsEdited = message.IsEdited && !message.IsDeleted;
-        IsDeleted = message.IsDeleted;
-        Content = message.IsDeleted ? new MessageDocument([new ParagraphBlock([new TextInline(DeletedText, InlineStyle.Italic)])])
-            : IsEmote ? message.Content.WithPrefix(new TextInline($"* {message.Sender.DisplayName} ", InlineStyle.Italic))
-            : message.Content;
+        Kind = content.Kind;
+        Body = content.Body;
+        IsEdited = content.IsEdited && !content.IsDeleted;
+        IsDeleted = content.IsDeleted;
+        Content = content.IsDeleted ? new MessageDocument([new ParagraphBlock([new TextInline(DeletedText, InlineStyle.Italic)])])
+            : IsEmote ? content.Content.WithPrefix(new TextInline($"* {Sender.DisplayName} ", InlineStyle.Italic))
+            : content.Content;
+    }
+
+    /// <summary>Updates the encryption indicator when a local message's echo arrives, without touching edited text.</summary>
+    internal bool ApplyEncryptionSource(MessageEncryptionSource source)
+    {
+        if (Displayed.EncryptionSource == source)
+            return false;
+        Displayed = Displayed with { EncryptionSource = source };
+        OnPropertyChanged(nameof(IsSentInPlaintext));
+        OnPropertyChanged(nameof(ShowBackupInfo));
+        OnPropertyChanged(nameof(ShowSenderEncryptionWarning));
+        return true;
     }
 
     /// <summary>The message this one replies to changed its text or visibility.</summary>
@@ -316,11 +358,11 @@ public sealed partial class MessageViewModel : TimelineItemViewModel
             Reactions[index] = new ReactionViewModel(key, senders, currentUserId);
     }
 
-    internal void SetReactions(IReadOnlyList<ChatReaction> reactions, string currentUserId)
+    internal void SetReactions(IReadOnlyList<Reaction> reactions, string currentUserId)
     {
         Reactions.Clear();
         foreach (var reaction in reactions)
-            Reactions.Add(new ReactionViewModel(reaction.Key, reaction.Users, currentUserId));
+            Reactions.Add(new ReactionViewModel(reaction.Key, reaction.Users.Select(ChatUser.From).ToList(), currentUserId));
     }
 
     internal void AddReader(ChatUser user) => ReadBy = [.. ReadBy.Where(u => u.UserId != user.UserId), user];
@@ -448,27 +490,30 @@ public sealed class RoomMessages(string currentUserId)
     internal MessageViewModel? FindLoadedTarget(string eventId) => _loadedTargetsByEventId.GetValueOrDefault(eventId);
 
     /// <summary>Shows an edit or deletion on the message and on replies to it. Returns true if timeline visibility changed.</summary>
-    public bool ApplyUpdate(ChatMessage message, MessageFilterSettings? filters = null)
+    public bool ApplyUpdate(Message message, MessageFilterSettings? filters = null)
+        => ApplyUpdate(message.Id, DisplayedMessageContent.From(message), filters, fromServer: true);
+
+    internal bool ApplyUpdate(string eventId, DisplayedMessageContent content, MessageFilterSettings? filters = null, bool fromServer = true)
     {
         var updated = false;
         var visibilityChanged = false;
-        if (_messagesByEventId.TryGetValue(message.EventId, out var shown))
+        if (_messagesByEventId.TryGetValue(eventId, out var shown))
         {
-            shown.ApplyContent(message);
+            shown.ApplyContent(content, fromServer);
             if (filters != null && shown.ApplyFilter(filters))
                 visibilityChanged = true;
             updated = true;
         }
-        if (_loadedTargetsByEventId.TryGetValue(message.EventId, out var loaded))
+        if (_loadedTargetsByEventId.TryGetValue(eventId, out var loaded))
         {
-            loaded.ApplyContent(message);
+            loaded.ApplyContent(content, fromServer);
             if (filters != null)
                 loaded.ApplyFilter(filters);
             updated = true;
         }
         if (!updated)
             return false;
-        foreach (var reply in _messagesByEventId.Values.Where(m => m.ReplyToEventId == message.EventId))
+        foreach (var reply in _messagesByEventId.Values.Where(m => m.ReplyToEventId == eventId))
             reply.RefreshReplyPreview();
         return visibilityChanged;
     }
@@ -523,7 +568,7 @@ public sealed class RoomMessages(string currentUserId)
             message.RemoveReaction(key, sender.UserId, currentUserId);
     }
 
-    public void SetReactions(string targetEventId, IReadOnlyList<ChatReaction> reactions)
+    public void SetReactions(string targetEventId, IReadOnlyList<Reaction> reactions)
     {
         if (_messagesByEventId.TryGetValue(targetEventId, out var message))
             message.SetReactions(reactions, currentUserId);
@@ -704,26 +749,29 @@ public sealed class RoomTimeline(RoomMessages messages, Func<DateOnly> getToday)
         return registered.Count;
     }
 
-    internal void ApplyUpdate(ChatMessage message, MessageFilterSettings filters)
+    internal void ApplyUpdate(string eventId, DisplayedMessageContent content, MessageFilterSettings filters, bool fromServer = true)
     {
-        var shown = Messages.Find(message.EventId);
+        var shown = Messages.Find(eventId);
         var wasDeleted = shown?.IsDeleted;
-        var previousSource = shown?.Message.EncryptionSource;
-        if (Messages.ApplyUpdate(message, filters))
+        var previousSource = shown?.EncryptionSource;
+        if (Messages.ApplyUpdate(eventId, content, filters, fromServer))
         {
             RebuildItems();
             return;
         }
-        if (shown == null || (shown.IsDeleted == wasDeleted && shown.Message.EncryptionSource == previousSource))
-            return;
+        if (shown != null && (shown.IsDeleted != wasDeleted || shown.EncryptionSource != previousSource))
+            RegroupAround(shown);
+    }
 
+    internal void RegroupAround(MessageViewModel message)
+    {
         // The group header carries the encryption indicator for the messages that follow.
-        var index = Items.IndexOf(shown);
+        var index = Items.IndexOf(message);
         if (index < 0)
             return;
-        shown.IsGroupStart = StartsGroup(FindMessage(index - 1, -1), shown);
+        message.IsGroupStart = StartsGroup(FindMessage(index - 1, -1), message);
         if (FindMessage(index + 1, 1) is { } next)
-            next.IsGroupStart = StartsGroup(shown, next);
+            next.IsGroupStart = StartsGroup(message, next);
     }
 
     /// <summary>Re-evaluates every loaded message against updated filters, rebuilding visible items when needed.</summary>
@@ -855,7 +903,7 @@ public sealed class RoomTimeline(RoomMessages messages, Func<DateOnly> getToday)
            previous.Sender.UserId != message.Sender.UserId ||
            previous.LocalDate != message.LocalDate ||
            message.Timestamp - previous.Timestamp > GroupingWindow ||
-           previous.Message.EncryptionSource != message.Message.EncryptionSource ||
+           previous.EncryptionSource != message.EncryptionSource ||
            previous.IsDeleted && !message.IsDeleted ||
            previous.IsNotice != message.IsNotice ||
            message.IsReply;

@@ -107,11 +107,11 @@ public class NotificationSoundTests
     {
         await using var chat = CreateChat(new TestChatSession());
 
-        chat.Receive(AliceChat, Message(AliceChat, "$1"));
+        chat.Receive(AliceChat, Message(chat, AliceChat, "$1"));
         _now += TimeSpan.FromMilliseconds(900);
-        chat.Receive(AliceChat, Message(AliceChat, "$2"));
+        chat.Receive(AliceChat, Message(chat, AliceChat, "$2"));
         _now += TimeSpan.FromMilliseconds(100);
-        chat.Receive(AliceChat, Message(AliceChat, "$3"));
+        chat.Receive(AliceChat, Message(chat, AliceChat, "$3"));
 
         await Assert.That(_sounds).IsEqualTo(2);
     }
@@ -125,7 +125,7 @@ public class NotificationSoundTests
 
         Receive(chat, AliceChat, "$1");
         chat.Apply(new ConnectionChanged(ConnectionState.Online, null));
-        chat.Receive(AliceChat, Message(AliceChat, "$2") with { Sender = chat.CurrentUser });
+        chat.Receive(AliceChat, chat.Message(AliceChat, "$2", chat.CurrentUser, "hi", _now));
 
         await Assert.That(_sounds).IsEqualTo(0);
     }
@@ -196,14 +196,9 @@ public class NotificationSoundTests
         Models.MessageKind kind = Models.MessageKind.Text, string body = "hi")
     {
         _now += TimeSpan.FromSeconds(1);
-        chat.Receive(room, Message(room, eventId, body) with
-        {
-            MentionsCurrentUser = mentionsMe,
-            ThreadRootId = threadRootId,
-            Kind = kind,
-        });
+        chat.Receive(room, chat.Message(room, eventId, Alice, body, _now, kind, threadRootId: threadRootId, mentionsMe: mentionsMe));
     }
 
-    private ChatMessage Message(TestRoom room, string eventId, string body = "hi")
-        => new(room.RoomId, eventId, Alice, _now, Models.MessageKind.Text, body, PlainTextParser.Parse(body));
+    private Models.Message Message(ChatViewModel chat, TestRoom room, string eventId, string body = "hi")
+        => chat.Message(room, eventId, Alice, body, _now);
 }

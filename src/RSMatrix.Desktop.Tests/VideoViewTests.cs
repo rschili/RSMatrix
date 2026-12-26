@@ -3,6 +3,7 @@ using RSMatrix.Desktop.Chat;
 using RSMatrix.Desktop.Content;
 using RSMatrix.Desktop.Controls;
 using RSMatrix.Desktop.ViewModels;
+using RSMatrix.Models;
 
 namespace RSMatrix.Desktop.Tests;
 
@@ -68,11 +69,13 @@ public class VideoViewTests
         var session = new TestChatSession();
         await using var chat = new ChatViewModel(session, _ => { });
         var roomInfo = new TestRoom("!room:example.org", "Room");
-        var video = new VideoBlock(new MediaReference("mxc://example.org/wildcam"), "wildcam.mp4", 13 * 1024 * 1024, 1920, 1080, TimeSpan.FromSeconds(14), "video/mp4");
-        var message = new ChatMessage(roomInfo.RoomId, "$video1", session.CurrentUser, DateTimeOffset.Now, Models.MessageKind.Video,
-            "wildcam.mp4", new MessageDocument([video]));
-
-        chat.Receive(roomInfo, message);
+        var attachment = Attachment.FromContent(session.Context.Client, MessageKind.Video, new MessageBodyContent
+        {
+            MsgType = "m.video", Body = "wildcam.mp4", Url = "mxc://example.org/wildcam",
+            Info = new MediaInfoContent { MimeType = "video/mp4", Size = 13 * 1024 * 1024, Width = 1920, Height = 1080, Duration = 14_000 },
+        });
+        chat.Receive(roomInfo, chat.Message(roomInfo, "$video1", session.CurrentUser, "wildcam.mp4", DateTimeOffset.Now,
+            Models.MessageKind.Video, attachment: attachment));
 
         var room = chat.Rooms.Single();
         var item = room.Timeline.Items.OfType<MessageViewModel>().Single();

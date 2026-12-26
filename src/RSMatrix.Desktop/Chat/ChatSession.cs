@@ -37,7 +37,7 @@ public interface IChatSession : IAsyncDisposable
     /// <param name="replyToEventId">The message this one replies to, or null.</param>
     /// <param name="threadRootId">The thread to send to, or null for the room's main timeline.</param>
     /// <param name="transactionId">
-    /// Unique per message. The message comes back from the session with it as <see cref="ChatMessage.TransactionId"/>,
+    /// Unique per message. The message comes back from the session with it as <see cref="Message.TransactionId"/>,
     /// possibly before this call returns.
     /// </param>
     Task<string> SendTextAsync(string roomId, string text, IReadOnlyList<TextMention> mentions, string? replyToEventId,
@@ -82,7 +82,7 @@ public interface IChatSession : IAsyncDisposable
     Task MarkThreadAsReadAsync(string roomId, string threadRootId, CancellationToken cancellationToken);
 
     /// <summary>All reactions to a message, or null when the message can't be loaded.</summary>
-    Task<IReadOnlyList<ChatReaction>?> GetReactionsAsync(string roomId, string eventId, CancellationToken cancellationToken);
+    Task<IReadOnlyList<Reaction>?> GetReactionsAsync(string roomId, string eventId, CancellationToken cancellationToken);
 
     /// <summary>Joined and invited members of the room, in no particular order.</summary>
     Task<IReadOnlyList<ChatMember>> GetMembersAsync(string roomId, CancellationToken cancellationToken);
@@ -491,13 +491,6 @@ public enum PresenceState
 public sealed record ChatPresence(PresenceState State, string? StatusMessage = null, DateTimeOffset? LastActiveAt = null,
     bool IsCurrentlyActive = false);
 
-/// <param name="Key">Usually an emoji. A user reacts at most once with the same key.</param>
-public sealed record ChatReaction(string Key, IReadOnlyList<ChatUser> Users)
-{
-    public static ChatReaction From(Reaction reaction)
-        => new(reaction.Key, reaction.Users.Select(ChatUser.From).ToList());
-}
-
 public enum ChatRoomDirectoryKind
 {
     All,
@@ -541,42 +534,6 @@ public sealed record ChatSpaceInfo(Room Space, IReadOnlyList<string> RoomIds, IR
     public string? Topic => Space.Topic;
     public bool IsUpgraded => Space.ReplacementRoomId != null;
     public RoomPermissions Permissions => Space.Permissions;
-}
-
-/// <param name="Body">Plain text, used for previews and copying.</param>
-/// <param name="ThreadRootId">Event ID of the thread's first message when this is a reply in a thread.</param>
-/// <param name="ReplyToEventId">The message this one replies to.</param>
-/// <param name="Reactions">The reactions when the session delivered the message. Later ones come as events.</param>
-/// <param name="IsEdited">The text is from an edit.</param>
-/// <param name="IsDeleted">The sender or a moderator deleted the message; its text and content are empty.</param>
-/// <param name="TransactionId">The ID this client sent the message with; null for messages from elsewhere.</param>
-/// <param name="MentionsCurrentUser">The sender mentioned the current user.</param>
-public sealed record ChatMessage(
-    string RoomId,
-    string EventId,
-    ChatUser Sender,
-    DateTimeOffset Timestamp,
-    MessageKind Kind,
-    string Body,
-    MessageDocument Content,
-    MessageEncryptionSource EncryptionSource = MessageEncryptionSource.Unencrypted,
-    string? ThreadRootId = null,
-    string? ReplyToEventId = null,
-    IReadOnlyList<ChatReaction>? Reactions = null,
-    bool IsEdited = false,
-    bool IsDeleted = false,
-    string? TransactionId = null,
-    bool MentionsCurrentUser = false)
-{
-    public static ChatMessage From(Message message, string currentUserId)
-    {
-        return new ChatMessage(message.Room.RoomId.Full, message.Id, ChatUser.From(message.Sender), message.Timestamp,
-            MessageDocument.DisplayKind(message), MessageDocument.DisplayBody(message), MessageDocument.From(message),
-            message.EncryptionSource, message.ThreadRoot?.Id, message.ReplyTo?.Id,
-            Reactions: message.Reactions.Select(ChatReaction.From).ToList(), IsEdited: message.EditedAt != null,
-            IsDeleted: message.IsDeleted, TransactionId: message.TransactionId,
-            MentionsCurrentUser: message.Mentions.Any(user => user.User.UserId.Full == currentUserId));
-    }
 }
 
 public enum ConnectionState
@@ -631,7 +588,7 @@ public abstract record ChatEvent;
 
 /// <summary>The user is in this room: at the start of the session, or after joining.</summary>
 /// <param name="LatestMessage">The room's newest message, for the room list, or null when the session holds none.</param>
-public sealed record RoomJoined(Room Room, ChatMessage? LatestMessage) : ChatEvent;
+public sealed record RoomJoined(Room Room, Message? LatestMessage) : ChatEvent;
 
 public sealed record RoomUpdated(Room Room, RoomChange? Change = null) : ChatEvent;
 
@@ -655,7 +612,7 @@ public sealed record KnockedRoomsChanged(IReadOnlyList<ChatKnockedRoom> Rooms) :
 /// <summary>Someone asked to join a room where the user can invite and kick members.</summary>
 public sealed record JoinRequestReceived(string RoomId, string RoomName, ChatUser From, string? Reason) : ChatEvent;
 
-public sealed record MessageReceived(ChatMessage Message) : ChatEvent;
+public sealed record MessageReceived(Message Message) : ChatEvent;
 
 /// <summary>
 /// The session missed messages in the room, usually after being offline for a while. The messages that follow come
@@ -665,11 +622,11 @@ public sealed record MessagesSkipped(string RoomId) : ChatEvent;
 
 /// <summary>A message was edited or deleted.</summary>
 /// <param name="Message">The message as it is now, or null when the session doesn't hold it.</param>
-public sealed record MessageUpdated(string RoomId, string EventId, ChatMessage? Message) : ChatEvent;
+public sealed record MessageUpdated(string RoomId, string EventId, Message? Message) : ChatEvent;
 
 /// <summary>The reactions of a message changed.</summary>
 /// <param name="Reactions">All reactions the message has now, or null when the session doesn't hold the message.</param>
-public sealed record ReactionsChanged(string RoomId, string TargetEventId, IReadOnlyList<ChatReaction>? Reactions) : ChatEvent;
+public sealed record ReactionsChanged(string RoomId, string TargetEventId, IReadOnlyList<Reaction>? Reactions) : ChatEvent;
 
 /// <summary>Who is typing in the room right now, without the current user. Replaces the earlier list.</summary>
 public sealed record TypingChanged(string RoomId, IReadOnlyList<ChatUser> Users) : ChatEvent;

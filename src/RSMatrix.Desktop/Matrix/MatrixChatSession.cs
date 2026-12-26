@@ -247,10 +247,10 @@ public sealed class MatrixChatSession : IChatSession
     public Task MarkThreadAsReadAsync(string roomId, string threadRootId, CancellationToken cancellationToken)
         => GetRoom(roomId).MarkThreadAsReadAsync(threadRootId, cancellationToken);
 
-    public async Task<IReadOnlyList<ChatReaction>?> GetReactionsAsync(string roomId, string eventId, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<Reaction>?> GetReactionsAsync(string roomId, string eventId, CancellationToken cancellationToken)
     {
         var message = await GetRoom(roomId).GetMessageAsync(eventId, cancellationToken).ConfigureAwait(false);
-        return message == null ? null : ToChatReactions(await message.GetReactionsAsync(cancellationToken).ConfigureAwait(false));
+        return message == null ? null : await message.GetReactionsAsync(cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<IReadOnlyList<ChatMember>> GetMembersAsync(string roomId, CancellationToken cancellationToken)
@@ -1042,7 +1042,8 @@ public sealed class MatrixChatSession : IChatSession
             case NewMessage { Message: var message } when message.Room.IsJoined && !message.Room.IsReplaced:
                 if (!_rooms.ContainsKey(message.Room.RoomId.Full))
                     AddRoom(message.Room, includeLatestMessage: false);
-                _events.Writer.TryWrite(new MessageReceived(ToChatMessage(message)));
+                MessageDocument.Prepare(message);
+                _events.Writer.TryWrite(new MessageReceived(message));
                 break;
             case Request request:
                 _events.Writer.TryWrite(ToChatEvent(request));
@@ -1081,11 +1082,12 @@ public sealed class MatrixChatSession : IChatSession
                 break;
             case MessageChanged { Change: MessageChange.Reactions } changed:
                 _events.Writer.TryWrite(new ReactionsChanged(changed.Reference.Room.RoomId.Full, changed.Reference.Id,
-                    changed.Message is { } current ? ToChatReactions(current.Reactions) : null));
+                    changed.Message?.Reactions));
                 break;
             case MessageChanged { Change: MessageChange.Edited or MessageChange.Deleted } changed:
-                _events.Writer.TryWrite(new MessageUpdated(changed.Reference.Room.RoomId.Full, changed.Reference.Id,
-                    changed.Message is { } edited ? ToChatMessage(edited) : null));
+                if (changed.Message is { } edited)
+                    MessageDocument.Prepare(edited);
+                _events.Writer.TryWrite(new MessageUpdated(changed.Reference.Room.RoomId.Full, changed.Reference.Id, changed.Message));
                 break;
             case MessageChanged:
                 // Thread summaries come from the thread replies themselves.
@@ -1139,8 +1141,13 @@ public sealed class MatrixChatSession : IChatSession
         }
     }
 
-    private ChatMessage? GetLatestMessage(Room room)
-        => room.LatestMessage is { IsDeleted: false } message ? ToChatMessage(message) : null;
+    private static Message? GetLatestMessage(Room room)
+    {
+        if (room.LatestMessage is not { IsDeleted: false } message)
+            return null;
+        MessageDocument.Prepare(message);
+        return message;
+    }
 
     private void AddRoom(Room room, bool includeLatestMessage = true)
     {
@@ -1181,12 +1188,6 @@ public sealed class MatrixChatSession : IChatSession
 
     private void WriteKnockedRooms()
         => _events.Writer.TryWrite(new Chat.KnockedRoomsChanged(KnockedRooms));
-
-    private ChatMessage ToChatMessage(Message message)
-        => ChatMessage.From(message, _client.CurrentUser.UserId.Full);
-
-    private static List<ChatReaction> ToChatReactions(IReadOnlyList<Reaction> reactions)
-        => reactions.Select(ChatReaction.From).ToList();
 
     private static ChatPresence? ToChatPresence(User user)
         => user.Presence is not { } presence ? null : new ChatPresence(presence switch

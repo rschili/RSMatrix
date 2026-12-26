@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using RSMatrix.Desktop.Chat;
+using RSMatrix.Desktop.Content;
 using RSMatrix.Desktop.Storage;
 using JoinRule = RSMatrix.Models.JoinRule;
 using Models = RSMatrix.Models;
@@ -270,24 +271,26 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     /// Whether a new message from someone else alerts the user (sound and the "*" in the window title). Follows the
     /// account's and room's notification settings, leaving out muted users and filtered messages.
     /// </summary>
-    internal bool ShouldAlert(RoomViewModel room, ChatMessage message)
+    internal bool ShouldAlert(RoomViewModel room, Models.Message message)
     {
         var settings = _session.NotificationSettings;
         if (!settings.Enabled)
             return false;
-        if (IsUserMuted(message.Sender.UserId))
+        var senderId = message.Sender.User.UserId.Full;
+        if (IsUserMuted(senderId))
             return false;
-        if (message.Kind == Models.MessageKind.Notice && !settings.BotMessagesNotify)
+        if (MessageDocument.DisplayKind(message) == Models.MessageKind.Notice && !settings.BotMessagesNotify)
             return false;
-        if (!message.IsDeleted && MessageFilters.Matches(message.Body, message.Sender.UserId))
+        if (!message.IsDeleted && MessageFilters.Matches(MessageDocument.DisplayBody(message), senderId))
             return false;
+        var mentionsCurrentUser = message.Mentions.Any(user => user.User.UserId.Full == CurrentUser.UserId);
         return room.NotificationMode switch
         {
             RoomNotificationMode.Mute => false,
             RoomNotificationMode.AllMessages => true,
-            RoomNotificationMode.MentionsOnly => message.MentionsCurrentUser,
+            RoomNotificationMode.MentionsOnly => mentionsCurrentUser,
             // The server's defaults ask for a sound in direct chats and for mentions, not for other messages.
-            _ => message.MentionsCurrentUser || (room.Model.IsDirect && room.DefaultNotificationMode == RoomNotificationMode.AllMessages),
+            _ => mentionsCurrentUser || (room.Model.IsDirect && room.DefaultNotificationMode == RoomNotificationMode.AllMessages),
         };
     }
 
@@ -295,8 +298,8 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     /// Whether a new message from someone else gets a sound. Like Element: the user's notification settings decide, the
     /// same ones their other apps use, and nothing sounds for the room or thread the user is looking at.
     /// </summary>
-    internal bool ShouldPlaySound(RoomViewModel room, ChatMessage message)
-        => PlaySound && !(IsWindowActive && IsShowing(room, message.ThreadRootId)) && ShouldAlert(room, message);
+    internal bool ShouldPlaySound(RoomViewModel room, Models.Message message)
+        => PlaySound && !(IsWindowActive && IsShowing(room, message.ThreadRoot?.Id)) && ShouldAlert(room, message);
 
     private bool IsUserMuted(string userId)
         => _session.MutedUsers.Any(u => u.UserId == userId);
@@ -1353,7 +1356,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             case SpacesChanged changed:
                 ApplySpaces(changed.Spaces);
                 break;
-            case MessageReceived received when _roomsById.TryGetValue(received.Message.RoomId, out var room):
+            case MessageReceived received when _roomsById.TryGetValue(received.Message.Room.RoomId.Full, out var room):
                 AddMessage(room, received.Message);
                 break;
             case MessagesSkipped skipped when _roomsById.TryGetValue(skipped.RoomId, out var room):
@@ -1807,8 +1810,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         _messageReloadGenerations[key] = generation;
         try
         {
-            var currentUserId = CurrentUser.UserId;
-            if (await LoadChatMessageAsync(room.Model, eventId, currentUserId, _lifetimeToken) is { } message &&
+            if (await MessageDocument.PrepareAsync(room.Model.GetMessageAsync(eventId, _lifetimeToken)) is { } message &&
                 _messageReloadGenerations.GetValueOrDefault(key) == generation &&
                 _roomsById.ContainsKey(room.RoomId))
             {
@@ -1829,12 +1831,6 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
                 _messageReloadGenerations.Remove(key);
         }
     }
-
-    private static async Task<ChatMessage?> LoadChatMessageAsync(Models.Room room, string eventId, string currentUserId,
-        CancellationToken cancellationToken)
-        => await room.GetMessageAsync(eventId, cancellationToken).ConfigureAwait(false) is { } message
-            ? ChatMessage.From(message, currentUserId)
-            : null;
 
     private async Task ReloadReactionsAsync(RoomViewModel room, string eventId)
     {
@@ -2003,7 +1999,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             _ = RefreshServerNoticesAsync(room);
     }
 
-    private void AddRoom(Models.Room model, ChatMessage? latestMessage)
+    private void AddRoom(Models.Room model, Models.Message? latestMessage)
     {
         if (!_roomsById.TryGetValue(model.RoomId.Full, out var room))
         {
@@ -2050,12 +2046,12 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         ManageRooms?.RefreshMyRooms();
     }
 
-    private void AddMessage(RoomViewModel room, ChatMessage message)
+    private void AddMessage(RoomViewModel room, Models.Message message)
     {
         if (!room.AddReceivedMessage(message))
             return;
-        if (message.ThreadRootId is { } rootId && room.GetOrCreateThread(rootId) is var thread &&
-            _isInitialSyncDone && message.Sender.UserId != CurrentUser.UserId)
+        if (message.ThreadRoot?.Id is { } rootId && room.GetOrCreateThread(rootId) is var thread &&
+            _isInitialSyncDone && !message.IsOwn)
         {
             if (thread == SelectedConversation && CanSeeChat)
                 _ = MarkThreadAsReadAsync(room, rootId);
@@ -2064,7 +2060,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         }
         if (room == SelectedConversation)
             MarkSelectedRoomAsReadIfSeen();
-        if (_isInitialSyncDone && message.Sender.UserId != CurrentUser.UserId)
+        if (_isInitialSyncDone && !message.IsOwn)
         {
             if (!IsWindowActive && ShouldAlert(room, message))
                 HasMessagesWhileAway = true;

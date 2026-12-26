@@ -308,14 +308,14 @@ public abstract partial class ConversationViewModel : ObservableObject
             ShowNewest();
         var replyTo = ReplyingTo?.EventId;
         ReplyingTo = null;
-        var message = new ChatMessage(Room.RoomId, "", Chat.CurrentUser, DateTimeOffset.Now, MessageKind.Text,
-            text, MentionText.ToDocument(text, mentions), LocalEncryptionSource, ThreadRootId, replyTo, TransactionId: NewTransactionId());
-        var pending = CreateMessageViewModel(message);
+        var transactionId = NewTransactionId();
+        var pending = CreateLocalMessageViewModel(DateTimeOffset.Now, MessageKind.Text, text,
+            MentionText.ToDocument(text, mentions), replyTo, transactionId);
         pending.IsPending = true;
         Timeline.Append(pending);
-        OnMessageAdded(message);
+        OnMessageAdded(pending);
         await DeliverAsync(pending, () => Chat.Session.SendTextAsync(Room.RoomId, text, mentions, replyTo, ThreadRootId,
-            message.TransactionId!, Chat.Lifetime), Chat.Lifetime);
+            transactionId, Chat.Lifetime), Chat.Lifetime);
     }
 
     private bool CanSend() => !string.IsNullOrWhiteSpace(Draft);
@@ -330,14 +330,13 @@ public abstract partial class ConversationViewModel : ObservableObject
         var localUri = Chat.Media.AddLocalFile(file.OpenContent);
         // Like received ones: images without a caption have an empty body, files show their name.
         var transactionId = NewTransactionId();
-        var message = file.Image is { } image
-            ? new ChatMessage(Room.RoomId, "", Chat.CurrentUser, DateTimeOffset.Now, MessageKind.Image, "",
+        var pending = file.Image is { } image
+            ? CreateLocalMessageViewModel(DateTimeOffset.Now, MessageKind.Image, "",
                 new MessageDocument([new ImageBlock(new MediaReference(localUri, file.FileName, image.Width, image.Height))]),
-                LocalEncryptionSource, ThreadRootId, replyTo, TransactionId: transactionId)
-            : new ChatMessage(Room.RoomId, "", Chat.CurrentUser, DateTimeOffset.Now, MessageKind.File, file.FileName,
-                new MessageDocument([new FileBlock(new MediaReference(localUri), file.FileName, file.Size)]), LocalEncryptionSource, ThreadRootId, replyTo,
-                TransactionId: transactionId);
-        var pending = CreateMessageViewModel(message);
+                replyTo, transactionId)
+            : CreateLocalMessageViewModel(DateTimeOffset.Now, MessageKind.File, file.FileName,
+                new MessageDocument([new FileBlock(new MediaReference(localUri), file.FileName, file.Size)]),
+                replyTo, transactionId);
         pending.IsPending = true;
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(Chat.Lifetime);
         var upload = new UploadProgressViewModel(file.Size, () =>
@@ -354,7 +353,7 @@ public abstract partial class ConversationViewModel : ObservableObject
         var progress = new Progress<long>(upload.Report);
         var trackedFile = file with { OpenContent = () => new ReadProgressStream(file.OpenContent(), progress) };
         Timeline.Append(pending);
-        OnMessageAdded(message);
+        OnMessageAdded(pending);
         await DeliverAsync(pending,
             () => Chat.Session.SendFileAsync(Room.RoomId, trackedFile, replyTo, ThreadRootId, transactionId, cancellation.Token),
             cancellation.Token, localUri);
@@ -364,6 +363,8 @@ public abstract partial class ConversationViewModel : ObservableObject
 
     private static string NewTransactionId() => Guid.NewGuid().ToString("N");
 
+    internal virtual void ConfirmSent(MessageViewModel pending, string eventId) => Timeline.ConfirmSent(pending, eventId);
+
     internal virtual void RemovePending(MessageViewModel pending) => Timeline.Remove(pending);
 
     private async Task DeliverAsync(MessageViewModel pending, Func<Task<string>> send,
@@ -372,7 +373,7 @@ public abstract partial class ConversationViewModel : ObservableObject
         try
         {
             var eventId = await send();
-            Timeline.ConfirmSent(pending, eventId);
+            ConfirmSent(pending, eventId);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -440,29 +441,13 @@ public abstract partial class ConversationViewModel : ObservableObject
     }
 
     /// <summary>Shows the new text right away and puts the old one back when the server refuses it.</summary>
-    private async Task SaveEditAsync(MessageViewModel message, string text, IReadOnlyList<TextMention> mentions)
-    {
-        if (text == message.Body && mentions.Count == 0 || !message.CanEdit)
-            return;
-        var original = message.Message;
-        Room.ApplyMessageUpdate(original with
-        {
-            EventId = message.EventId, Body = text, Content = MentionText.ToDocument(text, mentions), IsEdited = true,
-        });
-        try
-        {
-            await Chat.Session.EditMessageAsync(Room.RoomId, message.EventId, text, mentions, Chat.Lifetime);
-        }
-        catch (OperationCanceledException) when (Chat.Lifetime.IsCancellationRequested)
-        {
-            Room.ApplyMessageUpdate(original with { EventId = message.EventId });
-        }
-        catch (Exception ex)
-        {
-            Room.ApplyMessageUpdate(original with { EventId = message.EventId });
-            Chat.ReportIssue($"Couldn't edit the message: {ex.Message}", Room);
-        }
-    }
+    private Task SaveEditAsync(MessageViewModel message, string text, IReadOnlyList<TextMention> mentions)
+        => text == message.Body && mentions.Count == 0 || !message.CanEdit
+            ? Task.CompletedTask
+            : ApplyOptimisticAsync(message,
+                message.Displayed with { Body = text, Content = MentionText.ToDocument(text, mentions), IsEdited = true },
+                () => Chat.Session.EditMessageAsync(Room.RoomId, message.EventId, text, mentions, Chat.Lifetime),
+                "Couldn't edit the message");
 
     /// <summary>Own messages, and those of others when the user may delete them.</summary>
     internal bool CanDelete(MessageViewModel message)
@@ -480,31 +465,35 @@ public abstract partial class ConversationViewModel : ObservableObject
     }
 
     /// <summary>Shows the message as deleted right away and brings it back when the server refuses.</summary>
-    internal async Task DeleteAsync(MessageViewModel message)
+    internal Task DeleteAsync(MessageViewModel message)
     {
         if (!CanDelete(message))
-            return;
+            return Task.CompletedTask;
         if (Editing == message)
             CancelEdit();
         if (ReplyingTo == message)
             ReplyingTo = null;
-        var original = message.Message;
-        Room.ApplyMessageUpdate(original with
-        {
-            EventId = message.EventId, Body = "", Content = MessageDocument.Empty, IsDeleted = true,
-        });
+        return ApplyOptimisticAsync(message,
+            message.Displayed with { Body = "", Content = MessageDocument.Empty, IsDeleted = true },
+            () => Chat.Session.DeleteMessageAsync(Room.RoomId, message.EventId, Chat.Lifetime),
+            "Couldn't delete the message");
+    }
+
+    private async Task ApplyOptimisticAsync(MessageViewModel message, DisplayedMessageContent updated, Func<Task> commit, string errorPrefix)
+    {
+        var original = message.Displayed;
+        Room.ApplyMessageUpdate(message.EventId, message.ThreadRootId, updated, fromServer: false);
+        var version = message.ContentVersion;
         try
         {
-            await Chat.Session.DeleteMessageAsync(Room.RoomId, message.EventId, Chat.Lifetime);
-        }
-        catch (OperationCanceledException) when (Chat.Lifetime.IsCancellationRequested)
-        {
-            Room.ApplyMessageUpdate(original with { EventId = message.EventId });
+            await commit();
         }
         catch (Exception ex)
         {
-            Room.ApplyMessageUpdate(original with { EventId = message.EventId });
-            Chat.ReportIssue($"Couldn't delete the message: {ex.Message}", Room);
+            if (message.ContentVersion == version)
+                Room.ApplyMessageUpdate(message.EventId, message.ThreadRootId, original with { EncryptionSource = message.EncryptionSource }, fromServer: false);
+            if (ex is not OperationCanceledException || !Chat.Lifetime.IsCancellationRequested)
+                Chat.ReportIssue($"{errorPrefix}: {ex.Message}", Room);
         }
     }
 
@@ -547,28 +536,28 @@ public abstract partial class ConversationViewModel : ObservableObject
     /// Adds a message from the live sync. Returns false for duplicates, including the echo of a message this client
     /// sent, which confirms it, also when it arrives before the send returned.
     /// </summary>
-    internal bool AddLiveMessage(ChatMessage message)
+    internal bool AddLiveMessage(Message message)
     {
         if (message.TransactionId is { } transactionId && FindSent(transactionId) is { } sent)
         {
-            Timeline.ConfirmSent(sent, message.EventId);
+            ConfirmSent(sent, message.Id);
             ApplyEcho(sent, message);
             return false;
         }
         // Newer messages load as the reader scrolls down and bring this one along.
+        var viewModel = CreateMessageViewModel(message);
         if (HasNewerMessages)
         {
-            if (message.Sender.UserId != Chat.CurrentUser.UserId)
+            if (!message.IsOwn)
                 NewBelowCount++;
-            OnMessageAdded(message);
+            OnMessageAdded(viewModel);
             return true;
         }
-        var viewModel = CreateMessageViewModel(message);
         if (!Timeline.Append(viewModel))
             return false;
         if (!IsAtNewest && !viewModel.IsOwn && !viewModel.IsHiddenCompletely)
             NewBelowCount++;
-        OnMessageAdded(message);
+        OnMessageAdded(viewModel);
         OnMessageShown(viewModel);
         return true;
     }
@@ -576,14 +565,21 @@ public abstract partial class ConversationViewModel : ObservableObject
     private MessageViewModel? FindSent(string transactionId)
         => Timeline.Items.OfType<MessageViewModel>().FirstOrDefault(m => m.TransactionId == transactionId);
 
-    private void ApplyEcho(MessageViewModel sent, ChatMessage echo)
+    private void ApplyEcho(MessageViewModel sent, Message echo)
     {
-        if (FindMedia(sent.Message.Content) is { } local && FindMedia(echo.Content) is { } server
-            && Chat.Media.HandOverLocalFile(local.MxcUri, server.CacheKey))
-            Timeline.ApplyUpdate(echo, Chat.MessageFilters);
-        // Only the local snapshot has no event ID. A later edit may already have replaced it.
-        else if (sent.Message.EventId.Length == 0 && sent.Message.EncryptionSource != echo.EncryptionSource)
-            Timeline.ApplyUpdate(sent.Message with { EventId = echo.EventId, EncryptionSource = echo.EncryptionSource }, Chat.MessageFilters);
+        if (sent.HasServerContent)
+            return;
+        if (!sent.Displayed.IsDeleted && FindMedia(sent.Displayed.Content) is { } local)
+        {
+            var serverContent = DisplayedMessageContent.From(echo);
+            if (FindMedia(serverContent.Content) is { } server && Chat.Media.HandOverLocalFile(local.MxcUri, server.CacheKey))
+            {
+                Room.ApplyMessageUpdate(echo.Id, echo.ThreadRoot?.Id, serverContent, fromServer: true);
+                return;
+            }
+        }
+        if (sent.ApplyEncryptionSource(echo.EncryptionSource))
+            Timeline.RegroupAround(sent);
     }
 
     private static MediaReference? FindMedia(MessageDocument content)
@@ -596,7 +592,7 @@ public abstract partial class ConversationViewModel : ObservableObject
         }).FirstOrDefault(media => media != null);
 
     /// <summary>Called for each message added to the timeline, sent or received.</summary>
-    protected virtual void OnMessageAdded(ChatMessage message)
+    protected virtual void OnMessageAdded(MessageViewModel message)
     {
     }
 
@@ -605,8 +601,14 @@ public abstract partial class ConversationViewModel : ObservableObject
     {
     }
 
-    internal MessageViewModel CreateMessageViewModel(ChatMessage message)
-        => new(message, Chat.CurrentUser.UserId, ToggleReactionAsync, Chat.MessageFilters, Chat.GetUserEncryption(message.Sender.UserId));
+    internal MessageViewModel CreateMessageViewModel(Message message)
+        => new(message, Chat.CurrentUser.UserId, ToggleReactionAsync, Chat.MessageFilters,
+            Chat.GetUserEncryption(message.Sender.User.UserId.Full));
+
+    internal MessageViewModel CreateLocalMessageViewModel(DateTimeOffset timestamp, MessageKind kind, string body,
+        MessageDocument content, string? replyToEventId = null, string? transactionId = null)
+        => new(Chat.CurrentUser, timestamp, new DisplayedMessageContent(kind, body, content, LocalEncryptionSource),
+            ThreadRootId, replyToEventId, transactionId, ToggleReactionAsync, Chat.GetUserEncryption(Chat.CurrentUser.UserId));
 
     [RelayCommand]
     private void ReviewSenderEncryption(MessageViewModel? message)

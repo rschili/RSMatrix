@@ -33,7 +33,7 @@ public class MatrixChatSessionTests
         await foreach (var update in events)
         {
             chat.Apply(update);
-            if (update is MessageReceived { Message.EventId: "$two" })
+            if (update is MessageReceived { Message.Id: "$two" })
                 break;
         }
         await Assert.That(room.Timeline.Messages.Find("$one")!.Body).IsEqualTo("Hello");
@@ -100,7 +100,7 @@ public class MatrixChatSessionTests
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         await foreach (var received in session.ReadEventsAsync(timeout.Token).OfType<MessageReceived>().Take(2))
         {
-            var video = received.Message.Content.Blocks.OfType<VideoBlock>().Single();
+            var video = MessageDocument.From(received.Message).Blocks.OfType<VideoBlock>().Single();
             await loader.LoadThumbnailAsync(video.Media);
         }
 
@@ -121,10 +121,10 @@ public class MatrixChatSessionTests
             """{"msgtype":"m.image","body":"picture.png","url":"mxc://example.org/new"}""");
         context.Requests.Clear();
 
-        await loader.LoadImageAsync(original.Content.Blocks.OfType<ImageBlock>().Single().Image);
+        await loader.LoadImageAsync(MessageDocument.From(original).Blocks.OfType<ImageBlock>().Single().Image);
         await Assert.That(context.Requests.Select(r => r.Path)).Contains(path => path.Contains("/example.org/old"));
         context.Requests.Clear();
-        await loader.LoadImageAsync(edited.Content.Blocks.OfType<ImageBlock>().Single().Image);
+        await loader.LoadImageAsync(MessageDocument.From(edited).Blocks.OfType<ImageBlock>().Single().Image);
         await Assert.That(context.Requests.Select(r => r.Path)).Contains(path => path.Contains("/example.org/new"));
     }
 
@@ -139,8 +139,8 @@ public class MatrixChatSessionTests
             """{"msgtype":"m.video","body":"clip.mp4","url":"mxc://example.org/new","info":{"thumbnail_url":"mxc://example.org/newthumb"}}""");
         // The server answers each download with the path it was asked for.
         context.Send = (request, _) => Task.FromResult(MatrixTestContext.Json(request.RequestUri!.AbsolutePath));
-        var before = original.Content.Blocks.OfType<VideoBlock>().Single();
-        var after = edited.Content.Blocks.OfType<VideoBlock>().Single();
+        var before = MessageDocument.From(original).Blocks.OfType<VideoBlock>().Single();
+        var after = MessageDocument.From(edited).Blocks.OfType<VideoBlock>().Single();
         context.Requests.Clear();
 
         await loader.LoadThumbnailAsync(before.Media);
@@ -187,13 +187,13 @@ public class MatrixChatSessionTests
         await foreach (var update in events)
         {
             chat.Apply(update);
-            if (update is MessageReceived { Message.EventId: "$before" })
+            if (update is MessageReceived { Message.Id: "$before" })
                 break;
         }
         var room = chat.Rooms.Single();
         chat.SelectedConversation = room;
-        room.Timeline.Append(room.CreateMessageViewModel(new ChatMessage(room.RoomId, "", session.CurrentUser,
-            DateTimeOffset.FromUnixTimeMilliseconds(2500), MessageKind.Text, "Pending", PlainTextParser.Parse("Pending"))));
+        room.Timeline.Append(room.CreateLocalMessageViewModel(DateTimeOffset.FromUnixTimeMilliseconds(2500),
+            MessageKind.Text, "Pending", PlainTextParser.Parse("Pending")));
 
         await context.Process("""
             {"next_batch":"s2","rooms":{"join":{"!room:example.org":{"timeline":{"limited":true,"prev_batch":"gap-prev","events":[
@@ -204,7 +204,7 @@ public class MatrixChatSessionTests
         await foreach (var update in events)
         {
             chat.Apply(update);
-            if (update is MessageReceived { Message.EventId: "$after" })
+            if (update is MessageReceived { Message.Id: "$after" })
                 break;
         }
         if (room.LoadOlderMessagesCommand.ExecutionTask is { } loading)
@@ -237,7 +237,7 @@ public class MatrixChatSessionTests
         await foreach (var update in events)
         {
             chat.Apply(update);
-            if (update is MessageReceived { Message.EventId: "$latest" })
+            if (update is MessageReceived { Message.Id: "$latest" })
                 break;
         }
         var room = chat.Rooms.Single();
@@ -253,7 +253,7 @@ public class MatrixChatSessionTests
         await Assert.That(room.LastMessagePreview).Contains("Earlier from Bob");
     }
 
-    private static async Task<(ChatMessage Original, ChatMessage Edited)> ReceiveAndEditAsync(MatrixTestContext context,
+    private static async Task<(Message Original, Message Edited)> ReceiveAndEditAsync(MatrixTestContext context,
         MatrixChatSession session, string content, string newContent)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
