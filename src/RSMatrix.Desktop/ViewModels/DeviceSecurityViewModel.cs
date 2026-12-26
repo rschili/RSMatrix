@@ -112,6 +112,12 @@ public sealed partial class DeviceSecurityViewModel : ObservableObject
         nameof(VerifyFromOtherDeviceCommand), nameof(EmojisMatchCommand), nameof(EmojisDoNotMatchCommand))]
     public partial bool IsBusy { get; private set; }
 
+    partial void OnIsBusyChanged(bool value)
+    {
+        if (!value)
+            _chat.CloseFinishedSecurityScreen();
+    }
+
     /// <summary>Sets up encryption on the first page; runs right away and again when the user retries.</summary>
     [RelayCommand(CanExecute = nameof(IsIdle))]
     private Task SetUpAsync() => RunAsync(async () => await ShowRecoveryKeyAsync(await _chat.Client.SetUpEncryptionAsync(_chat.Lifetime)),
@@ -187,38 +193,35 @@ public sealed partial class DeviceSecurityViewModel : ObservableObject
         IsBusy = true;
         try
         {
-            await verification.ConfirmAsync(_chat.Lifetime);
-        }
-        catch (Exception ex)
-        {
+            try
+            {
+                await verification.ConfirmAsync(_chat.Lifetime);
+            }
+            catch (Exception ex)
+            {
+                await StopEmojiVerificationAsync();
+                ShowVerifyPage($"Couldn't verify this device: {VerificationError.Describe(ex)}");
+                return;
+            }
             await StopEmojiVerificationAsync();
-            ShowVerifyPage($"Couldn't verify this device: {VerificationError.Describe(ex)}");
-            return;
+            if (!_chat.Client.HasRecoveryKey)
+            {
+                try
+                {
+                    await ShowRecoveryKeyAsync(await _chat.Client.CreateRecoveryKeyAsync(_chat.Lifetime));
+                    return;
+                }
+                catch (Exception)
+                {
+                    // This device is already verified; leave the screen even if finishing recovery setup failed.
+                }
+            }
+            _close();
         }
         finally
         {
             IsBusy = false;
         }
-        await StopEmojiVerificationAsync();
-        if (!_chat.Client.HasRecoveryKey)
-        {
-            IsBusy = true;
-            try
-            {
-                var recoveryKey = await _chat.Client.CreateRecoveryKeyAsync(_chat.Lifetime);
-                await ShowRecoveryKeyAsync(recoveryKey);
-                return;
-            }
-            catch (Exception)
-            {
-                // This device is already verified; leave the screen even if finishing recovery setup failed.
-            }
-            finally
-            {
-                IsBusy = false;
-            }
-        }
-        _close();
     }
 
     [RelayCommand(CanExecute = nameof(IsIdle))]

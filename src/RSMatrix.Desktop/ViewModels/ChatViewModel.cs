@@ -16,6 +16,7 @@ namespace RSMatrix.Desktop.ViewModels;
 public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
 {
     private const int ThreadsShownPerRoom = 3;
+    private static readonly TimeSpan VerificationCancelTimeout = TimeSpan.FromSeconds(1);
     private readonly Action<string?> _onSessionEnded;
     private readonly Action? _onSettingsRequested;
     private readonly Action? _onAboutRequested;
@@ -104,8 +105,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     {
         if (_security is EncryptionState.Operational or EncryptionState.NoStore)
         {
-            if (SecurityScreen?.Page != DeviceSecurityPage.RecoveryKey)
-                CloseSecurityScreen();
+            CloseFinishedSecurityScreen();
             return;
         }
         CloseSecurityScreen();
@@ -121,6 +121,14 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         SecurityScreen = screen;
         if (_security == EncryptionState.AccountNotSetUp)
             screen.SetUpCommand.Execute(null);
+    }
+
+    /// <summary>Closes the screen once the device is verified, unless it still shows or creates a recovery key.</summary>
+    internal void CloseFinishedSecurityScreen()
+    {
+        if (_security is EncryptionState.Operational or EncryptionState.NoStore &&
+            SecurityScreen is { IsBusy: false, Page: not DeviceSecurityPage.RecoveryKey })
+            CloseSecurityScreen();
     }
 
     private void CloseSecurityScreen()
@@ -1790,7 +1798,8 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         if (SecurityScreen is { } screen)
         {
             screen.CancelReset();
-            await screen.StopEmojiVerificationAsync();
+            // Telling the other device retries while the server is unreachable, until the client is disposed.
+            await Task.WhenAny(screen.StopEmojiVerificationAsync(), Task.Delay(VerificationCancelTimeout));
         }
         await Client.DisposeAsync();
         Media.Dispose();

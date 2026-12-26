@@ -144,4 +144,28 @@ public class DeviceSecurityTests
         await Assert.That(screen.IsShowingRecoveryKey).IsTrue();
         await Assert.That(screen.RecoveryKey).IsEqualTo("NEW KEY");
     }
+
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task Verified_Device_Keeps_The_Screen_Until_The_Recovery_Key_Is_Ready(bool succeeds)
+    {
+        using var context = new DesktopTestContext();
+        await using var chat = new ChatViewModel(context.Client, _ => { });
+        chat.Apply(new EncryptionChanged(EncryptionState.DeviceNotVerified));
+        var screen = chat.SecurityScreen!;
+        var recoveryKey = new TaskCompletionSource<string>();
+        var running = screen.ResetInBrowserAsync(_ => Task.FromResult(new EncryptionReset(null, _ => recoveryKey.Task)));
+
+        chat.Apply(new EncryptionChanged(EncryptionState.Operational));
+        await Assert.That(chat.SecurityScreen).IsSameReferenceAs(screen);
+
+        if (succeeds)
+            recoveryKey.SetResult("NEW KEY");
+        else
+            recoveryKey.SetException(new HttpRequestException("Offline"));
+        await running;
+        await Assert.That(chat.SecurityScreen?.RecoveryKey).IsEqualTo(succeeds ? "NEW KEY" : null);
+        await Assert.That(chat.SecurityScreen == null).IsEqualTo(!succeeds);
+    }
 }
