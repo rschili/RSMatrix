@@ -334,7 +334,7 @@ public abstract partial class ConversationViewModel : ObservableObject
                 new MessageDocument([new ImageBlock(new MediaReference(localUri, file.FileName, image.Width, image.Height))]),
                 Room.IsEncrypted, ThreadRootId, replyTo, TransactionId: transactionId)
             : new ChatMessage(Room.RoomId, "", Chat.CurrentUser, DateTimeOffset.Now, ChatMessageKind.Text, file.FileName,
-                new MessageDocument([new FileBlock(localUri, file.FileName, file.Size)]), Room.IsEncrypted, ThreadRootId, replyTo,
+                new MessageDocument([new FileBlock(new MediaReference(localUri), file.FileName, file.Size)]), Room.IsEncrypted, ThreadRootId, replyTo,
                 TransactionId: transactionId);
         var pending = CreateMessageViewModel(message);
         pending.IsPending = true;
@@ -576,19 +576,19 @@ public abstract partial class ConversationViewModel : ObservableObject
     /// <summary>A sent file shows from the local file until the server's copy of its message arrives.</summary>
     private void UseServerMedia(MessageViewModel sent, ChatMessage echo)
     {
-        if (FindMediaUri(sent.Message.Content) is { } localUri && FindMediaUri(echo.Content) is { } serverUri
-            && Chat.Media.HandOverLocalFile(localUri, serverUri))
+        if (FindMedia(sent.Message.Content) is { } local && FindMedia(echo.Content) is { } server
+            && Chat.Media.HandOverLocalFile(local.MxcUri, server.CacheKey))
             sent.ApplyContent(echo);
     }
 
-    private static string? FindMediaUri(MessageDocument content)
+    private static MediaReference? FindMedia(MessageDocument content)
         => content.Blocks.Select(block => block switch
         {
-            ImageBlock image => image.Image.MxcUri,
-            VideoBlock video => video.MxcUri,
-            FileBlock file => file.MxcUri,
+            ImageBlock image => image.Image,
+            VideoBlock video => video.Media,
+            FileBlock file => file.Media,
             _ => null,
-        }).FirstOrDefault(uri => uri != null);
+        }).FirstOrDefault(media => media != null);
 
     /// <summary>Called for each message added to the timeline, sent or received.</summary>
     protected virtual void OnMessageAdded(ChatMessage message)
@@ -610,20 +610,23 @@ public abstract partial class ConversationViewModel : ObservableObject
             Chat.AskToReviewEncryptionNotice(message.Sender, notice);
     }
 
-    // The change shows up once the session echoes it back.
     private async Task ToggleReactionAsync(MessageViewModel message, string key)
     {
         try
         {
             if (message.HasReacted(key))
             {
-                await Chat.Session.RemoveReactionAsync(Room.RoomId, message.EventId, key, Chat.Lifetime);
+                var original = await Room.Model.GetMessageAsync(message.EventId, Chat.Lifetime)
+                    ?? throw new InvalidOperationException("The server doesn't have this message anymore.");
+                await original.RemoveReactionAsync(key, Chat.Lifetime);
+                Room.Timeline.Messages.RemoveReaction(message.EventId, key, Chat.CurrentUser);
                 return;
             }
             if (!Room.Permissions.SendReactions)
                 return;
             Chat.RecentReactions.Use(key);
-            await Chat.Session.SendReactionAsync(Room.RoomId, message.EventId, key, Chat.Lifetime);
+            await Room.Model.SendReactionAsync(message.EventId, key, Chat.Lifetime);
+            Room.Timeline.Messages.AddReaction(message.EventId, key, Chat.CurrentUser);
         }
         catch (OperationCanceledException) when (Chat.Lifetime.IsCancellationRequested)
         {

@@ -104,7 +104,7 @@ public class UserVerificationTests
         await Assert.That(server.SignedOtherMasterKey).IsNotNull();
         await Assert.That(CrossSigning.IsSignedBy(JsonSerializer.SerializeToElement(server.SignedOtherMasterKey), Bot, server.OwnUserSigningKey)).IsTrue();
 
-        var carolUser = server.Client.GetUserIfExists(carolId);
+        var carolUser = server.Client.GetKnownUser(carolId);
         await Assert.That(carolUser).IsNotNull();
         await Assert.That(carolUser!.IsVerified).IsTrue();
         await Assert.That(carolUser.EncryptionNotice).IsNull();
@@ -196,7 +196,7 @@ public class UserVerificationTests
         });
         await confirmTask;
 
-        var aliceUser = server.Client.GetUserIfExists(MatrixId.Parse(alice));
+        var aliceUser = server.Client.GetKnownUser(MatrixId.Parse(alice));
         await Assert.That(aliceUser?.IsVerified).IsTrue();
         await Assert.That(server.SignedOtherMasterKey).IsNotNull();
     }

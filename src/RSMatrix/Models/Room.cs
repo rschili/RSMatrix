@@ -11,7 +11,10 @@ using RSMatrix.Http;
 
 namespace RSMatrix.Models;
 
-/// <summary>A room observed by the client.</summary>
+/// <summary>
+/// A live room. Sync updates the same instance. You can read individual properties and enumerate returned
+/// collections while sync runs. Separate reads may see different updates. Members in the collections stay live.
+/// </summary>
 /// <remarks>Messages, notices, edits and reactions are encrypted automatically in encrypted rooms
 /// when the client was logged in with a store directory. Without one, they throw
 /// <see cref="NotSupportedException"/> once encryption has been observed.</remarks>
@@ -27,7 +30,8 @@ public sealed class Room
 
     public MatrixId RoomId { get; }
 
-    internal ImmutableDictionary<(string Type, string StateKey), RoomStateEvent> StateEventsMap { get; set; }
+    // Sync publishes finished collections and never edits them in place. The rooms and members in them stay live.
+    internal volatile ImmutableDictionary<(string Type, string StateKey), RoomStateEvent> StateEventsMap
         = ImmutableDictionary<(string Type, string StateKey), RoomStateEvent>.Empty;
 
     /// <summary>
@@ -39,7 +43,7 @@ public sealed class Room
     /// </summary>
     public IReadOnlyDictionary<(string Type, string StateKey), RoomStateEvent> StateEvents => StateEventsMap;
 
-    internal ImmutableDictionary<MatrixId, RoomUser> UsersMap { get; set; } = ImmutableDictionary<MatrixId, RoomUser>.Empty;
+    internal volatile ImmutableDictionary<MatrixId, RoomUser> UsersMap = ImmutableDictionary<MatrixId, RoomUser>.Empty;
 
     /// <summary>
     /// The room members the client knows. The sync only delivers members who show up in the timeline, so this is
@@ -53,13 +57,17 @@ public sealed class Room
     /// <summary>The room's avatar as an mxc:// URI.</summary>
     public string? AvatarUrl { get; internal set; }
     public MatrixId? CanonicalAlias { get; internal set; }
-    public IReadOnlyList<MatrixId> AltAliases { get; internal set; } = [];
+    public IReadOnlyList<MatrixId> AltAliases
+    {
+        get => Volatile.Read(ref field);
+        internal set => Volatile.Write(ref field, value);
+    } = [];
 
     public int JoinedMemberCount { get; internal set; }
     public int InvitedMemberCount { get; internal set; }
 
     /// <summary>User IDs the server picked to name a room without a name, never the current user.</summary>
-    internal ImmutableArray<string> Heroes { get; set; } = [];
+    internal volatile IReadOnlyList<string> Heroes = [];
 
     /// <summary>Whether the current user is in the room. False after leaving, being kicked or banned.</summary>
     public bool IsJoined { get; internal set; }
@@ -89,6 +97,7 @@ public sealed class Room
         }
     }
 
+    private readonly SemaphoreSlim _memberLoad = new(1, 1);
     private bool _allMembersLoaded;
 
     internal TimelineCache Cache { get; }
@@ -193,20 +202,32 @@ public sealed class Room
     /// rooms in no space and for root spaces. Only the space's own list counts; a room naming a parent space is not enough.
     /// Changes come as <see cref="RoomChange.Spaces"/>.
     /// </summary>
-    public IReadOnlyList<Room> Spaces { get; internal set; } = [];
+    public IReadOnlyList<Room> Spaces
+    {
+        get => Volatile.Read(ref field);
+        internal set => Volatile.Write(ref field, value);
+    } = [];
 
     /// <summary>
     /// For a space, the joined chat rooms it directly lists, in the order the space sets. Empty on ordinary rooms and for
     /// rooms the user hasn't joined yet; use <see cref="BrowseSpaceAsync"/> to discover unjoined rooms. Changes come as
     /// <see cref="RoomChange.Children"/>.
     /// </summary>
-    public IReadOnlyList<Room> ChildRooms { get; internal set; } = [];
+    public IReadOnlyList<Room> ChildRooms
+    {
+        get => Volatile.Read(ref field);
+        internal set => Volatile.Write(ref field, value);
+    } = [];
 
     /// <summary>
     /// For a space, the joined subspaces it directly lists, in the order the space sets. Empty on ordinary rooms. Changes
     /// come as <see cref="RoomChange.Children"/>.
     /// </summary>
-    public IReadOnlyList<Room> Subspaces { get; internal set; } = [];
+    public IReadOnlyList<Room> Subspaces
+    {
+        get => Volatile.Read(ref field);
+        internal set => Volatile.Write(ref field, value);
+    } = [];
 
     /// <summary>
     /// Whether the user marked the room as favourite or low priority, from the m.favourite and m.lowpriority tags in its
@@ -246,8 +267,9 @@ public sealed class Room
     {
         get
         {
-            var source = StateEvents.GetValueOrDefault(("m.room.power_levels", ""));
-            var create = StateEvents.GetValueOrDefault(("m.room.create", ""));
+            var state = StateEvents;
+            var source = state.GetValueOrDefault(("m.room.power_levels", ""));
+            var create = state.GetValueOrDefault(("m.room.create", ""));
             if (_powerLevels is { } cached && cached.Source == source && cached.Create == create)
                 return cached.Value;
             var powerLevels = RoomPowerLevels.Read(source, create);
@@ -256,7 +278,7 @@ public sealed class Room
         }
     }
 
-    private PowerLevelsCache? _powerLevels;
+    private volatile PowerLevelsCache? _powerLevels;
     private sealed record PowerLevelsCache(RoomStateEvent? Source, RoomStateEvent? Create, RoomPowerLevels Value);
 
     /// <summary>
@@ -335,7 +357,7 @@ public sealed class Room
         }
     }
 
-    private PinnedMessagesCache? _pinnedMessages;
+    private volatile PinnedMessagesCache? _pinnedMessages;
     private sealed record PinnedMessagesCache(RoomStateEvent? Source, ImmutableArray<string> Ids);
 
     private static ImmutableArray<string> ReadPinnedMessageIds(RoomStateEvent? stateEvent)
@@ -357,15 +379,23 @@ public sealed class Room
     public RoomPermissions Permissions => PowerLevels.GetPermissions(Client.CurrentUser.UserId, IsEncrypted);
 
     /// <summary>Other members who are typing right now, as the server reported last. Empty without <see cref="OptionalUpdates.Typing"/>.</summary>
-    public IReadOnlyList<RoomUser> TypingUsers { get; internal set; } = [];
+    public IReadOnlyList<RoomUser> TypingUsers
+    {
+        get => Volatile.Read(ref field);
+        internal set => Volatile.Write(ref field, value);
+    } = [];
 
     /// <summary>
     /// Other members' read receipts in the main timeline, the newest one per user. Empty without
     /// <see cref="OptionalUpdates.Receipts"/>.
     /// </summary>
-    public IReadOnlyList<ReadReceipt> ReadReceipts { get; internal set; } = [];
+    public IReadOnlyList<ReadReceipt> ReadReceipts
+    {
+        get => Volatile.Read(ref field);
+        internal set => Volatile.Write(ref field, value);
+    } = [];
 
-    internal ImmutableDictionary<string, IReadOnlyList<ReadReceipt>> ThreadReadReceiptsByThread { get; set; }
+    internal volatile ImmutableDictionary<string, IReadOnlyList<ReadReceipt>> ThreadReadReceiptsByThread
         = ImmutableDictionary<string, IReadOnlyList<ReadReceipt>>.Empty.WithComparers(StringComparer.Ordinal);
 
     /// <summary>
@@ -1982,17 +2012,44 @@ public sealed class Room
         return bans;
     }
 
+    /// <summary>
+    /// All pending requests to join this room, including those the current user can't act on.
+    /// Shares the member list with <see cref="GetMembersAsync"/> and <see cref="GetBannedUsersAsync"/>.
+    /// </summary>
+    public async Task<IReadOnlyList<JoinRequest>> GetJoinRequestsAsync(CancellationToken cancellationToken = default)
+    {
+        await LoadAllMembersAsync(cancellationToken).ConfigureAwait(false);
+        var stateEvents = StateEvents;
+        List<JoinRequest> requests = [];
+        foreach (var member in Users.Values.Where(u => u.Membership == Membership.Knock))
+        {
+            var memberEvent = stateEvents.GetValueOrDefault(("m.room.member", member.User.UserId.Full));
+            requests.Add(new JoinRequest(this, member, memberEvent == null ? null : ReadReason(memberEvent.Content)));
+        }
+        return requests;
+    }
+
     internal static string? ReadReason(JsonElement memberContent)
         => memberContent.ValueKind == JsonValueKind.Object && memberContent.TryGetProperty("reason", out var reason)
             && reason.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(reason.GetString()) ? reason.GetString() : null;
 
     private async Task LoadAllMembersAsync(CancellationToken cancellationToken)
     {
-        if (_allMembersLoaded)
-            return;
-        var response = await MatrixHelper.GetMembersAsync(Client.HttpClientParameters, RoomId, cancellationToken).ConfigureAwait(false);
-        Client.SyncHandler.AddLoadedMembers(this, response.Chunk ?? []);
-        _allMembersLoaded = true;
+        await _memberLoad.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (_allMembersLoaded)
+                return;
+            var response = await MatrixHelper.GetMembersAsync(Client.HttpClientParameters, RoomId, cancellationToken).ConfigureAwait(false);
+            var added = Client.SyncHandler.AddLoadedMembers(this, response.Chunk ?? []);
+            _allMembersLoaded = true;
+            if (added && IsJoined)
+                Client.ReportRoomChange(this, RoomChange.Members);
+        }
+        finally
+        {
+            _memberLoad.Release();
+        }
     }
 
     /// <summary>
@@ -2003,10 +2060,11 @@ public sealed class Room
 
     private string ComposeDisplayName()
     {
-        if (!string.IsNullOrWhiteSpace(Name))
-            return Name;
-        if (CanonicalAlias != null)
-            return CanonicalAlias.Full;
+        var name = Name;
+        if (!string.IsNullOrWhiteSpace(name))
+            return name;
+        if (CanonicalAlias is { } alias)
+            return alias.Full;
 
         var users = Users;
         var names = Heroes.Select(id => UserId.TryParse(id, out var userId) && userId != null && users.TryGetValue(userId, out var user)
@@ -2020,7 +2078,7 @@ public sealed class Room
     }
 
     private int _memberNamesVersion;
-    private MemberNameCounts? _memberNameCounts;
+    private volatile MemberNameCounts? _memberNameCounts;
 
     private sealed record MemberNameCounts(int Version, Dictionary<string, int> Counts);
 
@@ -2082,8 +2140,10 @@ public sealed class RoomUser
     }
 
     private readonly Room? _room;
-    private string? _roomName;
-    private Membership? _membership;
+    private volatile string? _roomName;
+    // A nullable enum can tear when sync fills in a previously unknown membership.
+    private const Membership UnknownMembership = (Membership)(-1);
+    private volatile Membership _membership = UnknownMembership;
 
     public User User { get; }
 
@@ -2108,7 +2168,14 @@ public sealed class RoomUser
         }
     }
 
-    internal string UndisambiguatedName => string.IsNullOrWhiteSpace(_roomName) ? User.UserId.Localpart.ToString() : _roomName;
+    internal string UndisambiguatedName
+    {
+        get
+        {
+            var name = RoomName;
+            return string.IsNullOrWhiteSpace(name) ? User.UserId.Localpart.ToString() : name;
+        }
+    }
 
     /// <summary>The user's avatar in this room as an mxc:// URI.</summary>
     public string? AvatarUrl { get; internal set; }
@@ -2118,8 +2185,12 @@ public sealed class RoomUser
 
     public Membership? Membership
     {
-        get => _membership;
-        internal set { _membership = value; _room?.InvalidateMemberNames(); }
+        get
+        {
+            var membership = _membership;
+            return membership == UnknownMembership ? null : membership;
+        }
+        internal set { _membership = value ?? UnknownMembership; _room?.InvalidateMemberNames(); }
     }
 
     public override string ToString() => DisplayName;

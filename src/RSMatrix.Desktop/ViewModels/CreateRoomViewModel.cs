@@ -1,6 +1,7 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using RSMatrix.Desktop.Chat;
+using RSMatrix.Models;
 
 namespace RSMatrix.Desktop.ViewModels;
 
@@ -179,7 +180,7 @@ public sealed partial class CreateRoomViewModel : ObservableObject
             }
             else
             {
-                var joinRule = _access == CreateAccessMode.SpaceMembers ? ChatJoinRule.Restricted : (ChatJoinRule?)null;
+                var joinRule = _access == CreateAccessMode.SpaceMembers ? JoinRule.Restricted : (JoinRule?)null;
                 IReadOnlyList<string>? allowed = _access == CreateAccessMode.SpaceMembers && _restrictedSpaceId != null
                     ? [_restrictedSpaceId]
                     : null;

@@ -7,7 +7,7 @@ namespace RSMatrix.Desktop.Tests;
 public class MentionTests
 {
     private static readonly DateTimeOffset Noon = new(2026, 11, 24, 12, 0, 0, TimeSpan.Zero);
-    private static readonly ChatRoomInfo Room = new("!room:example.org", "Room", IsEncrypted: false, IsDirect: false);
+    private static readonly TestRoom Room = new("!room:example.org", "Room");
     private static readonly ChatUser Me = new("@me:example.org", "Me");
     private static readonly ChatUser Sikk = new("@sikk:example.org", "sikk");
     private static readonly ChatUser Sidus = new("@sidus:example.org", "Sidus");
@@ -134,8 +134,8 @@ public class MentionTests
     private static ChatViewModel Chat(MentionSession session)
     {
         var chat = new ChatViewModel(session, _ => { });
-        chat.Apply(new MessageReceived(Room,
-            new ChatMessage(Room.RoomId, "$hi", Sikk, Noon, ChatMessageKind.Text, "Hi", PlainTextParser.Parse("Hi"), IsEncrypted: false)));
+        chat.Receive(Room,
+            new ChatMessage(Room.RoomId, "$hi", Sikk, Noon, ChatMessageKind.Text, "Hi", PlainTextParser.Parse("Hi"), IsEncrypted: false));
         return chat;
     }
 

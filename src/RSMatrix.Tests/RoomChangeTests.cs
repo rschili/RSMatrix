@@ -105,6 +105,39 @@ public class RoomChangeTests
     }
 
     [Test]
+    public async Task LazyMemberWithAnEncryptionWarning_RefreshesTheRoom()
+    {
+        using var context = await SyncedAsync(State("$enc", "m.room.encryption", "", """{"algorithm":"m.megolm.v1.aes-sha2"}"""));
+        var user = context.Client.GetOrAddUser(UserId.Parse("@carol:example.org"));
+        user.EncryptionNotice = new(UserEncryptionNoticeKind.IdentityChanged, "Changed");
+
+        await context.Process(RoomSync(state: [Member("$m1", user.UserId.Full, "join", "Carol")]));
+        await Assert.That(Changes(context.ReadUpdates())).IsEquivalentTo([RoomChange.Members]);
+    }
+
+    [Test]
+    public async Task CollectionsHeldAcrossSync_KeepTheirEntries_WhileMembersStayLive()
+    {
+        using var context = await SyncedAsync(Member("$m1", "@carol:example.org", "join", "Carol"),
+            State("$a1", "m.room.canonical_alias", "", """{"alt_aliases":["#old:example.org"]}"""));
+        var room = context.Room();
+        var users = room.Users;
+        var aliases = room.AltAliases;
+        var carol = users.Values.Single();
+        await Assert.That(carol.DisplayName).IsEqualTo("Carol");
+
+        await context.Process(RoomSync(timeline: [Member("$m2", "@carol:example.org", "leave"),
+            Member("$m3", "@dave:example.org", "join"), State("$a2", "m.room.canonical_alias", "", "{}")]));
+
+        await Assert.That(aliases.Single().Full).IsEqualTo("#old:example.org");
+        await Assert.That(room.AltAliases).IsEmpty();
+        await Assert.That(users.Values.Single()).IsSameReferenceAs(carol);
+        await Assert.That(room.Users.Count).IsEqualTo(2);
+        await Assert.That(carol.Membership).IsEqualTo(Membership.Leave);
+        await Assert.That(carol.DisplayName).IsEqualTo("carol");
+    }
+
+    [Test]
     public async Task KnownMemberChangedInStateSection_IsAChange()
     {
         using var context = await SyncedAsync(Member("$m1", "@carol:example.org", "join", "Carol"));
@@ -222,6 +255,7 @@ public class RoomChangeTests
         var members = await context.Room().GetMembersAsync();
         await context.Room().GetMembersAsync();
 
+        await Assert.That(Changes(context.ReadUpdates())).IsEquivalentTo([RoomChange.Members]);
         await Assert.That(context.Requests.Count(r => r.Path.Contains("/members"))).IsEqualTo(1);
         await Assert.That(context.Requests.Single().Path).IsEqualTo("/_matrix/client/v3/rooms/%21room%3Aexample.org/members?not_membership=leave");
         await Assert.That(members.Select(m => m.DisplayName)).IsEquivalentTo(["Carol", "Dave"]);

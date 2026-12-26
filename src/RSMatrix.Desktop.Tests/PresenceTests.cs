@@ -99,7 +99,7 @@ public class PresenceTests
             ],
         };
         await using var chat = new ChatViewModel(session, _ => { }, getNow: () => Noon);
-        chat.Apply(new RoomJoined(new ChatRoomInfo("!general:example.org", "General", false, false), null));
+        chat.Join(new TestRoom("!general:example.org", "General"));
         chat.SelectedConversation = chat.Rooms.Single();
         chat.ToggleMemberListCommand.Execute(null);
         await WaitUntil(() => chat.Members.Count > 0);

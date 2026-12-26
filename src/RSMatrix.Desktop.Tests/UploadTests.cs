@@ -332,8 +332,8 @@ public class UploadTests
     {
         var session = new ControllableUploadSession();
         await using var chat = new ChatViewModel(session, _ => { });
-        var roomInfo = new ChatRoomInfo("!room:example.org", "General", IsEncrypted: false, IsDirect: false);
-        chat.Apply(new RoomJoined(roomInfo, null));
+        var roomInfo = new TestRoom("!room:example.org", "General");
+        chat.Join(roomInfo);
         var room = chat.Rooms.Single();
         var data = new byte[4096];
 
@@ -367,8 +367,8 @@ public class UploadTests
     {
         var session = new ControllableUploadSession();
         await using var chat = new ChatViewModel(session, _ => { });
-        var roomInfo = new ChatRoomInfo("!room:example.org", "General", IsEncrypted: false, IsDirect: false);
-        chat.Apply(new RoomJoined(roomInfo, null));
+        var roomInfo = new TestRoom("!room:example.org", "General");
+        chat.Join(roomInfo);
         var room = chat.Rooms.Single();
         var data = new byte[4096];
 

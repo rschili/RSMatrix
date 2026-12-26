@@ -2,6 +2,7 @@ using Avalonia;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using RSMatrix.Desktop.Chat;
+using RSMatrix.Models;
 
 namespace RSMatrix.Desktop.ViewModels;
 
@@ -50,10 +51,10 @@ public sealed partial class RoomGroupViewModel : ObservableObject
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanManageChildren), nameof(CanInvite))]
-    public partial ChatRoomPermissions Permissions { get; private set; } = ChatRoomPermissions.All;
+    public partial RoomPermissions? Permissions { get; private set; }
 
-    public bool CanManageChildren => IsSpace && Permissions.ManageSpaceChildren;
-    public bool CanInvite => IsSpace && Permissions.Invite;
+    public bool CanManageChildren => Permissions?.ManageSpaceChildren == true;
+    public bool CanInvite => Permissions?.Invite == true;
 
     public string EmptyText => Kind switch
     {
@@ -119,13 +120,13 @@ public sealed partial class SubspaceHeaderViewModel : ObservableObject
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanManageChildren), nameof(CanInvite))]
-    public partial ChatRoomPermissions Permissions { get; internal set; } = ChatRoomPermissions.All;
+    public partial RoomPermissions? Permissions { get; internal set; }
 
     [ObservableProperty]
     public partial bool CanRemoveFromParent { get; internal set; }
 
-    public bool CanManageChildren => Permissions.ManageSpaceChildren;
-    public bool CanInvite => Permissions.Invite;
+    public bool CanManageChildren => Permissions?.ManageSpaceChildren == true;
+    public bool CanInvite => Permissions?.Invite == true;
 
     [RelayCommand]
     private void ToggleCollapse() => _chat.ToggleSubspaceCollapsed(SpaceId);

@@ -1,6 +1,7 @@
 using RSMatrix.Desktop.Chat;
-using RSMatrix.Desktop.Content;
+using RSMatrix.Tests;
 using RSMatrix.Desktop.ViewModels;
+using JoinRule = RSMatrix.Models.JoinRule;
 
 namespace RSMatrix.Desktop.Tests;
 
@@ -9,18 +10,16 @@ public class RoomManagementTests
     private static readonly byte[] OnePixelPng = Convert.FromBase64String(
         "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=");
 
-    private static readonly ChatRoomInfo General = new("!general:example.org", "General", IsEncrypted: false, IsDirect: false)
+    private static readonly TestRoom General = new("!general:example.org", "General")
     {
-        ExplicitName = "General",
         Topic = "Old topic",
-        RoomAvatarUrl = "mxc://example.org/old",
+        AvatarUrl = "mxc://example.org/old",
         Alias = "#general:example.org",
         RoomVersion = "10",
     };
 
-    private static readonly ChatRoomInfo UpgradedRoom = new("!upgraded:example.org", "General", IsEncrypted: false, IsDirect: false)
+    private static readonly TestRoom UpgradedRoom = new("!upgraded:example.org", "General")
     {
-        ExplicitName = "General",
         RoomVersion = "11",
     };
 
@@ -119,12 +118,15 @@ public class RoomManagementTests
     {
         var session = new RoomManagementSession();
         await using var chat = new ChatViewModel(session, _ => { });
-        chat.Apply(new RoomJoined(General, null));
+        chat.Join(General);
 
         chat.OpenRoomSettings(chat.Rooms.Single());
         var settings = chat.RoomSettings!;
         await Assert.That(settings.SaveGeneralCommand.CanExecute(null)).IsFalse();
 
+        session.Context.Send = (request, token) => request.Method == HttpMethod.Post
+            ? Task.FromResult(MatrixTestContext.Json("""{"content_uri":"mxc://example.org/new"}"""))
+            : session.EchoStateAsync(request, token);
         settings.RoomName = " Engineering ";
         settings.RoomTopic = " New topic ";
         await settings.ChoosePictureAsync(OnePixelPng);
@@ -132,17 +134,18 @@ public class RoomManagementTests
 
         await settings.SaveGeneralCommand.ExecuteAsync(null);
 
-        await Assert.That(session.SavedName).IsEqualTo("Engineering");
-        await Assert.That(session.SavedTopic).IsEqualTo("New topic");
-        await Assert.That(session.SavedAvatar).IsNotNull();
+        var model = settings.Room.Model;
+        await Assert.That(model.Name).IsEqualTo("Engineering");
+        await Assert.That(model.Topic).IsEqualTo("New topic");
+        await Assert.That(model.AvatarUrl).IsEqualTo("mxc://example.org/new");
         await Assert.That(settings.NewPicture).IsNull();
 
-        // Removing existing picture enables Save and calls RemoveRoomAvatarAsync.
+        chat.Apply(new RoomUpdated(model, Models.RoomChange.Avatar));
         settings.RemovePictureCommand.Execute(null);
         await Assert.That(settings.HasRoomPicture).IsFalse();
         await Assert.That(settings.SaveGeneralCommand.CanExecute(null)).IsTrue();
         await settings.SaveGeneralCommand.ExecuteAsync(null);
-        await Assert.That(session.AvatarRemoved).IsTrue();
+        await Assert.That(model.AvatarUrl).IsNull();
     }
 
     [Test]
@@ -150,10 +153,10 @@ public class RoomManagementTests
     {
         var session = new RoomManagementSession();
         await using var chat = new ChatViewModel(session, _ => { });
-        chat.Apply(new RoomJoined(General with
+        chat.Join(General with
         {
-            Permissions = ChatRoomPermissions.All with { ChangeName = false, ChangeTopic = false, ChangeAvatar = false, Upgrade = false },
-        }, null));
+            RestrictedEvents = ["m.room.name", "m.room.topic", "m.room.avatar", "m.room.tombstone"],
+        });
 
         chat.OpenRoomSettings(chat.Rooms.Single());
         var settings = chat.RoomSettings!;
@@ -169,7 +172,7 @@ public class RoomManagementTests
     {
         var session = new RoomManagementSession { ServerDefaultVersion = "11" };
         await using var chat = new ChatViewModel(session, _ => { });
-        chat.Apply(new RoomJoined(General, null));
+        chat.Join(General);
 
         chat.OpenRoomSettings(chat.Rooms.Single());
         var settings = chat.RoomSettings!;
@@ -183,26 +186,27 @@ public class RoomManagementTests
         await Assert.That(session.UpgradedToVersion).IsEqualTo("11");
         await Assert.That(chat.RoomSettings).IsNull();
 
-        chat.Apply(new RoomJoined(UpgradedRoom, null));
+        chat.Join(UpgradedRoom);
         await Assert.That(chat.SelectedConversation?.Room.RoomId).IsEqualTo(UpgradedRoom.RoomId);
     }
 
     [Test]
     public async Task RoomSettings_AccessPage_LoadsAndTogglesDirectoryVisibility_AndRevertsOnError()
     {
-        var session = new RoomManagementSession { ListedInDirectory = true };
+        var session = new TestChatSession();
+        session.Context.Send = (_, _) => Task.FromResult(MatrixTestContext.Json("""{"visibility":"public"}"""));
         await using var chat = new ChatViewModel(session, _ => { });
-        chat.Apply(new RoomJoined(General, null));
+        chat.Join(General);
 
         var settings = new RoomSettingsViewModel(chat, chat.Rooms.Single(), () => { });
         await settings.LoadAsync();
         await Assert.That(settings.IsListedInDirectory).IsTrue();
 
         await settings.SaveDirectoryListingAsync(false);
-        await Assert.That(session.ListedInDirectory).IsFalse();
+        await Assert.That(session.Context.Requests.Last().Body).IsEqualTo("""{"visibility":"private"}""");
         await Assert.That(settings.IsListedInDirectory).IsFalse();
 
-        session.FailDirectory = new InvalidOperationException("Not allowed");
+        session.Context.Send = (_, _) => throw new InvalidOperationException("Not allowed");
         await settings.SaveDirectoryListingAsync(true);
         await Assert.That(settings.IsListedInDirectory).IsFalse();
         await Assert.That(settings.DirectoryListingError).Contains("Not allowed");
@@ -211,12 +215,12 @@ public class RoomManagementTests
     [Test]
     public async Task RoomSettings_AddressesPage_LoadsAddsPromotesAndRemovesAliases()
     {
-        var session = new RoomManagementSession
-        {
-            LocalAliases = ["#general:example.org", "#extra:example.org"],
-        };
+        var session = new TestChatSession();
+        session.Context.Send = (request, token) => request.RequestUri!.AbsolutePath.EndsWith("/aliases")
+            ? Task.FromResult(MatrixTestContext.Json("""{"aliases":["#general:example.org","#extra:example.org"]}"""))
+            : session.EchoStateAsync(request, token);
         await using var chat = new ChatViewModel(session, _ => { });
-        chat.Apply(new RoomJoined(General, null));
+        chat.Join(General);
 
         var settings = new RoomSettingsViewModel(chat, chat.Rooms.Single(), () => { });
         await settings.LoadAsync();
@@ -235,13 +239,13 @@ public class RoomManagementTests
 
         // Promote #team:example.org to main address.
         await settings.SetMainAliasAsync("#team:example.org");
-        await Assert.That(session.CanonicalAliasSet).IsEqualTo("#team:example.org");
+        await Assert.That(settings.Room.Model.CanonicalAlias?.Full).IsEqualTo("#team:example.org");
 
         // Removing the current main alias clears canonical alias too.
-        chat.Apply(new RoomUpdated(General with { Alias = "#team:example.org" }));
+        chat.Apply(new RoomUpdated(settings.Room.Model, Models.RoomChange.CanonicalAlias));
         await settings.RemoveAliasAsync("#team:example.org");
-        await Assert.That(session.RemovedAliases).Contains("#team:example.org");
-        await Assert.That(session.CanonicalAliasSet).IsNull();
+        await Assert.That(session.Context.Requests.Any(r => r.Path.EndsWith("/directory/room/%23team%3Aexample.org") && r.Body == "")).IsTrue();
+        await Assert.That(settings.Room.Model.CanonicalAlias?.Full).IsNull();
         await Assert.That(settings.LocalAliases.Select(a => a.Address)).DoesNotContain("#team:example.org");
     }
 
@@ -250,10 +254,10 @@ public class RoomManagementTests
     {
         var session = new RoomManagementSession();
         await using var chat = new ChatViewModel(session, _ => { });
-        var dmInfo = new ChatRoomInfo("!dm:example.org", "Alice", IsEncrypted: false, IsDirect: true);
-        var publicInfo = General with { JoinRule = ChatJoinRule.Public };
-        chat.Apply(new RoomJoined(dmInfo, null));
-        chat.Apply(new RoomJoined(publicInfo, null));
+        var dmInfo = new TestRoom("!dm:example.org", "Alice", IsDirect: true);
+        var publicInfo = General with { JoinRule = JoinRule.Public };
+        chat.Join(dmInfo);
+        chat.Join(publicInfo);
 
         var dm = chat.Rooms.Single(r => r.RoomId == dmInfo.RoomId);
         var publicRoom = chat.Rooms.Single(r => r.RoomId == publicInfo.RoomId);
@@ -272,7 +276,7 @@ public class RoomManagementTests
         chat.Search.Query = "hello";
         await chat.Search.SearchCommand.ExecuteAsync(null);
         await Assert.That(chat.Search.IsOpen).IsTrue();
-        chat.Apply(new RoomUpdated(dmInfo with { IsEncrypted = true }));
+        chat.UpdateRoom(dmInfo with { IsEncrypted = true });
         await Assert.That(dm.CanEnableEncryption).IsFalse();
         await Assert.That(chat.Search.IsOpen).IsFalse();
 
@@ -293,17 +297,17 @@ public class RoomManagementTests
         settings.AskToEnableEncryptionCommand.Execute(null);
         await chat.AnswerCommand.ExecuteAsync(chat.Question!.Choices.Single(c => c.Text == "Enable encryption"));
         await Assert.That(session.EncryptedRoomIds).Contains(publicInfo.RoomId);
-        chat.Apply(new RoomUpdated(publicInfo with { IsEncrypted = true }));
+        chat.UpdateRoom(publicInfo with { IsEncrypted = true });
         await Assert.That(settings.CanEnableEncryption).IsFalse();
 
         // Hidden without permission or on upgraded rooms.
-        var noPerm = new ChatRoomInfo("!noperm:example.org", "Locked", IsEncrypted: false, IsDirect: false)
+        var noPerm = new TestRoom("!noperm:example.org", "Locked")
         {
-            Permissions = ChatRoomPermissions.All with { EnableEncryption = false },
+            RestrictedEvents = ["m.room.encryption"],
         };
-        chat.Apply(new RoomJoined(noPerm, null));
+        chat.Join(noPerm);
         await Assert.That(chat.Rooms.Single(r => r.RoomId == noPerm.RoomId).CanEnableEncryption).IsFalse();
-        chat.Apply(new RoomUpdated(noPerm with { Permissions = ChatRoomPermissions.All, IsUpgraded = true }));
+        chat.UpdateRoom(noPerm with { RestrictedEvents = [], IsUpgraded = true });
         await Assert.That(chat.Rooms.Single(r => r.RoomId == noPerm.RoomId).CanEnableEncryption).IsFalse();
     }
 
@@ -312,15 +316,6 @@ public class RoomManagementTests
         public string? ServerDefaultVersion { get; set; }
         public CreateRoomRequest? CreatedRequest { get; private set; }
         public Exception? FailCreate { get; set; }
-        public string? SavedName { get; private set; }
-        public string? SavedTopic { get; private set; }
-        public EncodedImage? SavedAvatar { get; private set; }
-        public bool AvatarRemoved { get; private set; }
-        public bool ListedInDirectory { get; set; }
-        public Exception? FailDirectory { get; set; }
-        public List<string> LocalAliases { get; set; } = [];
-        public List<string> RemovedAliases { get; } = [];
-        public string? CanonicalAliasSet { get; private set; }
         public string? UpgradedToVersion { get; private set; }
         public List<string> EncryptedRoomIds { get; } = [];
         public Exception? FailEnableEncryption { get; set; }
@@ -333,64 +328,6 @@ public class RoomManagementTests
                 return Task.FromException<string>(FailCreate);
             CreatedRequest = request;
             return Task.FromResult("!created:example.org");
-        }
-
-        public override Task SetRoomNameAsync(string roomId, string? name, CancellationToken cancellationToken)
-        {
-            SavedName = name;
-            return Task.CompletedTask;
-        }
-
-        public override Task SetRoomTopicAsync(string roomId, string? topic, CancellationToken cancellationToken)
-        {
-            SavedTopic = topic;
-            return Task.CompletedTask;
-        }
-
-        public override Task SetRoomAvatarAsync(string roomId, EncodedImage picture, CancellationToken cancellationToken)
-        {
-            SavedAvatar = picture;
-            return Task.CompletedTask;
-        }
-
-        public override Task RemoveRoomAvatarAsync(string roomId, CancellationToken cancellationToken)
-        {
-            AvatarRemoved = true;
-            return Task.CompletedTask;
-        }
-
-        public override Task<IReadOnlyList<string>> GetRoomLocalAliasesAsync(string roomId, CancellationToken cancellationToken)
-            => Task.FromResult<IReadOnlyList<string>>([.. LocalAliases]);
-
-        public override Task<string> AddRoomAliasAsync(string roomId, string localpart, CancellationToken cancellationToken)
-        {
-            var alias = $"#{localpart}:{ServerDomain}";
-            LocalAliases.Add(alias);
-            return Task.FromResult(alias);
-        }
-
-        public override Task RemoveRoomAliasAsync(string roomId, string alias, CancellationToken cancellationToken)
-        {
-            RemovedAliases.Add(alias);
-            LocalAliases.Remove(alias);
-            return Task.CompletedTask;
-        }
-
-        public override Task SetRoomCanonicalAliasAsync(string roomId, string? alias, IReadOnlyList<string> altAliases, CancellationToken cancellationToken)
-        {
-            CanonicalAliasSet = alias;
-            return Task.CompletedTask;
-        }
-
-        public override Task<bool> IsRoomListedInDirectoryAsync(string roomId, CancellationToken cancellationToken)
-            => Task.FromResult(ListedInDirectory);
-
-        public override Task SetRoomListedInDirectoryAsync(string roomId, bool listed, CancellationToken cancellationToken)
-        {
-            if (FailDirectory != null)
-                return Task.FromException(FailDirectory);
-            ListedInDirectory = listed;
-            return Task.CompletedTask;
         }
 
         public override Task<string> UpgradeRoomAsync(string roomId, string newVersion, CancellationToken cancellationToken)

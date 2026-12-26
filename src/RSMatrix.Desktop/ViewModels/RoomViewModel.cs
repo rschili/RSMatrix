@@ -3,6 +3,7 @@ using CommunityToolkit.Mvvm.Input;
 using RSMatrix.Desktop.Chat;
 using RSMatrix.Desktop.Content;
 using RSMatrix.Desktop.Storage;
+using RSMatrix.Models;
 
 namespace RSMatrix.Desktop.ViewModels;
 
@@ -22,22 +23,21 @@ public sealed partial class RoomViewModel : ConversationViewModel
     private int _reloadCount;
     private string? _previewEventId;
     private ChatMessage? _previewMessage;
-    private ChatRoomInfo _info;
     private bool _isSeen;
     private MessageViewModel? _newestSeenWhileScrolledUp;
 
-    public RoomViewModel(ChatRoomInfo info, ChatViewModel chat)
+    public RoomViewModel(Room model, ChatViewModel chat)
         : base(chat, new RoomMessages(chat.CurrentUser.UserId))
     {
-        RoomId = info.RoomId;
+        Model = model;
         HasMoreHistory = true;
         MoreThreads = new MoreThreadsViewModel(this);
-        _info = info;
-        Update(info);
+        Refresh();
         Timeline.Messages.ReplyTargetMissing += eventId => _ = LoadReplyTargetAsync(eventId);
     }
 
-    public string RoomId { get; }
+    public Room Model { get; }
+    public string RoomId => Model.RoomId.Full;
 
     public override RoomViewModel Room => this;
 
@@ -50,7 +50,7 @@ public sealed partial class RoomViewModel : ConversationViewModel
     public override string ComposerPlaceholder => IsDirect ? $"Message {Name}" : $"Message #{Name}";
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(Title), nameof(DirectChatNote))]
+    [NotifyPropertyChangedFor(nameof(Title), nameof(DirectChatNote), nameof(ComposerPlaceholder))]
     public partial string Name { get; private set; } = "";
 
     [ObservableProperty]
@@ -82,7 +82,7 @@ public sealed partial class RoomViewModel : ConversationViewModel
     /// <summary>The other person in a 1-on-1 direct chat, when known.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(DirectPartnerUserId), nameof(TitleColorUserId), nameof(CanSetDirectPartnerColor),
-        nameof(HasCustomDirectPartnerColor))]
+        nameof(HasCustomDirectPartnerColor), nameof(CanVerifyDirectPartner))]
     public partial ChatUser? DirectPartner { get; private set; }
 
     public string? DirectPartnerUserId => IsDirect ? DirectPartner?.UserId : null;
@@ -169,8 +169,8 @@ public sealed partial class RoomViewModel : ConversationViewModel
     }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(DirectChatNote), nameof(DirectPartnerUserId), nameof(TitleColorUserId),
-        nameof(CanSetDirectPartnerColor), nameof(HasCustomDirectPartnerColor))]
+    [NotifyPropertyChangedFor(nameof(DirectChatNote), nameof(DirectPartnerUserId), nameof(TitleColorUserId), nameof(ComposerPlaceholder),
+        nameof(CanSetDirectPartnerColor), nameof(HasCustomDirectPartnerColor), nameof(CanVerifyDirectPartner))]
     public partial bool IsDirect { get; private set; }
 
     [ObservableProperty]
@@ -218,7 +218,7 @@ public sealed partial class RoomViewModel : ConversationViewModel
     {
         try
         {
-            await Chat.Session.PinMessageAsync(RoomId, eventId, Chat.Lifetime);
+            await Model.PinMessageAsync(eventId, Chat.Lifetime);
         }
         catch (OperationCanceledException) when (Chat.Lifetime.IsCancellationRequested)
         {
@@ -233,7 +233,7 @@ public sealed partial class RoomViewModel : ConversationViewModel
     {
         try
         {
-            await Chat.Session.UnpinMessageAsync(RoomId, eventId, Chat.Lifetime);
+            await Model.UnpinMessageAsync(eventId, Chat.Lifetime);
         }
         catch (OperationCanceledException) when (Chat.Lifetime.IsCancellationRequested)
         {
@@ -246,20 +246,20 @@ public sealed partial class RoomViewModel : ConversationViewModel
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsDefaultNotificationMode), nameof(IsAllMessagesMode), nameof(IsMentionsOnlyMode), nameof(IsMuted))]
-    public partial ChatNotificationMode NotificationMode { get; private set; }
+    public partial RoomNotificationMode NotificationMode { get; private set; }
 
-    /// <summary>What <see cref="ChatNotificationMode.Default"/> means here: all messages or mentions only.</summary>
+    /// <summary>What <see cref="RoomNotificationMode.Default"/> means here: all messages or mentions only.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(DefaultNotificationModeText))]
-    public partial ChatNotificationMode DefaultNotificationMode { get; private set; } = ChatNotificationMode.AllMessages;
+    public partial RoomNotificationMode DefaultNotificationMode { get; private set; } = RoomNotificationMode.AllMessages;
 
-    public bool IsDefaultNotificationMode => NotificationMode == ChatNotificationMode.Default;
-    public bool IsAllMessagesMode => NotificationMode == ChatNotificationMode.AllMessages;
-    public bool IsMentionsOnlyMode => NotificationMode == ChatNotificationMode.MentionsOnly;
-    public bool IsMuted => NotificationMode == ChatNotificationMode.Mute;
+    public bool IsDefaultNotificationMode => NotificationMode == RoomNotificationMode.Default;
+    public bool IsAllMessagesMode => NotificationMode == RoomNotificationMode.AllMessages;
+    public bool IsMentionsOnlyMode => NotificationMode == RoomNotificationMode.MentionsOnly;
+    public bool IsMuted => NotificationMode == RoomNotificationMode.Mute;
 
     public string DefaultNotificationModeText
-        => DefaultNotificationMode == ChatNotificationMode.MentionsOnly ? "Mentions only" : "All messages";
+        => DefaultNotificationMode == RoomNotificationMode.MentionsOnly ? "Mentions only" : "All messages";
 
     /// <summary>The room's picture as an mxc:// URI, or null for the letter badge.</summary>
     [ObservableProperty]
@@ -284,7 +284,7 @@ public sealed partial class RoomViewModel : ConversationViewModel
     /// <summary>What the current user may do here. Actions they may not take are hidden.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanSendMessages), nameof(IsReadOnly), nameof(CanEnableEncryption), nameof(ShowJoinRequestBanner))]
-    public partial ChatRoomPermissions Permissions { get; private set; } = ChatRoomPermissions.All;
+    public partial RoomPermissions Permissions { get; private set; } = null!;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShowJoinRequestBanner), nameof(JoinRequestBannerText))]
@@ -311,23 +311,23 @@ public sealed partial class RoomViewModel : ConversationViewModel
     /// <summary>Which messages new members can read.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsWorldReadable))]
-    public partial ChatHistoryVisibility HistoryVisibility { get; private set; }
+    public partial HistoryVisibility HistoryVisibility { get; private set; }
 
     /// <summary>Anyone can read the room's messages without joining. The room card says so.</summary>
-    public bool IsWorldReadable => HistoryVisibility == ChatHistoryVisibility.WorldReadable;
+    public bool IsWorldReadable => HistoryVisibility == HistoryVisibility.WorldReadable;
 
     /// <summary>Who can join the room.</summary>
     [ObservableProperty]
-    public partial ChatJoinRule JoinRule { get; private set; } = ChatJoinRule.Invite;
+    public partial JoinRule JoinRule { get; private set; } = JoinRule.Invite;
 
     /// <summary>For restricted rooms, the spaces or rooms whose members may join directly.</summary>
     [ObservableProperty]
     public partial IReadOnlyList<string> AllowedRoomIds { get; private set; } = [];
 
     /// <summary>Server-counted unread notifications per thread, keyed by thread root event ID.</summary>
-    public IReadOnlyDictionary<string, ChatUnreadCount> ThreadUnreadCounts => _info.ThreadUnreadCounts;
+    public IReadOnlyDictionary<string, UnreadCount> ThreadUnreadCounts { get; private set; } = null!;
 
-    public int UnreadThreadCount => _info.ThreadUnreadCounts.Count;
+    public int UnreadThreadCount => ThreadUnreadCounts.Count;
 
     public bool HasUnreadThreads => UnreadThreadCount > 0;
 
@@ -397,7 +397,7 @@ public sealed partial class RoomViewModel : ConversationViewModel
     private Task ToggleFavourite() => Chat.SetFavouriteAsync(this, !IsFavourite);
 
     [RelayCommand]
-    private Task SetNotificationMode(ChatNotificationMode mode) => Chat.SetNotificationModeAsync(this, mode);
+    private Task SetNotificationMode(RoomNotificationMode mode) => Chat.SetNotificationModeAsync(this, mode);
 
     /// <summary>The latest problem with this room, shown while it is open, until dismissed.</summary>
     public string? Issue { get; internal set; }
@@ -419,50 +419,117 @@ public sealed partial class RoomViewModel : ConversationViewModel
     /// <summary>The sidebar entry for threads that don't fit below the room.</summary>
     public MoreThreadsViewModel MoreThreads { get; }
 
-    public void Update(ChatRoomInfo info)
+    internal void Refresh(RoomChange? change = null)
     {
-        _info = info;
-        ApplyReadState();
-        Name = info.Name;
-        ExplicitName = info.ExplicitName ?? info.Name;
-        IsEncrypted = info.IsEncrypted;
-        Topic = info.Topic;
-        CanonicalAlias = info.Alias;
-        AltAliases = info.AltAliases;
-        Address = info.Alias ?? info.RoomId;
-        RoomAvatarUrl = info.RoomAvatarUrl;
-        RoomVersion = info.RoomVersion;
-        IsDirect = info.IsDirect;
-        DirectPartner = info.DirectPartner;
-        IsFavourite = info.IsFavourite;
-        NotificationMode = info.NotificationMode;
-        DefaultNotificationMode = info.DefaultNotificationMode;
-        AvatarUrl = info.AvatarUrl;
-        JoinedMemberCount = info.JoinedMemberCount;
-        InvitedMemberCount = info.InvitedMemberCount;
-        PendingJoinRequestCount = info.PendingJoinRequestCount;
-        FlaggedMembers = info.FlaggedMembers;
-        HasSevereEncryptionNotice = info.HasSevereEncryptionNotice;
-        Permissions = info.Permissions;
-        IsUpgraded = info.IsUpgraded;
-        HistoryVisibility = info.HistoryVisibility;
-        JoinRule = info.JoinRule;
-        AllowedRoomIds = info.AllowedRoomIds;
-        IsServerNoticeRoom = info.IsServerNoticeRoom;
-        PinnedMessageIds = info.PinnedMessageIds;
+        if (change is null or RoomChange.Unread)
+        {
+            ApplyReadState();
+            RefreshThreadCounts();
+        }
+        if (change is null or RoomChange.Name or RoomChange.CanonicalAlias or RoomChange.Members)
+        {
+            Name = Model.DisplayName;
+            ExplicitName = Model.Name ?? "";
+        }
+        if (change is null or RoomChange.Topic)
+            Topic = Model.Topic;
+        if (change is null or RoomChange.CanonicalAlias)
+        {
+            CanonicalAlias = Model.CanonicalAlias?.Full;
+            AltAliases = Model.AltAliases.Select(alias => alias.Full).ToList();
+            Address = CanonicalAlias ?? RoomId;
+        }
+        if (change is null or RoomChange.Encryption)
+            IsEncrypted = Model.IsEncrypted;
+        if (change is null or RoomChange.Direct)
+            IsDirect = Model.IsDirect;
+        if (change is null or RoomChange.Members or RoomChange.Direct or RoomChange.Avatar or RoomChange.Encryption)
+            RefreshMembers();
+        if (change is null or RoomChange.Priority)
+            IsFavourite = Model.Priority == RoomPriority.Favourite;
+        if (change is null or RoomChange.ServerNotice)
+            IsServerNoticeRoom = Model.IsServerNoticeRoom;
+        if (change is null or RoomChange.Members or RoomChange.Encryption)
+            RefreshNotificationMode();
+        if (change is null or RoomChange.PowerLevels or RoomChange.Encryption)
+            Permissions = Model.Permissions;
+        if (change is null or RoomChange.Replaced)
+        {
+            RoomVersion = Model.RoomVersion;
+            IsUpgraded = Model.ReplacementRoomId != null;
+        }
+        if (change is null or RoomChange.HistoryVisibility)
+            HistoryVisibility = Model.HistoryVisibility;
+        if (change is null or RoomChange.JoinRule)
+        {
+            JoinRule = Model.JoinRule;
+            AllowedRoomIds = Model.AllowedRoomIds.Select(id => id.Full).ToList();
+        }
+        if (change is null or RoomChange.PinnedMessages)
+            PinnedMessageIds = Model.PinnedMessageIds;
+    }
+
+    internal void RefreshNotificationMode()
+    {
+        NotificationMode = Model.NotificationMode;
+        DefaultNotificationMode = Model.DefaultNotificationMode;
+    }
+
+    internal void RefreshMembers()
+    {
+        JoinedMemberCount = Model.JoinedMemberCount;
+        InvitedMemberCount = Model.InvitedMemberCount;
+        RoomAvatarUrl = Model.AvatarUrl;
+        var avatar = RoomAvatarUrl;
+        var pendingRequests = 0;
+        List<ChatUser> flagged = [];
+        var severe = false;
+        RoomUser? partner = null;
+        var others = 0;
+        var ownId = Chat.CurrentUser.UserId;
+        foreach (var member in Model.Users.Values)
+        {
+            var membership = member.Membership;
+            if (membership == Membership.Knock)
+                pendingRequests++;
+            if (membership is not (Membership.Join or Membership.Invite))
+                continue;
+            if (IsEncrypted && member.User.EncryptionNotice is { } notice)
+            {
+                flagged.Add(ChatUser.From(member));
+                severe |= notice.Kind == UserEncryptionNoticeKind.VerifiedIdentityChanged;
+            }
+            if (IsDirect && member.User.UserId.Full != ownId)
+            {
+                others++;
+                partner = member;
+                if (membership == Membership.Join)
+                    avatar ??= member.AvatarUrl;
+            }
+        }
+        AvatarUrl = avatar;
+        DirectPartner = others == 1 && partner != null ? ChatUser.From(partner) : null;
+        PendingJoinRequestCount = pendingRequests;
+        FlaggedMembers = flagged;
+        HasSevereEncryptionNotice = severe;
+    }
+
+    private void RefreshThreadCounts()
+    {
+        var counts = Model.ThreadUnreadCounts;
+        if (ReferenceEquals(ThreadUnreadCounts, counts))
+            return;
+        ThreadUnreadCounts = counts;
         foreach (var (rootId, thread) in _threadsByRootId)
         {
             if (Chat.SelectedConversation == thread && Chat.CanSeeChat)
                 continue;
-            thread.ApplyServerUnread(info.ThreadUnreadCounts.GetValueOrDefault(rootId));
+            thread.ApplyServerUnread(counts.GetValueOrDefault(rootId));
         }
         OnPropertyChanged(nameof(ThreadUnreadCounts));
         OnPropertyChanged(nameof(UnreadThreadCount));
         OnPropertyChanged(nameof(HasUnreadThreads));
         OnPropertyChanged(nameof(ThreadsButtonToolTip));
-        OnPropertyChanged(nameof(CanMarkAsRead));
-        OnPropertyChanged(nameof(ComposerPlaceholder));
-        OnPropertyChanged(nameof(CanVerifyDirectPartner));
     }
 
     /// <summary>
@@ -572,9 +639,9 @@ public sealed partial class RoomViewModel : ConversationViewModel
 
     private void ApplyReadState()
     {
-        UnreadCount = _isSeen ? 0 : _info.NotificationCount;
-        HasUnread = !_isSeen && (_info.HasUnread || _info.NotificationCount > 0);
-        HasMention = !_isSeen && _info.MentionCount > 0;
+        UnreadCount = _isSeen ? 0 : Model.NotificationCount;
+        HasUnread = !_isSeen && Model.HasUnread;
+        HasMention = !_isSeen && Model.MentionCount > 0;
         OnPropertyChanged(nameof(CanMarkAsRead));
     }
 
@@ -584,7 +651,7 @@ public sealed partial class RoomViewModel : ConversationViewModel
             return thread;
         thread = new ThreadViewModel(this, rootEventId, Chat);
         _threadsByRootId.Add(rootEventId, thread);
-        if (_info.ThreadUnreadCounts.TryGetValue(rootEventId, out var unread))
+        if (ThreadUnreadCounts.TryGetValue(rootEventId, out var unread))
             thread.ApplyServerUnread(unread);
         if (Timeline.Messages.Find(rootEventId) is { } root)
             LinkThread(root, thread);

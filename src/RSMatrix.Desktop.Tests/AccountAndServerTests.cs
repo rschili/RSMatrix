@@ -12,7 +12,7 @@ public class AccountAndServerTests
     {
         var session = new AccountManagementSession
         {
-            Contacts = [new ChatContactAddress(ChatContactKind.Phone, "447700900000")],
+            Contacts = [new ContactAddress(ContactKind.Phone, "447700900000", default, default)],
             VerificationRequiresCode = true,
         };
         await using var chat = new ChatViewModel(session, _ => { });
@@ -286,24 +286,24 @@ public class AccountAndServerTests
         public bool AllowContactChanges { get; init; } = true;
         public bool VerificationRequiresCode { get; init; }
         public bool RejectPassword { get; init; }
-        public List<ChatContactAddress> Contacts { get; init; } = [];
+        public List<ContactAddress> Contacts { get; init; } = [];
         public FakeEmailVerification? LastVerification { get; private set; }
         public (string Password, bool Erase)? Deactivation { get; private set; }
         public ChatServerSupport? Support { get; init; }
 
         public override bool CanChangeContactAddresses => AllowContactChanges;
 
-        public override Task<IReadOnlyList<ChatContactAddress>> GetContactAddressesAsync(CancellationToken cancellationToken)
-            => Task.FromResult<IReadOnlyList<ChatContactAddress>>(Contacts.ToList());
+        public override Task<IReadOnlyList<ContactAddress>> GetContactAddressesAsync(CancellationToken cancellationToken)
+            => Task.FromResult<IReadOnlyList<ContactAddress>>(Contacts.ToList());
 
         public override Task<IEmailVerification> StartAddEmailAsync(string email, CancellationToken cancellationToken)
         {
             LastVerification = new FakeEmailVerification(email, VerificationRequiresCode, () =>
-                Contacts.Add(new ChatContactAddress(ChatContactKind.Email, email)));
+                Contacts.Add(new ContactAddress(ContactKind.Email, email, default, default)));
             return Task.FromResult<IEmailVerification>(LastVerification);
         }
 
-        public override Task RemoveContactAddressAsync(ChatContactAddress contact, CancellationToken cancellationToken)
+        public override Task RemoveContactAddressAsync(ContactAddress contact, CancellationToken cancellationToken)
         {
             Contacts.RemoveAll(c => c.Address == contact.Address && c.Kind == contact.Kind);
             return Task.CompletedTask;

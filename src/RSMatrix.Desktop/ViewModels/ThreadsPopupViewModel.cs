@@ -3,6 +3,7 @@ using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using RSMatrix.Desktop.Chat;
+using RSMatrix.Models;
 
 namespace RSMatrix.Desktop.ViewModels;
 
@@ -209,7 +210,7 @@ public sealed partial class ThreadsPopupViewModel(ChatViewModel chat) : Observab
 /// <summary>One thread card in the room's threads popup.</summary>
 public sealed partial class ThreadListItemViewModel : ObservableObject
 {
-    public ThreadListItemViewModel(ChatMessage root, DateOnly today, ChatUnreadCount? unread)
+    public ThreadListItemViewModel(ChatMessage root, DateOnly today, UnreadCount? unread)
     {
         RootMessage = root;
         RootEventId = root.EventId;
@@ -254,7 +255,7 @@ public sealed partial class ThreadListItemViewModel : ObservableObject
 
     public bool HasBadge => UnreadCount > 0;
 
-    internal void UpdateUnread(ChatUnreadCount? unread)
+    internal void UpdateUnread(UnreadCount? unread)
     {
         UnreadCount = unread?.NotificationCount ?? 0;
         HasMention = (unread?.MentionCount ?? 0) > 0;

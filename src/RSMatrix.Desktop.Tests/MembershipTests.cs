@@ -1,16 +1,17 @@
 using RSMatrix.Desktop.Chat;
 using RSMatrix.Desktop.ViewModels;
+using JoinRule = RSMatrix.Models.JoinRule;
 
 namespace RSMatrix.Desktop.Tests;
 
 public class MembershipTests
 {
     private static readonly ChatUser Alice = new("@alice:example.org", "Alice");
-    private static readonly ChatRoomInfo Lounge = new("!lounge:example.org", "Lounge", IsEncrypted: false, IsDirect: false);
-    private static readonly ChatRoomInfo Design = new("!design:example.org", "Design", IsEncrypted: false, IsDirect: false);
-    private static readonly ChatRoomInfo AliceDirect = new("!alice-direct:example.org", "Alice", IsEncrypted: false, IsDirect: true);
+    private static readonly TestRoom Lounge = new("!lounge:example.org", "Lounge");
+    private static readonly TestRoom Design = new("!design:example.org", "Design");
+    private static readonly TestRoom AliceDirect = new("!alice-direct:example.org", "Alice", IsDirect: true);
 
-    private static InviteReceived Invite(ChatRoomInfo room, bool isDirect = false)
+    private static InviteReceived Invite(TestRoom room, bool isDirect = false)
         => new(room.RoomId, room.Name, Alice, Topic: null, isDirect, IsSpace: false);
 
     private static QuestionChoice Choice(ChatViewModel chat, string text) => chat.Question!.Choices.Single(c => c.Text == text);
@@ -30,7 +31,7 @@ public class MembershipTests
         await Assert.That(chat.Question).IsNull();
         await Assert.That(session.Answers).IsEquivalentTo(["accept !lounge:example.org", "decline !design:example.org"]);
 
-        chat.Apply(new RoomJoined(Lounge, null));
+        chat.Join(Lounge);
         await Assert.That(chat.SelectedConversation?.Room.RoomId).IsEqualTo(Lounge.RoomId);
     }
 
@@ -42,7 +43,7 @@ public class MembershipTests
         chat.Apply(Invite(Lounge));
         chat.Apply(Invite(Design));
 
-        chat.Apply(new RoomJoined(Lounge, null));
+        chat.Join(Lounge);
         await Assert.That(chat.Question?.Title).IsEqualTo("Alice invited you to Design");
         await Assert.That(chat.SelectedConversation).IsNull();
 
@@ -77,7 +78,7 @@ public class MembershipTests
         await chat.RoomPreview.JoinCommand.ExecuteAsync(null);
         await Assert.That(session.Answers).IsEquivalentTo(["join #lounge:example.org"]);
 
-        chat.Apply(new RoomJoined(Lounge, null));
+        chat.Join(Lounge);
         await Assert.That(chat.SelectedConversation?.Room.RoomId).IsEqualTo(Lounge.RoomId);
     }
 
@@ -95,7 +96,7 @@ public class MembershipTests
         await Assert.That(chat.CreateRoom).IsNull();
         await Assert.That(session.Answers).IsEquivalentTo(["create Lounge"]);
 
-        chat.Apply(new RoomJoined(Lounge, null));
+        chat.Join(Lounge);
         await Assert.That(chat.SelectedConversation?.Room.RoomId).IsEqualTo(Lounge.RoomId);
     }
 
@@ -145,7 +146,7 @@ public class MembershipTests
         await chat.AnswerCommand.ExecuteAsync(Choice(chat, "Start chat"));
         await Assert.That(session.Answers).IsEquivalentTo(["direct @alice:example.org"]);
 
-        chat.Apply(new RoomJoined(AliceDirect, null));
+        chat.Join(AliceDirect);
         await Assert.That(chat.SelectedConversation?.Room.RoomId).IsEqualTo(AliceDirect.RoomId);
     }
 
@@ -167,17 +168,17 @@ public class MembershipTests
     public async Task A_Direct_Chat_Tells_While_Nobody_Else_Is_In_It()
     {
         await using var chat = new ChatViewModel(new MembershipSession(), _ => { });
-        chat.Apply(new RoomJoined(AliceDirect with { JoinedMemberCount = 1, InvitedMemberCount = 1 }, null));
+        chat.Join(AliceDirect with { JoinedMemberCount = 1, InvitedMemberCount = 1 });
         var room = chat.Rooms.Single();
         await Assert.That(room.DirectChatNote).IsEqualTo("Alice hasn't accepted your invite yet. They'll see your messages once they join.");
 
-        chat.Apply(new RoomUpdated(AliceDirect with { JoinedMemberCount = 2 }));
+        chat.UpdateRoom(AliceDirect with { JoinedMemberCount = 2 });
         await Assert.That(room.DirectChatNote).IsNull();
 
-        chat.Apply(new RoomUpdated(AliceDirect with { JoinedMemberCount = 1 }));
+        chat.UpdateRoom(AliceDirect with { JoinedMemberCount = 1 });
         await Assert.That(room.DirectChatNote).IsEqualTo("Nobody else is in this chat anymore. Your messages won't reach anyone.");
 
-        chat.Apply(new RoomJoined(Lounge with { JoinedMemberCount = 1 }, null));
+        chat.Join(Lounge with { JoinedMemberCount = 1 });
         await Assert.That(chat.Rooms.Single(r => r.RoomId == Lounge.RoomId).DirectChatNote).IsNull();
     }
 
@@ -185,12 +186,12 @@ public class MembershipTests
     public async Task The_Room_Card_Shows_The_Address_Or_Else_The_Room_ID()
     {
         await using var chat = new ChatViewModel(new MembershipSession(), _ => { });
-        chat.Apply(new RoomJoined(Lounge with { IsEncrypted = true, JoinedMemberCount = 3, InvitedMemberCount = 1 }, null));
+        chat.Join(Lounge with { IsEncrypted = true, JoinedMemberCount = 3, InvitedMemberCount = 1 });
         var room = chat.Rooms.Single();
         await Assert.That(room.Address).IsEqualTo(Lounge.RoomId);
         await Assert.That(room.CardDetailText).IsEqualTo("Encrypted · 3 members, 1 invited");
 
-        chat.Apply(new RoomUpdated(Lounge with { Alias = "#lounge:example.org", Topic = "Coffee and chat" }));
+        chat.UpdateRoom(Lounge with { Alias = "#lounge:example.org", Topic = "Coffee and chat" });
         await Assert.That(room.Address).IsEqualTo("#lounge:example.org");
         await Assert.That(room.HasTopic).IsTrue();
         await Assert.That(room.CardDetailText).IsNull();
@@ -201,7 +202,7 @@ public class MembershipTests
     {
         var session = new MembershipSession();
         await using var chat = new ChatViewModel(session, _ => { });
-        chat.Apply(new RoomJoined(Lounge, null));
+        chat.Join(Lounge);
 
         await Assert.That(chat.OpenRoomLink("https://example.org")).IsFalse();
         await Assert.That(chat.OpenRoomLink("https://matrix.to/#/#lounge:example.org")).IsTrue();
@@ -220,7 +221,7 @@ public class MembershipTests
     {
         var session = new MembershipSession();
         await using var chat = new ChatViewModel(session, _ => { });
-        chat.Apply(new RoomJoined(Lounge, null));
+        chat.Join(Lounge);
         chat.SelectedConversation = chat.Rooms.Single();
 
         chat.Rooms.Single().AskToInviteCommand.Execute(null);
@@ -238,7 +239,7 @@ public class MembershipTests
     public async Task Inviting_Needs_Permission()
     {
         await using var chat = new ChatViewModel(new MembershipSession(), _ => { });
-        chat.Apply(new RoomJoined(Lounge with { Permissions = ChatRoomPermissions.All with { Invite = false } }, null));
+        chat.Join(Lounge with { CanInvite = false });
         chat.SelectedConversation = chat.Rooms.Single();
 
         chat.Rooms.Single().AskToInviteCommand.Execute(null);
@@ -251,7 +252,7 @@ public class MembershipTests
     {
         var session = new MembershipSession();
         await using var chat = new ChatViewModel(session, _ => { });
-        chat.Apply(new RoomJoined(Lounge with { IsUpgraded = true, Permissions = ChatRoomPermissions.All with { SendMessages = false } }, null));
+        chat.Join(Lounge with { IsUpgraded = true, RestrictedEvents = ["m.room.message"] });
         var old = chat.Rooms.Single();
         chat.SelectedConversation = old;
         await Assert.That(old.CanSendMessages).IsFalse();
@@ -261,7 +262,7 @@ public class MembershipTests
         await Assert.That(session.Answers).IsEquivalentTo(["join replacement !lounge:example.org"]);
 
         chat.Apply(new RoomLeft(Lounge.RoomId));
-        chat.Apply(new RoomJoined(Design, null));
+        chat.Join(Design);
         await Assert.That(chat.SelectedConversation?.Room.RoomId).IsEqualTo(Design.RoomId);
     }
 
@@ -269,7 +270,7 @@ public class MembershipTests
     public async Task A_Failed_Join_Of_The_New_Room_Is_Reported_In_The_Old_Room()
     {
         await using var chat = new ChatViewModel(new MembershipSession { Fail = true }, _ => { });
-        chat.Apply(new RoomJoined(Lounge with { IsUpgraded = true }, null));
+        chat.Join(Lounge with { IsUpgraded = true });
         var old = chat.Rooms.Single();
 
         await old.JoinReplacementRoomCommand.ExecuteAsync(null);
@@ -293,7 +294,7 @@ public class MembershipTests
             var room = isLounge ? Lounge : Design;
             return Task.FromResult(new ChatRoomPreview(room.RoomId, room.Name, Topic: null, AvatarUrl: null,
                 CanonicalAlias: isLounge ? "#lounge:example.org" : "#design:example.org", MemberCount: 5,
-                ChatJoinRule.Public, IsSpace: false, IsWorldReadable: false, IsEncrypted: false,
+                JoinRule.Public, IsSpace: false, IsWorldReadable: false, IsEncrypted: false,
                 IsJoined: false, IsKnocked: false, CanJoinRestricted: false));
         }
 

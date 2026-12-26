@@ -74,7 +74,7 @@ public sealed partial class PinnedMessagesViewModel(ChatViewModel chat) : Observ
             return;
         try
         {
-            await chat.Session.UnpinMessageAsync(room.RoomId, item.EventId, chat.Lifetime);
+            await room.Model.UnpinMessageAsync(item.EventId, chat.Lifetime);
         }
         catch (OperationCanceledException) when (chat.Lifetime.IsCancellationRequested)
         {

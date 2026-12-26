@@ -51,6 +51,17 @@ public class RoomTagTests
     }
 
     [Test]
+    public async Task ServerNoticeTag_ChangesWithoutChangingPriority()
+    {
+        using var context = new MatrixTestContext();
+        await context.Process(Sync(("!room:example.org", null)));
+        await context.Process(Sync(("!room:example.org", """{"tags":{"m.server_notice":{}}}""")));
+
+        await Assert.That(context.Room().IsServerNoticeRoom).IsTrue();
+        await Assert.That(context.ReadUpdates().Single().Value).IsEqualTo(new RoomChanged(context.Room(), RoomChange.ServerNotice));
+    }
+
+    [Test]
     public async Task SetPriority_SwapsTheTags_AndReturnsOnceSynced()
     {
         using var context = new MatrixTestContext();

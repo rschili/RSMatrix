@@ -180,10 +180,10 @@ public class UserVerificationTests
         var session = new DirectVerifySession();
         await using var chat = new ChatViewModel(session, _ => { });
 
-        var groupRoom = new ChatRoomInfo("!group:example.org", "Group", IsEncrypted: true, IsDirect: false);
-        var dm = new ChatRoomInfo("!dm:example.org", "Alice", IsEncrypted: true, IsDirect: true) { DirectPartner = Alice };
-        chat.Apply(new RoomJoined(groupRoom, null));
-        chat.Apply(new RoomJoined(dm, null));
+        var groupRoom = new TestRoom("!group:example.org", "Group", IsEncrypted: true);
+        var dm = new TestRoom("!dm:example.org", "Alice", IsEncrypted: true, IsDirect: true) { Members = [Alice] };
+        chat.Join(groupRoom);
+        chat.Join(dm);
 
         var groupVm = chat.Rooms.Single(r => r.RoomId == groupRoom.RoomId);
         var dmVm = chat.Rooms.Single(r => r.RoomId == dm.RoomId);

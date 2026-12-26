@@ -22,13 +22,25 @@ public sealed class User
     /// Whether the user is online, away or offline, as the server reported last. Null until the client received it, and
     /// always null without <see cref="OptionalUpdates.Presence"/>. Changes come as <see cref="PresenceChanged"/>.
     /// </summary>
-    public Presence? Presence { get; internal set; }
+    public Presence? Presence => _presence?.State;
     /// <summary>A text the user set to go with their presence, like "lunch".</summary>
-    public string? StatusMessage { get; internal set; }
+    public string? StatusMessage => _presence?.StatusMessage;
     /// <summary>The server considers the user active right now; treat them as active regardless of <see cref="LastActiveAt"/>.</summary>
-    public bool? CurrentlyActive { get; internal set; }
+    public bool? CurrentlyActive => _presence?.CurrentlyActive;
     /// <summary>When the user was last active, as of the last presence the client received. Not updated in between.</summary>
-    public DateTimeOffset? LastActiveAt { get; internal set; }
+    public DateTimeOffset? LastActiveAt => _presence?.LastActiveAt;
+
+    private sealed record PresenceSnapshot(Presence State, string? StatusMessage, bool? CurrentlyActive, DateTimeOffset? LastActiveAt);
+    private volatile PresenceSnapshot? _presence;
+
+    internal bool UpdatePresence(Presence state, string? statusMessage, bool? currentlyActive, long? lastActiveAgo)
+    {
+        var previous = _presence;
+        var lastActiveAt = lastActiveAgo is >= 0 and <= MatrixClient.MaxLastActiveAgoMs and var ago
+            ? DateTimeOffset.UtcNow.AddMilliseconds(-ago) : previous?.LastActiveAt;
+        _presence = new(state, statusMessage, currentlyActive, lastActiveAt);
+        return previous == null || previous.State != state || previous.StatusMessage != statusMessage || previous.CurrentlyActive != currentlyActive;
+    }
 
     /// <summary>
     /// Whether this account's user-signing key has signed the user's current cross-signing master key (or, for

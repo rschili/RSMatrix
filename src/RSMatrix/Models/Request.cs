@@ -194,8 +194,8 @@ public sealed class UserVerificationRequest : IRequest
 }
 
 /// <summary>
-/// Someone knocked on a room where the current user may both invite and kick members. Accepting invites them to the
-/// room; declining kicks them so the knock is withdrawn.
+/// Someone knocked on a room. Accepting invites them; declining kicks them so the knock is withdrawn.
+/// The sync reports requests to users who may both invite and kick the person.
 /// </summary>
 public sealed class JoinRequest : IRequest
 {

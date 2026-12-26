@@ -30,7 +30,7 @@ Starting points for the protocol work: MSC4143 (framework), MSC4196 (calling), M
 - **Desktop:** show active calls and participants, handle incoming calls and launch a call window. Keep the Matrix login and device in Desktop.
 - **Optional companion:** handle the microphone, camera, screen capture, playback and media encryption. Give it just the connection details and key updates needed for the call. It reports mute, camera, screen sharing and hangup state back to Desktop.
 
-Keeping media in a separate process avoids adding WebRTC dependencies to the chat app and lets chat keep working if the call window crashes. We’d need to design how the two processes authenticate each other and exchange sensitive data. An external Element Call link might also work as a fallback, but the browser would manage its own login.
+Keeping media in a separate process avoids adding WebRTC dependencies to the chat app. We’d need to design how the two processes authenticate each other and exchange sensitive data. An external Element Call link might also work as a fallback, but the browser would manage its own login.
 
 ## How to build the call window
 

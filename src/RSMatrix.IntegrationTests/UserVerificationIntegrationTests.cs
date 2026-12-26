@@ -36,15 +36,15 @@ public class UserVerificationIntegrationTests
 
         await Task.WhenAll(aliceVerif.ConfirmAsync(ct), bobVerif.ConfirmAsync(ct));
 
-        await Assert.That(alice.GetUserIfExists(bob.CurrentUser.UserId)?.IsVerified).IsTrue();
-        await Assert.That(bob.GetUserIfExists(alice.CurrentUser.UserId)?.IsVerified).IsTrue();
+        await Assert.That(alice.GetKnownUser(bob.CurrentUser.UserId)?.IsVerified).IsTrue();
+        await Assert.That(bob.GetKnownUser(alice.CurrentUser.UserId)?.IsVerified).IsTrue();
 
         // A second verified device of Alice sees Bob as verified through Synapse's stored user-signing signature.
         var aliceSecond = await server.LoginClientAsync(aliceUser, Path.Combine(server.StoreRoot, "alice-2"));
         var sharedDm = aliceSecond.Rooms.First(r => r.IsDirect);
         await sharedDm.EnableEncryptionAsync(ct);
         await sharedDm.SendMessageAsync("hello from second device", cancellationToken: ct);
-        await Assert.That(aliceSecond.GetUserIfExists(bob.CurrentUser.UserId)?.IsVerified).IsTrue();
+        await Assert.That(aliceSecond.GetKnownUser(bob.CurrentUser.UserId)?.IsVerified).IsTrue();
     }
 
     [Test]
@@ -73,8 +73,8 @@ public class UserVerificationIntegrationTests
 
         await Task.WhenAll(aliceVerif.ConfirmAsync(ct), bobVerif.ConfirmAsync(ct));
 
-        await Assert.That(alice.GetUserIfExists(bob.CurrentUser.UserId)?.IsVerified).IsTrue();
-        await Assert.That(bob.GetUserIfExists(alice.CurrentUser.UserId)?.IsVerified).IsTrue();
+        await Assert.That(alice.GetKnownUser(bob.CurrentUser.UserId)?.IsVerified).IsTrue();
+        await Assert.That(bob.GetKnownUser(alice.CurrentUser.UserId)?.IsVerified).IsTrue();
     }
 
     private static async Task<UserVerificationRequest> AcceptInviteAndWaitForUserVerificationAsync(MatrixClient client,

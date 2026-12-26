@@ -3,6 +3,10 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using RSMatrix.Desktop.Chat;
 using RSMatrix.Desktop.Storage;
+using JoinRule = RSMatrix.Models.JoinRule;
+using Models = RSMatrix.Models;
+using RoomChange = RSMatrix.Models.RoomChange;
+using RoomNotificationMode = RSMatrix.Models.RoomNotificationMode;
 
 namespace RSMatrix.Desktop.ViewModels;
 
@@ -279,11 +283,11 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             return false;
         return room.NotificationMode switch
         {
-            ChatNotificationMode.Mute => false,
-            ChatNotificationMode.AllMessages => true,
-            ChatNotificationMode.MentionsOnly => message.MentionsCurrentUser,
+            RoomNotificationMode.Mute => false,
+            RoomNotificationMode.AllMessages => true,
+            RoomNotificationMode.MentionsOnly => message.MentionsCurrentUser,
             // The server's defaults ask for a sound in direct chats and for mentions, not for other messages.
-            _ => message.MentionsCurrentUser || (room.IsDirect && room.DefaultNotificationMode == ChatNotificationMode.AllMessages),
+            _ => message.MentionsCurrentUser || (room.Model.IsDirect && room.DefaultNotificationMode == RoomNotificationMode.AllMessages),
         };
     }
 
@@ -311,11 +315,11 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         _playNotificationSound();
     }
 
-    internal async Task SetNotificationModeAsync(RoomViewModel room, ChatNotificationMode mode)
+    internal async Task SetNotificationModeAsync(RoomViewModel room, RoomNotificationMode mode)
     {
         try
         {
-            await _session.SetNotificationModeAsync(room.RoomId, mode, _lifetimeToken);
+            await room.Model.SetNotificationModeAsync(mode, _lifetimeToken);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -936,7 +940,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     {
         if (!room.CanEnableEncryption)
             return;
-        var warning = room.JoinRule == ChatJoinRule.Public
+        var warning = room.JoinRule == JoinRule.Public
             ? "Anyone can join this room, so encryption isn't recommended here."
             : null;
         Ask(new QuestionViewModel(
@@ -974,7 +978,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     {
         try
         {
-            await _session.SetFavouriteAsync(room.RoomId, isFavourite, _lifetimeToken);
+            await room.Model.SetPriorityAsync(isFavourite ? Models.RoomPriority.Favourite : Models.RoomPriority.Normal, _lifetimeToken);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -1044,6 +1048,9 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
 
     private void OnNotificationSettingsChanged()
     {
+        foreach (var room in Rooms)
+            room.RefreshNotificationMode();
+        RefreshSidebar();
         if (IsMemberListOpen)
             _ = LoadMembersAsync();
         AccountSettings?.RefreshNotifications();
@@ -1270,8 +1277,11 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             member.Encryption = encryption;
         if (_standaloneUserCard?.TryGetTarget(out var card) == true && card.User.UserId == userId)
             card.Encryption = encryption;
+        Models.UserId.TryParse(userId, out var id);
         foreach (var room in _roomsById.Values)
         {
+            if (room.IsEncrypted && id != null && room.Model.Users.ContainsKey(id))
+                room.RefreshMembers();
             room.Timeline.Messages.ApplyUserEncryption(userId, encryption);
             if (room.DirectPartner?.UserId == userId)
                 room.RefreshDirectPartnerVerification();
@@ -1299,7 +1309,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         {
             case RoomJoined joined:
                 AddRoom(joined.Room, joined.LatestMessage);
-                OnInvitedRoomJoined(joined.Room.RoomId);
+                OnInvitedRoomJoined(joined.Room.RoomId.Full);
                 break;
             case InviteReceived invite:
                 AskAboutInvite(invite);
@@ -1316,32 +1326,11 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             case UserVerificationRequested userRequested:
                 OfferUserVerification(userRequested.Request);
                 break;
-            case RoomUpdated updated when _roomsById.TryGetValue(updated.Room.RoomId, out var room):
-                var (wasDirect, hadUnread, wasFavourite, wasMuted, wasEncrypted) = (room.IsDirect, room.HasUnread, room.IsFavourite, room.IsMuted, room.IsEncrypted);
-                var (wasName, wasTopic, wasUpgraded) = (room.Name, room.Topic, room.IsUpgraded);
-                var wasPendingRequests = room.PendingJoinRequestCount;
-                var memberCounts = (room.JoinedMemberCount, room.InvitedMemberCount);
-                var wasPinned = room.PinnedMessageIds;
-                var wasPinPermission = room.Permissions.PinMessages;
-                var wasServerNotice = room.IsServerNoticeRoom;
-                GetOrAddRoom(updated.Room);
-                SyncRoomJoinRequestCountFromServer(room, updated.Room.PendingJoinRequestCount);
-                if (room == SelectedConversation?.Room && !wasEncrypted && room.IsEncrypted)
-                    Search.Close();
-                if (room.IsDirect != wasDirect || room.HasUnread != hadUnread || room.IsFavourite != wasFavourite || room.IsMuted != wasMuted)
-                    RefreshSidebar();
-                if (room.Name != wasName || room.Topic != wasTopic || room.IsEncrypted != wasEncrypted || room.IsUpgraded != wasUpgraded || room.IsDirect != wasDirect)
-                    ManageRooms?.RefreshMyRooms();
-                if (room == _membersRoom && memberCounts != (room.JoinedMemberCount, room.InvitedMemberCount))
-                    _ = LoadMembersAsync();
-                if (RoomSettings?.Room == room && room.PendingJoinRequestCount != wasPendingRequests)
-                    _ = RoomSettings.RefreshJoinRequestsAsync();
-                var pinsChanged = !room.PinnedMessageIds.SequenceEqual(wasPinned, StringComparer.Ordinal);
-                if (pinsChanged || room.Permissions.PinMessages != wasPinPermission)
-                    PinnedMessages.OnRoomUpdated(room);
-                Threads.OnRoomUpdated(room);
-                if (room.IsServerNoticeRoom != wasServerNotice || (room.IsServerNoticeRoom && pinsChanged))
-                    _ = RefreshServerNoticesAsync(room);
+            case RoomUpdated updated:
+                if (_roomsById.TryGetValue(updated.Room.RoomId.Full, out var updatedRoom))
+                    RefreshRoom(updatedRoom, updated.Change);
+                if (updated.Change == RoomChange.PowerLevels && RoomSettings?.Room.Model == updated.Room)
+                    RoomSettings.RefreshPowerLevels();
                 break;
             case RoomLeft left when _roomsById.TryGetValue(left.RoomId, out var room):
                 RemoveRoom(room);
@@ -1364,14 +1353,8 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             case SpacesChanged changed:
                 ApplySpaces(changed.Spaces);
                 break;
-            case PowerLevelsChanged changed:
-                if (RoomSettings?.Room.RoomId == changed.RoomId)
-                    RoomSettings.RefreshPowerLevels();
-                if (_membersRoom?.RoomId == changed.RoomId)
-                    _ = LoadMembersAsync();
-                break;
-            case MessageReceived received:
-                AddMessage(received.Room, received.Message);
+            case MessageReceived received when _roomsById.TryGetValue(received.Message.RoomId, out var room):
+                AddMessage(room, received.Message);
                 break;
             case MessagesSkipped skipped when _roomsById.TryGetValue(skipped.RoomId, out var room):
                 room.ReloadMessages();
@@ -1399,12 +1382,6 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             case MessageUpdated updated when _roomsById.TryGetValue(updated.RoomId, out var room) &&
                                              room.Timeline.Messages.Contains(updated.EventId):
                 _ = ReloadMessageAsync(room, updated.EventId);
-                break;
-            case ReactionReceived reaction when _roomsById.TryGetValue(reaction.RoomId, out var room):
-                room.Timeline.Messages.AddReaction(reaction.TargetEventId, reaction.Key, reaction.Sender);
-                break;
-            case ReactionRemoved reaction when _roomsById.TryGetValue(reaction.RoomId, out var room):
-                room.Timeline.Messages.RemoveReaction(reaction.TargetEventId, reaction.Key, reaction.Sender);
                 break;
             case ReactionsChanged { Reactions: { } reactions } changed when _roomsById.TryGetValue(changed.RoomId, out var room):
                 room.Timeline.Messages.SetReactions(changed.TargetEventId, reactions);
@@ -1560,8 +1537,8 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
 
         if (RoomSettings is { IsSpace: true } openSpaceSettings)
         {
-            if (_spacesById.TryGetValue(openSpaceSettings.Room.RoomId, out var updatedSpace))
-                openSpaceSettings.RefreshFromSpace(updatedSpace);
+            if (_spacesById.ContainsKey(openSpaceSettings.Room.RoomId))
+                openSpaceSettings.Room.Refresh();
             else
                 RoomSettings = null;
         }
@@ -1983,24 +1960,54 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         _lifetime.Dispose();
     }
 
-    private RoomViewModel GetOrAddRoom(ChatRoomInfo info)
+    private void RefreshRoom(RoomViewModel room, RoomChange? change)
     {
-        if (!_roomsById.TryGetValue(info.RoomId, out var room))
-        {
-            room = new RoomViewModel(info, this);
-            _roomsById.Add(info.RoomId, room);
-            Rooms.Add(room);
-            return room;
-        }
-        room.Update(info);
+        var hadUnread = room.HasUnread;
+        var threadCounts = room.ThreadUnreadCounts;
+        var pendingRequests = room.PendingJoinRequestCount;
+        var wasEncrypted = room.IsEncrypted;
+        room.Refresh(change);
+        if (!ReferenceEquals(threadCounts, room.ThreadUnreadCounts))
+            Threads.OnRoomUpdated(room);
+        if (hadUnread != room.HasUnread || change is null or RoomChange.Direct or RoomChange.Priority)
+            RefreshSidebar();
+        if (change == RoomChange.Unread)
+            return;
         if (room == SelectedConversation?.Room)
-            OnPropertyChanged(nameof(WindowTitle));
-        return room;
+        {
+            if (!wasEncrypted && room.IsEncrypted)
+                Search.Close();
+            if (change is null or RoomChange.Name or RoomChange.Members or RoomChange.CanonicalAlias)
+                OnPropertyChanged(nameof(WindowTitle));
+        }
+        if (room == _membersRoom && change is (null or RoomChange.Members or RoomChange.PowerLevels))
+            _ = LoadMembersAsync();
+        if (change is null or RoomChange.Members)
+        {
+            SyncRoomJoinRequestCountFromServer(room, room.PendingJoinRequestCount);
+            if (RoomSettings?.Room == room && room.PendingJoinRequestCount != pendingRequests)
+                _ = RoomSettings.RefreshJoinRequestsAsync();
+        }
+        if (change is null or RoomChange.Name or RoomChange.Topic or RoomChange.Encryption or RoomChange.Replaced or RoomChange.Direct or RoomChange.Avatar)
+            ManageRooms?.RefreshMyRooms();
+        if (change is null or RoomChange.PinnedMessages or RoomChange.PowerLevels or RoomChange.ServerNotice)
+            PinnedMessages.OnRoomUpdated(room);
+        if (change is null or RoomChange.ServerNotice || change == RoomChange.PinnedMessages && room.IsServerNoticeRoom)
+            _ = RefreshServerNoticesAsync(room);
     }
 
-    private void AddRoom(ChatRoomInfo info, ChatMessage? latestMessage)
+    private void AddRoom(Models.Room model, ChatMessage? latestMessage)
     {
-        var room = GetOrAddRoom(info);
+        if (!_roomsById.TryGetValue(model.RoomId.Full, out var room))
+        {
+            room = new RoomViewModel(model, this);
+            _roomsById.Add(room.RoomId, room);
+            Rooms.Add(room);
+        }
+        else
+        {
+            room.Refresh();
+        }
         if (latestMessage != null)
             room.AddReceivedMessage(latestMessage);
         MoveToSortedPosition(room);
@@ -2036,9 +2043,8 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         ManageRooms?.RefreshMyRooms();
     }
 
-    private void AddMessage(ChatRoomInfo info, ChatMessage message)
+    private void AddMessage(RoomViewModel room, ChatMessage message)
     {
-        var room = GetOrAddRoom(info);
         if (!room.AddReceivedMessage(message))
             return;
         if (message.ThreadRootId is { } rootId && room.GetOrCreateThread(rootId) is var thread &&

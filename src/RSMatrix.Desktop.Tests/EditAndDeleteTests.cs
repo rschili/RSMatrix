@@ -7,7 +7,7 @@ namespace RSMatrix.Desktop.Tests;
 public class EditAndDeleteTests
 {
     private static readonly DateTimeOffset Noon = new(2026, 11, 24, 12, 0, 0, TimeSpan.Zero);
-    private static readonly ChatRoomInfo Room = new("!room:example.org", "Room", IsEncrypted: false, IsDirect: false);
+    private static readonly TestRoom Room = new("!room:example.org", "Room");
     private static readonly ChatUser Me = new("@me:example.org", "Me");
     private static readonly ChatUser Alice = new("@alice:example.org", "Alice");
 
@@ -69,7 +69,7 @@ public class EditAndDeleteTests
         room.EditLastMessage();
         await Assert.That(room.IsEditing).IsFalse();
 
-        chat.Apply(new MessageReceived(Room, Text("$later", Me, "Later")));
+        chat.Receive(Room, Text("$later", Me, "Later"));
         room.EditLastMessage();
         await Assert.That(room.Editing).IsEqualTo(Find(room, "$later"));
         room.CancelEditCommand.Execute(null);
@@ -109,7 +109,7 @@ public class EditAndDeleteTests
         await Assert.That(chat.Question?.Title).IsEqualTo("Delete Alice's message?");
         await chat.AnswerCommand.ExecuteAsync(chat.Question!.Choices[0]);
 
-        chat.Apply(new RoomUpdated(Room with { Permissions = ChatRoomPermissions.All with { DeleteOthersMessages = false } }));
+        chat.UpdateRoom(Room with { RestrictedEvents = ["m.room.redaction"] });
         await Assert.That(room.CanDelete(alices)).IsFalse();
         await Assert.That(room.CanDelete(Find(room, "$mine"))).IsTrue();
         room.DeleteCommand.Execute(alices);
@@ -136,7 +136,7 @@ public class EditAndDeleteTests
     {
         var session = new SendSession();
         await using var chat = new ChatViewModel(session, _ => { });
-        chat.Apply(new MessageReceived(Room, Text("$alice", Alice, "Hi")));
+        chat.Receive(Room, Text("$alice", Alice, "Hi"));
         var room = chat.Rooms.Single();
 
         room.Draft = "First";
@@ -163,17 +163,17 @@ public class EditAndDeleteTests
     {
         var session = new SendSession();
         await using var chat = new ChatViewModel(session, _ => { });
-        chat.Apply(new MessageReceived(Room, Text("$alice", Alice, "Hi")));
+        chat.Receive(Room, Text("$alice", Alice, "Hi"));
         var room = chat.Rooms.Single();
         room.Draft = "Hello";
         var sending = room.SendCommand.ExecuteAsync(null);
         var pending = room.Timeline.Items.OfType<MessageViewModel>().Last();
 
         // Another device of ours sends the same text meanwhile; it has no transaction ID of this client.
-        chat.Apply(new MessageReceived(Room, Text("$phone", Me, "Hello")));
+        chat.Receive(Room, Text("$phone", Me, "Hello"));
         await Assert.That(pending.IsPending).IsTrue();
 
-        chat.Apply(new MessageReceived(Room, Text("$hello", Me, "Hello") with { TransactionId = pending.TransactionId }));
+        chat.Receive(Room, Text("$hello", Me, "Hello") with { TransactionId = pending.TransactionId });
         await Assert.That(pending.IsPending).IsFalse();
         await Assert.That(pending.EventId).IsEqualTo("$hello");
 
@@ -190,7 +190,7 @@ public class EditAndDeleteTests
     {
         var session = new SendSession();
         await using var chat = new ChatViewModel(session, _ => { });
-        chat.Apply(new MessageReceived(Room, Text("$alice", Alice, "Hi")));
+        chat.Receive(Room, Text("$alice", Alice, "Hi"));
         var room = chat.Rooms.Single();
         room.Draft = "Hello";
         var sending = room.SendCommand.ExecuteAsync(null);
@@ -199,7 +199,7 @@ public class EditAndDeleteTests
         await sending;
         await Assert.That(message.SendError).IsNotNull();
 
-        chat.Apply(new MessageReceived(Room, Text("$hello", Me, "Hello") with { TransactionId = message.TransactionId }));
+        chat.Receive(Room, Text("$hello", Me, "Hello") with { TransactionId = message.TransactionId });
 
         await Assert.That(message.SendError).IsNull();
         await Assert.That(message.EventId).IsEqualTo("$hello");
@@ -209,12 +209,12 @@ public class EditAndDeleteTests
     private static ChatViewModel Chat(EditSession session)
     {
         var chat = new ChatViewModel(session, _ => { });
-        chat.Apply(new MessageReceived(Room, Text("$alice", Alice, "Hi")));
-        chat.Apply(new MessageReceived(Room, Text("$mine", Me, "Hello")));
-        chat.Apply(new MessageReceived(Room, Text("$file", Me, "notes.txt") with
+        chat.Receive(Room, Text("$alice", Alice, "Hi"));
+        chat.Receive(Room, Text("$mine", Me, "Hello"));
+        chat.Receive(Room, Text("$file", Me, "notes.txt") with
         {
-            Content = new MessageDocument([new FileBlock("mxc://example.org/notes", "notes.txt", 12)]),
-        }));
+            Content = new MessageDocument([new FileBlock(new MediaReference("mxc://example.org/notes"), "notes.txt", 12)]),
+        });
         return chat;
     }
 

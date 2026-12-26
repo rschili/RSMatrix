@@ -78,15 +78,15 @@ public sealed class MediaLoader : IDisposable
     }
 
     /// <summary>
-    /// The picture of a sent file moves to the URI the server gave the file, and the local file is no longer needed.
+    /// The picture of a sent file moves to the server message, and the local file is no longer needed.
     /// Returns false if <paramref name="localUri"/> is no local file.
     /// </summary>
-    public bool HandOverLocalFile(string localUri, string mxcUri)
+    public bool HandOverLocalFile(string localUri, string cacheKey)
     {
         if (!_localFiles.TryRemove(localUri, out _))
             return false;
         if (_images.Remove(localUri, out var image))
-            _images.TryAdd(mxcUri, image);
+            _images.TryAdd(cacheKey, image);
         return true;
     }
 
@@ -102,9 +102,9 @@ public sealed class MediaLoader : IDisposable
     /// <summary>An image in a message. Call on the UI thread. Returns null when the image is not available.</summary>
     public Task<Bitmap?> LoadImageAsync(MediaReference media)
     {
-        if (!_images.Remove(media.MxcUri, out var image))
-            image = LoadImageAsync(media.MxcUri);
-        _images.Add(media.MxcUri, image);
+        if (!_images.Remove(media.CacheKey, out var image))
+            image = LoadImagePreviewAsync(media);
+        _images.Add(media.CacheKey, image);
         if (_images.Count > MaxCachedImages)
             _images.RemoveAt(0);
         return image;
@@ -114,11 +114,11 @@ public sealed class MediaLoader : IDisposable
     /// A preview thumbnail only, without falling back to downloading the full file. Used for videos, where a missing
     /// thumbnail should never pull a large file just to inspect it. Call on the UI thread.
     /// </summary>
-    public Task<Bitmap?> LoadThumbnailAsync(string mxcUri)
+    public Task<Bitmap?> LoadThumbnailAsync(MediaReference media)
     {
-        if (!_images.Remove(mxcUri, out var image))
-            image = DecodeAsync(token => _session.DownloadThumbnailAsync(mxcUri, ImageThumbnailWidth, ImageThumbnailHeight, crop: false, token));
-        _images.Add(mxcUri, image);
+        if (!_images.Remove(media.CacheKey, out var image))
+            image = DecodeAsync(token => _session.DownloadThumbnailAsync(media, ImageThumbnailWidth, ImageThumbnailHeight, crop: false, token));
+        _images.Add(media.CacheKey, image);
         if (_images.Count > MaxCachedImages)
             _images.RemoveAt(0);
         return image;
@@ -136,7 +136,7 @@ public sealed class MediaLoader : IDisposable
                 return kept;
             _avatarCache.Delete(mxcUri);
         }
-        var downloaded = await _session.DownloadThumbnailAsync(mxcUri, AvatarSize, AvatarSize, crop: true, cancellationToken).ConfigureAwait(false);
+        var downloaded = await _session.DownloadThumbnailAsync(new MediaReference(mxcUri), AvatarSize, AvatarSize, crop: true, cancellationToken).ConfigureAwait(false);
         // Only pictures that can be read are kept; anything else is asked for again next time.
         if (downloaded != null && _avatarCache != null && IsReadable(downloaded))
             _avatarCache.Write(mxcUri, downloaded);
@@ -160,11 +160,11 @@ public sealed class MediaLoader : IDisposable
     /// The whole image for the viewer, and the file it came from. Not cached: the caller owns the bitmap.
     /// Returns null when the image is not available.
     /// </summary>
-    public async Task<(byte[] Content, Bitmap Picture)?> LoadFullImageAsync(string mxcUri)
+    public async Task<(byte[] Content, Bitmap Picture)?> LoadFullImageAsync(MediaReference media)
     {
         try
         {
-            var content = await DownloadAsync(mxcUri, _lifetimeToken).ConfigureAwait(false);
+            var content = await DownloadAsync(media, _lifetimeToken).ConfigureAwait(false);
             if (content == null)
                 return null;
             var bitmap = await Task.Run(() => Decode(content, MaxFullDecodeWidth)).ConfigureAwait(false);
@@ -185,23 +185,23 @@ public sealed class MediaLoader : IDisposable
     /// Writes a whole file into <paramref name="destination"/> and reports the bytes written so far. Throws when the
     /// file is not available or turns out damaged, possibly after writing part of it.
     /// </summary>
-    public async Task SaveAsync(string mxcUri, Stream destination, IProgress<long> progress, CancellationToken cancellationToken)
+    public async Task SaveAsync(MediaReference media, Stream destination, IProgress<long> progress, CancellationToken cancellationToken)
     {
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeToken, cancellationToken);
         var output = new ProgressStream(destination, progress);
-        if (_localFiles.TryGetValue(mxcUri, out var local))
+        if (_localFiles.TryGetValue(media.MxcUri, out var local))
         {
             await using var content = local.OpenContent();
             await content.CopyToAsync(output, linked.Token).ConfigureAwait(false);
             return;
         }
-        await _session.DownloadMediaAsync(mxcUri, output, linked.Token).ConfigureAwait(false);
+        await _session.DownloadMediaAsync(media, output, linked.Token).ConfigureAwait(false);
     }
 
     /// <summary>Returns the session temp path of a file already downloaded for playback, or null if not cached yet.</summary>
-    public string? TryGetTempFile(string mxcUri, string fileName, string? mimeType)
+    public string? TryGetTempFile(MediaReference media, string fileName, string? mimeType)
     {
-        var path = GetTempFilePath(mxcUri, fileName, mimeType);
+        var path = GetTempFilePath(media.CacheKey, fileName, mimeType);
         return path != null && File.Exists(path) ? path : null;
     }
 
@@ -209,11 +209,11 @@ public sealed class MediaLoader : IDisposable
     /// Downloads a file into a session-scoped temp folder so an external app can open it, reusing a copy already
     /// downloaded in this session. Removes partial files on failure or cancellation.
     /// </summary>
-    public async Task<string> DownloadToTempAsync(string mxcUri, string fileName, string? mimeType,
+    public async Task<string> DownloadToTempAsync(MediaReference media, string fileName, string? mimeType,
         IProgress<long> progress, CancellationToken cancellationToken)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        var targetPath = GetTempFilePath(mxcUri, fileName, mimeType)
+        var targetPath = GetTempFilePath(media.CacheKey, fileName, mimeType)
             ?? throw new NotSupportedException("Unsupported video format.");
         if (File.Exists(targetPath))
             return targetPath;
@@ -227,7 +227,7 @@ public sealed class MediaLoader : IDisposable
         try
         {
             await using (var stream = CreateOwnerFile(partialPath))
-                await SaveAsync(mxcUri, stream, progress, cancellationToken).ConfigureAwait(false);
+                await SaveAsync(media, stream, progress, cancellationToken).ConfigureAwait(false);
             if (File.Exists(targetPath))
                 TryDeleteFile(partialPath);
             else
@@ -241,12 +241,12 @@ public sealed class MediaLoader : IDisposable
         }
     }
 
-    private string? GetTempFilePath(string mxcUri, string fileName, string? mimeType)
+    private string? GetTempFilePath(string cacheKey, string fileName, string? mimeType)
     {
         var tempFileName = ToTempFileName(fileName, mimeType);
         if (tempFileName == null)
             return null;
-        var key = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(mxcUri)))[..16];
+        var key = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(cacheKey)))[..16];
         return Path.Combine(_tempDirectory, key, tempFileName);
     }
 
@@ -335,19 +335,19 @@ public sealed class MediaLoader : IDisposable
     }
 
     // An image without a thumbnail, like an encrypted one whose sender didn't attach one, loads whole.
-    private Task<Bitmap?> LoadImageAsync(string mxcUri)
+    private Task<Bitmap?> LoadImagePreviewAsync(MediaReference media)
     {
-        var local = _localFiles.GetValueOrDefault(mxcUri);
+        var local = _localFiles.GetValueOrDefault(media.MxcUri);
         return DecodeAsync(async token =>
             local != null ? await ReadLocalAsync(local, token).ConfigureAwait(false)
-            : await _session.DownloadThumbnailAsync(mxcUri, ImageThumbnailWidth, ImageThumbnailHeight, crop: false, token).ConfigureAwait(false)
-              ?? await _session.DownloadMediaAsync(mxcUri, token).ConfigureAwait(false), local);
+            : await _session.DownloadThumbnailAsync(media, ImageThumbnailWidth, ImageThumbnailHeight, crop: false, token).ConfigureAwait(false)
+              ?? await _session.DownloadMediaAsync(media, token).ConfigureAwait(false), local);
     }
 
-    private async Task<byte[]?> DownloadAsync(string mxcUri, CancellationToken cancellationToken)
+    private async Task<byte[]?> DownloadAsync(MediaReference media, CancellationToken cancellationToken)
     {
-        if (!_localFiles.TryGetValue(mxcUri, out var local))
-            return await _session.DownloadMediaAsync(mxcUri, cancellationToken).ConfigureAwait(false);
+        if (!_localFiles.TryGetValue(media.MxcUri, out var local))
+            return await _session.DownloadMediaAsync(media, cancellationToken).ConfigureAwait(false);
         return await ReadLocalAsync(local, cancellationToken).ConfigureAwait(false);
     }
 

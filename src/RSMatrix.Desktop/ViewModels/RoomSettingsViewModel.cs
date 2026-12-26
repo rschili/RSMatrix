@@ -2,6 +2,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using RSMatrix.Desktop.Chat;
 using RSMatrix.Desktop.Content;
+using RSMatrix.Models;
 
 namespace RSMatrix.Desktop.ViewModels;
 
@@ -57,7 +58,7 @@ public sealed partial class RoomSettingsViewModel : ObservableObject, IDisposabl
 
     public static RoomSettingsViewModel ForSpace(ChatViewModel chat, ChatSpaceInfo space, Action close,
         RoomSettingsPage initialPage = RoomSettingsPage.General)
-        => new(chat, new RoomViewModel(ToRoomInfo(space), chat), close, isSpace: true, initialPage: initialPage);
+        => new(chat, new RoomViewModel(space.Space, chat), close, isSpace: true, initialPage: initialPage);
 
     public bool IsSpace { get; }
     public string KindLabel => IsSpace ? "space" : "room";
@@ -68,30 +69,6 @@ public sealed partial class RoomSettingsViewModel : ObservableObject, IDisposabl
     public string DirectoryDescription => IsSpace
         ? "List this space in the server's public room directory"
         : "List this room in the server's public room directory";
-
-    internal void RefreshFromSpace(ChatSpaceInfo space)
-    {
-        if (!IsSpace || space.SpaceId != Room.RoomId)
-            return;
-        Room.Update(ToRoomInfo(space));
-    }
-
-    private static ChatRoomInfo ToRoomInfo(ChatSpaceInfo space)
-        => new(space.SpaceId, space.Name, IsEncrypted: false, IsDirect: false, space.AvatarUrl,
-            JoinedMemberCount: space.JoinedMemberCount, InvitedMemberCount: space.InvitedMemberCount)
-        {
-            ExplicitName = space.ExplicitName ?? space.Name,
-            Topic = space.Topic,
-            RoomAvatarUrl = space.AvatarUrl,
-            Alias = space.Alias,
-            AltAliases = space.AltAliases,
-            RoomVersion = space.RoomVersion,
-            IsUpgraded = space.IsUpgraded,
-            JoinRule = space.JoinRule,
-            AllowedRoomIds = space.AllowedRoomIds,
-            PendingJoinRequestCount = space.PendingJoinRequestCount,
-            Permissions = space.Permissions,
-        };
 
     private void OnRoomChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
@@ -240,26 +217,27 @@ public sealed partial class RoomSettingsViewModel : ObservableObject, IDisposabl
             if (HasNameChange)
             {
                 var name = Normalize(RoomName);
-                await _chat.Session.SetRoomNameAsync(Room.RoomId, name, _chat.Lifetime);
+                await Room.Model.SetNameAsync(name, _chat.Lifetime);
                 _savedName = name ?? "";
                 RoomName = _savedName;
             }
             if (HasTopicChange)
             {
                 var topic = Normalize(RoomTopic);
-                await _chat.Session.SetRoomTopicAsync(Room.RoomId, topic, _chat.Lifetime);
+                await Room.Model.SetTopicAsync(topic, _chat.Lifetime);
                 _savedTopic = topic ?? "";
                 RoomTopic = _savedTopic;
             }
             if (Room.Permissions.ChangeAvatar && NewPicture is { } picture)
             {
-                await _chat.Session.SetRoomAvatarAsync(Room.RoomId, picture, _chat.Lifetime);
+                using var content = new MemoryStream(picture.Content, writable: false);
+                await Room.Model.SetAvatarAsync(content, picture.MimeType, cancellationToken: _chat.Lifetime);
                 NewPicture = null;
                 _removePicture = false;
             }
             else if (HasPictureRemoved)
             {
-                await _chat.Session.RemoveRoomAvatarAsync(Room.RoomId, _chat.Lifetime);
+                await Room.Model.RemoveAvatarAsync(_chat.Lifetime);
                 _removePicture = false;
             }
             OnPropertyChanged(nameof(RoomAvatarUrl));
@@ -364,31 +342,31 @@ public sealed partial class RoomSettingsViewModel : ObservableObject, IDisposabl
 
     // --- History visibility ---
 
-    private ChatHistoryVisibility _historyVisibility;
+    private HistoryVisibility _historyVisibility;
 
     // For radio buttons: checking one saves its setting, unchecking does nothing.
     public bool IsSharedHistory
     {
-        get => _historyVisibility == ChatHistoryVisibility.Shared;
-        set => SelectHistoryVisibility(value, ChatHistoryVisibility.Shared);
+        get => _historyVisibility == HistoryVisibility.Shared;
+        set => SelectHistoryVisibility(value, HistoryVisibility.Shared);
     }
 
     public bool IsInvitedHistory
     {
-        get => _historyVisibility == ChatHistoryVisibility.Invited;
-        set => SelectHistoryVisibility(value, ChatHistoryVisibility.Invited);
+        get => _historyVisibility == HistoryVisibility.Invited;
+        set => SelectHistoryVisibility(value, HistoryVisibility.Invited);
     }
 
     public bool IsJoinedHistory
     {
-        get => _historyVisibility == ChatHistoryVisibility.Joined;
-        set => SelectHistoryVisibility(value, ChatHistoryVisibility.Joined);
+        get => _historyVisibility == HistoryVisibility.Joined;
+        set => SelectHistoryVisibility(value, HistoryVisibility.Joined);
     }
 
     public bool IsWorldReadableHistory
     {
-        get => _historyVisibility == ChatHistoryVisibility.WorldReadable;
-        set => SelectHistoryVisibility(value, ChatHistoryVisibility.WorldReadable);
+        get => _historyVisibility == HistoryVisibility.WorldReadable;
+        set => SelectHistoryVisibility(value, HistoryVisibility.WorldReadable);
     }
 
     public bool CanChangeHistoryVisibility => Room.Permissions.ChangeHistoryVisibility && !IsSavingHistoryVisibility;
@@ -400,20 +378,20 @@ public sealed partial class RoomSettingsViewModel : ObservableObject, IDisposabl
     [ObservableProperty]
     public partial string? HistoryVisibilityError { get; private set; }
 
-    private void SelectHistoryVisibility(bool isChecked, ChatHistoryVisibility visibility)
+    private void SelectHistoryVisibility(bool isChecked, HistoryVisibility visibility)
     {
         if (isChecked && visibility != _historyVisibility)
             _ = SaveHistoryVisibilityAsync(visibility);
     }
 
-    internal async Task SaveHistoryVisibilityAsync(ChatHistoryVisibility visibility)
+    internal async Task SaveHistoryVisibilityAsync(HistoryVisibility visibility)
     {
         ShowHistoryVisibility(visibility);
         IsSavingHistoryVisibility = true;
         HistoryVisibilityError = null;
         try
         {
-            await _chat.Session.SetHistoryVisibilityAsync(Room.RoomId, visibility, _chat.Lifetime);
+            await Room.Model.SetHistoryVisibilityAsync(visibility, _chat.Lifetime);
         }
         catch (OperationCanceledException) when (_chat.Lifetime.IsCancellationRequested)
         {
@@ -429,7 +407,7 @@ public sealed partial class RoomSettingsViewModel : ObservableObject, IDisposabl
         }
     }
 
-    private void ShowHistoryVisibility(ChatHistoryVisibility visibility)
+    private void ShowHistoryVisibility(HistoryVisibility visibility)
     {
         _historyVisibility = visibility;
         OnPropertyChanged(nameof(IsSharedHistory));
@@ -440,24 +418,24 @@ public sealed partial class RoomSettingsViewModel : ObservableObject, IDisposabl
 
     // --- Access & public room directory ---
 
-    private ChatJoinRule _joinRule;
+    private JoinRule _joinRule;
 
     public bool IsInviteJoinRule
     {
-        get => _joinRule == ChatJoinRule.Invite;
-        set => SelectJoinRule(value, ChatJoinRule.Invite);
+        get => _joinRule == JoinRule.Invite;
+        set => SelectJoinRule(value, JoinRule.Invite);
     }
 
     public bool IsKnockJoinRule
     {
-        get => _joinRule == ChatJoinRule.Knock;
-        set => SelectJoinRule(value, ChatJoinRule.Knock);
+        get => _joinRule == JoinRule.Knock;
+        set => SelectJoinRule(value, JoinRule.Knock);
     }
 
     public bool IsPublicJoinRule
     {
-        get => _joinRule == ChatJoinRule.Public;
-        set => SelectJoinRule(value, ChatJoinRule.Public);
+        get => _joinRule == JoinRule.Public;
+        set => SelectJoinRule(value, JoinRule.Public);
     }
 
     private IReadOnlyList<string> ParentSpaceIdsForRestriction
@@ -467,11 +445,11 @@ public sealed partial class RoomSettingsViewModel : ObservableObject, IDisposabl
 
     public bool IsSpaceMembersJoinRule
     {
-        get => _joinRule is ChatJoinRule.Restricted or ChatJoinRule.KnockRestricted && CanChooseSpaceMembersJoinRule;
-        set => SelectJoinRule(value, ChatJoinRule.Restricted);
+        get => _joinRule is JoinRule.Restricted or JoinRule.KnockRestricted && CanChooseSpaceMembersJoinRule;
+        set => SelectJoinRule(value, JoinRule.Restricted);
     }
 
-    public bool IsRestrictedJoinRule => _joinRule is ChatJoinRule.Restricted or ChatJoinRule.KnockRestricted;
+    public bool IsRestrictedJoinRule => _joinRule is JoinRule.Restricted or JoinRule.KnockRestricted;
     public bool ShowExternalRestrictedNote => IsRestrictedJoinRule && !CanChooseSpaceMembersJoinRule;
 
     public bool CanChangeJoinRule => Room.Permissions.ChangeJoinRules && !IsSavingJoinRule;
@@ -483,21 +461,23 @@ public sealed partial class RoomSettingsViewModel : ObservableObject, IDisposabl
     [ObservableProperty]
     public partial string? JoinRuleError { get; private set; }
 
-    private void SelectJoinRule(bool isChecked, ChatJoinRule joinRule)
+    private void SelectJoinRule(bool isChecked, JoinRule joinRule)
     {
         if (isChecked && joinRule != _joinRule)
             _ = SaveJoinRuleAsync(joinRule);
     }
 
-    internal async Task SaveJoinRuleAsync(ChatJoinRule joinRule)
+    internal async Task SaveJoinRuleAsync(JoinRule joinRule)
     {
         ShowJoinRule(joinRule);
         IsSavingJoinRule = true;
         JoinRuleError = null;
         try
         {
-            var allowed = joinRule == ChatJoinRule.Restricted ? ParentSpaceIdsForRestriction : null;
-            await _chat.Session.SetJoinRuleAsync(Room.RoomId, joinRule, allowed, _chat.Lifetime);
+            if (joinRule == JoinRule.Restricted)
+                await Room.Model.SetJoinRuleAsync(joinRule, ParentSpaceIdsForRestriction.Select(RoomId.Parse).ToList(), _chat.Lifetime);
+            else
+                await Room.Model.SetJoinRuleAsync(joinRule, _chat.Lifetime);
         }
         catch (OperationCanceledException) when (_chat.Lifetime.IsCancellationRequested)
         {
@@ -513,7 +493,7 @@ public sealed partial class RoomSettingsViewModel : ObservableObject, IDisposabl
         }
     }
 
-    private void ShowJoinRule(ChatJoinRule joinRule)
+    private void ShowJoinRule(JoinRule joinRule)
     {
         _joinRule = joinRule;
         OnPropertyChanged(nameof(IsInviteJoinRule));
@@ -555,7 +535,7 @@ public sealed partial class RoomSettingsViewModel : ObservableObject, IDisposabl
         DirectoryListingError = null;
         try
         {
-            await _chat.Session.SetRoomListedInDirectoryAsync(Room.RoomId, listed, _chat.Lifetime);
+            await Room.Model.SetListedInDirectoryAsync(listed, _chat.Lifetime);
             _savedListedInDirectory = listed;
         }
         catch (OperationCanceledException) when (_chat.Lifetime.IsCancellationRequested)
@@ -634,7 +614,7 @@ public sealed partial class RoomSettingsViewModel : ObservableObject, IDisposabl
         IsSavingAlias = true;
         try
         {
-            var added = await _chat.Session.AddRoomAliasAsync(Room.RoomId, localpart, _chat.Lifetime);
+            var added = (await Room.Model.AddAliasAsync(localpart, _chat.Lifetime)).Full;
             if (!_localAliasNames.Contains(added, StringComparer.Ordinal))
                 _localAliasNames = [.. _localAliasNames, added];
             NewAliasLocalpart = "";
@@ -642,6 +622,10 @@ public sealed partial class RoomSettingsViewModel : ObservableObject, IDisposabl
         }
         catch (OperationCanceledException) when (_chat.Lifetime.IsCancellationRequested)
         {
+        }
+        catch (MatrixResponseException ex) when (ex.ErrorCode == "M_ROOM_IN_USE")
+        {
+            AddressError = "That room address is already taken.";
         }
         catch (Exception ex)
         {
@@ -662,8 +646,8 @@ public sealed partial class RoomSettingsViewModel : ObservableObject, IDisposabl
         IsSavingAlias = true;
         try
         {
-            var alt = Room.AltAliases.Where(a => a != alias).ToList();
-            await _chat.Session.SetRoomCanonicalAliasAsync(Room.RoomId, alias, alt, _chat.Lifetime);
+            var alt = Room.Model.AltAliases.Where(a => a.Full != alias).ToList();
+            await Room.Model.SetCanonicalAliasAsync(alias == null ? null : RoomAlias.Parse(alias), alt, _chat.Lifetime);
         }
         catch (OperationCanceledException) when (_chat.Lifetime.IsCancellationRequested)
         {
@@ -691,12 +675,12 @@ public sealed partial class RoomSettingsViewModel : ObservableObject, IDisposabl
         IsSavingAlias = true;
         try
         {
-            await _chat.Session.RemoveRoomAliasAsync(Room.RoomId, alias, _chat.Lifetime);
+            await Room.Model.RemoveAliasAsync(RoomAlias.Parse(alias), _chat.Lifetime);
             _localAliasNames = _localAliasNames.Where(a => a != alias).ToList();
-            if (Room.CanonicalAlias == alias && Room.Permissions.ChangeCanonicalAlias)
+            if (Room.Model.CanonicalAlias?.Full == alias && Room.Permissions.ChangeCanonicalAlias)
             {
-                var remainingAlt = Room.AltAliases.Where(a => a != alias).ToList();
-                await _chat.Session.SetRoomCanonicalAliasAsync(Room.RoomId, null, remainingAlt, _chat.Lifetime);
+                var remainingAlt = Room.Model.AltAliases.Where(a => a.Full != alias).ToList();
+                await Room.Model.SetCanonicalAliasAsync(null, remainingAlt, _chat.Lifetime);
             }
             RebuildLocalAliasRows();
         }
@@ -726,8 +710,8 @@ public sealed partial class RoomSettingsViewModel : ObservableObject, IDisposabl
     public bool HasPendingJoinRequests => PendingJoinRequestCount > 0;
 
     public bool ShowJoinRequestsPage => PendingJoinRequestCount > 0
-        || _joinRule is ChatJoinRule.Knock or ChatJoinRule.KnockRestricted
-        || Room.JoinRule is ChatJoinRule.Knock or ChatJoinRule.KnockRestricted;
+        || _joinRule is JoinRule.Knock or JoinRule.KnockRestricted
+        || Room.JoinRule is JoinRule.Knock or JoinRule.KnockRestricted;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasNoInvited))]
@@ -755,7 +739,7 @@ public sealed partial class RoomSettingsViewModel : ObservableObject, IDisposabl
         {
             var membersTask = _chat.Session.GetMembersAsync(Room.RoomId, _chat.Lifetime);
             var bansTask = _chat.Session.GetBannedUsersAsync(Room.RoomId, _chat.Lifetime);
-            var joinRequestsTask = _chat.Session.GetJoinRequestsAsync(Room.RoomId, _chat.Lifetime);
+            var joinRequestsTask = Room.Model.GetJoinRequestsAsync(_chat.Lifetime);
             var aliasesTask = LoadAliasesSafeAsync();
             var directoryTask = LoadDirectoryVisibilitySafeAsync();
 
@@ -791,30 +775,24 @@ public sealed partial class RoomSettingsViewModel : ObservableObject, IDisposabl
         }
     }
 
-    private void ApplyJoinRequests(IReadOnlyList<ChatJoinRequest> serverRequests)
+    private void ApplyJoinRequests(IReadOnlyList<JoinRequest> requests)
     {
-        IEnumerable<ChatJoinRequest> requests = serverRequests;
-        if (serverRequests.Count == 0 && Room.PendingJoinRequestCount > 0)
-        {
-            var tracked = _chat.GetPendingJoinRequests(Room.RoomId);
-            if (tracked.Count > 0)
-            {
-                requests = tracked.Select(r => new ChatJoinRequest(r.From, r.Reason, Room.Permissions.Invite, Room.Permissions.Invite));
-            }
-        }
-        JoinRequests = requests
-            .OrderBy(r => r.User.DisplayName, StringComparer.CurrentCultureIgnoreCase)
-            .Select(r => new JoinRequestRowViewModel(r.User, r.Reason, r.CanAccept, r.CanDecline,
-                row => AnswerJoinRequestAsync(row, accept: true),
-                row => AnswerJoinRequestAsync(row, accept: false)))
-            .ToList();
+        var permissions = Room.Model.Permissions;
+        var rows = requests.Select(request => Row(ChatUser.From(request.From), request.Reason, permissions.CanKick(request.From.User.UserId)));
+        if (requests.Count == 0 && Room.PendingJoinRequestCount > 0)
+            rows = _chat.GetPendingJoinRequests(Room.RoomId).Select(request => Row(request.From, request.Reason, permissions.Invite));
+        JoinRequests = rows.OrderBy(row => row.User.DisplayName, StringComparer.CurrentCultureIgnoreCase).ToList();
+
+        JoinRequestRowViewModel Row(ChatUser user, string? reason, bool canDecline)
+            => new(user, reason, permissions.Invite, canDecline,
+                row => AnswerJoinRequestAsync(row, accept: true), row => AnswerJoinRequestAsync(row, accept: false));
     }
 
     internal async Task RefreshJoinRequestsAsync()
     {
         try
         {
-            var joinRequests = await _chat.Session.GetJoinRequestsAsync(Room.RoomId, _chat.Lifetime);
+            var joinRequests = await Room.Model.GetJoinRequestsAsync(_chat.Lifetime);
             ApplyJoinRequests(joinRequests);
         }
         catch (OperationCanceledException) when (_chat.Lifetime.IsCancellationRequested)
@@ -856,7 +834,8 @@ public sealed partial class RoomSettingsViewModel : ObservableObject, IDisposabl
     {
         try
         {
-            return await _chat.Session.GetRoomLocalAliasesAsync(Room.RoomId, _chat.Lifetime);
+            var aliases = await Room.Model.GetLocalAliasesAsync(_chat.Lifetime);
+            return aliases.Select(alias => alias.Full).ToList();
         }
         catch (OperationCanceledException) when (_chat.Lifetime.IsCancellationRequested)
         {
@@ -873,7 +852,7 @@ public sealed partial class RoomSettingsViewModel : ObservableObject, IDisposabl
     {
         try
         {
-            return await _chat.Session.IsRoomListedInDirectoryAsync(Room.RoomId, _chat.Lifetime);
+            return await Room.Model.IsListedInDirectoryAsync(_chat.Lifetime);
         }
         catch (OperationCanceledException) when (_chat.Lifetime.IsCancellationRequested)
         {

@@ -5,8 +5,7 @@ namespace RSMatrix.Desktop.Tests;
 
 public class TypingTests
 {
-    private static readonly ChatRoomInfo Room = new("!room:example.org", "Room", IsEncrypted: false, IsDirect: false,
-        JoinedMemberCount: 5, InvitedMemberCount: 2);
+    private static readonly TestRoom Room = new("!room:example.org", "Room", JoinedMemberCount: 5, InvitedMemberCount: 2);
     private static readonly ChatUser Alice = new("@alice:example.org", "Alice");
     private static readonly ChatUser Bob = new("@bob:example.org", "Bob");
     private static readonly ChatUser Carol = new("@carol:example.org", "Carol");
@@ -16,7 +15,7 @@ public class TypingTests
     public async Task The_Typing_Line_Names_Up_To_Three_People()
     {
         await using var chat = new ChatViewModel(new TypingSession(), _ => { });
-        chat.Apply(new RoomJoined(Room, null));
+        chat.Join(Room);
         var room = chat.Rooms.Single();
 
         chat.Apply(new TypingChanged(Room.RoomId, [Alice]));
@@ -36,7 +35,7 @@ public class TypingTests
     {
         var session = new TypingSession();
         await using var chat = new ChatViewModel(session, _ => { });
-        chat.Apply(new RoomJoined(Room, null));
+        chat.Join(Room);
         var room = chat.Rooms.Single();
 
         room.Draft = "H";
@@ -52,12 +51,12 @@ public class TypingTests
     public async Task The_Header_Shows_The_Rooms_Member_Count()
     {
         await using var chat = new ChatViewModel(new TypingSession(), _ => { });
-        chat.Apply(new RoomJoined(Room, null));
+        chat.Join(Room);
         var room = chat.Rooms.Single();
         await Assert.That(room.JoinedMemberCount).IsEqualTo(5);
         await Assert.That(room.MemberCountToolTip).IsEqualTo("5 members, 2 invited");
 
-        chat.Apply(new RoomUpdated(Room with { JoinedMemberCount = 1, InvitedMemberCount = 0 }));
+        chat.UpdateRoom(Room with { JoinedMemberCount = 1, InvitedMemberCount = 0 });
         await Assert.That(room.MemberCountToolTip).IsEqualTo("1 member");
     }
 

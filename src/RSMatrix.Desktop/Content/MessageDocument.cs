@@ -1,3 +1,5 @@
+using RSMatrix.Models;
+
 namespace RSMatrix.Desktop.Content;
 
 /// <summary>
@@ -34,12 +36,12 @@ public sealed record ImageBlock(MediaReference Image, bool IsSticker = false) : 
 /// <summary>A file attached to a message, shown as a row to save it.</summary>
 /// <param name="FileName">The name the sender gave. Strip directories before using it as a path.</param>
 /// <param name="Size">The size in bytes the sender stated, if any.</param>
-public sealed record FileBlock(string MxcUri, string FileName, long? Size) : MessageBlock;
+public sealed record FileBlock(MediaReference Media, string FileName, long? Size) : MessageBlock;
 
 /// <summary>A video attached to a message, shown with its thumbnail if one was sent, duration, play and save actions.</summary>
 /// <param name="FileName">The name the sender gave. Strip directories before using it as a path.</param>
 /// <param name="Size">The size in bytes the sender stated, if any.</param>
-public sealed record VideoBlock(string MxcUri, string FileName, long? Size, int? Width = null, int? Height = null,
+public sealed record VideoBlock(MediaReference Media, string FileName, long? Size, int? Width = null, int? Height = null,
     TimeSpan? Duration = null, string? MimeType = null) : MessageBlock;
 
 public abstract record MessageInline;
@@ -68,5 +70,18 @@ public enum InlineStyle
     Mention = 1 << 8,
 }
 
-/// <summary>Points at media on the homeserver.</summary>
-public sealed record MediaReference(string MxcUri, string? Description = null, int? Width = null, int? Height = null);
+/// <summary>An attachment, inline image, avatar or local upload.</summary>
+public sealed record MediaReference(string MxcUri, string? Description = null, int? Width = null, int? Height = null)
+{
+    public MediaReference(Attachment attachment, string eventId)
+        : this(attachment.MxcUri, attachment.FileName, attachment.Width, attachment.Height)
+    {
+        Attachment = attachment;
+        CacheKey = eventId;
+    }
+
+    public Attachment? Attachment { get; }
+
+    // Two messages can refer to the same URI with different thumbnails or encryption metadata.
+    public string CacheKey { get; } = MxcUri;
+}

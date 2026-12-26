@@ -1,4 +1,5 @@
 using RSMatrix.Desktop.Content;
+using RSMatrix.Models;
 
 namespace RSMatrix.Desktop.Chat;
 
@@ -59,18 +60,6 @@ public interface IChatSession : IAsyncDisposable
     /// <summary>Deletes a message. Others see that a message was there. Comes back as <see cref="MessageUpdated"/>.</summary>
     Task DeleteMessageAsync(string roomId, string eventId, CancellationToken cancellationToken);
 
-    /// <summary>Pins a message in the room. The updated list comes back as <see cref="RoomUpdated"/>.</summary>
-    Task PinMessageAsync(string roomId, string eventId, CancellationToken cancellationToken);
-
-    /// <summary>Removes a message from the room's pinned messages. The updated list comes back as <see cref="RoomUpdated"/>.</summary>
-    Task UnpinMessageAsync(string roomId, string eventId, CancellationToken cancellationToken);
-
-    /// <summary>Reacts to a message. The reaction comes back as a <see cref="ReactionReceived"/> event.</summary>
-    Task SendReactionAsync(string roomId, string targetEventId, string key, CancellationToken cancellationToken);
-
-    /// <summary>Takes back the current user's reaction. Comes back as a <see cref="ReactionRemoved"/> event.</summary>
-    Task RemoveReactionAsync(string roomId, string targetEventId, string key, CancellationToken cancellationToken);
-
     /// <param name="beforeEventId">The oldest message loaded so far, or null to start at the newest message.</param>
     Task<HistoryPage> LoadHistoryAsync(string roomId, string? beforeEventId, int limit, CancellationToken cancellationToken);
 
@@ -92,9 +81,6 @@ public interface IChatSession : IAsyncDisposable
 
     /// <summary>One message, for reply previews and thread roots outside the loaded history. Null when it can't be loaded.</summary>
     Task<ChatMessage?> GetMessageAsync(string roomId, string eventId, CancellationToken cancellationToken);
-
-    /// <summary>A message's event as indented JSON, for "View source". Encrypted messages show their decrypted content.</summary>
-    Task<string> GetMessageSourceAsync(string roomId, string eventId, CancellationToken cancellationToken);
 
     /// <summary>
     /// The first message from someone else in the room's main timeline that the user hasn't read, or null. Call it before
@@ -129,9 +115,6 @@ public interface IChatSession : IAsyncDisposable
     /// <summary>The users banned from the room.</summary>
     Task<IReadOnlyList<ChatBan>> GetBannedUsersAsync(string roomId, CancellationToken cancellationToken);
 
-    /// <summary>Users who knocked on the room and are waiting for approval.</summary>
-    Task<IReadOnlyList<ChatJoinRequest>> GetJoinRequestsAsync(string roomId, CancellationToken cancellationToken);
-
     /// <summary>Removes a member from the room, or withdraws their invite.</summary>
     Task KickAsync(string roomId, string userId, string? reason, CancellationToken cancellationToken);
 
@@ -165,20 +148,20 @@ public interface IChatSession : IAsyncDisposable
     Task SetInvitesBlockedAsync(bool blocked, CancellationToken cancellationToken);
 
     /// <summary>Returns the whole file, or null when it is not available.</summary>
-    Task<byte[]?> DownloadMediaAsync(string mxcUri, CancellationToken cancellationToken);
+    Task<byte[]?> DownloadMediaAsync(MediaReference media, CancellationToken cancellationToken);
 
     /// <summary>
     /// Writes the whole file into <paramref name="destination"/>, for files too large to hold in memory. Throws when
     /// the file is not available or turns out damaged, possibly after writing part of it.
     /// </summary>
-    Task DownloadMediaAsync(string mxcUri, Stream destination, CancellationToken cancellationToken);
+    Task DownloadMediaAsync(MediaReference media, Stream destination, CancellationToken cancellationToken);
 
     /// <summary>
     /// Returns a smaller version of an image for display, or null when there is none. It can be smaller or larger
     /// than asked, for example when the sender made it.
     /// </summary>
     /// <param name="crop">Cuts the image to the aspect ratio of <paramref name="width"/> and <paramref name="height"/>, for avatars.</param>
-    Task<byte[]?> DownloadThumbnailAsync(string mxcUri, int width, int height, bool crop, CancellationToken cancellationToken);
+    Task<byte[]?> DownloadThumbnailAsync(MediaReference media, int width, int height, bool crop, CancellationToken cancellationToken);
 
     /// <summary>Sets whether others see the current user online, away or offline. It stays until changed.</summary>
     Task SetPresenceAsync(PresenceState state, CancellationToken cancellationToken);
@@ -207,13 +190,13 @@ public interface IChatSession : IAsyncDisposable
     bool CanChangeContactAddresses { get; }
 
     /// <summary>Contact addresses (emails, phone numbers) attached to this account on the homeserver.</summary>
-    Task<IReadOnlyList<ChatContactAddress>> GetContactAddressesAsync(CancellationToken cancellationToken);
+    Task<IReadOnlyList<ContactAddress>> GetContactAddressesAsync(CancellationToken cancellationToken);
 
     /// <summary>Starts verifying an email address to attach to the account.</summary>
     Task<IEmailVerification> StartAddEmailAsync(string email, CancellationToken cancellationToken);
 
     /// <summary>Removes an attached contact address from the account.</summary>
-    Task RemoveContactAddressAsync(ChatContactAddress contact, CancellationToken cancellationToken);
+    Task RemoveContactAddressAsync(ContactAddress contact, CancellationToken cancellationToken);
 
     /// <summary>Permanently deactivates the account and clears local session data.</summary>
     Task DeactivateAccountAsync(string currentPassword, bool erase, CancellationToken cancellationToken);
@@ -334,16 +317,6 @@ public interface IChatSession : IAsyncDisposable
     /// <summary>The current user's homeserver domain, like "example.org", used to display local room addresses.</summary>
     string ServerDomain { get; }
 
-    Task SetRoomNameAsync(string roomId, string? name, CancellationToken cancellationToken);
-    Task SetRoomTopicAsync(string roomId, string? topic, CancellationToken cancellationToken);
-    Task SetRoomAvatarAsync(string roomId, EncodedImage picture, CancellationToken cancellationToken);
-    Task RemoveRoomAvatarAsync(string roomId, CancellationToken cancellationToken);
-    Task<IReadOnlyList<string>> GetRoomLocalAliasesAsync(string roomId, CancellationToken cancellationToken);
-    Task<string> AddRoomAliasAsync(string roomId, string localpart, CancellationToken cancellationToken);
-    Task RemoveRoomAliasAsync(string roomId, string alias, CancellationToken cancellationToken);
-    Task SetRoomCanonicalAliasAsync(string roomId, string? alias, IReadOnlyList<string> altAliases, CancellationToken cancellationToken);
-    Task<bool> IsRoomListedInDirectoryAsync(string roomId, CancellationToken cancellationToken);
-    Task SetRoomListedInDirectoryAsync(string roomId, bool listed, CancellationToken cancellationToken);
     Task<string> UpgradeRoomAsync(string roomId, string newVersion, CancellationToken cancellationToken);
     Task EnableEncryptionAsync(string roomId, CancellationToken cancellationToken);
 
@@ -356,12 +329,9 @@ public interface IChatSession : IAsyncDisposable
     /// <summary>Leaves the room. It comes as <see cref="RoomLeft"/>.</summary>
     Task LeaveRoomAsync(string roomId, CancellationToken cancellationToken);
 
-    /// <summary>Marks the room as favourite or takes that back. The change comes as <see cref="RoomUpdated"/>.</summary>
-    Task SetFavouriteAsync(string roomId, bool isFavourite, CancellationToken cancellationToken);
-
     /// <summary>
     /// The notification settings of the account, shared with the user's other apps. Changes come as
-    /// <see cref="NotificationSettingsChanged"/> and <see cref="RoomUpdated"/> for every room.
+    /// <see cref="NotificationSettingsChanged"/>.
     /// </summary>
     ChatNotificationSettings NotificationSettings { get; }
 
@@ -379,24 +349,6 @@ public interface IChatSession : IAsyncDisposable
 
     /// <summary>Lets messages from the user notify again.</summary>
     Task UnmuteUserAsync(string userId, CancellationToken cancellationToken);
-
-    /// <summary>Sets which messages of the room notify the user. The change comes as <see cref="RoomUpdated"/>.</summary>
-    Task SetNotificationModeAsync(string roomId, ChatNotificationMode mode, CancellationToken cancellationToken);
-
-    /// <summary>Sets which messages new members of the room can read. The change comes as <see cref="RoomUpdated"/>.</summary>
-    Task SetHistoryVisibilityAsync(string roomId, ChatHistoryVisibility visibility, CancellationToken cancellationToken);
-
-    /// <summary>Sets who can join the room. The change comes as <see cref="RoomUpdated"/>.</summary>
-    Task SetJoinRuleAsync(string roomId, ChatJoinRule joinRule, IReadOnlyList<string>? allowedRoomIds, CancellationToken cancellationToken);
-
-    Task SetJoinRuleAsync(string roomId, ChatJoinRule joinRule, CancellationToken cancellationToken)
-        => SetJoinRuleAsync(roomId, joinRule, allowedRoomIds: null, cancellationToken);
-
-    /// <summary>The room's or space's current power levels.</summary>
-    ChatPowerLevels GetPowerLevels(string roomId);
-
-    /// <summary>Saves updated power levels for a room or space. The change comes as <see cref="PowerLevelsChanged"/>.</summary>
-    Task SetPowerLevelsAsync(string roomId, ChatPowerLevels powerLevels, CancellationToken cancellationToken);
 
     /// <summary>Invites a user. Throws <see cref="ArgumentException"/> when the text isn't a user ID.</summary>
     Task InviteAsync(string roomId, string userId, CancellationToken cancellationToken);
@@ -528,79 +480,33 @@ public sealed record OutgoingFile(string FileName, string MimeType, long Size, F
 public sealed record OutgoingImage(int Width, int Height, EncodedImage? Thumbnail);
 
 /// <param name="AvatarUrl">The user's picture as an mxc:// URI, or null to show a letter.</param>
-public sealed record ChatUser(string UserId, string DisplayName, string? AvatarUrl = null);
+public sealed record ChatUser(string UserId, string DisplayName, string? AvatarUrl = null)
+{
+    public static ChatUser From(RoomUser user) => new(user.User.UserId.Full, user.DisplayName, user.AvatarUrl);
+}
 
 /// <param name="SpecVersions">The Matrix versions the server supports, oldest first, like "r0.6.1", "v1.1" … "v1.12".</param>
 public sealed record ChatServer(string Address, IReadOnlyList<string> SpecVersions);
 
 /// <param name="Presence">Null while the server hasn't told.</param>
 /// <param name="CanKick">The current user may remove the member, or withdraw their invite.</param>
-public sealed record ChatMember(ChatUser User, bool IsInvited, ChatPresence? Presence = null, ChatRole Role = ChatRole.User,
+public sealed record ChatMember(ChatUser User, bool IsInvited, ChatPresence? Presence = null, RoomRole Role = RoomRole.User,
     bool IsIgnored = false, bool CanKick = false, bool CanBan = false, bool IsMuted = false, ChatUserEncryption? Encryption = null);
 
 /// <param name="BannedBy">Null when the session doesn't know.</param>
 public sealed record ChatBan(ChatUser User, ChatUser? BannedBy, string? Reason, bool CanUnban);
 
-/// <summary>A user who knocked on a room to ask for permission to join.</summary>
-public sealed record ChatJoinRequest(ChatUser User, string? Reason, bool CanAccept, bool CanDecline);
-
 /// <summary>Someone else removed or banned the current user from a room.</summary>
 public sealed record ChatRemoval(ChatUser By, string? Reason, bool IsBanned);
 
-/// <summary>A member's rank in a room.</summary>
-public enum ChatRole
-{
-    User,
-    /// <summary>May change room settings and usually delete messages of others.</summary>
-    Moderator,
-    /// <summary>May change who is a moderator or admin.</summary>
-    Admin,
-    /// <summary>Created the room. Ranks above admins and can't be demoted.</summary>
-    Creator,
-}
-
 public sealed record CreateRoomRequest(string Name, string? Topic = null, bool IsPublic = false,
     string? AliasLocalpart = null, bool ListInDirectory = false, IReadOnlyList<string>? InviteUserIds = null,
-    ChatJoinRule? JoinRule = null, IReadOnlyList<string>? AllowedRoomIds = null, string? ParentSpaceId = null,
+    JoinRule? JoinRule = null, IReadOnlyList<string>? AllowedRoomIds = null, string? ParentSpaceId = null,
     bool IsEncrypted = false);
 
 public sealed record CreateSpaceRequest(string Name, string? Topic = null, bool IsPublic = false,
     string? AliasLocalpart = null, bool ListInDirectory = false, IReadOnlyList<string>? InviteUserIds = null,
     string? ParentSpaceId = null);
-
-/// <summary>What the current user may do in a room or space.</summary>
-public sealed record ChatRoomPermissions(bool SendMessages, bool SendReactions, bool Invite, bool DeleteOthersMessages,
-    bool ChangeHistoryVisibility, bool ChangeJoinRules = true, bool PinMessages = true,
-    bool ChangeName = true, bool ChangeTopic = true, bool ChangeAvatar = true, bool ChangeCanonicalAlias = true,
-    bool Upgrade = true, bool ManageSpaceChildren = true, bool EnableEncryption = true, bool ChangePowerLevels = true)
-{
-    public static ChatRoomPermissions All { get; } = new(SendMessages: true, SendReactions: true, Invite: true, DeleteOthersMessages: true,
-        ChangeHistoryVisibility: true, ChangeJoinRules: true, PinMessages: true,
-        ChangeName: true, ChangeTopic: true, ChangeAvatar: true, ChangeCanonicalAlias: true, Upgrade: true, ManageSpaceChildren: true,
-        EnableEncryption: true, ChangePowerLevels: true);
-}
-
-/// <summary>A room's or space's power levels configuration.</summary>
-public sealed record ChatPowerLevels
-{
-    public IReadOnlyDictionary<string, long> Users { get; init; } = new Dictionary<string, long>(StringComparer.Ordinal);
-    public long UsersDefault { get; init; }
-    public long EventsDefault { get; init; }
-    public long StateDefault { get; init; } = 50;
-    public IReadOnlyDictionary<string, long> Events { get; init; } = new Dictionary<string, long>(StringComparer.Ordinal);
-    public long Invite { get; init; }
-    public long Kick { get; init; } = 50;
-    public long Ban { get; init; } = 50;
-    public long Redact { get; init; } = 50;
-    public long RoomNotification { get; init; } = 50;
-    public IReadOnlySet<string> Creators { get; init; } = new HashSet<string>(StringComparer.Ordinal);
-
-    public long GetLevel(string userId)
-        => Creators.Contains(userId) ? long.MaxValue : Users.TryGetValue(userId, out var level) ? level : UsersDefault;
-
-    public long GetEventLevel(string eventType, bool isState)
-        => Events.TryGetValue(eventType, out var level) ? level : isState ? StateDefault : EventsDefault;
-}
 
 public enum PresenceState
 {
@@ -619,65 +525,6 @@ public sealed record ChatPresence(PresenceState State, string? StatusMessage = n
 /// <param name="Key">Usually an emoji. A user reacts at most once with the same key.</param>
 public sealed record ChatReaction(string Key, IReadOnlyList<ChatUser> Users);
 
-/// <param name="AvatarUrl">The room's picture as an mxc:// URI, or null to show a letter.</param>
-/// <param name="NotificationCount">Unread messages that notify the user, counted by the server.</param>
-/// <param name="MentionCount">Unread messages that mention the user, counted by the server.</param>
-/// <param name="HasUnread">Someone else wrote since the user read the room, also in rooms that don't notify.</param>
-/// <param name="JoinedMemberCount">As the server counts them, including the current user. Zero when unknown.</param>
-public sealed record ChatRoomInfo(string RoomId, string Name, bool IsEncrypted, bool IsDirect, string? AvatarUrl = null,
-    int NotificationCount = 0, int MentionCount = 0, bool HasUnread = false, int JoinedMemberCount = 0, int InvitedMemberCount = 0)
-{
-    public ChatRoomPermissions Permissions { get; init; } = ChatRoomPermissions.All;
-    /// <summary>Favourites come first in their group of the room list.</summary>
-    public bool IsFavourite { get; init; }
-    public string? Topic { get; init; }
-    /// <summary>The room's main address, like #rsmatrix:example.org, or null when it has none.</summary>
-    public string? Alias { get; init; }
-    /// <summary>Alternative room addresses from <c>m.room.canonical_alias</c>.</summary>
-    public IReadOnlyList<string> AltAliases { get; init; } = [];
-    /// <summary>The room's explicit name from <c>m.room.name</c> (empty string when unset on the server; null in test fixtures falls back to <see cref="Name"/>).</summary>
-    public string? ExplicitName { get; init; }
-    /// <summary>The room's own picture from <c>m.room.avatar</c>, distinct from a DM peer's avatar.</summary>
-    public string? RoomAvatarUrl { get; init; }
-    /// <summary>The room version from <c>m.room.create</c>, defaulting to "1".</summary>
-    public string RoomVersion { get; init; } = "1";
-    /// <summary>The room was upgraded and continues in a new room, which the user hasn't joined yet.</summary>
-    public bool IsUpgraded { get; init; }
-    public ChatNotificationMode NotificationMode { get; init; }
-    /// <summary>What <see cref="ChatNotificationMode.Default"/> means here: all messages or mentions only.</summary>
-    public ChatNotificationMode DefaultNotificationMode { get; init; } = ChatNotificationMode.AllMessages;
-    public ChatHistoryVisibility HistoryVisibility { get; init; }
-    public ChatJoinRule JoinRule { get; init; } = ChatJoinRule.Invite;
-    /// <summary>For restricted rooms, the space or room IDs whose members may join directly.</summary>
-    public IReadOnlyList<string> AllowedRoomIds { get; init; } = [];
-    /// <summary>Event IDs pinned in the room, oldest pinned first (newest last).</summary>
-    public IReadOnlyList<string> PinnedMessageIds { get; init; } = [];
-    /// <summary>Whether the server tagged this room as the user's server notices room.</summary>
-    public bool IsServerNoticeRoom { get; init; }
-    /// <summary>Server-counted unread notifications per thread, keyed by thread root event ID.</summary>
-    public IReadOnlyDictionary<string, ChatUnreadCount> ThreadUnreadCounts { get; init; }
-        = new Dictionary<string, ChatUnreadCount>(StringComparer.Ordinal);
-    /// <summary>Number of users currently waiting for approval to join this room.</summary>
-    public int PendingJoinRequestCount { get; init; }
-    /// <summary>Members of an encrypted room who currently have an unaccepted encryption warning.</summary>
-    public IReadOnlyList<ChatUser> FlaggedMembers { get; init; } = [];
-    /// <summary>True when at least one flagged member in the room was previously verified.</summary>
-    public bool HasSevereEncryptionNotice { get; init; }
-    /// <summary>The other person in a 1-on-1 direct chat, when known.</summary>
-    public ChatUser? DirectPartner { get; init; }
-}
-
-public sealed record ChatUnreadCount(int NotificationCount, int MentionCount);
-
-public enum ChatJoinRule
-{
-    Invite,
-    Public,
-    Knock,
-    Restricted,
-    KnockRestricted,
-}
-
 public enum ChatRoomDirectoryKind
 {
     All,
@@ -686,7 +533,7 @@ public enum ChatRoomDirectoryKind
 }
 
 public sealed record ChatRoomPreview(string RoomId, string DisplayName, string? Topic, string? AvatarUrl, string? CanonicalAlias,
-    int MemberCount, ChatJoinRule JoinRule, bool IsSpace, bool IsWorldReadable, bool? IsEncrypted,
+    int MemberCount, JoinRule JoinRule, bool IsSpace, bool IsWorldReadable, bool? IsEncrypted,
     bool IsJoined, bool IsKnocked, bool CanJoinRestricted);
 
 public sealed record ChatRoomDirectoryPage(IReadOnlyList<ChatRoomPreview> Rooms, int? TotalEstimate, bool HasMore,
@@ -705,61 +552,25 @@ public sealed record ChatThreadsPage(IReadOnlyList<ChatMessage> Threads, bool Ha
 public sealed record ChatKnockedRoom(string RoomId, string DisplayName, string? Topic, string? AvatarUrl,
     string? CanonicalAlias, bool IsEncrypted, bool IsSpace);
 
-/// <summary>Which messages of a room new members can read. Older messages keep the setting they were sent with.</summary>
-public enum ChatHistoryVisibility
-{
-    /// <summary>All messages, also the ones from before they joined.</summary>
-    Shared,
-    /// <summary>The messages from the time they were invited on.</summary>
-    Invited,
-    /// <summary>The messages from the time they joined on.</summary>
-    Joined,
-    /// <summary>Anyone can read the messages, without joining.</summary>
-    WorldReadable,
-}
-
 /// <param name="Enabled">False when the user turned off notifications for the account.</param>
 /// <param name="BotMessagesNotify">Messages from bots (notices) notify like other messages.</param>
 public sealed record ChatNotificationSettings(bool Enabled, bool BotMessagesNotify);
-
-/// <summary>Which messages of a room notify the user.</summary>
-public enum ChatNotificationMode
-{
-    /// <summary>The room follows the account's default, see <see cref="ChatRoomInfo.DefaultNotificationMode"/>.</summary>
-    Default,
-    /// <summary>Every message, with a sound.</summary>
-    AllMessages,
-    MentionsOnly,
-    /// <summary>Nothing, mentions included.</summary>
-    Mute,
-}
 
 /// <summary>A link to a room.</summary>
 /// <param name="Name">The alias or room ID the link points at.</param>
 /// <param name="JoinedRoomId">The room's ID when the user is in it already.</param>
 public sealed record ChatRoomLink(string Name, string? JoinedRoomId);
 
-/// <param name="AvatarUrl">The space's picture as an mxc:// URI, or null to show a letter.</param>
-/// <param name="RoomIds">The joined chat rooms the space directly lists, in the space's order.</param>
-/// <param name="SubspaceIds">The joined subspaces the space directly lists, in the space's order.</param>
-/// <param name="ParentSpaceIds">The joined spaces that list this space. Empty for root spaces.</param>
-public sealed record ChatSpaceInfo(string SpaceId, string Name, string? AvatarUrl, IReadOnlyList<string> RoomIds,
-    IReadOnlyList<string>? SubspaceIds = null, IReadOnlyList<string>? ParentSpaceIds = null)
+/// <summary>A joined space and its position in the sidebar hierarchy.</summary>
+public sealed record ChatSpaceInfo(Room Space, IReadOnlyList<string> RoomIds, IReadOnlyList<string> Subspaces,
+    IReadOnlyList<string> ParentSpaces)
 {
-    public IReadOnlyList<string> Subspaces => SubspaceIds ?? [];
-    public IReadOnlyList<string> ParentSpaces => ParentSpaceIds ?? [];
-    public string? ExplicitName { get; init; }
-    public string? Topic { get; init; }
-    public string? Alias { get; init; }
-    public IReadOnlyList<string> AltAliases { get; init; } = [];
-    public string RoomVersion { get; init; } = "1";
-    public bool IsUpgraded { get; init; }
-    public ChatJoinRule JoinRule { get; init; } = ChatJoinRule.Invite;
-    public IReadOnlyList<string> AllowedRoomIds { get; init; } = [];
-    public int JoinedMemberCount { get; init; }
-    public int InvitedMemberCount { get; init; }
-    public int PendingJoinRequestCount { get; init; }
-    public ChatRoomPermissions Permissions { get; init; } = ChatRoomPermissions.All;
+    public string SpaceId => Space.RoomId.Full;
+    public string Name => Space.DisplayName;
+    public string? AvatarUrl => Space.AvatarUrl;
+    public string? Topic => Space.Topic;
+    public bool IsUpgraded => Space.ReplacementRoomId != null;
+    public RoomPermissions Permissions => Space.Permissions;
 }
 
 public sealed record ChatThreadSummary(int ReplyCount, ChatMessage? LatestReply, bool CurrentUserParticipated);
@@ -828,18 +639,6 @@ public enum ConnectionState
     Locked,
 }
 
-public enum ChatContactKind
-{
-    Email,
-    Phone,
-    Other,
-}
-
-public sealed record ChatContactAddress(ChatContactKind Kind, string Address)
-{
-    internal object? Native { get; init; }
-}
-
 public interface IEmailVerification
 {
     string Email { get; }
@@ -882,9 +681,9 @@ public abstract record ChatEvent;
 
 /// <summary>The user is in this room: at the start of the session, or after joining.</summary>
 /// <param name="LatestMessage">The room's newest message, for the room list, or null when the session holds none.</param>
-public sealed record RoomJoined(ChatRoomInfo Room, ChatMessage? LatestMessage) : ChatEvent;
+public sealed record RoomJoined(Room Room, ChatMessage? LatestMessage) : ChatEvent;
 
-public sealed record RoomUpdated(ChatRoomInfo Room) : ChatEvent;
+public sealed record RoomUpdated(Room Room, RoomChange? Change = null) : ChatEvent;
 
 /// <summary>
 /// Someone invited the user to a room or space. It waits for an answer; an unanswered invite comes again in the next
@@ -900,16 +699,13 @@ public sealed record RoomLeft(string RoomId, ChatRemoval? Removal = null) : Chat
 /// <summary>The user's spaces in their order. Comes at the start and after any change to a space or its rooms.</summary>
 public sealed record SpacesChanged(IReadOnlyList<ChatSpaceInfo> Spaces) : ChatEvent;
 
-/// <summary>A room's or space's power levels changed.</summary>
-public sealed record PowerLevelsChanged(string RoomId) : ChatEvent;
-
 /// <summary>Rooms the user knocked on and is waiting to join. Comes at the start and on every change.</summary>
 public sealed record KnockedRoomsChanged(IReadOnlyList<ChatKnockedRoom> Rooms) : ChatEvent;
 
 /// <summary>Someone asked to join a room where the user can invite and kick members.</summary>
 public sealed record JoinRequestReceived(string RoomId, string RoomName, ChatUser From, string? Reason) : ChatEvent;
 
-public sealed record MessageReceived(ChatRoomInfo Room, ChatMessage Message) : ChatEvent;
+public sealed record MessageReceived(ChatMessage Message) : ChatEvent;
 
 /// <summary>
 /// The session missed messages in the room, usually after being offline for a while. The messages that follow come
@@ -922,10 +718,6 @@ public sealed record MessagesSkipped(string RoomId) : ChatEvent;
 public sealed record MessageUpdated(string RoomId, string EventId, ChatMessage? Message) : ChatEvent;
 
 /// <param name="Key">Usually an emoji. A user reacts at most once with the same key.</param>
-public sealed record ReactionReceived(string RoomId, string TargetEventId, string Key, ChatUser Sender) : ChatEvent;
-
-public sealed record ReactionRemoved(string RoomId, string TargetEventId, string Key, ChatUser Sender) : ChatEvent;
-
 /// <summary>The reactions of a message changed.</summary>
 /// <param name="Reactions">All reactions the message has now, or null when the session doesn't hold the message.</param>
 public sealed record ReactionsChanged(string RoomId, string TargetEventId, IReadOnlyList<ChatReaction>? Reactions) : ChatEvent;

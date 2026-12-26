@@ -1,5 +1,6 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using RSMatrix.Desktop.Chat;
+using RSMatrix.Models;
 
 namespace RSMatrix.Desktop.ViewModels;
 
@@ -81,13 +82,13 @@ public sealed partial class MemberRoleRowViewModel : ObservableObject
 public sealed partial class PermissionRowViewModel : ObservableObject
 {
     private readonly Action<PermissionRowViewModel, PowerLevelOption> _onSelect;
-    private readonly Func<ChatPowerLevels, long, ChatPowerLevels> _apply;
+    private readonly Func<RoomPowerLevels, long, RoomPowerLevels> _apply;
     private PowerLevelOption _savedOption;
     private PowerLevelOption _selectedOption;
     private bool _suppressSelection;
 
     public PermissionRowViewModel(string title, IReadOnlyList<PowerLevelOption> options, PowerLevelOption currentOption,
-        bool canChange, Func<ChatPowerLevels, long, ChatPowerLevels> apply,
+        bool canChange, Func<RoomPowerLevels, long, RoomPowerLevels> apply,
         Action<PermissionRowViewModel, PowerLevelOption> onSelect)
     {
         Title = title;
@@ -117,7 +118,7 @@ public sealed partial class PermissionRowViewModel : ObservableObject
         }
     }
 
-    internal ChatPowerLevels Apply(ChatPowerLevels current, long newLevel) => _apply(current, newLevel);
+    internal RoomPowerLevels Apply(RoomPowerLevels current, long newLevel) => _apply(current, newLevel);
 
     internal void Revert()
     {
@@ -145,7 +146,7 @@ public sealed partial class RoomPermissionsViewModel : ObservableObject
     private readonly RoomViewModel _room;
     private readonly bool _isSpace;
     private IReadOnlyList<ChatMember> _members = [];
-    private ChatPowerLevels _powerLevels = new();
+    private RoomPowerLevels _powerLevels = new();
 
     public RoomPermissionsViewModel(ChatViewModel chat, RoomViewModel room, bool isSpace)
     {
@@ -187,32 +188,32 @@ public sealed partial class RoomPermissionsViewModel : ObservableObject
 
     internal void Refresh()
     {
-        _powerLevels = _chat.Session.GetPowerLevels(_room.RoomId);
+        _powerLevels = _room.Model.PowerLevels;
         OnPropertyChanged(nameof(CanEdit));
         Rebuild();
     }
 
     private void Rebuild()
     {
-        var ownId = _chat.CurrentUser.UserId;
+        var ownId = UserId.Parse(_chat.CurrentUser.UserId);
         var ownLevel = _powerLevels.GetLevel(ownId);
         var canEdit = _room.Permissions.ChangePowerLevels;
 
         Members = _members
-            .OrderByDescending(m => _powerLevels.Creators.Contains(m.User.UserId))
-            .ThenByDescending(m => _powerLevels.GetLevel(m.User.UserId))
-            .ThenBy(m => m.IsInvited)
-            .ThenBy(m => m.User.DisplayName, StringComparer.CurrentCultureIgnoreCase)
-            .Select(m => BuildMemberRow(m, ownId, ownLevel, canEdit))
+            .Select(member => BuildMemberRow(member, ownId, ownLevel, canEdit))
+            .OrderByDescending(row => row.IsCreator)
+            .ThenByDescending(row => row.SavedLevel)
+            .ThenBy(row => row.IsInvited)
+            .ThenBy(row => row.User.DisplayName, StringComparer.CurrentCultureIgnoreCase)
             .ToList();
 
-        var sendMessagesLevel = _powerLevels.GetEventLevel(_room.IsEncrypted ? "m.room.encrypted" : "m.room.message", isState: false);
+        var sendMessagesLevel = _powerLevels.GetRequiredLevel(_room.IsEncrypted ? "m.room.encrypted" : "m.room.message", isState: false);
         MessagePermissions = _isSpace
             ? []
             : [
                 BuildPermissionRow("Send messages", sendMessagesLevel, ownLevel, canEdit, SetSendMessages),
                 BuildPermissionRow("Delete messages", _powerLevels.Redact, ownLevel, canEdit, (pl, level) => pl with { Redact = level }),
-                BuildPermissionRow("Pin messages", _powerLevels.GetEventLevel("m.room.pinned_events", isState: true), ownLevel, canEdit,
+                BuildPermissionRow("Pin messages", _powerLevels.GetRequiredLevel("m.room.pinned_events", isState: true), ownLevel, canEdit,
                     (pl, level) => WithEventLevel(pl, "m.room.pinned_events", level)),
                 BuildPermissionRow("Notify @room", _powerLevels.RoomNotification, ownLevel, canEdit, (pl, level) => pl with { RoomNotification = level }),
             ];
@@ -227,24 +228,24 @@ public sealed partial class RoomPermissionsViewModel : ObservableObject
         var details = new List<PermissionRowViewModel>();
         if (_isSpace)
         {
-            details.Add(BuildPermissionRow("Manage rooms", _powerLevels.GetEventLevel("m.space.child", isState: true), ownLevel, canEdit,
+            details.Add(BuildPermissionRow("Manage rooms", _powerLevels.GetRequiredLevel("m.space.child", isState: true), ownLevel, canEdit,
                 (pl, level) => WithEventLevel(pl, "m.space.child", level)));
         }
-        details.Add(BuildPermissionRow("Change name", _powerLevels.GetEventLevel("m.room.name", isState: true), ownLevel, canEdit,
+        details.Add(BuildPermissionRow("Change name", _powerLevels.GetRequiredLevel("m.room.name", isState: true), ownLevel, canEdit,
             (pl, level) => WithEventLevel(pl, "m.room.name", level)));
-        details.Add(BuildPermissionRow("Change topic", _powerLevels.GetEventLevel("m.room.topic", isState: true), ownLevel, canEdit,
+        details.Add(BuildPermissionRow("Change topic", _powerLevels.GetRequiredLevel("m.room.topic", isState: true), ownLevel, canEdit,
             (pl, level) => WithEventLevel(pl, "m.room.topic", level)));
-        details.Add(BuildPermissionRow("Change picture", _powerLevels.GetEventLevel("m.room.avatar", isState: true), ownLevel, canEdit,
+        details.Add(BuildPermissionRow("Change picture", _powerLevels.GetRequiredLevel("m.room.avatar", isState: true), ownLevel, canEdit,
             (pl, level) => WithEventLevel(pl, "m.room.avatar", level)));
         DetailPermissions = details;
     }
 
-    private MemberRoleRowViewModel BuildMemberRow(ChatMember member, string ownId, long ownLevel, bool canEdit)
+    private MemberRoleRowViewModel BuildMemberRow(ChatMember member, MatrixId ownId, long ownLevel, bool canEdit)
     {
-        var userId = member.User.UserId;
+        var userId = UserId.Parse(member.User.UserId);
         var isCreator = _powerLevels.Creators.Contains(userId);
-        var isSelf = string.Equals(userId, ownId, StringComparison.Ordinal);
-        var level = isCreator ? long.MaxValue : _powerLevels.GetLevel(userId);
+        var isSelf = userId.Equals(ownId);
+        var level = _powerLevels.GetLevel(userId);
         var canChange = !isCreator && canEdit && (isSelf ? level > MemberLevel : level < ownLevel);
         var maxSelectable = isSelf ? level : ownLevel;
         var (options, current) = BuildOptions(level, maxSelectable);
@@ -252,7 +253,7 @@ public sealed partial class RoomPermissionsViewModel : ObservableObject
     }
 
     private PermissionRowViewModel BuildPermissionRow(string title, long currentLevel, long ownLevel, bool canEdit,
-        Func<ChatPowerLevels, long, ChatPowerLevels> apply)
+        Func<RoomPowerLevels, long, RoomPowerLevels> apply)
     {
         var canChange = canEdit && currentLevel <= ownLevel;
         var (options, current) = BuildOptions(currentLevel, ownLevel);
@@ -261,13 +262,11 @@ public sealed partial class RoomPermissionsViewModel : ObservableObject
 
     private void OnMemberRoleSelected(MemberRoleRowViewModel row, PowerLevelOption option)
     {
-        var ownLevel = _powerLevels.GetLevel(_chat.CurrentUser.UserId);
+        var ownLevel = _powerLevels.GetLevel(UserId.Parse(_chat.CurrentUser.UserId));
         if (row.IsSelf)
         {
-            var adminThreshold = _powerLevels.GetEventLevel("m.room.power_levels", isState: true);
-            var otherAdminExists = _members.Any(m => !m.IsInvited
-                && !string.Equals(m.User.UserId, row.User.UserId, StringComparison.Ordinal)
-                && _powerLevels.GetLevel(m.User.UserId) >= adminThreshold);
+            var adminThreshold = _powerLevels.GetRequiredLevel("m.room.power_levels", isState: true);
+            var otherAdminExists = Members.Any(m => !m.IsInvited && !m.IsSelf && m.SavedLevel >= adminThreshold);
             var place = _isSpace ? "space" : "room";
             var warning = option.Level < adminThreshold && !otherAdminExists
                 ? $"You are the only admin in this {place}. Nobody will be able to change permissions after this."
@@ -303,11 +302,10 @@ public sealed partial class RoomPermissionsViewModel : ObservableObject
 
     internal async Task ApplyMemberRoleAsync(MemberRoleRowViewModel row, long newLevel)
     {
-        var users = new Dictionary<string, long>(_powerLevels.Users, StringComparer.Ordinal);
-        if (newLevel == _powerLevels.UsersDefault)
-            users.Remove(row.User.UserId);
-        else
-            users[row.User.UserId] = newLevel;
+        var userId = UserId.Parse(row.User.UserId);
+        var users = newLevel == _powerLevels.UsersDefault
+            ? _powerLevels.Users.Remove(userId)
+            : _powerLevels.Users.SetItem(userId, newLevel);
         await SaveAsync(_powerLevels with { Users = users }, row.Revert);
     }
 
@@ -317,7 +315,7 @@ public sealed partial class RoomPermissionsViewModel : ObservableObject
     internal async Task ApplyPermissionAsync(PermissionRowViewModel row, long newLevel)
         => await SaveAsync(row.Apply(_powerLevels, newLevel), row.Revert);
 
-    private async Task SaveAsync(ChatPowerLevels updated, Action revert)
+    private async Task SaveAsync(RoomPowerLevels updated, Action revert)
     {
         if (IsSaving)
         {
@@ -328,8 +326,8 @@ public sealed partial class RoomPermissionsViewModel : ObservableObject
         ErrorText = null;
         try
         {
-            await _chat.Session.SetPowerLevelsAsync(_room.RoomId, updated, _chat.Lifetime);
-            _powerLevels = updated;
+            await _room.Model.SetPowerLevelsAsync(updated, _chat.Lifetime);
+            _powerLevels = _room.Model.PowerLevels;
             Rebuild();
         }
         catch (OperationCanceledException) when (_chat.Lifetime.IsCancellationRequested)
@@ -346,29 +344,18 @@ public sealed partial class RoomPermissionsViewModel : ObservableObject
         }
     }
 
-    private static ChatPowerLevels SetSendMessages(ChatPowerLevels powerLevels, long level)
+    private static RoomPowerLevels SetSendMessages(RoomPowerLevels powerLevels, long level)
     {
-        var updated = powerLevels with { EventsDefault = level };
-        if (powerLevels.Events.ContainsKey("m.room.message") || powerLevels.Events.ContainsKey("m.room.encrypted"))
-        {
-            var events = new Dictionary<string, long>(powerLevels.Events, StringComparer.Ordinal);
-            if (events.ContainsKey("m.room.message"))
-                events["m.room.message"] = level;
-            if (events.ContainsKey("m.room.encrypted"))
-                events["m.room.encrypted"] = level;
-            updated = updated with { Events = events };
-        }
-        return updated;
+        var events = powerLevels.Events;
+        if (events.ContainsKey("m.room.message"))
+            events = events.SetItem("m.room.message", level);
+        if (events.ContainsKey("m.room.encrypted"))
+            events = events.SetItem("m.room.encrypted", level);
+        return powerLevels with { EventsDefault = level, Events = events };
     }
 
-    private static ChatPowerLevels WithEventLevel(ChatPowerLevels powerLevels, string eventType, long level)
-    {
-        var events = new Dictionary<string, long>(powerLevels.Events, StringComparer.Ordinal)
-        {
-            [eventType] = level,
-        };
-        return powerLevels with { Events = events };
-    }
+    private static RoomPowerLevels WithEventLevel(RoomPowerLevels powerLevels, string eventType, long level)
+        => powerLevels with { Events = powerLevels.Events.SetItem(eventType, level) };
 
     private static (IReadOnlyList<PowerLevelOption> Options, PowerLevelOption Current) BuildOptions(long currentLevel, long maxSelectable)
     {

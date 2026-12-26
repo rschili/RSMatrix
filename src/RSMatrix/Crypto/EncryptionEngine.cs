@@ -246,7 +246,7 @@ internal sealed partial class EncryptionEngine
         if (!Models.UserId.TryParse(userId, out var parsed) || parsed == null)
             return;
         var (isVerified, notice) = ComputeUserEncryptionState(userId);
-        var user = _client.GetUserIfExists(parsed) ?? (isVerified || notice != null ? _client.GetOrAddUser(parsed) : null);
+        var user = _client.GetKnownUser(parsed) ?? (isVerified || notice != null ? _client.GetOrAddUser(parsed) : null);
         if (user == null)
             return;
         if (user.IsVerified == isVerified && user.EncryptionNotice == notice)

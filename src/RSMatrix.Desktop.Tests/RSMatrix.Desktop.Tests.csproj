@@ -13,6 +13,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\RSMatrix.Desktop\RSMatrix.Desktop.csproj" />
+    <Compile Include="..\RSMatrix.Tests\MatrixTestContext.cs" Link="MatrixTestContext.cs" />
   </ItemGroup>
 
 </Project>

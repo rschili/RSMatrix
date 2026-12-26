@@ -10,7 +10,7 @@ namespace RSMatrix.Desktop.Tests;
 public class JumpToMessageTests
 {
     private static readonly DateTimeOffset Noon = new(2026, 11, 24, 12, 0, 0, TimeSpan.Zero);
-    private static readonly ChatRoomInfo Room = new("!room:example.org", "Room", IsEncrypted: false, IsDirect: false);
+    private static readonly TestRoom Room = new("!room:example.org", "Room");
     private static readonly ChatUser Alice = new("@alice:example.org", "Alice");
     private static readonly ChatUser Bob = new("@bob:example.org", "Bob");
 
@@ -20,7 +20,7 @@ public class JumpToMessageTests
         var session = new JumpSession();
         await using var chat = CreateChat(session);
         var room = chat.Rooms.Single();
-        chat.Apply(new MessageReceived(Room, Message("$loaded", Alice, "Already here")));
+        chat.Receive(Room, Message("$loaded", Alice, "Already here"));
         var message = room.Timeline.Messages.Find("$loaded")!;
 
         await room.JumpToMessageAsync("$loaded");
@@ -37,7 +37,7 @@ public class JumpToMessageTests
         var session = new JumpSession { AroundMessages = [Message("$before", Alice, "Before"), target, Message("$after", Bob, "After")] };
         await using var chat = CreateChat(session);
         var room = chat.Rooms.Single();
-        chat.Apply(new MessageReceived(Room, Message("$old", Bob, "Old timeline")));
+        chat.Receive(Room, Message("$old", Bob, "Old timeline"));
 
         await room.JumpToMessageAsync("$target");
 
@@ -56,7 +56,7 @@ public class JumpToMessageTests
         await room.JumpToMessageAsync("$target");
         var live = Message("$live", Bob, "Arrived while away");
 
-        chat.Apply(new MessageReceived(Room, live));
+        chat.Receive(Room, live);
 
         await Assert.That(room.Timeline.Items.OfType<MessageViewModel>().Select(message => message.EventId).ToList())
             .IsEquivalentTo(["$target"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
@@ -154,9 +154,9 @@ public class JumpToMessageTests
         };
         await using var chat = CreateChat(session);
         var room = chat.Rooms.Single();
-        chat.Apply(new MessageReceived(Room, Message("$first", Alice, "First")));
-        chat.Apply(new MessageReceived(Room, Message("$replyLoaded", Bob, "Replying", replyToEventId: "$first")));
-        chat.Apply(new MessageReceived(Room, Message("$replyOlder", Bob, "Replying to older", replyToEventId: "$older")));
+        chat.Receive(Room, Message("$first", Alice, "First"));
+        chat.Receive(Room, Message("$replyLoaded", Bob, "Replying", replyToEventId: "$first"));
+        chat.Receive(Room, Message("$replyOlder", Bob, "Replying to older", replyToEventId: "$older"));
 
         var replyLoaded = room.Timeline.Messages.Find("$replyLoaded")!;
         room.JumpToReplyCommand.Execute(replyLoaded);
@@ -181,8 +181,8 @@ public class JumpToMessageTests
         });
         var room = chat.Rooms.Single();
         chat.SelectedConversation = room;
-        chat.Apply(new MessageReceived(Room, Message("$hidden", Alice, "Wordle 123")));
-        chat.Apply(new MessageReceived(Room, Message("$reply", Bob, "Nice", replyToEventId: "$hidden")));
+        chat.Receive(Room, Message("$hidden", Alice, "Wordle 123"));
+        chat.Receive(Room, Message("$reply", Bob, "Nice", replyToEventId: "$hidden"));
 
         var reply = room.Timeline.Messages.Find("$reply")!;
         await Assert.That(reply.CanJumpToReply).IsFalse();
@@ -206,11 +206,11 @@ public class JumpToMessageTests
         var session = new JumpSession();
         await using var chat = CreateChat(session);
         var room = chat.Rooms.Single();
-        chat.Apply(new MessageReceived(Room, Message("$main", Alice, "Outside")));
-        chat.Apply(new MessageReceived(Room, Message("$root", Alice, "Thread root")));
-        chat.Apply(new MessageReceived(Room, Message("$t1", Bob, "First reply", threadRootId: "$root", replyToEventId: "$root")));
-        chat.Apply(new MessageReceived(Room, Message("$t2", Alice, "Second reply", threadRootId: "$root", replyToEventId: "$t1")));
-        chat.Apply(new MessageReceived(Room, Message("$t3", Bob, "References main", threadRootId: "$root", replyToEventId: "$main")));
+        chat.Receive(Room, Message("$main", Alice, "Outside"));
+        chat.Receive(Room, Message("$root", Alice, "Thread root"));
+        chat.Receive(Room, Message("$t1", Bob, "First reply", threadRootId: "$root", replyToEventId: "$root"));
+        chat.Receive(Room, Message("$t2", Alice, "Second reply", threadRootId: "$root", replyToEventId: "$t1"));
+        chat.Receive(Room, Message("$t3", Bob, "References main", threadRootId: "$root", replyToEventId: "$main"));
 
         var thread = room.GetOrCreateThread("$root");
         chat.SelectedConversation = thread;
@@ -237,8 +237,8 @@ public class JumpToMessageTests
         var room = chat.Rooms.Single();
         chat.SelectedConversation = room;
         var yesterday = Noon.AddDays(-1);
-        chat.Apply(new MessageReceived(Room, Message("$yesterday", Alice, "From yesterday", timestamp: yesterday)));
-        chat.Apply(new MessageReceived(Room, Message("$today", Alice, "From today", timestamp: Noon)));
+        chat.Receive(Room, Message("$yesterday", Alice, "From yesterday", timestamp: yesterday));
+        chat.Receive(Room, Message("$today", Alice, "From today", timestamp: Noon));
 
         var yesterdayCard = chat.GetReplyCard(room.Timeline.Messages.Find("$yesterday")!)!;
         var todayCard = chat.GetReplyCard(room.Timeline.Messages.Find("$today")!)!;
@@ -257,7 +257,7 @@ public class JumpToMessageTests
         var chat = new ChatViewModel(session, _ => { }, getNow: () => Noon);
         if (filters != null)
             chat.ApplyMessageFilters(filters);
-        chat.Apply(new RoomJoined(Room, null));
+        chat.Join(Room);
         return chat;
     }
 

@@ -2,6 +2,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using RSMatrix.Desktop.Chat;
 using RSMatrix.Desktop.Content;
+using RSMatrix.Models;
 
 namespace RSMatrix.Desktop.ViewModels;
 
@@ -122,7 +123,7 @@ public sealed partial class ProfileViewModel : ObservableObject
             [QuestionChoice.Cancel(), new("Remove", () => RemoveContactAsync(row.Contact), IsAccent: true)]));
     }
 
-    private async Task RemoveContactAsync(ChatContactAddress contact)
+    private async Task RemoveContactAsync(ContactAddress contact)
     {
         ContactsErrorText = null;
         try
@@ -223,16 +224,16 @@ public sealed partial class ProfileViewModel : ObservableObject
 }
 
 /// <summary>One attached email address or phone number on the Profile page.</summary>
-public sealed partial class ContactAddressRowViewModel(ChatContactAddress contact, Action<ContactAddressRowViewModel> remove)
+public sealed partial class ContactAddressRowViewModel(ContactAddress contact, Action<ContactAddressRowViewModel> remove)
 {
-    public ChatContactAddress Contact => contact;
+    public ContactAddress Contact => contact;
 
     public string Address => contact.Address;
 
     public string? KindLabel => contact.Kind switch
     {
-        ChatContactKind.Phone => "Phone",
-        ChatContactKind.Other => "Other",
+        ContactKind.Phone => "Phone",
+        ContactKind.Other => "Other",
         _ => null,
     };
 

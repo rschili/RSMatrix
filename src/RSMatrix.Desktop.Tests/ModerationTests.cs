@@ -1,18 +1,19 @@
 using RSMatrix.Desktop.Chat;
 using RSMatrix.Desktop.ViewModels;
+using RoomRole = RSMatrix.Models.RoomRole;
 
 namespace RSMatrix.Desktop.Tests;
 
 public class ModerationTests
 {
-    private static readonly ChatRoomInfo General = new("!general:example.org", "General", IsEncrypted: false, IsDirect: false);
-    private static readonly ChatRoomInfo AliceDirect = new("!alice:example.org", "Alice", IsEncrypted: true, IsDirect: true);
-    private static readonly ChatRoomInfo DaveDirect = new("!dave:example.org", "Dave", IsEncrypted: false, IsDirect: true);
+    private static readonly TestRoom General = new("!general:example.org", "General");
+    private static readonly TestRoom AliceDirect = new("!alice:example.org", "Alice", IsEncrypted: true, IsDirect: true);
+    private static readonly TestRoom DaveDirect = new("!dave:example.org", "Dave", IsDirect: true);
 
-    private static async Task<ChatViewModel> OpenMemberListAsync(ChatRoomInfo room, ModerationSession? session = null)
+    private static async Task<ChatViewModel> OpenMemberListAsync(TestRoom room, ModerationSession? session = null)
     {
         var chat = new ChatViewModel(session ?? new ModerationSession(), _ => { });
-        chat.Apply(new RoomJoined(room, null));
+        chat.Join(room);
         chat.SelectedConversation = chat.Rooms.Single();
         chat.ToggleMemberListCommand.Execute(null);
         await WaitUntil(() => chat.Members.Count > 0);
@@ -59,10 +60,10 @@ public class ModerationTests
     public async Task Direct_Room_Colors_Follow_And_Update_The_Other_Person()
     {
         var alice = new ChatUser("@alice:example.org", "Alice");
-        var directWithAlice = AliceDirect with { DirectPartner = alice };
+        var directWithAlice = AliceDirect with { Members = [alice] };
         await using var chat = await OpenMemberListAsync(directWithAlice);
-        chat.Apply(new RoomJoined(General, null));
-        chat.Apply(new RoomJoined(DaveDirect, null));
+        chat.Join(General);
+        chat.Join(DaveDirect);
 
         var directRoom = chat.Rooms.Single(r => r.RoomId == directWithAlice.RoomId);
         var generalRoom = chat.Rooms.Single(r => r.RoomId == General.RoomId);
@@ -97,7 +98,7 @@ public class ModerationTests
         await Member(chat, "Dave").MessageCommand.ExecuteAsync(null);
         await Assert.That(session.Calls).IsEquivalentTo(["direct @dave:example.org"]);
 
-        chat.Apply(new RoomJoined(DaveDirect, null));
+        chat.Join(DaveDirect);
         await Assert.That(chat.SelectedConversation?.Room.RoomId).IsEqualTo(DaveDirect.RoomId);
     }
 
@@ -105,7 +106,7 @@ public class ModerationTests
     public async Task A_User_Card_Is_The_Member_List_Entry_Or_Fills_In_Once_The_Members_Are_Loaded()
     {
         await using var chat = new ChatViewModel(new ModerationSession(), _ => { });
-        chat.Apply(new RoomJoined(General, null));
+        chat.Join(General);
         chat.SelectedConversation = chat.Rooms.Single();
         var dave = new ChatUser("@dave:example.org", "Dave");
 
@@ -221,7 +222,7 @@ public class ModerationTests
     public async Task Being_Removed_Takes_The_Room_Away_And_Says_Who_Did_It()
     {
         await using var chat = new ChatViewModel(new TestChatSession(), _ => { });
-        chat.Apply(new RoomJoined(General, null));
+        chat.Join(General);
         chat.OpenRoomSettings(chat.Rooms.Single());
 
         chat.Apply(new RoomLeft(General.RoomId, new ChatRemoval(new ChatUser("@alice:example.org", "Alice"), "Off topic", IsBanned: true)));
@@ -262,14 +263,14 @@ public class ModerationTests
         public override Task<IReadOnlyList<ChatMember>> GetMembersAsync(string roomId, CancellationToken cancellationToken)
         {
             IReadOnlyList<ChatMember> members = roomId == General.RoomId
-                ? [Member(CurrentUser, ChatRole.Admin), .. _joined.Select(u => Member(u, u == Alice ? ChatRole.Admin : ChatRole.User)),
-                    .. _invited.Select(u => Member(u, ChatRole.User, isInvited: true))]
-                : [Member(CurrentUser, ChatRole.User), Member(Alice, ChatRole.User)];
+                ? [Member(CurrentUser, RoomRole.Admin), .. _joined.Select(u => Member(u, u == Alice ? RoomRole.Admin : RoomRole.User)),
+                    .. _invited.Select(u => Member(u, RoomRole.User, isInvited: true))]
+                : [Member(CurrentUser, RoomRole.User), Member(Alice, RoomRole.User)];
             return Task.FromResult(members);
 
-            ChatMember Member(ChatUser user, ChatRole role, bool isInvited = false)
+            ChatMember Member(ChatUser user, RoomRole role, bool isInvited = false)
             {
-                var canRemove = roomId == General.RoomId && role < ChatRole.Admin;
+                var canRemove = roomId == General.RoomId && role < RoomRole.Admin;
                 return new(user, isInvited, Role: role, IsIgnored: _ignored.Any(u => u.UserId == user.UserId),
                     CanKick: canRemove, CanBan: canRemove, IsMuted: _muted.Any(u => u.UserId == user.UserId));
             }

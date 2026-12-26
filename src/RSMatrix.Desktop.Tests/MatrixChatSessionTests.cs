@@ -1,0 +1,112 @@
+using Microsoft.Extensions.Logging.Abstractions;
+using RSMatrix.Desktop.Chat;
+using RSMatrix.Desktop.Content;
+using RSMatrix.Desktop.Matrix;
+using RSMatrix.Desktop.ViewModels;
+using RSMatrix.Models;
+using RSMatrix.Tests;
+
+namespace RSMatrix.Desktop.Tests;
+
+public class MatrixChatSessionTests
+{
+    [Test]
+    public async Task QueuedRoomChanges_ReadTheLatestName_AndMessagesKeepTheirOwnContent()
+    {
+        using var context = new MatrixTestContext();
+        await context.Process("""{"next_batch":"start","rooms":{"join":{"!room:example.org":{}}}}""");
+        var session = new MatrixChatSession(context.Client, NullLogger.Instance, recoveryKeyFile: null);
+        await using var chat = new ChatViewModel(session, _ => { });
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var events = session.ReadEventsAsync(timeout.Token);
+        chat.Apply(await events.OfType<RoomJoined>().FirstAsync());
+        var room = chat.Rooms.Single();
+
+        await context.Process(RenameAndSend("one", "First", "Hello"));
+        var rename = await events.OfType<RoomUpdated>().FirstAsync();
+        await context.Process(RenameAndSend("two", "Second", "World"));
+        chat.Apply(rename);
+        await Assert.That(room.Name).IsEqualTo("Second");
+
+        var changed = new List<string?>();
+        room.PropertyChanged += (_, args) => changed.Add(args.PropertyName);
+        await foreach (var update in events)
+        {
+            chat.Apply(update);
+            if (update is MessageReceived { Message.EventId: "$two" })
+                break;
+        }
+        await Assert.That(room.Timeline.Messages.Find("$one")!.Body).IsEqualTo("Hello");
+        await Assert.That(room.Timeline.Messages.Find("$two")!.Body).IsEqualTo("World");
+        await Assert.That(room.HasUnread).IsTrue();
+        await Assert.That(changed).DoesNotContain(nameof(RoomViewModel.FlaggedMembers));
+        await Assert.That(changed).DoesNotContain(nameof(RoomViewModel.ThreadUnreadCounts));
+
+        static string RenameAndSend(string id, string name, string text) => $$$"""
+            {"next_batch":"{{{id}}}","rooms":{"join":{"!room:example.org":{"timeline":{"events":[
+              {"type":"m.room.name","state_key":"","sender":"@alice:example.org","event_id":"$name-{{{id}}}",
+               "origin_server_ts":1000,"content":{"name":"{{{name}}}"}},
+              {"type":"m.room.message","sender":"@alice:example.org","event_id":"${{{id}}}",
+               "origin_server_ts":1001,"content":{"msgtype":"m.text","body":"{{{text}}}"}}
+            ]
+            """ + "}}}}}";
+    }
+
+    [Test]
+    public async Task PendingRequest_DoesNotCountAsADirectPartnerOrEncryptionWarning()
+    {
+        using var context = new MatrixTestContext();
+        var room = context.Room();
+        room.IsJoined = true;
+        room.IsDirect = true;
+        room.HasEncryptionState = true;
+        var alice = context.Client.GetOrAddUser(UserId.Parse("@alice:example.org"));
+        var bob = context.Client.GetOrAddUser(UserId.Parse("@bob:example.org"));
+        var partner = context.Client.GetOrAddUser(alice, room);
+        partner.Membership = Membership.Join;
+        partner.AvatarUrl = "mxc://example.org/alice";
+        context.Client.GetOrAddUser(bob, room).Membership = Membership.Knock;
+        alice.EncryptionNotice = new(UserEncryptionNoticeKind.IdentityChanged, "Changed");
+        bob.EncryptionNotice = new(UserEncryptionNoticeKind.VerifiedIdentityChanged, "Changed");
+
+        var session = new MatrixChatSession(context.Client, NullLogger.Instance, recoveryKeyFile: null);
+        await using var chat = new ChatViewModel(session, _ => { });
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var joined = await session.ReadEventsAsync(timeout.Token).OfType<RoomJoined>().FirstAsync();
+        chat.Apply(joined);
+        var displayed = chat.Rooms.Single();
+        await Assert.That(displayed.Model).IsSameReferenceAs(room);
+        await Assert.That(displayed.DirectPartner?.UserId).IsEqualTo(alice.UserId.Full);
+        await Assert.That(displayed.AvatarUrl).IsEqualTo(partner.AvatarUrl);
+        await Assert.That(displayed.PendingJoinRequestCount).IsEqualTo(1);
+        await Assert.That(displayed.FlaggedMembers.Single().UserId).IsEqualTo(alice.UserId.Full);
+        await Assert.That(displayed.HasSevereEncryptionNotice).IsFalse();
+    }
+
+    [Test]
+    public async Task SameVideoInTwoMessages_UsesEachSendersThumbnail()
+    {
+        using var context = new MatrixTestContext();
+        await context.Process("""
+            {"next_batch":"next","rooms":{"join":{"!room:example.org":{"timeline":{"events":[
+              {"type":"m.room.message","sender":"@alice:example.org","event_id":"$one","origin_server_ts":1000,
+               "content":{"msgtype":"m.video","body":"clip.mp4","url":"mxc://example.org/clip","info":{"thumbnail_url":"mxc://example.org/first"}}},
+              {"type":"m.room.message","sender":"@bob:example.org","event_id":"$two","origin_server_ts":2000,
+               "content":{"msgtype":"m.video","body":"clip.mp4","url":"mxc://example.org/clip","info":{"thumbnail_url":"mxc://example.org/second"}}}
+            ]}}}}}
+            """);
+        await using var session = new MatrixChatSession(context.Client, NullLogger.Instance, recoveryKeyFile: null);
+        using var loader = new MediaLoader(session);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await foreach (var received in session.ReadEventsAsync(timeout.Token).OfType<MessageReceived>().Take(2))
+        {
+            var video = received.Message.Content.Blocks.OfType<VideoBlock>().Single();
+            await loader.LoadThumbnailAsync(video.Media);
+        }
+
+        await Assert.That(context.Requests.Select(r => r.Path.Split('?')[0])).IsEquivalentTo([
+            "/_matrix/client/v1/media/thumbnail/example.org/first",
+            "/_matrix/client/v1/media/thumbnail/example.org/second",
+        ]);
+    }
+}
