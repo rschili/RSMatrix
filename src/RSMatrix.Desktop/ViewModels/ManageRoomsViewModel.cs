@@ -383,8 +383,7 @@ public sealed partial class ManageRoomsViewModel : ObservableObject, IDisposable
         row.IsBusy = true;
         try
         {
-            await row.Room.WithdrawAsync(_lifetimeToken);
-            _chat.RefreshKnockedRooms();
+            await _chat.WithdrawKnockAsync(row.Room.RoomId, _lifetimeToken);
         }
         catch (OperationCanceledException) when (_lifetimeToken.IsCancellationRequested)
         {

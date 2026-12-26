@@ -58,6 +58,26 @@ public class ChatUpdateTests
     }
 
     [Test]
+    public async Task LeavingTheReplacementRestoresTheOldRoomsPreviewAndActivity()
+    {
+        using var context = new MatrixTestContext();
+        await using var chat = new ChatViewModel(context.Client, _ => { });
+        var old = new TestRoom("!old:example.org", "Old") { IsUpgraded = true };
+        var model = old.Apply(chat);
+        model.IsReplaced = true;
+        context.Client.CacheMessage(old, "$cached", "Last message");
+        await chat.ApplyPendingUpdatesAsync();
+        await Assert.That(chat.Rooms).IsEmpty();
+
+        model.IsReplaced = false;
+        chat.Apply(new RoomChanged(model, RoomChange.Replaced));
+
+        var restored = chat.Rooms.Single();
+        await Assert.That(restored.LastMessagePreview).Contains("Last message");
+        await Assert.That(restored.LastActivity).IsEqualTo(DateTimeOffset.UnixEpoch);
+    }
+
+    [Test]
     public async Task Closing_Chat_Stops_The_Update_Reader_While_Waiting_For_Sync()
     {
         using var context = new MatrixTestContext();

@@ -934,12 +934,15 @@ public sealed partial class RoomViewModel : ConversationViewModel
         SetPreview(new Preview(message.EventId, message.Sender, message.Kind, message.Body, message.IsDeleted));
     }
 
-    /// <summary>Shows the newest message the session holds, after ignoring someone or no longer ignoring them.</summary>
+    /// <summary>Refreshes the sidebar without inserting a cached message ahead of queued sync updates.</summary>
     internal void RefreshPreview()
     {
-        if (Model.LatestMessage is { IsDeleted: false } latest && latest.Id != _preview?.EventId)
-            SetPreview(new Preview(latest.Id, ChatUser.From(latest.Sender), MessageDocument.DisplayKind(latest),
-                MessageDocument.DisplayBody(latest), IsDeleted: false));
+        if (Model.LatestMessage is not { IsDeleted: false } latest || latest.Id == _preview?.EventId)
+            return;
+        if (_preview == null)
+            LastActivity = latest.Timestamp;
+        SetPreview(new Preview(latest.Id, ChatUser.From(latest.Sender), MessageDocument.DisplayKind(latest),
+            MessageDocument.DisplayBody(latest), IsDeleted: false));
     }
 
     private readonly record struct Preview(string EventId, ChatUser Sender, MessageKind Kind, string Body, bool IsDeleted);

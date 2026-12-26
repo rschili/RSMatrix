@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using RSMatrix.Desktop.Chat;
+using RSMatrix.Desktop.Content;
 using RSMatrix.Models;
 
 namespace RSMatrix.Desktop.ViewModels;
@@ -212,13 +213,13 @@ public sealed partial class ThreadListItemViewModel : ObservableObject
     {
         RootMessage = root;
         Sender = ChatUser.From(root.Sender);
-        RootPreview = FormatLine(root.IsDeleted ? "Message deleted" : root.Body);
+        RootPreview = FormatLine(root);
         var summary = root.Thread;
         var count = summary?.ReplyCount ?? 0;
         ReplyCountText = count == 1 ? "1 reply" : count > 1 ? $"{count} replies" : "Thread";
         if (summary?.LatestReply is { } latest)
         {
-            var latestBody = FormatLine(latest.IsDeleted ? "Message deleted" : latest.Body);
+            var latestBody = FormatLine(latest);
             LatestReplyText = $"{latest.Sender.DisplayName}: {latestBody}";
         }
         (TimeText, FullTimeText) = MessageViewModel.FormatCardTime((summary?.LatestReply ?? root).Timestamp, today);
@@ -250,9 +251,11 @@ public sealed partial class ThreadListItemViewModel : ObservableObject
         HasMention = (unread?.MentionCount ?? 0) > 0;
     }
 
-    private static string FormatLine(string text)
+    private static string FormatLine(Message message)
     {
-        var trimmed = text.Trim();
+        if (message.IsDeleted)
+            return "Message deleted";
+        var trimmed = MessageDocument.DisplayBody(message).Trim();
         var nl = trimmed.IndexOfAny(['\r', '\n']);
         return nl >= 0 ? trimmed[..nl] : trimmed;
     }

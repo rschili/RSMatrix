@@ -116,11 +116,15 @@ public class EditAndDeleteTests
             changing = room.SendCommand.ExecuteAsync(null);
         }
         await Assert.That(delete ? mine.IsDeleted : mine.IsEdited).IsTrue();
+        await Assert.That(mine.CanEdit).IsFalse();
+        await Assert.That(room.CanDelete(mine)).IsFalse();
         if (newerEdit)
             chat.ChangeMessage(chat.Message(Room, "$mine", Me, "Server edit", Noon, isEdited: true));
         response.SetException(new InvalidOperationException("Refused."));
         await changing;
         await Assert.That(mine.IsDeleted).IsFalse();
+        await Assert.That(mine.CanEdit).IsTrue();
+        await Assert.That(room.CanDelete(mine)).IsTrue();
         await Assert.That(mine.IsEdited).IsEqualTo(newerEdit);
         await Assert.That(mine.Body).IsEqualTo(newerEdit ? "Server edit" : "Hello");
         await Assert.That(room.Issue).Contains("Refused.");

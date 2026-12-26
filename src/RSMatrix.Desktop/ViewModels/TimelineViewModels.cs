@@ -132,8 +132,10 @@ public sealed partial class MessageViewModel : TimelineItemViewModel
 
     public bool IsSent => EventId.Length > 0;
 
-    /// <summary>The current user can change the text: an own text message, sent and not deleted. Captions of files, videos and stickers can't be edited.</summary>
-    public bool CanEdit => IsOwn && IsSent && !IsDeleted && Kind is MessageKind.Text or MessageKind.Notice or MessageKind.Emote or MessageKind.Unknown;
+    internal bool IsChangingContent { get; set; }
+
+    /// <summary>Only the sender can edit a sent text message. Attachment captions cannot be edited.</summary>
+    public bool CanEdit => IsOwn && IsSent && !IsDeleted && !IsChangingContent && Kind is MessageKind.Text or MessageKind.Notice or MessageKind.Emote or MessageKind.Unknown;
 
     /// <summary>The content as last shown, for optimistic edits, deletions and rollbacks.</summary>
     internal DisplayedMessageContent Displayed { get; private set; } = null!;

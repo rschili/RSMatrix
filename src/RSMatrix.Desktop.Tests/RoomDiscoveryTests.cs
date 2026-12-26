@@ -106,6 +106,23 @@ public class RoomDiscoveryTests
         await Assert.That(manage.SentRequests).IsEmpty();
     }
 
+    [Test]
+    public async Task CancellingAStaleRequestDoesNotLeaveARoomJoinedOnAnotherDevice()
+    {
+        using var session = new DesktopTestContext();
+        await session.Context.Process(ClubKnock);
+        await using var chat = new ChatViewModel(session.Client, _ => { });
+        chat.OpenManageRooms(ManageRoomsPage.Invites);
+        var manage = chat.ManageRooms!;
+        var sent = manage.SentRequests.Single();
+
+        await session.Context.Process("""{"next_batch":"joined","rooms":{"join":{"!club:example.org":{}}}}""");
+        await sent.CancelRequestCommand.ExecuteAsync(null);
+
+        await Assert.That(session.Context.Requests.Any(r => r.Path.EndsWith("/leave", StringComparison.Ordinal))).IsFalse();
+        await Assert.That(manage.SentRequests).IsEmpty();
+    }
+
     private static Models.Request Knock(DesktopTestContext session, ChatUser user, string? reason = null)
     {
         var room = session.Context.Room(Lounge.RoomId);

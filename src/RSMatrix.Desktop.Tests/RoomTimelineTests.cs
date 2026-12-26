@@ -304,6 +304,20 @@ public sealed class RoomTimelineTests : IDisposable
     }
 
     [Test]
+    public async Task CaptionlessFilesShowTheirNameInSearchAndThreadCards()
+    {
+        var attachment = Attachment.FromContent(_context.Client, MessageKind.File, new MessageBodyContent
+        {
+            MsgType = "m.file", Body = "report.pdf", Url = "mxc://example.org/report",
+        });
+        var message = _context.Client.BuildMessage(RoomId, "$file", Alice, "", Noon, MessageKind.File, attachment: attachment);
+        var today = DateOnly.FromDateTime(Noon.Date);
+
+        await Assert.That(new SearchResultViewModel(message, ["report"], today).Fragment).IsEqualTo("report.pdf");
+        await Assert.That(new ThreadListItemViewModel(message, today, null).RootPreview).IsEqualTo("report.pdf");
+    }
+
+    [Test]
     public async Task Sticker_Cannot_Be_Edited_And_Uses_Description_For_Preview()
     {
         var withText = new MessageViewModel(_context.Client.BuildMessage(RoomId, "$s1", Me, "Cat waving", Noon, MessageKind.Sticker,

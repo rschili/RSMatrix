@@ -194,7 +194,7 @@ public sealed partial class ChatViewModel
         if (model.IsSpace || change is RoomChange.Spaces or RoomChange.Children or RoomChange.Order)
             RefreshSpaces();
         else if (!_roomsById.TryGetValue(id, out var room))
-            AddRoom(model, null);
+            AddRoom(model, null, restorePreview: change == RoomChange.Replaced);
         else if (change == RoomChange.MessagesSkipped)
         {
             room.ReloadMessages();

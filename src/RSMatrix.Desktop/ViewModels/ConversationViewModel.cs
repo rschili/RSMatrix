@@ -473,7 +473,7 @@ public abstract partial class ConversationViewModel : ObservableObject
 
     /// <summary>Own messages, and those of others when the user may delete them.</summary>
     internal bool CanDelete(MessageViewModel message)
-        => message.IsSent && !message.IsDeleted && (message.IsOwn || Room.Permissions.DeleteOthersMessages);
+        => message.IsSent && !message.IsDeleted && !message.IsChangingContent && (message.IsOwn || Room.Permissions.DeleteOthersMessages);
 
     /// <summary>Sent messages, when the user may pin in the room. Deleted ones can still be unpinned.</summary>
     internal bool CanPin(MessageViewModel message)
@@ -503,6 +503,7 @@ public abstract partial class ConversationViewModel : ObservableObject
 
     private async Task ApplyOptimisticAsync(MessageViewModel message, DisplayedMessageContent updated, Func<Task> commit, string errorPrefix)
     {
+        message.IsChangingContent = true;
         var original = message.Displayed;
         Room.ApplyMessageUpdate(message.EventId, message.ThreadRootId, updated, fromServer: false);
         var version = message.ContentVersion;
@@ -516,6 +517,10 @@ public abstract partial class ConversationViewModel : ObservableObject
                 Room.ApplyMessageUpdate(message.EventId, message.ThreadRootId, original with { EncryptionSource = message.EncryptionSource }, fromServer: false);
             if (ex is not OperationCanceledException || !Chat.Lifetime.IsCancellationRequested)
                 Chat.ReportIssue($"{errorPrefix}: {ex.Message}", Room);
+        }
+        finally
+        {
+            message.IsChangingContent = false;
         }
     }
 

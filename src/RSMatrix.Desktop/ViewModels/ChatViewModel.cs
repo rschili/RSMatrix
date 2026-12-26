@@ -1454,7 +1454,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
 
     internal async Task WithdrawKnockAsync(Models.MatrixId roomId, CancellationToken cancellationToken)
     {
-        if (FindKnock(roomId) is { } knock)
+        if (Client.KnockedRooms.FirstOrDefault(k => k.RoomId == roomId) is { } knock)
             await knock.WithdrawAsync(cancellationToken);
         RefreshKnockedRooms();
     }
@@ -1833,7 +1833,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             _ = RefreshServerNoticesAsync(room);
     }
 
-    internal RoomViewModel AddRoom(Models.Room model, Models.Message? latestMessage)
+    internal RoomViewModel AddRoom(Models.Room model, Models.Message? latestMessage, bool restorePreview = false)
     {
         if (!_roomsById.TryGetValue(model.RoomId.Full, out var room))
         {
@@ -1847,6 +1847,8 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         }
         if (latestMessage != null)
             room.AddReceivedMessage(latestMessage);
+        else if (restorePreview)
+            room.RefreshPreview();
         MoveToSortedPosition(room);
         RefreshSidebar();
         if (room.IsServerNoticeRoom && room.PinnedMessageIds.Count > 0)
