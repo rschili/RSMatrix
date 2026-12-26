@@ -8,6 +8,10 @@
              x:DataType="vm:ConversationViewModel"
              MessageLayout="{DynamicResource MessageLayout}">
   <UserControl.Styles>
+    <!-- Recycled rows can stack in either order. Keep the action bar clickable over the row above. -->
+    <Style Selector="ItemsControl#Items > ContentPresenter:pointerover">
+      <Setter Property="ZIndex" Value="1" />
+    </Style>
     <!-- The action bar ends at the top of the message, or a little lower when there's a sender header. -->
     <Style Selector="Border.message.groupStart Canvas.actionAnchor">
       <Setter Property="Height" Value="14" />

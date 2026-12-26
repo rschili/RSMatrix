@@ -4,6 +4,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+- Desktop app: moving the pointer onto a message’s hover menu no longer switches to the message above.
+
 ## [4.2.0] - 2026-12-26
 
 ### Added
