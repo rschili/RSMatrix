@@ -4,6 +4,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [4.2.0] - 2026-12-26
+
 ### Added
 - SDK: `Message.EncryptionSource` tells whether a message needed a room key from backup. Desktop marks these messages with a grey info icon.
 - SDK: look up a known user with `GetKnownUser`, list pending join requests with `GetJoinRequestsAsync` and check event power levels with `RoomPowerLevels.GetRequiredLevel`.

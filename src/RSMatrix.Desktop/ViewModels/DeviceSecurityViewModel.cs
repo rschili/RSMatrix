@@ -185,17 +185,19 @@ public sealed partial class DeviceSecurityViewModel : ObservableObject
     }
 
     [RelayCommand(CanExecute = nameof(IsIdle))]
-    private async Task EmojisMatchAsync()
+    private Task EmojisMatchAsync() => _emojiVerification is { } verification
+        ? ConfirmEmojisAsync(verification.ConfirmAsync, _chat.Client.CreateRecoveryKeyAsync)
+        : Task.CompletedTask;
+
+    internal async Task ConfirmEmojisAsync(Func<CancellationToken, Task> confirm, Func<CancellationToken, Task<string>> createRecoveryKey)
     {
-        if (_emojiVerification is not { } verification)
-            return;
         ErrorText = null;
         IsBusy = true;
         try
         {
             try
             {
-                await verification.ConfirmAsync(_chat.Lifetime);
+                await confirm(_chat.Lifetime);
             }
             catch (Exception ex)
             {
@@ -208,7 +210,7 @@ public sealed partial class DeviceSecurityViewModel : ObservableObject
             {
                 try
                 {
-                    await ShowRecoveryKeyAsync(await _chat.Client.CreateRecoveryKeyAsync(_chat.Lifetime));
+                    await ShowRecoveryKeyAsync(await createRecoveryKey(_chat.Lifetime));
                     return;
                 }
                 catch (Exception)

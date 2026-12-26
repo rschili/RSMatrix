@@ -146,6 +146,28 @@ public class DeviceSecurityTests
     }
 
     [Test]
+    public async Task Emoji_Verification_Shows_The_New_Recovery_Key_Until_Continue()
+    {
+        using var context = new DesktopTestContext();
+        await using var chat = new ChatViewModel(context.Client, _ => { });
+        chat.Apply(new EncryptionChanged(EncryptionState.DeviceNotVerified));
+        var screen = chat.SecurityScreen!;
+        var confirmation = new TaskCompletionSource();
+        var running = screen.ConfirmEmojisAsync(_ => confirmation.Task, _ => Task.FromResult("NEW KEY"));
+
+        chat.Apply(new EncryptionChanged(EncryptionState.Operational));
+        await Assert.That(screen.RecoveryKey).IsNull();
+        confirmation.SetResult();
+        await running;
+
+        await Assert.That(chat.SecurityScreen).IsSameReferenceAs(screen);
+        await Assert.That(screen.IsShowingRecoveryKey).IsTrue();
+        await Assert.That(screen.RecoveryKey).IsEqualTo("NEW KEY");
+        screen.ContinueCommand.Execute(null);
+        await Assert.That(chat.SecurityScreen).IsNull();
+    }
+
+    [Test]
     [Arguments(true)]
     [Arguments(false)]
     public async Task Verified_Device_Keeps_The_Screen_Until_The_Recovery_Key_Is_Ready(bool succeeds)
