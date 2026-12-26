@@ -89,23 +89,26 @@ internal sealed class InboundGroupSession
     public MegolmInboundSession Session => _session ??= MegolmInboundSession.FromExport(Export);
     private MegolmInboundSession? _session;
 
-    /// <summary>Keep the earliest usable key and the sender established by direct delivery, in either order.</summary>
+    /// <summary>Keep the earliest usable key and the sender confirmed by direct delivery, in either order.</summary>
     public InboundGroupSession Merge(InboundGroupSession incoming)
     {
-        if (RoomId != incoming.RoomId || SenderKey != incoming.SenderKey ||
-            (!IsBackupOnly && !incoming.IsBackupOnly && SenderUserId != incoming.SenderUserId) ||
-            !Session.IsConnectedTo(incoming.Session))
+        if (!Session.IsConnectedTo(incoming.Session))
             return IsBackupOnly && !incoming.IsBackupOnly ? incoming : this;
+        // Any room member can pass on a key they received, so a conflicting owner must not replace what we have.
+        if (RoomId != incoming.RoomId || SenderKey != incoming.SenderKey ||
+            (!IsBackupOnly && !incoming.IsBackupOnly && SenderUserId != incoming.SenderUserId))
+            return this;
 
         var earlier = Session.FirstKnownIndex < incoming.Session.FirstKnownIndex ? this : incoming;
-        var sender = incoming.IsBackupOnly || (HasConfirmedSender && !incoming.HasConfirmedSender) ? this : incoming;
+        // Messages from an unconfirmed direct sender are hidden, so restored history stays backup-only until one is confirmed.
+        var sender = HasConfirmedSender || (IsBackupOnly && !incoming.HasConfirmedSender) ? this : incoming;
         return new InboundGroupSession
         {
             RoomId = RoomId,
             SenderKey = SenderKey,
             SenderUserId = sender.SenderUserId,
             SenderEd25519Key = sender.SenderEd25519Key,
-            SenderCrossSigned = sender.IsBackupOnly ? null : HasConfirmedSender || incoming.HasConfirmedSender,
+            SenderCrossSigned = sender.IsBackupOnly ? null : sender.HasConfirmedSender,
             Export = earlier.Export,
             BackedUpVersion = earlier.BackedUpVersion
         };

@@ -485,6 +485,66 @@ public class EncryptionEngineTests
     }
 
     [Test]
+    [Arguments("@alice:example.org")]
+    [Arguments("@mallory:example.org")]
+    public async Task RestoredHistory_StaysReadable_AfterAKeyFromADeviceNotCrossSigned(string keySender)
+    {
+        var alice = OlmAccount.Create();
+        using var fixture = await EncryptedRoomFixture.StartAsync(f =>
+        {
+            f.SetAliceAccount(alice);
+            f.AliceIdentity = null;
+        });
+        var session = new MegolmOutboundSession();
+        fixture.Store.Data.InboundGroupSessions[session.SessionId] = new InboundGroupSession
+        {
+            RoomId = "!room:example.org",
+            SenderKey = fixture.AliceIdentityKey,
+            Export = MegolmInboundSession.FromSessionKey(session.ExportSessionKey()).Export()
+        };
+        var old = fixture.EncryptFromAlice(session, "old");
+
+        // Alice shares the session she still uses, or Mallory passes on the key she got from Alice.
+        var account = keySender == "@alice:example.org" ? alice : OlmAccount.Create();
+        var signingKey = CryptoPrimitives.ToBase64(account.SigningKey);
+        var deviceKeys = new JsonObject
+        {
+            ["user_id"] = keySender,
+            ["device_id"] = "PHONE",
+            ["algorithms"] = new JsonArray(EncryptionEngine.OlmAlgorithm, EncryptionEngine.MegolmAlgorithm),
+            ["keys"] = new JsonObject
+            {
+                ["curve25519:PHONE"] = CryptoPrimitives.ToBase64(account.IdentityKey),
+                ["ed25519:PHONE"] = signingKey
+            }
+        };
+        CanonicalJson.Sign(deviceKeys, keySender, "ed25519:PHONE", data => account.Sign(data));
+        var roomKey = new JsonObject
+        {
+            ["type"] = "m.room_key",
+            ["sender"] = keySender,
+            ["recipient"] = "@bot:example.org",
+            ["recipient_keys"] = new JsonObject { ["ed25519"] = fixture.OwnDeviceKey("ed25519") },
+            ["keys"] = new JsonObject { ["ed25519"] = signingKey },
+            ["sender_device_keys"] = deviceKeys,
+            ["content"] = new JsonObject
+            {
+                ["algorithm"] = EncryptionEngine.MegolmAlgorithm,
+                ["room_id"] = "!room:example.org",
+                ["session_id"] = session.SessionId,
+                ["session_key"] = session.ExportSessionKey()
+            }
+        };
+        var toDevice = fixture.EncryptOlmToBot(account, keySender, roomKey.ToJsonString());
+        await fixture.Context.Process($$"""{"next_batch":"key","to_device":{"events":[{{toDevice}}] } }""");
+
+        await fixture.ProcessEncryptedEvent("$old", "@alice:example.org", old);
+        var message = fixture.Context.ReadUpdates().Select(update => update.Value).OfType<NewMessage>().Single().Message;
+        await Assert.That(message.Body).IsEqualTo("old");
+        await Assert.That(message.EncryptionSource).IsEqualTo(MessageEncryptionSource.KeyBackup);
+    }
+
+    [Test]
     public async Task LegacySessionWithoutTrustInformation_IsNotDecrypted_UntilItsOwnerSignsIt()
     {
         using var fixture = await EncryptedRoomFixture.StartAsync(f => f.AliceIdentity = null);

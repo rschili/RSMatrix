@@ -179,9 +179,27 @@ public class KeyBackupTests
 
         direct.SenderCrossSigned = false;
         backup.SenderCrossSigned = true;
-        var unverified = backupFirst ? backup.Merge(direct) : direct.Merge(backup);
-        await Assert.That(unverified.SenderCrossSigned).IsFalse();
-        await Assert.That(unverified.IsBackupOnly).IsFalse();
+        var unconfirmed = backupFirst ? backup.Merge(direct) : direct.Merge(backup);
+        await Assert.That(Encoding.UTF8.GetString(unconfirmed.Session.Decrypt(ciphertext).Plaintext)).IsEqualTo("old");
+        await Assert.That(unconfirmed.IsBackupOnly).IsTrue();
+
+        direct.SenderCrossSigned = true;
+        await Assert.That(unconfirmed.Merge(direct).HasConfirmedSender).IsTrue();
+    }
+
+    [Test]
+    [Arguments("mallory-curve", RoomId)]
+    [Arguments("alice-curve", "!other:example.org")]
+    public async Task ConfirmedDirectKeyWithAnotherOwnerOrRoom_DoesNotReplaceARestoredKey(string senderKey, string roomId)
+    {
+        var outbound = new MegolmOutboundSession();
+        var export = MegolmInboundSession.FromSessionKey(outbound.ExportSessionKey()).Export();
+        var backup = new InboundGroupSession { RoomId = RoomId, SenderKey = "alice-curve", Export = export };
+        var passedOn = new InboundGroupSession
+        {
+            RoomId = roomId, SenderUserId = "@mallory:example.org", SenderKey = senderKey, Export = export, SenderCrossSigned = true
+        };
+        await Assert.That(backup.Merge(passedOn)).IsSameReferenceAs(backup);
     }
 
     [Test]
