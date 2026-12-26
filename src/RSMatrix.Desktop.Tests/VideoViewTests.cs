@@ -67,12 +67,12 @@ public class VideoViewTests
     {
         var session = new TestChatSession();
         await using var chat = new ChatViewModel(session, _ => { });
-        var roomInfo = new ChatRoomInfo("!room:example.org", "Room", IsEncrypted: false, IsDirect: false);
-        var video = new VideoBlock("mxc://example.org/wildcam", "wildcam.mp4", 13 * 1024 * 1024, 1920, 1080, TimeSpan.FromSeconds(14), "video/mp4");
+        var roomInfo = new TestRoom("!room:example.org", "Room");
+        var video = new VideoBlock(new MediaReference("mxc://example.org/wildcam"), "wildcam.mp4", 13 * 1024 * 1024, 1920, 1080, TimeSpan.FromSeconds(14), "video/mp4");
         var message = new ChatMessage(roomInfo.RoomId, "$video1", session.CurrentUser, DateTimeOffset.Now, ChatMessageKind.Video,
             "wildcam.mp4", new MessageDocument([video]), IsEncrypted: false);
 
-        chat.Apply(new MessageReceived(roomInfo, message));
+        chat.Receive(roomInfo, message);
 
         var room = chat.Rooms.Single();
         var item = room.Timeline.Items.OfType<MessageViewModel>().Single();

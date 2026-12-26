@@ -2,6 +2,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using RSMatrix.Desktop.Chat;
 using RSMatrix.Desktop.Storage;
+using RSMatrix.Models;
 
 namespace RSMatrix.Desktop.ViewModels;
 
@@ -381,9 +382,9 @@ public sealed partial class MemberViewModel(ChatMember member, Func<DateTimeOffs
     /// <summary>"Admin" and the like, or null for ordinary members.</summary>
     public string? RoleText => _member.Role switch
     {
-        ChatRole.Creator => "Creator",
-        ChatRole.Admin => "Admin",
-        ChatRole.Moderator => "Moderator",
+        RoomRole.Creator => "Creator",
+        RoomRole.Admin => "Admin",
+        RoomRole.Moderator => "Moderator",
         _ => null,
     };
 

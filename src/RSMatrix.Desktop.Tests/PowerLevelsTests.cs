@@ -1,11 +1,13 @@
+using System.Collections.Immutable;
 using RSMatrix.Desktop.Chat;
 using RSMatrix.Desktop.ViewModels;
+using RSMatrix.Models;
 
 namespace RSMatrix.Desktop.Tests;
 
 public class PowerLevelsTests
 {
-    private static readonly ChatRoomInfo General = new("!general:example.org", "General", IsEncrypted: false, IsDirect: false);
+    private static readonly TestRoom General = new("!general:example.org", "General");
     private static readonly ChatUser Me = new("@me:example.org", "Me");
     private static readonly ChatUser Alice = new("@alice:example.org", "Alice");
     private static readonly ChatUser Bob = new("@bob:example.org", "Bob");
@@ -19,25 +21,23 @@ public class PowerLevelsTests
         {
             Members =
             [
-                new(Bob, IsInvited: false, Role: ChatRole.User),
-                new(Alice, IsInvited: false, Role: ChatRole.Moderator),
-                new(Carol, IsInvited: false, Role: ChatRole.Admin),
-                new(Me, IsInvited: false, Role: ChatRole.Admin),
-                new(Creator, IsInvited: false, Role: ChatRole.Creator),
+                new(Bob, IsInvited: false, Role: RoomRole.User),
+                new(Alice, IsInvited: false, Role: RoomRole.Moderator),
+                new(Carol, IsInvited: false, Role: RoomRole.Admin),
+                new(Me, IsInvited: false, Role: RoomRole.Admin),
+                new(Creator, IsInvited: false, Role: RoomRole.Creator),
             ],
-            PowerLevels = new ChatPowerLevels
+            InitialLevels = new RoomPowerLevels
             {
-                Creators = new HashSet<string>(StringComparer.Ordinal) { Creator.UserId },
-                Users = new Dictionary<string, long>(StringComparer.Ordinal)
-                {
-                    [Me.UserId] = 100,
-                    [Carol.UserId] = 100,
-                    [Alice.UserId] = 50,
-                },
+                Creators = [UserId.Parse(Creator.UserId)],
+                Users = ImmutableDictionary<MatrixId, long>.Empty
+                    .Add(UserId.Parse(Me.UserId), 100)
+                    .Add(UserId.Parse(Carol.UserId), 100)
+                    .Add(UserId.Parse(Alice.UserId), 50),
             },
         };
         await using var chat = new ChatViewModel(session, _ => { });
-        chat.Apply(new RoomJoined(General, null));
+        chat.Join(General with { PowerLevels = session.InitialLevels });
 
         var settings = new RoomSettingsViewModel(chat, chat.Rooms.Single(), () => { });
         await settings.LoadAsync();
@@ -64,12 +64,12 @@ public class PowerLevelsTests
         // Promoting Bob from Member to Moderator saves right away without confirmation.
         bobRow.SelectedOption = bobRow.Options.Single(o => o.Level == 50);
         await Assert.That(chat.Question).IsNull();
-        await Assert.That(session.PowerLevels.Users[Bob.UserId]).IsEqualTo(50);
+        await Assert.That(settings.Room.Model.PowerLevels.Users[UserId.Parse(Bob.UserId)]).IsEqualTo(50);
 
         // Demoting Alice back to Member removes her from Users (since 0 == UsersDefault).
         aliceRow = page.Members.Single(m => m.User.UserId == Alice.UserId);
         aliceRow.SelectedOption = aliceRow.Options.Single(o => o.Level == 0);
-        await Assert.That(session.PowerLevels.Users.ContainsKey(Alice.UserId)).IsFalse();
+        await Assert.That(settings.Room.Model.PowerLevels.Users.ContainsKey(UserId.Parse(Alice.UserId))).IsFalse();
     }
 
     [Test]
@@ -79,20 +79,18 @@ public class PowerLevelsTests
         {
             Members =
             [
-                new(Me, IsInvited: false, Role: ChatRole.Admin),
-                new(Alice, IsInvited: false, Role: ChatRole.Moderator),
+                new(Me, IsInvited: false, Role: RoomRole.Admin),
+                new(Alice, IsInvited: false, Role: RoomRole.Moderator),
             ],
-            PowerLevels = new ChatPowerLevels
+            InitialLevels = new RoomPowerLevels
             {
-                Users = new Dictionary<string, long>(StringComparer.Ordinal)
-                {
-                    [Me.UserId] = 100,
-                    [Alice.UserId] = 50,
-                },
+                Users = ImmutableDictionary<MatrixId, long>.Empty
+                    .Add(UserId.Parse(Me.UserId), 100)
+                    .Add(UserId.Parse(Alice.UserId), 50),
             },
         };
         await using var chat = new ChatViewModel(session, _ => { });
-        chat.Apply(new RoomJoined(General, null));
+        chat.Join(General with { PowerLevels = session.InitialLevels });
 
         var settings = new RoomSettingsViewModel(chat, chat.Rooms.Single(), () => { });
         await settings.LoadAsync();
@@ -112,7 +110,7 @@ public class PowerLevelsTests
         aliceRow.SelectedOption = aliceRow.Options.Single(o => o.Level == 100);
         await chat.AnswerCommand.ExecuteAsync(chat.Question!.Choices[1]);
         await Assert.That(session.SaveCount).IsEqualTo(1);
-        await Assert.That(session.PowerLevels.Users[Alice.UserId]).IsEqualTo(100);
+        await Assert.That(settings.Room.Model.PowerLevels.Users[UserId.Parse(Alice.UserId)]).IsEqualTo(100);
     }
 
     [Test]
@@ -122,17 +120,17 @@ public class PowerLevelsTests
         {
             Members =
             [
-                new(Me, IsInvited: false, Role: ChatRole.Admin),
-                new(Alice, IsInvited: false, Role: ChatRole.User),
+                new(Me, IsInvited: false, Role: RoomRole.Admin),
+                new(Alice, IsInvited: false, Role: RoomRole.User),
             ],
-            PowerLevels = new ChatPowerLevels
+            InitialLevels = new RoomPowerLevels
             {
-                Users = new Dictionary<string, long>(StringComparer.Ordinal) { [Me.UserId] = 100 },
-                Events = new Dictionary<string, long>(StringComparer.Ordinal) { ["m.room.power_levels"] = 100 },
+                Users = ImmutableDictionary<MatrixId, long>.Empty.Add(UserId.Parse(Me.UserId), 100),
+                Events = ImmutableDictionary<string, long>.Empty.Add("m.room.power_levels", 100),
             },
         };
         await using var chat = new ChatViewModel(session, _ => { });
-        chat.Apply(new RoomJoined(General, null));
+        chat.Join(General with { PowerLevels = session.InitialLevels });
 
         var settings = new RoomSettingsViewModel(chat, chat.Rooms.Single(), () => { });
         await settings.LoadAsync();
@@ -144,7 +142,7 @@ public class PowerLevelsTests
         await Assert.That(chat.Question.Warning).Contains("only admin");
 
         await chat.AnswerCommand.ExecuteAsync(chat.Question.Choices[1]);
-        await Assert.That(session.PowerLevels.Users[Me.UserId]).IsEqualTo(50);
+        await Assert.That(settings.Room.Model.PowerLevels.Users[UserId.Parse(Me.UserId)]).IsEqualTo(50);
     }
 
     [Test]
@@ -152,22 +150,20 @@ public class PowerLevelsTests
     {
         var session = new PowerLevelsSession
         {
-            Members = [new(Me, IsInvited: false, Role: ChatRole.Admin)],
-            PowerLevels = new ChatPowerLevels
+            Members = [new(Me, IsInvited: false, Role: RoomRole.Admin)],
+            InitialLevels = new RoomPowerLevels
             {
-                Users = new Dictionary<string, long>(StringComparer.Ordinal) { [Me.UserId] = 100 },
+                Users = ImmutableDictionary<MatrixId, long>.Empty.Add(UserId.Parse(Me.UserId), 100),
                 EventsDefault = 0,
                 Invite = 0,
                 Kick = 75,
-                Events = new Dictionary<string, long>(StringComparer.Ordinal)
-                {
-                    ["m.room.message"] = 0,
-                    ["m.room.name"] = 50,
-                },
+                Events = ImmutableDictionary<string, long>.Empty
+                    .Add("m.room.message", 0)
+                    .Add("m.room.name", 50),
             },
         };
         await using var chat = new ChatViewModel(session, _ => { });
-        chat.Apply(new RoomJoined(General, null));
+        chat.Join(General with { PowerLevels = session.InitialLevels });
 
         var settings = new RoomSettingsViewModel(chat, chat.Rooms.Single(), () => { });
         await settings.LoadAsync();
@@ -181,18 +177,18 @@ public class PowerLevelsTests
         // Updating Send messages updates both EventsDefault and explicit m.room.message override.
         var sendRow = page.MessagePermissions.Single(r => r.Title == "Send messages");
         await page.ApplyPermissionAsync(sendRow, 50);
-        await Assert.That(session.PowerLevels.EventsDefault).IsEqualTo(50);
-        await Assert.That(session.PowerLevels.Events["m.room.message"]).IsEqualTo(50);
-        await Assert.That(session.PowerLevels.Kick).IsEqualTo(75);
+        await Assert.That(settings.Room.Model.PowerLevels.EventsDefault).IsEqualTo(50);
+        await Assert.That(settings.Room.Model.PowerLevels.Events["m.room.message"]).IsEqualTo(50);
+        await Assert.That(settings.Room.Model.PowerLevels.Kick).IsEqualTo(75);
 
         // Updating Pin messages and @room.
         var pinRow = page.MessagePermissions.Single(r => r.Title == "Pin messages");
         await page.ApplyPermissionAsync(pinRow, 100);
-        await Assert.That(session.PowerLevels.Events["m.room.pinned_events"]).IsEqualTo(100);
+        await Assert.That(settings.Room.Model.PowerLevels.Events["m.room.pinned_events"]).IsEqualTo(100);
 
         var notifyRow = page.MessagePermissions.Single(r => r.Title == "Notify @room");
         await page.ApplyPermissionAsync(notifyRow, 0);
-        await Assert.That(session.PowerLevels.RoomNotification).IsEqualTo(0);
+        await Assert.That(settings.Room.Model.PowerLevels.RoomNotification).IsEqualTo(0);
 
         // Error reverts the row and shows ErrorText.
         session.FailSave = new InvalidOperationException("Forbidden");
@@ -207,15 +203,17 @@ public class PowerLevelsTests
     {
         var session = new PowerLevelsSession
         {
-            Members = [new(Me, IsInvited: false, Role: ChatRole.Admin)],
-            PowerLevels = new ChatPowerLevels
+            Members = [new(Me, IsInvited: false, Role: RoomRole.Admin)],
+            InitialLevels = new RoomPowerLevels
             {
-                Users = new Dictionary<string, long>(StringComparer.Ordinal) { [Me.UserId] = 100 },
+                Users = ImmutableDictionary<MatrixId, long>.Empty.Add(UserId.Parse(Me.UserId), 100),
                 StateDefault = 50,
             },
         };
         await using var chat = new ChatViewModel(session, _ => { });
-        var space = new ChatSpaceInfo("!space:example.org", "Team", null, []);
+        var model = new TestRoom("!space:example.org", "Team") { PowerLevels = session.InitialLevels }.Apply(chat);
+        model.IsSpace = true;
+        var space = new ChatSpaceInfo(model, [], [], []);
         var settings = RoomSettingsViewModel.ForSpace(chat, space, () => { });
         await settings.LoadAsync();
 
@@ -225,7 +223,7 @@ public class PowerLevelsTests
         await Assert.That(page.DetailsSectionTitle).IsEqualTo("Space details");
         var manageRooms = page.DetailPermissions.Single(r => r.Title == "Manage rooms");
         await page.ApplyPermissionAsync(manageRooms, 100);
-        await Assert.That(session.PowerLevels.Events["m.space.child"]).IsEqualTo(100);
+        await Assert.That(model.PowerLevels.Events["m.space.child"]).IsEqualTo(100);
     }
 
     [Test]
@@ -235,17 +233,17 @@ public class PowerLevelsTests
         {
             Members =
             [
-                new(Me, IsInvited: false, Role: ChatRole.Admin),
-                new(Alice, IsInvited: false, Role: ChatRole.User),
+                new(Me, IsInvited: false, Role: RoomRole.Admin),
+                new(Alice, IsInvited: false, Role: RoomRole.User),
             ],
-            PowerLevels = new ChatPowerLevels
+            InitialLevels = new RoomPowerLevels
             {
-                Users = new Dictionary<string, long>(StringComparer.Ordinal) { [Me.UserId] = 100 },
+                Users = ImmutableDictionary<MatrixId, long>.Empty.Add(UserId.Parse(Me.UserId), 100),
                 Invite = 0,
             },
         };
         await using var chat = new ChatViewModel(session, _ => { });
-        chat.Apply(new RoomJoined(General, null));
+        chat.Join(General with { PowerLevels = session.InitialLevels });
         chat.SelectedSidebarEntry = chat.Rooms.Single();
         chat.IsMemberListOpen = true;
         var loadsBefore = session.GetMembersCount;
@@ -254,8 +252,8 @@ public class PowerLevelsTests
         await chat.RoomSettings!.LoadAsync();
         var loadsAfterSettings = session.GetMembersCount;
 
-        session.PowerLevels = session.PowerLevels with { Invite = 50 };
-        chat.Apply(new PowerLevelsChanged(General.RoomId));
+        var model = (General with { PowerLevels = session.InitialLevels with { Invite = 50 } }).Apply(chat);
+        chat.Apply(new RoomUpdated(model, RoomChange.PowerLevels));
 
         await Assert.That(chat.RoomSettings.PermissionsPage.MemberPermissions.Single(r => r.Title == "Invite people").SelectedOption.Level)
             .IsEqualTo(50);
@@ -268,17 +266,13 @@ public class PowerLevelsTests
     {
         var session = new PowerLevelsSession
         {
-            Members = [new(Me, IsInvited: false, Role: ChatRole.Moderator)],
-            PowerLevels = new ChatPowerLevels
-            {
-                Users = new Dictionary<string, long>(StringComparer.Ordinal) { [Me.UserId] = 50 },
-            },
+            Members = [new(Me, IsInvited: false, Role: RoomRole.Moderator)],
         };
         await using var chat = new ChatViewModel(session, _ => { });
-        chat.Apply(new RoomJoined(General with
+        chat.Join(General with
         {
-            Permissions = ChatRoomPermissions.All with { ChangePowerLevels = false },
-        }, null));
+            RestrictedEvents = ["m.room.power_levels"],
+        });
 
         var settings = new RoomSettingsViewModel(chat, chat.Rooms.Single(), () => { });
         await settings.LoadAsync();
@@ -296,21 +290,19 @@ public class PowerLevelsTests
     {
         var session = new PowerLevelsSession
         {
-            Members = [new(Me, IsInvited: false, Role: ChatRole.Admin)],
-            PowerLevels = new ChatPowerLevels
+            Members = [new(Me, IsInvited: false, Role: RoomRole.Admin)],
+            InitialLevels = new RoomPowerLevels
             {
-                Users = new Dictionary<string, long>(StringComparer.Ordinal) { [Me.UserId] = 100 },
+                Users = ImmutableDictionary<MatrixId, long>.Empty.Add(UserId.Parse(Me.UserId), 100),
                 EventsDefault = 0,
-                Events = new Dictionary<string, long>(StringComparer.Ordinal)
-                {
-                    ["m.room.message"] = 50,
-                    ["m.room.encrypted"] = 100,
-                },
+                Events = ImmutableDictionary<string, long>.Empty
+                    .Add("m.room.message", 50)
+                    .Add("m.room.encrypted", 100),
             },
         };
         await using var chat = new ChatViewModel(session, _ => { });
-        chat.Apply(new RoomJoined(General, null));
-        chat.Apply(new RoomJoined(General with { RoomId = "!secret:example.org", IsEncrypted = true }, null));
+        chat.Join(General with { PowerLevels = session.InitialLevels });
+        chat.Join(General with { RoomId = "!secret:example.org", IsEncrypted = true, PowerLevels = session.InitialLevels });
 
         var plainSettings = new RoomSettingsViewModel(chat, chat.Rooms.Single(r => r.RoomId == General.RoomId), () => { });
         await plainSettings.LoadAsync();
@@ -324,9 +316,9 @@ public class PowerLevelsTests
 
         // Lowering back to Member updates both EventsDefault and the explicit event overrides.
         encryptedSend.SelectedOption = encryptedSend.Options.Single(o => o.Level == 0);
-        await Assert.That(session.PowerLevels.EventsDefault).IsEqualTo(0);
-        await Assert.That(session.PowerLevels.Events["m.room.message"]).IsEqualTo(0);
-        await Assert.That(session.PowerLevels.Events["m.room.encrypted"]).IsEqualTo(0);
+        await Assert.That(encryptedSettings.Room.Model.PowerLevels.EventsDefault).IsEqualTo(0);
+        await Assert.That(encryptedSettings.Room.Model.PowerLevels.Events["m.room.message"]).IsEqualTo(0);
+        await Assert.That(encryptedSettings.Room.Model.PowerLevels.Events["m.room.encrypted"]).IsEqualTo(0);
     }
 
     [Test]
@@ -337,17 +329,17 @@ public class PowerLevelsTests
         {
             Members =
             [
-                new(Me, IsInvited: false, Role: ChatRole.Admin),
-                new(Bob, IsInvited: false, Role: ChatRole.User),
+                new(Me, IsInvited: false, Role: RoomRole.Admin),
+                new(Bob, IsInvited: false, Role: RoomRole.User),
             ],
-            PowerLevels = new ChatPowerLevels
+            InitialLevels = new RoomPowerLevels
             {
-                Users = new Dictionary<string, long>(StringComparer.Ordinal) { [Me.UserId] = 100 },
+                Users = ImmutableDictionary<MatrixId, long>.Empty.Add(UserId.Parse(Me.UserId), 100),
             },
             HoldSave = firstSave,
         };
         await using var chat = new ChatViewModel(session, _ => { });
-        chat.Apply(new RoomJoined(General, null));
+        chat.Join(General with { PowerLevels = session.InitialLevels });
 
         using var settings = new RoomSettingsViewModel(chat, chat.Rooms.Single(), () => { });
         await settings.LoadAsync();
@@ -366,12 +358,14 @@ public class PowerLevelsTests
         firstSave.SetResult();
         await firstTask;
         await Assert.That(page.IsSaving).IsFalse();
-        await Assert.That(session.PowerLevels.Users[Bob.UserId]).IsEqualTo(50);
+        await Assert.That(settings.Room.Model.PowerLevels.Users[UserId.Parse(Bob.UserId)]).IsEqualTo(50);
     }
 
     private sealed class PowerLevelsSession : TestChatSession
     {
-        public ChatPowerLevels PowerLevels { get; set; } = new();
+        public PowerLevelsSession() => Context.Send = RespondAsync;
+
+        public RoomPowerLevels InitialLevels { get; init; } = new();
         public List<ChatMember> Members { get; set; } = [];
         public Exception? FailSave { get; set; }
         public TaskCompletionSource? HoldSave { get; set; }
@@ -384,16 +378,17 @@ public class PowerLevelsTests
             return Task.FromResult<IReadOnlyList<ChatMember>>(Members);
         }
 
-        public override ChatPowerLevels GetPowerLevels(string roomId) => PowerLevels;
-
-        public override async Task SetPowerLevelsAsync(string roomId, ChatPowerLevels powerLevels, CancellationToken cancellationToken)
+        private async Task<HttpResponseMessage> RespondAsync(HttpRequestMessage request, CancellationToken token)
         {
-            if (FailSave != null)
-                throw FailSave;
-            SaveCount++;
-            if (HoldSave != null)
-                await HoldSave.Task;
-            PowerLevels = powerLevels;
+            if (request.Method == HttpMethod.Put)
+            {
+                if (FailSave != null)
+                    throw FailSave;
+                SaveCount++;
+                if (HoldSave != null)
+                    await HoldSave.Task;
+            }
+            return await EchoStateAsync(request, token);
         }
     }
 }

@@ -1,5 +1,6 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using RSMatrix.Desktop.Chat;
+using RSMatrix.Models;
 
 namespace RSMatrix.Desktop.ViewModels;
 
@@ -80,7 +81,7 @@ public sealed partial class ThreadViewModel : ConversationViewModel
         return Task.CompletedTask;
     }
 
-    internal void ApplyServerUnread(ChatUnreadCount? count)
+    internal void ApplyServerUnread(UnreadCount? count)
     {
         if (count is { NotificationCount: > 0 } || count is { MentionCount: > 0 })
         {

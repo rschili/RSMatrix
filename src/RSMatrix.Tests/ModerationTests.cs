@@ -78,6 +78,66 @@ public class ModerationTests
     }
 
     [Test]
+    public async Task ConcurrentMemberLists_LoadOnceAndFollowSync()
+    {
+        using var context = new MatrixTestContext();
+        await context.Process(RoomSync(Member("@alice:example.org")));
+        var room = context.Room();
+        var respond = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        context.Send = async (_, token) =>
+        {
+            await respond.Task.WaitAsync(token);
+            return MatrixTestContext.Json($$"""
+                {"chunk":[{{Member("@alice:example.org")}},{{Member("@erin:example.org", "ban", "@alice:example.org")}},
+                 {{Member("@bob:example.org", "knock", reason: "Hello")}}]}
+                """);
+        };
+
+        var members = room.GetMembersAsync();
+        var bans = room.GetBannedUsersAsync();
+        var requests = room.GetJoinRequestsAsync();
+        using var cancelled = new CancellationTokenSource();
+        var waiting = room.GetMembersAsync(cancelled.Token);
+        cancelled.Cancel();
+        await Assert.ThrowsAsync<OperationCanceledException>(() => waiting.WaitAsync(TimeSpan.FromSeconds(5)));
+        respond.SetResult();
+
+        await Assert.That((await members).Single().User.UserId.Full).IsEqualTo("@alice:example.org");
+        await Assert.That((await bans).Single().User.User.UserId.Full).IsEqualTo("@erin:example.org");
+        var request = (await requests).Single();
+        await Assert.That(request.Reason).IsEqualTo("Hello");
+        await Assert.That(context.Client.GetKnownUser(User("@bob:example.org"))).IsSameReferenceAs(request.From.User);
+        await context.Process(RoomSync(Member("@erin:example.org", "leave"), Member("@bob:example.org", "join")));
+        await Assert.That(await room.GetJoinRequestsAsync()).IsEmpty();
+        await Assert.That(await room.GetBannedUsersAsync()).IsEmpty();
+        await Assert.That(context.Requests.Count(r => r.Path.Contains("/members"))).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task CancelledMemberLoad_LetsTheNextCallerRetry()
+    {
+        using var context = new MatrixTestContext();
+        var room = context.Room();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        context.Send = async (_, token) =>
+        {
+            if (started.TrySetResult())
+                await Task.Delay(Timeout.Infinite, token);
+            return MatrixTestContext.Json($$"""{"chunk":[{{Member("@alice:example.org")}}]}""");
+        };
+
+        using var cancelled = new CancellationTokenSource();
+        var first = room.GetBannedUsersAsync(cancelled.Token);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var second = room.GetMembersAsync();
+        cancelled.Cancel();
+
+        await Assert.ThrowsAsync<OperationCanceledException>(() => first.WaitAsync(TimeSpan.FromSeconds(5)));
+        var members = await second.WaitAsync(TimeSpan.FromSeconds(5));
+        await Assert.That(members.Single().User.UserId.Full).IsEqualTo("@alice:example.org");
+    }
+
+    [Test]
     public async Task BannedUsers_ComeWithWhoBannedThemAndWhy()
     {
         using var context = new MatrixTestContext();

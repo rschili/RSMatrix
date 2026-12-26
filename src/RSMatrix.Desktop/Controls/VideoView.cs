@@ -165,7 +165,7 @@ public sealed class VideoView : Border
         var version = ++_loadVersion;
         if (MediaImageView.GetLoader(this) is not { } loader)
             return;
-        var bitmap = await loader.LoadThumbnailAsync(_video.MxcUri);
+        var bitmap = await loader.LoadThumbnailAsync(_video.Media);
         if (version != _loadVersion)
             return;
         if (bitmap == null)
@@ -215,14 +215,14 @@ public sealed class VideoView : Border
         try
         {
             string path;
-            if (loader.TryGetTempFile(_video.MxcUri, _video.FileName, _video.MimeType) is { } cached)
+            if (loader.TryGetTempFile(_video.Media, _video.FileName, _video.MimeType) is { } cached)
             {
                 path = cached;
             }
             else
             {
                 ShowProgress(0);
-                path = await loader.DownloadToTempAsync(_video.MxcUri, _video.FileName, _video.MimeType,
+                path = await loader.DownloadToTempAsync(_video.Media, _video.FileName, _video.MimeType,
                     new Progress<long>(ShowProgress), transfer.Token);
             }
             var storageFile = await topLevel.StorageProvider.TryGetFileFromPathAsync(path);
@@ -265,7 +265,7 @@ public sealed class VideoView : Border
         using var transfer = _transfer = new CancellationTokenSource();
         _transferKind = TransferKind.Save;
         ShowProgress(0);
-        var result = await MediaSaving.DownloadAsync(loader, _video.MxcUri, target, ShowProgress, transfer.Token);
+        var result = await MediaSaving.DownloadAsync(loader, _video.Media, target, ShowProgress, transfer.Token);
         _transfer = null;
         _transferKind = TransferKind.None;
         ShowIdle(result);

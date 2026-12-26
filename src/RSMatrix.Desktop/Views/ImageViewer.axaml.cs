@@ -62,7 +62,7 @@ public partial class ImageViewer : UserControl
         if (preview != null)
             ShowPicture(preview, media.Width, media.Height);
 
-        var full = await loader.LoadFullImageAsync(media.MxcUri);
+        var full = await loader.LoadFullImageAsync(media);
         if (version != _openVersion)
         {
             full?.Picture.Dispose();

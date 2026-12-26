@@ -4,6 +4,7 @@
              xmlns:views="using:RSMatrix.Desktop.Views"
              xmlns:controls="using:RSMatrix.Desktop.Controls"
              xmlns:chat="using:RSMatrix.Desktop.Chat"
+             xmlns:matrix="using:RSMatrix.Models"
              x:Class="RSMatrix.Desktop.Views.ChatView"
              x:DataType="vm:ChatViewModel"
              controls:NameColor.Overrides="{Binding UserColors}"
@@ -190,7 +191,7 @@
                                 Command="{Binding ToggleFavouriteCommand}" />
                       <MenuItem Header="Notifications">
                         <MenuItem ToggleType="Radio" GroupName="NotificationMode" IsChecked="{Binding IsDefaultNotificationMode, Mode=OneWay}"
-                                  Command="{Binding SetNotificationModeCommand}" CommandParameter="{x:Static chat:ChatNotificationMode.Default}">
+                                  Command="{Binding SetNotificationModeCommand}" CommandParameter="{x:Static matrix:RoomNotificationMode.Default}">
                           <MenuItem.Header>
                             <StackPanel>
                               <TextBlock Text="Use default" />
@@ -199,11 +200,11 @@
                           </MenuItem.Header>
                         </MenuItem>
                         <MenuItem Header="All messages" ToggleType="Radio" GroupName="NotificationMode" IsChecked="{Binding IsAllMessagesMode, Mode=OneWay}"
-                                  Command="{Binding SetNotificationModeCommand}" CommandParameter="{x:Static chat:ChatNotificationMode.AllMessages}" />
+                                  Command="{Binding SetNotificationModeCommand}" CommandParameter="{x:Static matrix:RoomNotificationMode.AllMessages}" />
                         <MenuItem Header="Mentions only" ToggleType="Radio" GroupName="NotificationMode" IsChecked="{Binding IsMentionsOnlyMode, Mode=OneWay}"
-                                  Command="{Binding SetNotificationModeCommand}" CommandParameter="{x:Static chat:ChatNotificationMode.MentionsOnly}" />
+                                  Command="{Binding SetNotificationModeCommand}" CommandParameter="{x:Static matrix:RoomNotificationMode.MentionsOnly}" />
                         <MenuItem Header="Mute" ToggleType="Radio" GroupName="NotificationMode" IsChecked="{Binding IsMuted, Mode=OneWay}"
-                                  Command="{Binding SetNotificationModeCommand}" CommandParameter="{x:Static chat:ChatNotificationMode.Mute}" />
+                                  Command="{Binding SetNotificationModeCommand}" CommandParameter="{x:Static matrix:RoomNotificationMode.Mute}" />
                       </MenuItem>
                       <Separator />
                       <MenuItem Header="Verify…" Command="{Binding VerifyDirectPartnerCommand}" IsVisible="{Binding CanVerifyDirectPartner}" />

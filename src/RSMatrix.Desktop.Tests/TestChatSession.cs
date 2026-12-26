@@ -1,14 +1,33 @@
+using System.Text.Json;
 using RSMatrix.Desktop.Chat;
 using RSMatrix.Desktop.Content;
+using RSMatrix.Models;
+using RSMatrix.Tests;
 
 namespace RSMatrix.Desktop.Tests;
 
 /// <summary>
-/// A session without a server for view model tests. Actions succeed and change nothing, queries find nothing. Tests
-/// override what they look at. Events come from the tests through <see cref="ViewModels.ChatViewModel.Apply"/>.
+/// View model tests use real rooms from <see cref="Context"/> and override the session operations they need.
 /// </summary>
 internal class TestChatSession : IChatSession
 {
+    private MatrixTestContext? _context;
+    internal MatrixTestContext Context => _context ??= new(userId: CurrentUser.UserId);
+
+    // Room state writes complete once the sync has delivered the change.
+    internal async Task<HttpResponseMessage> EchoStateAsync(HttpRequestMessage request, CancellationToken token)
+    {
+        var parts = request.RequestUri!.AbsolutePath.Split('/');
+        if (request.Method != HttpMethod.Put || parts is not [.., "rooms", var room, "state", var type, ""])
+            return MatrixTestContext.Json("{}");
+        var content = JsonSerializer.Deserialize<JsonElement>(await request.Content!.ReadAsStringAsync(token));
+        var id = $"$state{Context.Requests.Count}";
+        var state = new { type, state_key = "", event_id = id, sender = CurrentUser.UserId, origin_server_ts = 1, content };
+        var joined = new Dictionary<string, object> { [Uri.UnescapeDataString(room)] = new { state = new { events = new[] { state } } } };
+        await Context.Process(JsonSerializer.Serialize(new { next_batch = id, rooms = new { join = joined } }));
+        return MatrixTestContext.Json(JsonSerializer.Serialize(new { event_id = id }));
+    }
+
     public virtual ChatUser CurrentUser { get; protected set; } = new("@me:example.org", "Me");
     public virtual ChatPresence? CurrentUserPresence => null;
     public string ServerName => "example.org";
@@ -31,12 +50,6 @@ internal class TestChatSession : IChatSession
     public virtual Task EditMessageAsync(string roomId, string eventId, string text, IReadOnlyList<TextMention> mentions,
         CancellationToken cancellationToken) => Task.CompletedTask;
     public virtual Task DeleteMessageAsync(string roomId, string eventId, CancellationToken cancellationToken) => Task.CompletedTask;
-    public virtual Task PinMessageAsync(string roomId, string eventId, CancellationToken cancellationToken) => Task.CompletedTask;
-    public virtual Task UnpinMessageAsync(string roomId, string eventId, CancellationToken cancellationToken) => Task.CompletedTask;
-    public virtual Task SendReactionAsync(string roomId, string targetEventId, string key, CancellationToken cancellationToken)
-        => Task.CompletedTask;
-    public virtual Task RemoveReactionAsync(string roomId, string targetEventId, string key, CancellationToken cancellationToken)
-        => Task.CompletedTask;
 
     public virtual Task<HistoryPage> LoadHistoryAsync(string roomId, string? beforeEventId, int limit, CancellationToken cancellationToken)
         => Task.FromResult(new HistoryPage([], HasMore: false));
@@ -48,8 +61,6 @@ internal class TestChatSession : IChatSession
         => Task.FromResult(new ChatSearchPage([], [], 0, null));
     public virtual Task<ChatMessage?> GetMessageAsync(string roomId, string eventId, CancellationToken cancellationToken)
         => Task.FromResult<ChatMessage?>(null);
-    public virtual Task<string> GetMessageSourceAsync(string roomId, string eventId, CancellationToken cancellationToken)
-        => Task.FromResult("{}");
     public virtual ChatMessage? GetLatestMessage(string roomId) => null;
     public virtual Task<IReadOnlyList<ChatReaction>?> GetReactionsAsync(string roomId, string eventId, CancellationToken cancellationToken)
         => Task.FromResult<IReadOnlyList<ChatReaction>?>(null);
@@ -70,8 +81,6 @@ internal class TestChatSession : IChatSession
         => Task.FromResult<IReadOnlyList<ChatMember>>([]);
     public virtual Task<IReadOnlyList<ChatBan>> GetBannedUsersAsync(string roomId, CancellationToken cancellationToken)
         => Task.FromResult<IReadOnlyList<ChatBan>>([]);
-    public virtual Task<IReadOnlyList<ChatJoinRequest>> GetJoinRequestsAsync(string roomId, CancellationToken cancellationToken)
-        => Task.FromResult<IReadOnlyList<ChatJoinRequest>>([]);
     public virtual Task KickAsync(string roomId, string userId, string? reason, CancellationToken cancellationToken) => Task.CompletedTask;
     public virtual Task BanAsync(string roomId, string userId, string? reason, CancellationToken cancellationToken) => Task.CompletedTask;
     public virtual Task UnbanAsync(string roomId, string userId, CancellationToken cancellationToken) => Task.CompletedTask;
@@ -85,9 +94,9 @@ internal class TestChatSession : IChatSession
         return Task.CompletedTask;
     }
 
-    public virtual Task<byte[]?> DownloadMediaAsync(string mxcUri, CancellationToken cancellationToken) => Task.FromResult<byte[]?>(null);
-    public virtual Task DownloadMediaAsync(string mxcUri, Stream destination, CancellationToken cancellationToken) => Task.CompletedTask;
-    public virtual Task<byte[]?> DownloadThumbnailAsync(string mxcUri, int width, int height, bool crop, CancellationToken cancellationToken)
+    public virtual Task<byte[]?> DownloadMediaAsync(MediaReference media, CancellationToken cancellationToken) => Task.FromResult<byte[]?>(null);
+    public virtual Task DownloadMediaAsync(MediaReference media, Stream destination, CancellationToken cancellationToken) => Task.CompletedTask;
+    public virtual Task<byte[]?> DownloadThumbnailAsync(MediaReference media, int width, int height, bool crop, CancellationToken cancellationToken)
         => Task.FromResult<byte[]?>(null);
 
     public virtual Task SetPresenceAsync(PresenceState state, CancellationToken cancellationToken) => Task.CompletedTask;
@@ -103,11 +112,11 @@ internal class TestChatSession : IChatSession
     public virtual Task ChangePasswordAsync(string currentPassword, string newPassword, bool signOutOtherDevices, CancellationToken cancellationToken)
         => Task.CompletedTask;
     public virtual bool CanChangeContactAddresses => true;
-    public virtual Task<IReadOnlyList<ChatContactAddress>> GetContactAddressesAsync(CancellationToken cancellationToken)
-        => Task.FromResult<IReadOnlyList<ChatContactAddress>>([]);
+    public virtual Task<IReadOnlyList<ContactAddress>> GetContactAddressesAsync(CancellationToken cancellationToken)
+        => Task.FromResult<IReadOnlyList<ContactAddress>>([]);
     public virtual Task<IEmailVerification> StartAddEmailAsync(string email, CancellationToken cancellationToken)
         => throw new NotSupportedException();
-    public virtual Task RemoveContactAddressAsync(ChatContactAddress contact, CancellationToken cancellationToken)
+    public virtual Task RemoveContactAddressAsync(ContactAddress contact, CancellationToken cancellationToken)
         => Task.CompletedTask;
     public virtual Task DeactivateAccountAsync(string currentPassword, bool erase, CancellationToken cancellationToken)
         => Task.CompletedTask;
@@ -144,25 +153,11 @@ internal class TestChatSession : IChatSession
     public virtual string? DefaultRoomVersion => null;
     public virtual string ServerDomain => "example.org";
     public virtual Task<string> CreateRoomAsync(CreateRoomRequest request, CancellationToken cancellationToken) => throw new NotSupportedException();
-    public virtual Task SetRoomNameAsync(string roomId, string? name, CancellationToken cancellationToken) => Task.CompletedTask;
-    public virtual Task SetRoomTopicAsync(string roomId, string? topic, CancellationToken cancellationToken) => Task.CompletedTask;
-    public virtual Task SetRoomAvatarAsync(string roomId, EncodedImage picture, CancellationToken cancellationToken) => Task.CompletedTask;
-    public virtual Task RemoveRoomAvatarAsync(string roomId, CancellationToken cancellationToken) => Task.CompletedTask;
-    public virtual Task<IReadOnlyList<string>> GetRoomLocalAliasesAsync(string roomId, CancellationToken cancellationToken)
-        => Task.FromResult<IReadOnlyList<string>>([]);
-    public virtual Task<string> AddRoomAliasAsync(string roomId, string localpart, CancellationToken cancellationToken)
-        => Task.FromResult($"#{localpart}:{ServerDomain}");
-    public virtual Task RemoveRoomAliasAsync(string roomId, string alias, CancellationToken cancellationToken) => Task.CompletedTask;
-    public virtual Task SetRoomCanonicalAliasAsync(string roomId, string? alias, IReadOnlyList<string> altAliases, CancellationToken cancellationToken)
-        => Task.CompletedTask;
-    public virtual Task<bool> IsRoomListedInDirectoryAsync(string roomId, CancellationToken cancellationToken) => Task.FromResult(false);
-    public virtual Task SetRoomListedInDirectoryAsync(string roomId, bool listed, CancellationToken cancellationToken) => Task.CompletedTask;
     public virtual Task<string> UpgradeRoomAsync(string roomId, string newVersion, CancellationToken cancellationToken)
         => throw new NotSupportedException();
     public virtual Task EnableEncryptionAsync(string roomId, CancellationToken cancellationToken) => Task.CompletedTask;
     public virtual Task<string> OpenDirectChatAsync(string userId, CancellationToken cancellationToken) => throw new NotSupportedException();
     public virtual Task LeaveRoomAsync(string roomId, CancellationToken cancellationToken) => Task.CompletedTask;
-    public virtual Task SetFavouriteAsync(string roomId, bool isFavourite, CancellationToken cancellationToken) => Task.CompletedTask;
     public virtual ChatNotificationSettings NotificationSettings { get; set; } = new(Enabled: true, BotMessagesNotify: false);
     public virtual IReadOnlyList<ChatUser> MutedUsers => [];
     public virtual Task SetNotificationsEnabledAsync(bool enabled, CancellationToken cancellationToken)
@@ -177,18 +172,6 @@ internal class TestChatSession : IChatSession
     }
     public virtual Task MuteUserAsync(string userId, CancellationToken cancellationToken) => Task.CompletedTask;
     public virtual Task UnmuteUserAsync(string userId, CancellationToken cancellationToken) => Task.CompletedTask;
-    public virtual Task SetNotificationModeAsync(string roomId, ChatNotificationMode mode, CancellationToken cancellationToken)
-        => Task.CompletedTask;
-    public virtual Task SetHistoryVisibilityAsync(string roomId, ChatHistoryVisibility visibility, CancellationToken cancellationToken)
-        => Task.CompletedTask;
-    public virtual Task SetJoinRuleAsync(string roomId, ChatJoinRule joinRule, IReadOnlyList<string>? allowedRoomIds,
-        CancellationToken cancellationToken)
-        => SetJoinRuleAsync(roomId, joinRule, cancellationToken);
-    public virtual Task SetJoinRuleAsync(string roomId, ChatJoinRule joinRule, CancellationToken cancellationToken)
-        => Task.CompletedTask;
-    public virtual ChatPowerLevels GetPowerLevels(string roomId) => new();
-    public virtual Task SetPowerLevelsAsync(string roomId, ChatPowerLevels powerLevels, CancellationToken cancellationToken)
-        => Task.CompletedTask;
     public virtual Task InviteAsync(string roomId, string userId, CancellationToken cancellationToken) => Task.CompletedTask;
     public virtual Task AcceptInviteAsync(string roomId, CancellationToken cancellationToken) => Task.CompletedTask;
     public virtual Task DeclineInviteAsync(string roomId, CancellationToken cancellationToken) => Task.CompletedTask;
@@ -196,5 +179,9 @@ internal class TestChatSession : IChatSession
     public virtual Task DeclineJoinRequestAsync(string roomId, string userId, string? reason, CancellationToken cancellationToken) => Task.CompletedTask;
     public virtual Task SignOutAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
-    public virtual ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    public virtual ValueTask DisposeAsync()
+    {
+        _context?.Dispose();
+        return ValueTask.CompletedTask;
+    }
 }

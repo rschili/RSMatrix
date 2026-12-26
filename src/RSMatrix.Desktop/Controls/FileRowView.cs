@@ -77,7 +77,7 @@ public sealed class FileRowView : Border
 
         using var download = _download = new CancellationTokenSource();
         ShowProgress(0);
-        var result = await MediaSaving.DownloadAsync(loader, _file.MxcUri, target, ShowProgress, download.Token);
+        var result = await MediaSaving.DownloadAsync(loader, _file.Media, target, ShowProgress, download.Token);
         _download = null;
         ShowIdle(result);
     }

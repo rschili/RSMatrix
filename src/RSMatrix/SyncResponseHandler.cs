@@ -219,7 +219,7 @@ internal sealed class SyncResponseHandler(MatrixClient client)
     private static void AddRoomChanges(Room room, RoomSnapshot before, bool membersChanged, List<Update> updates)
     {
         var after = RoomSnapshot.Of(room);
-        if (after.DisplayName != before.DisplayName)
+        if (after.Name != before.Name || after.DisplayName != before.DisplayName)
             updates.Add(new RoomChanged(room, RoomChange.Name));
         if (after.Topic != before.Topic)
             updates.Add(new RoomChanged(room, RoomChange.Topic));
@@ -229,7 +229,7 @@ internal sealed class SyncResponseHandler(MatrixClient client)
             updates.Add(new RoomChanged(room, RoomChange.CanonicalAlias));
         if (membersChanged)
             updates.Add(new RoomChanged(room, RoomChange.Members));
-        if (after.PowerLevelsState != before.PowerLevelsState)
+        if (!SamePowerLevels(before.PowerLevelsState, after.PowerLevelsState))
             updates.Add(new RoomChanged(room, RoomChange.PowerLevels));
         if (after.JoinRule != before.JoinRule || !after.AllowedRoomIds.SequenceEqual(before.AllowedRoomIds))
             updates.Add(new RoomChanged(room, RoomChange.JoinRule));
@@ -249,27 +249,33 @@ internal sealed class SyncResponseHandler(MatrixClient client)
             updates.Add(new RoomChanged(room, RoomChange.Receipts));
         if (after.Priority != before.Priority)
             updates.Add(new RoomChanged(room, RoomChange.Priority));
+        if (after.IsServerNoticeRoom != before.IsServerNoticeRoom)
+            updates.Add(new RoomChanged(room, RoomChange.ServerNotice));
         if (after.HistoryVisibility != before.HistoryVisibility)
             updates.Add(new RoomChanged(room, RoomChange.HistoryVisibility));
         if (!after.PinnedMessageIds.SequenceEqual(before.PinnedMessageIds, StringComparer.Ordinal))
             updates.Add(new RoomChanged(room, RoomChange.PinnedMessages));
     }
 
-    private sealed record RoomSnapshot(string DisplayName, string? Topic, string? AvatarUrl, MatrixId? CanonicalAlias,
+    // Redacting an event changes its content but keeps its ID.
+    private static bool SamePowerLevels(RoomStateEvent? before, RoomStateEvent? after)
+        => before == after || before != null && after != null && before.EventId == after.EventId
+            && JsonElement.DeepEquals(before.Content, after.Content);
+
+    private sealed record RoomSnapshot(string? Name, string DisplayName, string? Topic, string? AvatarUrl, MatrixId? CanonicalAlias,
         IReadOnlyList<MatrixId> AltAliases, bool IsEncrypted,
         (int, int, bool, int) Unread, IReadOnlyList<RoomUser> TypingUsers, IReadOnlyList<ReadReceipt> ReadReceipts,
         ImmutableDictionary<string, IReadOnlyList<ReadReceipt>> ThreadReadReceipts, string? SpaceOrder,
-        (string EventId, string Content)? PowerLevelsState, RoomPriority Priority, HistoryVisibility HistoryVisibility, JoinRule JoinRule,
-        IReadOnlyList<MatrixId> AllowedRoomIds, IReadOnlyList<string> PinnedMessageIds)
+        RoomStateEvent? PowerLevelsState, RoomPriority Priority, bool IsServerNoticeRoom, HistoryVisibility HistoryVisibility,
+        JoinRule JoinRule, IReadOnlyList<MatrixId> AllowedRoomIds, IReadOnlyList<string> PinnedMessageIds)
     {
         public static RoomSnapshot Of(Room room)
         {
             var powerLevels = room.StateEvents.GetValueOrDefault(("m.room.power_levels", ""));
-            return new(room.DisplayName, room.Topic, room.AvatarUrl, room.CanonicalAlias, room.AltAliases, room.IsEncrypted,
+            return new(room.Name, room.DisplayName, room.Topic, room.AvatarUrl, room.CanonicalAlias, room.AltAliases, room.IsEncrypted,
                 (room.NotificationCount, room.MentionCount, room.HasUnread, room.ThreadUnreadVersion), room.TypingUsers, room.ReadReceipts,
-                room.ThreadReadReceiptsByThread, room.SpaceOrder,
-                powerLevels == null ? null : (powerLevels.EventId, powerLevels.Content.GetRawText()), room.Priority, room.HistoryVisibility, room.JoinRule,
-                room.AllowedRoomIds, room.PinnedMessageIds);
+                room.ThreadReadReceiptsByThread, room.SpaceOrder, powerLevels, room.Priority, room.IsServerNoticeRoom,
+                room.HistoryVisibility, room.JoinRule, room.AllowedRoomIds, room.PinnedMessageIds);
         }
     }
 
@@ -463,13 +469,7 @@ internal sealed class SyncResponseHandler(MatrixClient client)
         bool changed;
         lock (user)
         {
-            changed = user.Presence != parsedPresence.Presence || user.StatusMessage != statusMessage
-                || user.CurrentlyActive != parsedPresence.CurrentlyActive;
-            user.Presence = parsedPresence.Presence;
-            user.StatusMessage = statusMessage;
-            user.CurrentlyActive = parsedPresence.CurrentlyActive;
-            if (parsedPresence.LastActiveAgo is >= 0 and <= MatrixClient.MaxLastActiveAgoMs and var ago)
-                user.LastActiveAt = DateTimeOffset.UtcNow.AddMilliseconds(-ago);
+            changed = user.UpdatePresence(parsedPresence.Presence, statusMessage, parsedPresence.CurrentlyActive, parsedPresence.LastActiveAgo);
             // Our own profile comes from the profile itself, see FetchOwnProfileAsync.
             if (parsedPresence.AvatarUrl != null && user != client.CurrentUser)
                 user.AvatarUrl = parsedPresence.AvatarUrl;
@@ -911,7 +911,9 @@ internal sealed class SyncResponseHandler(MatrixClient client)
             _deliveredJoinRequests.Remove((room.RoomId.Full, userId.Full));
         }
 
-        return fromTimeline || (wasKnown && changed);
+        // A lazy-loaded sender usually just fills a gap. A direct partner, pending request or encryption
+        // warning matters to the room even when this is the first member event we've seen for that user.
+        return fromTimeline || changed && (wasKnown || room.IsDirect || roomMember.Membership == Membership.Knock || user.EncryptionNotice != null);
     }
 
     /// <summary>
@@ -920,8 +922,9 @@ internal sealed class SyncResponseHandler(MatrixClient client)
     /// members as they were back then, so it only fills in names and pictures; their membership stays unknown until the
     /// sync or the full member list brings it.
     /// </summary>
-    internal void AddLoadedMembers(Room room, List<RoomEvent> events, bool isCurrentState = true)
+    internal bool AddLoadedMembers(Room room, List<RoomEvent> events, bool isCurrentState = true)
     {
+        var added = false;
         foreach (var e in events)
         {
             if (e?.Type != "m.room.member" || e.StateKey == null || e.Content is not { ValueKind: JsonValueKind.Object } content ||
@@ -944,10 +947,16 @@ internal sealed class SyncResponseHandler(MatrixClient client)
             var roomUser = client.GetOrAddUser(client.GetOrAddUser(userId), room);
             lock (roomUser)
             {
+                // Sync may have filled in the current membership while we parsed the older event.
+                if (roomUser.Membership != null)
+                    continue;
                 roomUser.RoomName = member.DisplayName;
                 roomUser.AvatarUrl = member.AvatarUrl;
                 if (isCurrentState)
+                {
                     roomUser.Membership = member.Membership;
+                    added = true;
+                }
             }
             if (isCurrentState && !string.IsNullOrEmpty(e.EventId))
             {
@@ -967,6 +976,7 @@ internal sealed class SyncResponseHandler(MatrixClient client)
                 }
             }
         }
+        return added;
     }
 
     private void HandleInviteEncryptionState(string roomIdString, List<StrippedStateEvent>? events)

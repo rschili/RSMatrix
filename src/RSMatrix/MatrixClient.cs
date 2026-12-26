@@ -24,6 +24,17 @@ public sealed class MatrixClient : IAsyncDisposable
     /// differ from what <see cref="SetPresenceAsync"/> asked for, for example while another device of the user is online.
     /// </summary>
     public User CurrentUser { get; }
+
+    /// <summary>
+    /// The user if this client has seen them, otherwise null. Doesn't contact the server. For the name and avatar
+    /// in a particular room, use <see cref="Room.Users"/>.
+    /// </summary>
+    public User? GetKnownUser(MatrixId userId)
+    {
+        MatrixId.RequireKind(userId, IdKind.User);
+        return _users.GetValueOrDefault(userId.Full);
+    }
+
     internal IList<SpecVersion> SupportedSpecVersions { get; }
     internal static SpecVersion CurrentSpecVersion { get; } = new SpecVersion(1, 19, null, null);
 
@@ -766,7 +777,7 @@ public sealed class MatrixClient : IAsyncDisposable
     }
 
     /// <summary>From m.push_rules. Replaced as a whole by the sync.</summary>
-    internal PushRules PushRules { get; set; } = PushRules.Empty;
+    internal volatile PushRules PushRules = PushRules.Empty;
 
     /// <summary>The notification settings for the whole account. Each room has its own in <see cref="Room.NotificationMode"/>.</summary>
     public NotificationSettings NotificationSettings => _notificationSettings ??= new NotificationSettings(this);
@@ -1358,15 +1369,9 @@ public sealed class MatrixClient : IAsyncDisposable
         }
         if (!Enum.IsDefined(response.Presence))
             return;
-        var user = CurrentUser;
-        lock (user)
-        {
-            user.Presence = response.Presence;
-            user.StatusMessage = string.IsNullOrEmpty(response.StatusMessage) ? null : response.StatusMessage;
-            user.CurrentlyActive = response.CurrentlyActive;
-            user.LastActiveAt = response.LastActiveAgo is >= 0 and <= MaxLastActiveAgoMs and var ago ? DateTimeOffset.UtcNow.AddMilliseconds(-ago) : null;
-        }
-        _requestedStatusMessage = user.StatusMessage;
+        var statusMessage = string.IsNullOrEmpty(response.StatusMessage) ? null : response.StatusMessage;
+        CurrentUser.UpdatePresence(response.Presence, statusMessage, response.CurrentlyActive, response.LastActiveAgo);
+        _requestedStatusMessage = statusMessage;
     }
 
     private async Task InitAsync()
@@ -1590,8 +1595,6 @@ public sealed class MatrixClient : IAsyncDisposable
     {
         return _users.GetOrAdd(id.Full, (_) => new User(id, this));
     }
-
-    internal User? GetUserIfExists(MatrixId id) => _users.GetValueOrDefault(id.Full);
 
     internal Room GetOrAddRoom(MatrixId id)
     {

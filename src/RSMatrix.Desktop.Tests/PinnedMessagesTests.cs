@@ -10,8 +10,8 @@ public class PinnedMessagesTests
     private static readonly ChatUser Server = new("@server:example.org", "Server");
     private static readonly DateTimeOffset Noon = new(2026, 6, 1, 12, 0, 0, TimeSpan.Zero);
 
-    private static readonly ChatRoomInfo General = new("!general:example.org", "General", IsEncrypted: false, IsDirect: false);
-    private static readonly ChatRoomInfo NoticesRoom = new("!notices:example.org", "Server Notices", IsEncrypted: false, IsDirect: false)
+    private static readonly TestRoom General = new("!general:example.org", "General");
+    private static readonly TestRoom NoticesRoom = new("!notices:example.org", "Server Notices")
     {
         IsServerNoticeRoom = true,
     };
@@ -25,24 +25,10 @@ public class PinnedMessagesTests
     private sealed class PinnedSession : TestChatSession
     {
         public Dictionary<(string RoomId, string EventId), ChatMessage> Messages { get; } = [];
-        public List<(string RoomId, string EventId)> Pinned { get; } = [];
-        public List<(string RoomId, string EventId)> Unpinned { get; } = [];
         public List<(string RoomId, string EventId)> JumpedTo { get; } = [];
 
         public override Task<ChatMessage?> GetMessageAsync(string roomId, string eventId, CancellationToken cancellationToken)
             => Task.FromResult(Messages.GetValueOrDefault((roomId, eventId)));
-
-        public override Task PinMessageAsync(string roomId, string eventId, CancellationToken cancellationToken)
-        {
-            Pinned.Add((roomId, eventId));
-            return Task.CompletedTask;
-        }
-
-        public override Task UnpinMessageAsync(string roomId, string eventId, CancellationToken cancellationToken)
-        {
-            Unpinned.Add((roomId, eventId));
-            return Task.CompletedTask;
-        }
 
         public override Task<IReadOnlyList<ChatMessage>> LoadMessagesAroundAsync(string roomId, string eventId, int limit,
             CancellationToken cancellationToken)
@@ -60,7 +46,7 @@ public class PinnedMessagesTests
         session.Messages[(General.RoomId, "$first")] = Message(General.RoomId, "$first", "First pin");
         session.Messages[(General.RoomId, "$second")] = Message(General.RoomId, "$second", "Second pin");
         await using var chat = new ChatViewModel(session, _ => { }, getNow: () => Noon);
-        chat.Apply(new RoomJoined(General with { PinnedMessageIds = ["$first", "$missing", "$second"] }, null));
+        chat.Join(General with { PinnedMessageIds = ["$first", "$missing", "$second"] });
         chat.SelectedConversation = chat.Rooms.Single();
 
         chat.PinnedMessages.ToggleCommand.Execute(null);
@@ -77,9 +63,8 @@ public class PinnedMessagesTests
     {
         var session = new PinnedSession();
         session.Messages[(General.RoomId, "$gone")] = Message(General.RoomId, "$gone", "", isDeleted: true);
-        var noPinPermission = ChatRoomPermissions.All with { PinMessages = false };
         await using var chat = new ChatViewModel(session, _ => { }, getNow: () => Noon);
-        chat.Apply(new RoomJoined(General with { PinnedMessageIds = ["$gone"], Permissions = noPinPermission }, null));
+        chat.Join(General with { PinnedMessageIds = ["$gone"], RestrictedEvents = ["m.room.pinned_events"] });
         chat.SelectedConversation = chat.Rooms.Single();
 
         chat.PinnedMessages.ToggleCommand.Execute(null);
@@ -87,7 +72,7 @@ public class PinnedMessagesTests
         await Assert.That(chat.PinnedMessages.Items).IsEmpty();
         await Assert.That(chat.PinnedMessages.IsEmpty).IsTrue();
 
-        chat.Apply(new RoomUpdated(General with { PinnedMessageIds = ["$gone"], Permissions = ChatRoomPermissions.All }));
+        chat.UpdateRoom(General with { PinnedMessageIds = ["$gone"] });
         await WaitUntil(() => !chat.PinnedMessages.IsLoading && chat.PinnedMessages.Items.Count == 1);
         await Assert.That(chat.PinnedMessages.Items.Single().IsDeleted).IsTrue();
         await Assert.That(chat.PinnedMessages.Items.Single().CanUnpin).IsTrue();
@@ -100,7 +85,7 @@ public class PinnedMessagesTests
         session.Messages[(General.RoomId, "$root")] = Message(General.RoomId, "$root", "Root");
         session.Messages[(General.RoomId, "$reply")] = Message(General.RoomId, "$reply", "In thread", threadRootId: "$root");
         await using var chat = new ChatViewModel(session, _ => { }, getNow: () => Noon);
-        chat.Apply(new RoomJoined(General with { PinnedMessageIds = ["$reply"] }, null));
+        chat.Join(General with { PinnedMessageIds = ["$reply"] });
         chat.SelectedConversation = chat.Rooms.Single();
 
         chat.PinnedMessages.ToggleCommand.Execute(null);
@@ -113,22 +98,22 @@ public class PinnedMessagesTests
     }
 
     [Test]
-    public async Task UnpinCommand_CallsSession_AndRoomUpdateRefreshesOpenPopup()
+    public async Task UnpinCommand_RemovesOnlyTheSelectedPin_AndRefreshesOpenPopup()
     {
         var session = new PinnedSession();
         session.Messages[(General.RoomId, "$m1")] = Message(General.RoomId, "$m1", "Keep");
         session.Messages[(General.RoomId, "$m2")] = Message(General.RoomId, "$m2", "Remove");
         await using var chat = new ChatViewModel(session, _ => { }, getNow: () => Noon);
-        chat.Apply(new RoomJoined(General with { PinnedMessageIds = ["$m1", "$m2"] }, null));
+        chat.Join(General with { PinnedMessageIds = ["$m1", "$m2"] });
         chat.SelectedConversation = chat.Rooms.Single();
 
         chat.PinnedMessages.ToggleCommand.Execute(null);
         await WaitUntil(() => !chat.PinnedMessages.IsLoading);
-        await chat.PinnedMessages.UnpinCommand.ExecuteAsync(chat.PinnedMessages.Items[0]);
-
-        await Assert.That(session.Unpinned).IsEquivalentTo([(General.RoomId, "$m2")]);
-
-        chat.Apply(new RoomUpdated(General with { PinnedMessageIds = ["$m1"] }));
+        session.Context.Send = session.EchoStateAsync;
+        await chat.PinnedMessages.UnpinCommand.ExecuteAsync(chat.PinnedMessages.Items[0]).WaitAsync(TimeSpan.FromSeconds(5));
+        var room = chat.Rooms.Single().Model;
+        await Assert.That(room.PinnedMessageIds).IsEquivalentTo(["$m1"]);
+        chat.Apply(new RoomUpdated(room, Models.RoomChange.PinnedMessages));
         await WaitUntil(() => !chat.PinnedMessages.IsLoading && chat.PinnedMessages.Items.Count == 1);
         await Assert.That(chat.PinnedMessages.Items.Single().EventId).IsEqualTo("$m1");
     }
@@ -137,10 +122,10 @@ public class PinnedMessagesTests
     public async Task SwitchingRooms_ClosesPinnedPopup()
     {
         var session = new PinnedSession();
-        var other = new ChatRoomInfo("!other:example.org", "Other", IsEncrypted: false, IsDirect: false);
+        var other = new TestRoom("!other:example.org", "Other");
         await using var chat = new ChatViewModel(session, _ => { }, getNow: () => Noon);
-        chat.Apply(new RoomJoined(General, null));
-        chat.Apply(new RoomJoined(other, null));
+        chat.Join(General);
+        chat.Join(other);
 
         chat.SelectedConversation = chat.Rooms.Single(r => r.RoomId == General.RoomId);
         chat.PinnedMessages.ToggleCommand.Execute(null);
@@ -155,7 +140,7 @@ public class PinnedMessagesTests
     {
         var session = new PinnedSession();
         await using var chat = new ChatViewModel(session, _ => { }, getNow: () => Noon);
-        chat.Apply(new RoomJoined(General with { PinnedMessageIds = ["$deletedPin"] }, null));
+        chat.Join(General with { PinnedMessageIds = ["$deletedPin"] });
         var room = chat.Rooms.Single();
 
         var normal = new MessageViewModel(Message(General.RoomId, "$m1", "Hi"), session.CurrentUser.UserId);
@@ -166,11 +151,11 @@ public class PinnedMessagesTests
         await Assert.That(room.CanPin(deletedUnpinned)).IsFalse();
         await Assert.That(room.CanPin(deletedPinned)).IsTrue();
 
-        chat.Apply(new RoomUpdated(General with
+        chat.UpdateRoom(General with
         {
             PinnedMessageIds = ["$deletedPin"],
-            Permissions = ChatRoomPermissions.All with { PinMessages = false },
-        }));
+            RestrictedEvents = ["m.room.pinned_events"],
+        });
         await Assert.That(room.CanPin(normal)).IsFalse();
     }
 
@@ -185,8 +170,8 @@ public class PinnedMessagesTests
         session.Messages[(NoticesRoom.RoomId, "$m1")] = regularPin;
 
         await using var chat = new ChatViewModel(session, _ => { }, getNow: () => Noon);
-        chat.Apply(new RoomJoined(General, null));
-        chat.Apply(new RoomJoined(NoticesRoom with { PinnedMessageIds = ["$m1", "$n1"] }, null));
+        chat.Join(General);
+        chat.Join(NoticesRoom with { PinnedMessageIds = ["$m1", "$n1"] });
         chat.SelectedConversation = chat.Rooms.Single(r => r.RoomId == General.RoomId);
 
         await WaitUntil(() => chat.ServerNotices.Count == 1);
@@ -213,12 +198,12 @@ public class PinnedMessagesTests
         await Assert.That(chat.ServerNotices).IsEmpty();
 
         session.Messages[(NoticesRoom.RoomId, "$n2")] = Message(NoticesRoom.RoomId, "$n2", "Maintenance tonight.", ChatMessageKind.ServerNotice);
-        chat.Apply(new RoomUpdated(NoticesRoom with { PinnedMessageIds = ["$m1", "$n1", "$n2"] }));
+        chat.UpdateRoom(NoticesRoom with { PinnedMessageIds = ["$m1", "$n1", "$n2"] });
         await WaitUntil(() => chat.ServerNotices.Count == 1);
         await Assert.That(chat.ServerNotices.Single().EventId).IsEqualTo("$n2");
 
         // Unpinning all notices clears the banner.
-        chat.Apply(new RoomUpdated(NoticesRoom with { PinnedMessageIds = ["$m1"] }));
+        chat.UpdateRoom(NoticesRoom with { PinnedMessageIds = ["$m1"] });
         await WaitUntil(() => chat.ServerNotices.Count == 0);
     }
 

@@ -8,9 +8,9 @@ namespace RSMatrix.Desktop.Tests;
 public class SearchTests
 {
     private static readonly DateTimeOffset Noon = new(2026, 11, 24, 12, 0, 0, TimeSpan.Zero);
-    private static readonly ChatRoomInfo Room = new("!room:example.org", "Room", IsEncrypted: false, IsDirect: false);
-    private static readonly ChatRoomInfo OtherRoom = new("!other:example.org", "Other", IsEncrypted: false, IsDirect: false);
-    private static readonly ChatRoomInfo EncryptedRoom = new("!encrypted:example.org", "Encrypted", IsEncrypted: true, IsDirect: false);
+    private static readonly TestRoom Room = new("!room:example.org", "Room");
+    private static readonly TestRoom OtherRoom = new("!other:example.org", "Other");
+    private static readonly TestRoom EncryptedRoom = new("!encrypted:example.org", "Encrypted", IsEncrypted: true);
     private static readonly ChatUser Alice = new("@alice:example.org", "Alice");
 
     [Test]
@@ -224,11 +224,11 @@ public class SearchTests
         await Assert.That(chat.Search.SummaryText).IsNull();
     }
 
-    private static ChatViewModel CreateChat(SearchSession session, params ChatRoomInfo[] rooms)
+    private static ChatViewModel CreateChat(SearchSession session, params TestRoom[] rooms)
     {
         var chat = new ChatViewModel(session, _ => { }, getNow: () => Noon);
         foreach (var room in rooms)
-            chat.Apply(new RoomJoined(room, null));
+            chat.Join(room);
         return chat;
     }
 

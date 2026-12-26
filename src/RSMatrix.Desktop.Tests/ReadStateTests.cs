@@ -1,14 +1,15 @@
 using RSMatrix.Desktop.Chat;
 using RSMatrix.Desktop.Content;
 using RSMatrix.Desktop.ViewModels;
+using RoomNotificationMode = RSMatrix.Models.RoomNotificationMode;
 
 namespace RSMatrix.Desktop.Tests;
 
 public class ReadStateTests
 {
     private static readonly DateTimeOffset Noon = new(2026, 11, 24, 12, 0, 0, TimeSpan.Zero);
-    private static readonly ChatRoomInfo Lounge = new("!lounge:example.org", "Lounge", IsEncrypted: false, IsDirect: false);
-    private static readonly ChatRoomInfo Builds = new("!builds:example.org", "Builds", IsEncrypted: false, IsDirect: false);
+    private static readonly TestRoom Lounge = new("!lounge:example.org", "Lounge");
+    private static readonly TestRoom Builds = new("!builds:example.org", "Builds");
     private static readonly ChatUser Alice = new("@alice:example.org", "Alice");
 
     [Test]
@@ -18,11 +19,11 @@ public class ReadStateTests
         await using var chat = CreateChat(session);
         chat.SelectedConversation = chat.Rooms.Single(r => r.RoomId == Builds.RoomId);
 
-        chat.Apply(new RoomUpdated(Lounge with { NotificationCount = 3, MentionCount = 1, HasUnread = true }));
+        chat.UpdateRoom(Lounge with { NotificationCount = 3, MentionCount = 1, HasUnread = true });
         var lounge = chat.Rooms.Single(r => r.RoomId == Lounge.RoomId);
         await Assert.That((lounge.UnreadCount, lounge.HasUnread, lounge.HasMention)).IsEqualTo((3, true, true));
 
-        chat.Apply(new RoomUpdated(Lounge with { HasUnread = true }));
+        chat.UpdateRoom(Lounge with { HasUnread = true });
         await Assert.That((lounge.HasBadge, lounge.HasUnread, lounge.HasMention)).IsEqualTo((false, true, false));
 
         chat.SelectedConversation = lounge;
@@ -42,22 +43,22 @@ public class ReadStateTests
         chat.SelectedConversation = lounge;
         await Assert.That(session.MarkedAsRead).IsEquivalentTo([Lounge.RoomId]);
 
-        chat.Apply(new MessageReceived(Lounge, Message("$1", "one")));
+        chat.Receive(Lounge, Message("$1", "one"));
         await Assert.That(session.MarkedAsRead.Count).IsEqualTo(2);
 
         lounge.IsAtNewest = false;
-        chat.Apply(new MessageReceived(Lounge, Message("$2", "two")));
+        chat.Receive(Lounge, Message("$2", "two"));
         await Assert.That(session.MarkedAsRead.Count).IsEqualTo(2);
         lounge.IsAtNewest = true;
         await Assert.That(session.MarkedAsRead.Count).IsEqualTo(3);
 
         chat.IsWindowActive = false;
-        chat.Apply(new MessageReceived(Lounge, Message("$3", "three")));
+        chat.Receive(Lounge, Message("$3", "three"));
         await Assert.That(session.MarkedAsRead.Count).IsEqualTo(3);
         chat.IsWindowActive = true;
         await Assert.That(session.MarkedAsRead.Count).IsEqualTo(4);
 
-        chat.Apply(new MessageReceived(Builds, Message("$4", "elsewhere") with { RoomId = Builds.RoomId }));
+        chat.Receive(Builds, Message("$4", "elsewhere"));
         await Assert.That(session.MarkedAsRead.Count).IsEqualTo(4);
     }
 
@@ -68,17 +69,17 @@ public class ReadStateTests
         await using var chat = CreateChat(session);
         chat.Apply(new ConnectionChanged(ConnectionState.Online, null));
         var lounge = chat.Rooms.Single(r => r.RoomId == Lounge.RoomId);
-        chat.Apply(new MessageReceived(Lounge, Message("$root", "root")));
+        chat.Receive(Lounge, Message("$root", "root"));
         var thread = lounge.GetOrCreateThread("$root");
         chat.SelectedConversation = thread;
         session.MarkedAsRead.Clear();
 
-        chat.Apply(new MessageReceived(Lounge, Message("$r1", "reply") with { ThreadRootId = "$root" }));
+        chat.Receive(Lounge, Message("$r1", "reply") with { ThreadRootId = "$root" });
         await Assert.That(session.MarkedAsRead).IsEmpty();
         await Assert.That(thread.HasBadge).IsFalse();
 
         chat.SelectedConversation = lounge;
-        chat.Apply(new MessageReceived(Lounge, Message("$r2", "another reply") with { ThreadRootId = "$root" }));
+        chat.Receive(Lounge, Message("$r2", "another reply") with { ThreadRootId = "$root" });
         await Assert.That((thread.UnreadCount, thread.HasUnread)).IsEqualTo((1, true));
 
         chat.SelectedConversation = thread;
@@ -93,7 +94,7 @@ public class ReadStateTests
         var lounge = chat.Rooms.Single(r => r.RoomId == Lounge.RoomId);
         var builds = chat.Rooms.Single(r => r.RoomId == Builds.RoomId);
         foreach (var id in new[] { "$1", "$2", "$3" })
-            chat.Apply(new MessageReceived(Lounge, Message(id, id)));
+            chat.Receive(Lounge, Message(id, id));
         MessageViewModel Find(string eventId) => lounge.Timeline.Messages.Find(eventId)!;
 
         chat.SelectedConversation = lounge;
@@ -132,13 +133,13 @@ public class ReadStateTests
         var lounge = chat.Rooms.Single(r => r.RoomId == Lounge.RoomId);
         chat.SelectedConversation = lounge;
 
-        chat.Apply(new MessageReceived(Lounge, Message("$1", "seen right away")));
+        chat.Receive(Lounge, Message("$1", "seen right away"));
         await Assert.That(lounge.NewBelowCount).IsEqualTo(0);
 
         lounge.IsAtNewest = false;
-        chat.Apply(new MessageReceived(Lounge, Message("$2", "two")));
-        chat.Apply(new MessageReceived(Lounge, Message("$3", "three")));
-        chat.Apply(new MessageReceived(Lounge, Message("$4", "mine") with { Sender = chat.CurrentUser }));
+        chat.Receive(Lounge, Message("$2", "two"));
+        chat.Receive(Lounge, Message("$3", "three"));
+        chat.Receive(Lounge, Message("$4", "mine") with { Sender = chat.CurrentUser });
         await Assert.That(lounge.NewBelowCount).IsEqualTo(2);
 
         lounge.IsAtNewest = true;
@@ -153,7 +154,7 @@ public class ReadStateTests
         var lounge = chat.Rooms.Single(r => r.RoomId == Lounge.RoomId);
         var builds = chat.Rooms.Single(r => r.RoomId == Builds.RoomId);
         foreach (var id in new[] { "$1", "$2", "$3" })
-            chat.Apply(new MessageReceived(Lounge, Message(id, id)));
+            chat.Receive(Lounge, Message(id, id));
         string? LineAbove()
         {
             var index = lounge.Timeline.Items.IndexOf(lounge.Timeline.Items.OfType<UnreadLineViewModel>().SingleOrDefault()!);
@@ -170,7 +171,7 @@ public class ReadStateTests
         await Assert.That(LineAbove()).IsEqualTo("$2");
 
         chat.IsWindowActive = false;
-        chat.Apply(new MessageReceived(Lounge, Message("$4", "four")));
+        chat.Receive(Lounge, Message("$4", "four"));
         session.FirstUnread[Lounge.RoomId] = "$4";
         chat.IsWindowActive = true;
         await Assert.That(LineAbove()).IsEqualTo("$4");
@@ -228,18 +229,18 @@ public class ReadStateTests
         chat.Apply(new ConnectionChanged(ConnectionState.Online, null));
         chat.SelectedConversation = chat.Rooms.Single(r => r.RoomId == Lounge.RoomId);
 
-        chat.Apply(new MessageReceived(Lounge, Message("$1", "seen")));
+        chat.Receive(Lounge, Message("$1", "seen"));
         chat.IsWindowActive = false;
-        chat.Apply(new MessageReceived(Lounge, Message("$2", "mine") with { Sender = new ChatUser("@me:example.org", "Me") }));
+        chat.Receive(Lounge, Message("$2", "mine") with { Sender = new ChatUser("@me:example.org", "Me") });
         await Assert.That(chat.WindowTitle).IsEqualTo("Lounge");
 
         // A default group room message without a mention stays quiet in the title bar too.
-        chat.Apply(new MessageReceived(Builds, Message("$3", "quiet") with { RoomId = Builds.RoomId }));
+        chat.Receive(Builds, Message("$3", "quiet"));
         await Assert.That(chat.WindowTitle).IsEqualTo("Lounge");
 
         // A room set to All messages (or a direct chat / mention) marks the title bar even when sound is off.
-        chat.Apply(new MessageReceived(Builds with { NotificationMode = ChatNotificationMode.AllMessages },
-            Message("$4", "elsewhere") with { RoomId = Builds.RoomId }));
+        chat.UpdateRoom(Builds with { NotificationMode = RoomNotificationMode.AllMessages });
+        chat.Receive(Builds, Message("$4", "elsewhere"));
         await Assert.That(chat.WindowTitle).IsEqualTo("* Lounge");
 
         chat.IsWindowActive = true;
@@ -251,15 +252,15 @@ public class ReadStateTests
     {
         var session = new ReadStateSession();
         await using var chat = new ChatViewModel(session, _ => { }, getNow: () => Noon);
-        var dm = new ChatRoomInfo("!dm:example.org", "Alice", IsEncrypted: false, IsDirect: true, NotificationCount: 1, HasUnread: true);
-        var muted = new ChatRoomInfo("!muted:example.org", "Muted", IsEncrypted: false, IsDirect: false, HasUnread: true)
+        var dm = new TestRoom("!dm:example.org", "Alice", IsDirect: true, NotificationCount: 1, HasUnread: true);
+        var muted = new TestRoom("!muted:example.org", "Muted", HasUnread: true)
         {
-            NotificationMode = ChatNotificationMode.Mute,
+            NotificationMode = RoomNotificationMode.Mute,
         };
-        chat.Apply(new RoomJoined(Lounge, null));
-        chat.Apply(new RoomJoined(Builds with { NotificationCount = 1, HasUnread = true }, null));
-        chat.Apply(new RoomJoined(muted, null));
-        chat.Apply(new RoomJoined(dm, null));
+        chat.Join(Lounge);
+        chat.Join(Builds with { NotificationCount = 1, HasUnread = true });
+        chat.Join(muted);
+        chat.Join(dm);
         chat.Apply(new ConnectionChanged(ConnectionState.Online, null));
         chat.SelectedConversation = chat.Rooms.Single(r => r.RoomId == Lounge.RoomId);
 
@@ -275,13 +276,13 @@ public class ReadStateTests
         await Assert.That(mutedRoom.CanMarkAsRead).IsTrue();
 
         // Marking Builds as read leaves only the muted room unread in Rooms -> dot goes away, CanMarkAsRead stays true.
-        chat.Apply(new MessageReceived(Builds, Message("$t1", "root") with { RoomId = Builds.RoomId }));
-        chat.Apply(new MessageReceived(Builds, Message("$t2", "reply") with { RoomId = Builds.RoomId, ThreadRootId = "$t1" }));
+        chat.Receive(Builds, Message("$t1", "root"));
+        chat.Receive(Builds, Message("$t2", "reply") with { ThreadRootId = "$t1" });
         await buildsRoom.MarkAsReadCommand.ExecuteAsync(null);
         await Assert.That(session.MarkedAsRead).Contains(Builds.RoomId);
         await Assert.That(buildsRoom.ActiveThreads.Single().HasUnread).IsFalse();
 
-        chat.Apply(new RoomUpdated(Builds with { NotificationCount = 0, HasUnread = false }));
+        chat.UpdateRoom(Builds with { NotificationCount = 0, HasUnread = false });
         await Assert.That(roomsGroup.HasUnread).IsFalse();
         await Assert.That(roomsGroup.CanMarkAsRead).IsTrue();
 
@@ -297,9 +298,9 @@ public class ReadStateTests
         var lookupGate = new TaskCompletionSource<string?>();
         session.PendingFirstUnread[Lounge.RoomId] = lookupGate.Task;
         await using var chat = new ChatViewModel(session, _ => { }, getNow: () => Noon) { RoomIdToOpenAtStart = Lounge.RoomId };
-        chat.Apply(new RoomJoined(Lounge with { HasUnread = true, NotificationCount = 1 }, null));
+        chat.Join(Lounge with { HasUnread = true, NotificationCount = 1 });
         foreach (var id in new[] { "$1", "$2", "$3" })
-            chat.Apply(new MessageReceived(Lounge, Message(id, id)));
+            chat.Receive(Lounge, Message(id, id));
         chat.Apply(new ConnectionChanged(ConnectionState.Online, null));
 
         var lounge = chat.Rooms.Single();
@@ -333,7 +334,7 @@ public class ReadStateTests
             OpenRoomsAtFirstUnread = true,
             RoomIdToOpenAtStart = Lounge.RoomId,
         };
-        chat.Apply(new RoomJoined(Lounge with { HasUnread = true, NotificationCount = 2 }, null));
+        chat.Join(Lounge with { HasUnread = true, NotificationCount = 2 });
         chat.Apply(new ConnectionChanged(ConnectionState.Online, null));
 
         var lounge = chat.Rooms.Single();
@@ -358,8 +359,8 @@ public class ReadStateTests
     private static ChatViewModel CreateChat(ReadStateSession session)
     {
         var chat = new ChatViewModel(session, _ => { }, getNow: () => Noon);
-        chat.Apply(new RoomJoined(Lounge, null));
-        chat.Apply(new RoomJoined(Builds, null));
+        chat.Join(Lounge);
+        chat.Join(Builds);
         return chat;
     }
 

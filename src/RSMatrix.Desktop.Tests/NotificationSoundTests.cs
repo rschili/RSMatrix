@@ -2,13 +2,14 @@ using RSMatrix.Desktop.Chat;
 using RSMatrix.Desktop.Content;
 using RSMatrix.Desktop.Storage;
 using RSMatrix.Desktop.ViewModels;
+using RoomNotificationMode = RSMatrix.Models.RoomNotificationMode;
 
 namespace RSMatrix.Desktop.Tests;
 
 public class NotificationSoundTests
 {
-    private static readonly ChatRoomInfo Lounge = new("!lounge:example.org", "Lounge", IsEncrypted: false, IsDirect: false);
-    private static readonly ChatRoomInfo AliceChat = new("!alice:example.org", "Alice", IsEncrypted: false, IsDirect: true);
+    private static readonly TestRoom Lounge = new("!lounge:example.org", "Lounge");
+    private static readonly TestRoom AliceChat = new("!alice:example.org", "Alice", IsDirect: true);
     private static readonly ChatUser Alice = new("@alice:example.org", "Alice");
 
     private DateTimeOffset _now = new(2026, 11, 24, 12, 0, 0, TimeSpan.Zero);
@@ -32,19 +33,22 @@ public class NotificationSoundTests
     {
         await using var chat = CreateChat(new TestChatSession());
 
-        Receive(chat, Lounge with { NotificationMode = ChatNotificationMode.AllMessages }, "$1");
+        chat.UpdateRoom(Lounge with { NotificationMode = RoomNotificationMode.AllMessages });
+        Receive(chat, Lounge, "$1");
         await Assert.That(_sounds).IsEqualTo(1);
 
-        var mentionsOnly = AliceChat with { NotificationMode = ChatNotificationMode.MentionsOnly };
-        Receive(chat, mentionsOnly, "$2");
+        chat.UpdateRoom(AliceChat with { NotificationMode = RoomNotificationMode.MentionsOnly });
+        Receive(chat, AliceChat, "$2");
         await Assert.That(_sounds).IsEqualTo(1);
-        Receive(chat, mentionsOnly, "$3", mentionsMe: true);
+        Receive(chat, AliceChat, "$3", mentionsMe: true);
         await Assert.That(_sounds).IsEqualTo(2);
 
-        Receive(chat, AliceChat with { NotificationMode = ChatNotificationMode.Mute }, "$4", mentionsMe: true);
+        chat.UpdateRoom(AliceChat with { NotificationMode = RoomNotificationMode.Mute });
+        Receive(chat, AliceChat, "$4", mentionsMe: true);
         await Assert.That(_sounds).IsEqualTo(2);
 
-        Receive(chat, AliceChat with { DefaultNotificationMode = ChatNotificationMode.MentionsOnly }, "$5");
+        chat.UpdateRoom(AliceChat with { DefaultNotificationMode = RoomNotificationMode.MentionsOnly });
+        Receive(chat, AliceChat, "$5");
         await Assert.That(_sounds).IsEqualTo(2);
     }
 
@@ -103,11 +107,11 @@ public class NotificationSoundTests
     {
         await using var chat = CreateChat(new TestChatSession());
 
-        chat.Apply(new MessageReceived(AliceChat, Message(AliceChat, "$1")));
+        chat.Receive(AliceChat, Message(AliceChat, "$1"));
         _now += TimeSpan.FromMilliseconds(900);
-        chat.Apply(new MessageReceived(AliceChat, Message(AliceChat, "$2")));
+        chat.Receive(AliceChat, Message(AliceChat, "$2"));
         _now += TimeSpan.FromMilliseconds(100);
-        chat.Apply(new MessageReceived(AliceChat, Message(AliceChat, "$3")));
+        chat.Receive(AliceChat, Message(AliceChat, "$3"));
 
         await Assert.That(_sounds).IsEqualTo(2);
     }
@@ -117,11 +121,11 @@ public class NotificationSoundTests
     {
         var chat = new ChatViewModel(new TestChatSession(), _ => { }, getNow: () => _now, playNotificationSound: () => _sounds++);
         await using var _ = chat;
-        chat.Apply(new RoomJoined(AliceChat, null));
+        chat.Join(AliceChat);
 
         Receive(chat, AliceChat, "$1");
         chat.Apply(new ConnectionChanged(ConnectionState.Online, null));
-        chat.Apply(new MessageReceived(AliceChat, Message(AliceChat, "$2") with { Sender = chat.CurrentUser }));
+        chat.Receive(AliceChat, Message(AliceChat, "$2") with { Sender = chat.CurrentUser });
 
         await Assert.That(_sounds).IsEqualTo(0);
     }
@@ -134,7 +138,8 @@ public class NotificationSoundTests
         chat.IsWindowActive = false;
 
         Receive(chat, AliceChat, "$1", mentionsMe: true);
-        Receive(chat, Lounge with { NotificationMode = ChatNotificationMode.AllMessages }, "$2", mentionsMe: true);
+        chat.UpdateRoom(Lounge with { NotificationMode = RoomNotificationMode.AllMessages });
+        Receive(chat, Lounge, "$2", mentionsMe: true);
 
         await Assert.That(_sounds).IsEqualTo(0);
         await Assert.That(chat.HasMessagesWhileAway).IsFalse();
@@ -179,26 +184,26 @@ public class NotificationSoundTests
     private ChatViewModel CreateChat(TestChatSession session)
     {
         var chat = new ChatViewModel(session, _ => { }, getNow: () => _now, playNotificationSound: () => _sounds++);
-        chat.Apply(new RoomJoined(Lounge, null));
-        chat.Apply(new RoomJoined(AliceChat, null));
+        chat.Join(Lounge);
+        chat.Join(AliceChat);
         chat.Apply(new ConnectionChanged(ConnectionState.Online, null));
         chat.SelectedConversation = null;
         return chat;
     }
 
     /// <summary>Each message comes a second after the previous one, so the limit of one sound a second stays out of the way.</summary>
-    private void Receive(ChatViewModel chat, ChatRoomInfo room, string eventId, bool mentionsMe = false, string? threadRootId = null,
+    private void Receive(ChatViewModel chat, TestRoom room, string eventId, bool mentionsMe = false, string? threadRootId = null,
         ChatMessageKind kind = ChatMessageKind.Text, string body = "hi")
     {
         _now += TimeSpan.FromSeconds(1);
-        chat.Apply(new MessageReceived(room, Message(room, eventId, body) with
+        chat.Receive(room, Message(room, eventId, body) with
         {
             MentionsCurrentUser = mentionsMe,
             ThreadRootId = threadRootId,
             Kind = kind,
-        }));
+        });
     }
 
-    private ChatMessage Message(ChatRoomInfo room, string eventId, string body = "hi")
+    private ChatMessage Message(TestRoom room, string eventId, string body = "hi")
         => new(room.RoomId, eventId, Alice, _now, ChatMessageKind.Text, body, PlainTextParser.Parse(body), IsEncrypted: false);
 }

@@ -62,7 +62,11 @@ public sealed record RoomPowerLevels
         return level >= StateDefault ? RoomRole.Moderator : RoomRole.User;
     }
 
-    internal long GetRequiredLevel(string eventType, bool isState)
+    /// <summary>
+    /// The configured power level for sending this event type. Without an explicit level, state events use
+    /// <see cref="StateDefault"/> and other events use <see cref="EventsDefault"/>.
+    /// </summary>
+    public long GetRequiredLevel(string eventType, bool isState)
         => Events.TryGetValue(eventType, out var level) ? level : isState ? StateDefault : EventsDefault;
 
     internal bool CanSendState(MatrixId userId, string eventType)

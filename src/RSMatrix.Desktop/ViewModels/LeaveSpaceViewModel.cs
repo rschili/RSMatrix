@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using RSMatrix.Desktop.Chat;
+using RSMatrix.Models;
 
 namespace RSMatrix.Desktop.ViewModels;
 
@@ -97,8 +98,8 @@ public sealed partial class LeaveSpaceViewModel : ObservableObject, IDisposable
                 var members = await _chat.Session.GetMembersAsync(item.RoomId, _lifetime.Token);
                 var joined = members.Where(m => !m.IsInvited).ToList();
                 var own = joined.FirstOrDefault(m => m.User.UserId == ownId);
-                if (own is { Role: ChatRole.Creator or ChatRole.Admin } &&
-                    !joined.Any(m => m.User.UserId != ownId && m.Role is ChatRole.Creator or ChatRole.Admin))
+                if (own is { Role: RoomRole.Creator or RoomRole.Admin } &&
+                    !joined.Any(m => m.User.UserId != ownId && m.Role is RoomRole.Creator or RoomRole.Admin))
                 {
                     item.IsLastOwner = true;
                 }

@@ -1,5 +1,6 @@
 using Avalonia.Controls;
 using Avalonia.Platform.Storage;
+using RSMatrix.Desktop.Content;
 using RSMatrix.Desktop.ViewModels;
 
 namespace RSMatrix.Desktop.Controls;
@@ -15,7 +16,7 @@ internal static class MediaSaving
         });
 
     /// <summary>Downloads into <paramref name="target"/>, deletes it when that fails, and returns how it ended as a text to show.</summary>
-    public static async Task<string> DownloadAsync(MediaLoader loader, string mxcUri, IStorageFile target, Action<long> showProgress,
+    public static async Task<string> DownloadAsync(MediaLoader loader, MediaReference media, IStorageFile target, Action<long> showProgress,
         CancellationToken cancellationToken)
     {
         try
@@ -23,7 +24,7 @@ internal static class MediaSaving
             await using var stream = await target.OpenWriteAsync();
             if (stream.CanSeek)
                 stream.SetLength(0);
-            await loader.SaveAsync(mxcUri, stream, new Progress<long>(showProgress), cancellationToken);
+            await loader.SaveAsync(media, stream, new Progress<long>(showProgress), cancellationToken);
             return "Saved";
         }
         catch (Exception ex)

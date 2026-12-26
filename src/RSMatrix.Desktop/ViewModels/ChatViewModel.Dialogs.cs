@@ -86,12 +86,14 @@ public sealed partial class ChatViewModel
     [ObservableProperty]
     public partial MessageSourceViewModel? MessageSource { get; private set; }
 
-    internal async Task ShowSourceAsync(string roomId, MessageViewModel message)
+    internal async Task ShowSourceAsync(RoomViewModel room, MessageViewModel message)
     {
         string json;
         try
         {
-            json = await _session.GetMessageSourceAsync(roomId, message.EventId, _lifetimeToken);
+            var original = await room.Model.GetMessageAsync(message.EventId, _lifetimeToken)
+                ?? throw new InvalidOperationException("The server doesn't have this message anymore.");
+            json = await original.GetSourceAsync(_lifetimeToken);
         }
         catch (OperationCanceledException) when (_lifetimeToken.IsCancellationRequested)
         {

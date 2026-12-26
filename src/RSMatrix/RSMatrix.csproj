@@ -17,6 +17,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="RSMatrix.Tests" />
+    <InternalsVisibleTo Include="RSMatrix.Desktop.Tests" />
     <InternalsVisibleTo Include="RSMatrix.IntegrationTests" />
     <None Include="../../docs/sdk.md" Pack="true" PackagePath="\" />
   </ItemGroup>

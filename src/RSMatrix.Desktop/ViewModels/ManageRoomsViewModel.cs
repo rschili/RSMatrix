@@ -3,6 +3,7 @@ using Avalonia;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using RSMatrix.Desktop.Chat;
+using RSMatrix.Models;
 
 namespace RSMatrix.Desktop.ViewModels;
 
@@ -792,7 +793,7 @@ public sealed partial class ManageRoomsViewModel : ObservableObject, IDisposable
             entry.SyncKnocked(false);
             return;
         }
-        if (!entry.CanJoinDirectly && entry.Entry.Room.JoinRule is ChatJoinRule.Knock or ChatJoinRule.KnockRestricted)
+        if (!entry.CanJoinDirectly && entry.Entry.Room.JoinRule is JoinRule.Knock or JoinRule.KnockRestricted)
         {
             _chat.OpenRoomPreview(entry.Entry.Room.CanonicalAlias ?? entry.RoomId, entry.Entry.Room);
             return;
@@ -1183,20 +1184,20 @@ public sealed partial class SpaceDiscoverEntryViewModel : ObservableObject
 
     public bool CanJoinDirectly => !IsJoined && !IsKnocked && Entry.Room.JoinRule switch
     {
-        ChatJoinRule.Public => true,
-        ChatJoinRule.Restricted => Entry.Room.CanJoinRestricted,
-        ChatJoinRule.KnockRestricted => Entry.Room.CanJoinRestricted,
+        JoinRule.Public => true,
+        JoinRule.Restricted => Entry.Room.CanJoinRestricted,
+        JoinRule.KnockRestricted => Entry.Room.CanJoinRestricted,
         _ => false,
     };
 
     public bool CanAct => !IsBusy && ((IsJoined && !IsSpace) || IsKnocked || CanJoinDirectly
-        || Entry.Room.JoinRule is ChatJoinRule.Knock or ChatJoinRule.KnockRestricted);
+        || Entry.Room.JoinRule is JoinRule.Knock or JoinRule.KnockRestricted);
 
     public string ActionText => IsBusy ? (IsKnocked ? "Canceling…" : "Joining…")
         : IsJoined ? (IsSpace ? "Joined" : "Open")
         : IsKnocked ? "Cancel request"
         : CanJoinDirectly ? "Join"
-        : Entry.Room.JoinRule is ChatJoinRule.Knock or ChatJoinRule.KnockRestricted ? "Ask to join…"
+        : Entry.Room.JoinRule is JoinRule.Knock or JoinRule.KnockRestricted ? "Ask to join…"
         : "Invite only";
 
     internal void MarkJoined()
@@ -1302,14 +1303,14 @@ public sealed partial class PublicRoomEntryViewModel : ObservableObject
 
     private bool CanJoinDirectly => !IsJoined && !IsKnocked && Preview.JoinRule switch
     {
-        ChatJoinRule.Public => true,
-        ChatJoinRule.Restricted => Preview.CanJoinRestricted,
-        ChatJoinRule.KnockRestricted => Preview.CanJoinRestricted,
+        JoinRule.Public => true,
+        JoinRule.Restricted => Preview.CanJoinRestricted,
+        JoinRule.KnockRestricted => Preview.CanJoinRestricted,
         _ => false,
     };
 
     private bool CanAskToJoin => !IsJoined && !IsKnocked && !CanJoinDirectly
-        && Preview.JoinRule is ChatJoinRule.Knock or ChatJoinRule.KnockRestricted;
+        && Preview.JoinRule is JoinRule.Knock or JoinRule.KnockRestricted;
 
     public bool CanAct => !IsBusy && ((IsJoined && !IsSpace) || IsKnocked || CanJoinDirectly || CanAskToJoin);
 

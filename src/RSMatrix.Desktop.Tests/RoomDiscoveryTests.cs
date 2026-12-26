@@ -1,5 +1,6 @@
 using RSMatrix.Desktop.Chat;
 using RSMatrix.Desktop.ViewModels;
+using JoinRule = RSMatrix.Models.JoinRule;
 
 namespace RSMatrix.Desktop.Tests;
 
@@ -7,7 +8,7 @@ public class RoomDiscoveryTests
 {
     private static readonly ChatUser Alice = new("@alice:example.org", "Alice");
     private static readonly ChatUser Bob = new("@bob:example.org", "Bob");
-    private static readonly ChatRoomInfo Lounge = new("!lounge:example.org", "Lounge", IsEncrypted: false, IsDirect: false);
+    private static readonly TestRoom Lounge = new("!lounge:example.org", "Lounge");
 
     private static QuestionChoice Choice(ChatViewModel chat, string text) => chat.Question!.Choices.Single(c => c.Text == text);
 
@@ -17,7 +18,7 @@ public class RoomDiscoveryTests
         var session = new DiscoverySession
         {
             Preview = new ChatRoomPreview("!club:example.org", "Club", "Ask to get in", null, "#club:example.org", 12,
-                ChatJoinRule.Knock, IsSpace: false, IsWorldReadable: false, IsEncrypted: true,
+                JoinRule.Knock, IsSpace: false, IsWorldReadable: false, IsEncrypted: true,
                 IsJoined: false, IsKnocked: false, CanJoinRestricted: false),
         };
         await using var chat = new ChatViewModel(session, _ => { });
@@ -50,7 +51,7 @@ public class RoomDiscoveryTests
         var session = new DiscoverySession
         {
             Preview = new ChatRoomPreview("!secret:example.org", "Secret", null, null, null, 3,
-                ChatJoinRule.Invite, IsSpace: false, IsWorldReadable: false, IsEncrypted: false,
+                JoinRule.Invite, IsSpace: false, IsWorldReadable: false, IsEncrypted: false,
                 IsJoined: false, IsKnocked: false, CanJoinRestricted: false),
         };
         await using var chat = new ChatViewModel(session, _ => { });
@@ -84,7 +85,7 @@ public class RoomDiscoveryTests
     {
         var session = new DiscoverySession();
         await using var chat = new ChatViewModel(session, _ => { });
-        chat.Apply(new RoomJoined(Lounge, null));
+        chat.Join(Lounge);
         chat.SelectedConversation = chat.Rooms.Single();
 
         chat.Apply(new KnockedRoomsChanged([
@@ -111,7 +112,7 @@ public class RoomDiscoveryTests
     {
         var session = new DiscoverySession();
         await using var chat = new ChatViewModel(session, _ => { });
-        chat.Apply(new RoomJoined(Lounge with { JoinRule = ChatJoinRule.Knock }, null));
+        chat.Join(Lounge with { JoinRule = JoinRule.Knock });
         var room = chat.Rooms.Single();
         chat.SelectedConversation = room;
 
@@ -164,13 +165,13 @@ public class RoomDiscoveryTests
     public async Task PublicRoomDirectory_SearchesFiltersPagesAndActs()
     {
         var roomA = new ChatRoomPreview("!a:example.org", "Alpha", "First", null, "#alpha:example.org", 10,
-            ChatJoinRule.Public, IsSpace: false, IsWorldReadable: true, IsEncrypted: null,
+            JoinRule.Public, IsSpace: false, IsWorldReadable: true, IsEncrypted: null,
             IsJoined: false, IsKnocked: false, CanJoinRestricted: false);
         var roomB = new ChatRoomPreview("!b:example.org", "Beta", "Ask to join", null, "#beta:example.org", 4,
-            ChatJoinRule.Knock, IsSpace: true, IsWorldReadable: false, IsEncrypted: null,
+            JoinRule.Knock, IsSpace: true, IsWorldReadable: false, IsEncrypted: null,
             IsJoined: false, IsKnocked: false, CanJoinRestricted: false);
         var roomC = new ChatRoomPreview("!c:example.org", "Club", "Already knocked", null, "#club:example.org", 6,
-            ChatJoinRule.Knock, IsSpace: false, IsWorldReadable: false, IsEncrypted: null,
+            JoinRule.Knock, IsSpace: false, IsWorldReadable: false, IsEncrypted: null,
             IsJoined: false, IsKnocked: true, CanJoinRestricted: false);
 
         var session = new DiscoverySession
@@ -217,20 +218,21 @@ public class RoomDiscoveryTests
     {
         var session = new DiscoverySession();
         await using var chat = new ChatViewModel(session, _ => { });
-        chat.Apply(new RoomJoined(Lounge with { JoinRule = ChatJoinRule.Invite }, null));
+        chat.Join(Lounge with { JoinRule = JoinRule.Invite });
         var room = chat.Rooms.Single();
         var settings = new RoomSettingsViewModel(chat, room, () => { });
 
         await Assert.That(settings.IsInviteJoinRule).IsTrue();
         await Assert.That(settings.CanChangeJoinRule).IsTrue();
 
-        await settings.SaveJoinRuleAsync(ChatJoinRule.Knock);
-        await Assert.That(session.Log).IsEquivalentTo(["join-rule !lounge:example.org Knock"]);
+        session.Context.Send = session.EchoStateAsync;
+        await settings.SaveJoinRuleAsync(JoinRule.Knock);
+        await Assert.That(room.Model.JoinRule).IsEqualTo(JoinRule.Knock);
         await Assert.That(settings.IsKnockJoinRule).IsTrue();
 
-        chat.Apply(new RoomUpdated(Lounge with { JoinRule = ChatJoinRule.Knock }));
-        session.FailJoinRule = true;
-        await settings.SaveJoinRuleAsync(ChatJoinRule.Public);
+        chat.Apply(new RoomUpdated(room.Model, Models.RoomChange.JoinRule));
+        session.Context.Send = (_, _) => throw new InvalidOperationException("Forbidden.");
+        await settings.SaveJoinRuleAsync(JoinRule.Public);
         await Assert.That(settings.JoinRuleError).IsNotNull();
         await Assert.That(settings.IsKnockJoinRule).IsTrue();
     }
@@ -255,8 +257,8 @@ public class RoomDiscoveryTests
         // First search is superseded before it finishes (even if it ignores cancellation and completes with a page).
         var s1 = manage.SearchPublicRoomsAsync();
         var s2 = manage.SearchPublicRoomsAsync();
-        var oldRoom = new ChatRoomPreview("!old:example.org", "Old", null, null, null, 1, ChatJoinRule.Public, false, false, false, false, false, false);
-        var newRoom = new ChatRoomPreview("!new:example.org", "New", null, null, null, 2, ChatJoinRule.Public, false, false, false, false, false, false);
+        var oldRoom = new ChatRoomPreview("!old:example.org", "Old", null, null, null, 1, JoinRule.Public, false, false, false, false, false, false);
+        var newRoom = new ChatRoomPreview("!new:example.org", "New", null, null, null, 2, JoinRule.Public, false, false, false, false, false, false);
         secondSearch.SetResult(new ChatRoomDirectoryPage([newRoom], 2, HasMore: true, NextPage: _ => staleLoadMore.Task));
         await s2;
         firstSearch.SetResult(new ChatRoomDirectoryPage([oldRoom], 1, HasMore: false, NextPage: null));
@@ -268,7 +270,7 @@ public class RoomDiscoveryTests
         // LoadMore is superseded by a third search; a stale error from LoadMore must not clobber PublicRoomsError.
         var more = manage.LoadMorePublicRoomsAsync();
         var s3 = manage.SearchPublicRoomsAsync();
-        var thirdRoom = new ChatRoomPreview("!third:example.org", "Third", null, null, null, 3, ChatJoinRule.Public, false, false, false, false, false, false);
+        var thirdRoom = new ChatRoomPreview("!third:example.org", "Third", null, null, null, 3, JoinRule.Public, false, false, false, false, false, false);
         thirdSearch.SetResult(new ChatRoomDirectoryPage([thirdRoom], 3, HasMore: false, NextPage: null));
         await s3;
         staleLoadMore.SetException(new InvalidOperationException("Stale failure"));
@@ -289,7 +291,6 @@ public class RoomDiscoveryTests
         public List<string> Log { get; } = [];
         public ChatRoomPreview? Preview { get; init; }
         public bool FailPreview { get; init; }
-        public bool FailJoinRule { get; set; }
         public List<ChatRoomDirectoryPage> DirectoryPages { get; init; } = [];
 
         public override Task<ChatRoomPreview> GetRoomPreviewAsync(string roomIdAliasOrLink, CancellationToken cancellationToken)
@@ -323,14 +324,6 @@ public class RoomDiscoveryTests
         public override Task DeclineJoinRequestAsync(string roomId, string userId, string? reason, CancellationToken cancellationToken)
         {
             Log.Add($"decline-join {roomId} {userId}");
-            return Task.CompletedTask;
-        }
-
-        public override Task SetJoinRuleAsync(string roomId, ChatJoinRule joinRule, CancellationToken cancellationToken)
-        {
-            if (FailJoinRule)
-                return Task.FromException(new InvalidOperationException("Forbidden."));
-            Log.Add($"join-rule {roomId} {joinRule}");
             return Task.CompletedTask;
         }
 

@@ -416,7 +416,7 @@ public partial class TimelineView : UserControl
         var viewSource = CreateMenuItem("View source…", "CodeIcon", () =>
         {
             if (DataContext is ConversationViewModel conversation)
-                _ = conversation.Chat.ShowSourceAsync(conversation.Room.RoomId, message);
+                _ = conversation.Chat.ShowSourceAsync(conversation.Room, message);
         });
         viewSource.IsEnabled = message.IsSent;
         menu.Items.Add(viewSource);

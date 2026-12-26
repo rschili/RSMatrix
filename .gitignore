@@ -401,10 +401,9 @@ src/RSMatrix.IntegrationTests/RustPeer/target/
 *.sln.iml
 .env
 temp/
-plans/
 
-# AI instructions
-AGENTS.md
+# Local agent settings
+AGENTS.local.md
 CLAUDE.md
 .pi/
 .claude/

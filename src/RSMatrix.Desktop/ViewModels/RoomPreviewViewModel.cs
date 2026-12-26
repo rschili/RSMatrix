@@ -1,6 +1,7 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using RSMatrix.Desktop.Chat;
+using RSMatrix.Models;
 
 namespace RSMatrix.Desktop.ViewModels;
 
@@ -81,11 +82,11 @@ public sealed partial class RoomPreviewViewModel : ObservableObject, IDisposable
 
     public string JoinRuleText => Preview?.JoinRule switch
     {
-        ChatJoinRule.Public => "Public",
-        ChatJoinRule.Knock => "Ask to join",
-        ChatJoinRule.Restricted => "Restricted",
-        ChatJoinRule.KnockRestricted => "Restricted or ask to join",
-        ChatJoinRule.Invite => "Invite only",
+        JoinRule.Public => "Public",
+        JoinRule.Knock => "Ask to join",
+        JoinRule.Restricted => "Restricted",
+        JoinRule.KnockRestricted => "Restricted or ask to join",
+        JoinRule.Invite => "Invite only",
         _ => "",
     };
 
@@ -94,12 +95,12 @@ public sealed partial class RoomPreviewViewModel : ObservableObject, IDisposable
     public bool CanCancelKnock => Preview is { IsJoined: false, IsKnocked: true };
 
     public bool CanJoin => Preview is { IsJoined: false, IsKnocked: false } p
-        && (p.JoinRule == ChatJoinRule.Public
-            || (p.JoinRule is ChatJoinRule.Restricted or ChatJoinRule.KnockRestricted && p.CanJoinRestricted));
+        && (p.JoinRule == JoinRule.Public
+            || (p.JoinRule is JoinRule.Restricted or JoinRule.KnockRestricted && p.CanJoinRestricted));
 
     public bool CanKnock => Preview is { IsJoined: false, IsKnocked: false } p
-        && (p.JoinRule == ChatJoinRule.Knock
-            || (p.JoinRule == ChatJoinRule.KnockRestricted && !p.CanJoinRestricted));
+        && (p.JoinRule == JoinRule.Knock
+            || (p.JoinRule == JoinRule.KnockRestricted && !p.CanJoinRestricted));
 
     public bool IsInviteOnly => Preview is { IsJoined: false, IsKnocked: false } && !CanJoin && !CanKnock;
 

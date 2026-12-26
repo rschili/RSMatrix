@@ -24,12 +24,14 @@ public class PresenceTests
         await Assert.That(context.ReadUpdates()).IsEmpty();
         await Assert.That(alice.LastActiveAt!.Value).IsGreaterThan(DateTimeOffset.UtcNow.AddSeconds(-30));
 
-        // A missing status text clears it.
+        // Missing status text clears it, but the last reported activity still stands.
+        var lastActiveAt = alice.LastActiveAt;
         await context.Process(Presence("@alice:example.org", """{"presence":"unavailable"}"""));
         var change = context.ReadUpdates().Select(u => u.Value).OfType<PresenceChanged>().Single();
         await Assert.That(change.User).IsSameReferenceAs(alice);
         await Assert.That(alice.Presence).IsEqualTo(Models.Presence.Unavailable);
         await Assert.That(alice.StatusMessage).IsNull();
+        await Assert.That(alice.LastActiveAt).IsEqualTo(lastActiveAt);
 
         await context.Process(Presence("@alice:example.org", """{"presence":"unavailable","currently_active":true}"""));
         await Assert.That(context.ReadUpdates().Select(u => u.Value).OfType<PresenceChanged>().Count()).IsEqualTo(1);
