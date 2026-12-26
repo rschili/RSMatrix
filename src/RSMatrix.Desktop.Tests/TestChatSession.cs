@@ -128,23 +128,6 @@ internal class TestChatSession : IChatSession
     public virtual Task<IEmojiVerification> VerifyFromOtherDeviceAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
     public virtual Task<IEmojiVerification> VerifyUserAsync(string userId, CancellationToken cancellationToken) => throw new NotSupportedException();
 
-    public virtual IReadOnlyList<ChatKnockedRoom> KnockedRooms => [];
-    public virtual Task<ChatRoomPreview> GetRoomPreviewAsync(string roomIdAliasOrLink, CancellationToken cancellationToken)
-        => throw new NotSupportedException();
-    public virtual Task KnockRoomAsync(string roomIdAliasOrLink, string? reason, CancellationToken cancellationToken)
-        => Task.CompletedTask;
-    public virtual Task WithdrawKnockAsync(string roomId, CancellationToken cancellationToken) => Task.CompletedTask;
-    public virtual Task<ChatRoomDirectoryPage> BrowseRoomDirectoryAsync(string? searchTerm, string? server, ChatRoomDirectoryKind kind, int limit,
-        CancellationToken cancellationToken)
-        => Task.FromResult(new ChatRoomDirectoryPage([], TotalEstimate: 0, HasMore: false, NextPage: null));
-    public virtual Task<ChatSpaceDirectoryPage> BrowseSpaceAsync(string spaceId, int? maxDepth, bool suggestedOnly, int limit,
-        CancellationToken cancellationToken)
-        => Task.FromResult(new ChatSpaceDirectoryPage([], HasMore: false, NextPage: null));
-    public virtual Task<string> CreateSpaceAsync(CreateSpaceRequest request, CancellationToken cancellationToken) => throw new NotSupportedException();
-    public virtual Task<string> JoinRoomAsync(string roomIdAliasOrLink, CancellationToken cancellationToken) => throw new NotSupportedException();
-    public virtual Task<string> CreateRoomAsync(CreateRoomRequest request, CancellationToken cancellationToken) => throw new NotSupportedException();
-    public virtual Task<string> OpenDirectChatAsync(string userId, CancellationToken cancellationToken) => throw new NotSupportedException();
-
     public virtual ValueTask DisposeAsync()
     {
         _context?.Dispose();

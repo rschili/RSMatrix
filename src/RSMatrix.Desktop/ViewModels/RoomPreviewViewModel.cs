@@ -1,9 +1,10 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using RSMatrix.Desktop.Chat;
 using RSMatrix.Models;
 
 namespace RSMatrix.Desktop.ViewModels;
+
+internal enum RoomAccess { Open, Join, Knock, Withdraw, InviteOnly }
 
 /// <summary>
 /// Shows a room's preview before joining or knocking, or lets the user cancel a pending join request.
@@ -12,29 +13,40 @@ public sealed partial class RoomPreviewViewModel : ObservableObject, IDisposable
 {
     private readonly ChatViewModel _chat;
     private readonly string _target;
+    private readonly SpaceDirectoryEntry? _spaceEntry;
     private readonly Action _close;
     private readonly CancellationTokenSource _lifetime;
     private readonly CancellationToken _lifetimeToken;
     private bool _disposed;
 
-    public RoomPreviewViewModel(ChatViewModel chat, string target, Action close, ChatRoomPreview? initialPreview = null)
+    public RoomPreviewViewModel(ChatViewModel chat, string target, Action close, DirectoryEntryViewModel? entry = null)
     {
         _chat = chat;
         _target = target;
+        _spaceEntry = entry?.SpaceEntry;
         _close = close;
         _lifetime = CancellationTokenSource.CreateLinkedTokenSource(chat.Lifetime);
         _lifetimeToken = _lifetime.Token;
-        Preview = initialPreview;
-        IsLoading = initialPreview == null;
+        Preview = entry?.Preview;
+        Access = entry?.Access;
+        IsLoading = entry == null;
     }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasPreview), nameof(DisplayName), nameof(Address), nameof(HasAddress),
         nameof(Topic), nameof(HasTopic), nameof(AvatarUrl), nameof(ColorSeed), nameof(HasMemberCount), nameof(MemberCountText),
-        nameof(JoinRuleText), nameof(IsEncrypted), nameof(IsSpace),
-        nameof(CanOpen), nameof(CanJoin), nameof(CanKnock), nameof(CanCancelKnock), nameof(IsInviteOnly),
-        nameof(CanTryJoinFallback))]
-    public partial ChatRoomPreview? Preview { get; private set; }
+        nameof(JoinRuleText), nameof(IsEncrypted), nameof(IsSpace), nameof(CanTryJoinFallback))]
+    public partial RoomPreview? Preview { get; private set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanOpen), nameof(CanJoin), nameof(CanKnock), nameof(CanCancelKnock), nameof(IsInviteOnly))]
+    private partial RoomAccess? Access { get; set; }
+
+    internal void RefreshAccess(bool knocksChanged = false)
+    {
+        if (Preview != null)
+            Access = _chat.GetRoomAccess(Preview, pendingKnock: !knocksChanged && CanCancelKnock);
+    }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanAct), nameof(CanTryJoinFallback))]
@@ -59,7 +71,7 @@ public sealed partial class RoomPreviewViewModel : ObservableObject, IDisposable
 
     public string DisplayName => Preview?.DisplayName ?? _target;
 
-    public string? Address => Preview?.CanonicalAlias ?? Preview?.RoomId;
+    public string? Address => Preview?.CanonicalAlias?.Full ?? Preview?.RoomId.Full;
 
     public bool HasAddress => Address != null;
 
@@ -69,7 +81,7 @@ public sealed partial class RoomPreviewViewModel : ObservableObject, IDisposable
 
     public string? AvatarUrl => Preview?.AvatarUrl;
 
-    public string ColorSeed => Preview?.RoomId ?? _target;
+    public string ColorSeed => Preview?.RoomId.Full ?? _target;
 
     public bool IsEncrypted => Preview?.IsEncrypted == true;
 
@@ -90,19 +102,11 @@ public sealed partial class RoomPreviewViewModel : ObservableObject, IDisposable
         _ => "",
     };
 
-    public bool CanOpen => Preview is { IsJoined: true };
-
-    public bool CanCancelKnock => Preview is { IsJoined: false, IsKnocked: true };
-
-    public bool CanJoin => Preview is { IsJoined: false, IsKnocked: false } p
-        && (p.JoinRule == JoinRule.Public
-            || (p.JoinRule is JoinRule.Restricted or JoinRule.KnockRestricted && p.CanJoinRestricted));
-
-    public bool CanKnock => Preview is { IsJoined: false, IsKnocked: false } p
-        && (p.JoinRule == JoinRule.Knock
-            || (p.JoinRule == JoinRule.KnockRestricted && !p.CanJoinRestricted));
-
-    public bool IsInviteOnly => Preview is { IsJoined: false, IsKnocked: false } && !CanJoin && !CanKnock;
+    public bool CanOpen => Access == RoomAccess.Open;
+    public bool CanCancelKnock => Access == RoomAccess.Withdraw;
+    public bool CanJoin => Access == RoomAccess.Join;
+    public bool CanKnock => Access == RoomAccess.Knock;
+    public bool IsInviteOnly => Access == RoomAccess.InviteOnly;
 
     /// <summary>When loading the preview failed (for example on a server without /room_summary), let the user try joining directly.</summary>
     public bool CanTryJoinFallback => !IsLoading && !IsBusy && Preview == null && ErrorText != null;
@@ -115,7 +119,8 @@ public sealed partial class RoomPreviewViewModel : ObservableObject, IDisposable
         ErrorText = null;
         try
         {
-            Preview = await _chat.Session.GetRoomPreviewAsync(_target, _lifetimeToken);
+            Preview = await _chat.Client.GetRoomPreviewAsync(_target, _lifetimeToken);
+            Access = _chat.GetRoomAccess(Preview);
         }
         catch (OperationCanceledException) when (_lifetimeToken.IsCancellationRequested)
         {
@@ -133,85 +138,61 @@ public sealed partial class RoomPreviewViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void Open()
     {
-        if (Preview is not { IsJoined: true } preview)
-            return;
-        _chat.OpenJoinedRoom(preview.RoomId);
+        if (CanOpen && Preview != null)
+            OpenRoom(Preview.RoomId, Preview.IsSpace);
+    }
+
+    private void OpenRoom(MatrixId roomId, bool isSpace)
+    {
+        if (!isSpace)
+            _chat.CloseManageRooms();
+        _chat.OpenWhenJoined(roomId.Full);
         Close();
     }
 
     [RelayCommand]
-    private async Task JoinAsync()
+    private Task JoinAsync() => RunAsync("Joining", async () =>
     {
-        if (!CanAct)
-            return;
-        IsBusy = true;
-        ErrorText = null;
-        try
-        {
-            var joinedId = await _chat.Session.JoinRoomAsync(_target, _lifetimeToken);
-            if (Preview is not { IsSpace: true })
-                _chat.CloseManageRooms();
-            _chat.OpenWhenJoined(joinedId);
-            Close();
-        }
-        catch (OperationCanceledException) when (_lifetimeToken.IsCancellationRequested)
-        {
-        }
-        catch (Exception ex)
-        {
-            ErrorText = $"Joining failed: {ex.Message}";
-        }
-        finally
-        {
-            IsBusy = false;
-        }
-    }
+        var room = _spaceEntry != null
+            ? await _spaceEntry.JoinAsync(_lifetimeToken)
+            : await _chat.Client.JoinRoomAsync(_target, _lifetimeToken);
+        if (!_disposed)
+            OpenRoom(room.RoomId, room.IsSpace);
+    });
 
     [RelayCommand]
-    private async Task KnockAsync()
+    private Task KnockAsync() => RunAsync("Asking to join", async () =>
     {
-        if (!CanAct || !CanKnock)
+        if (!CanKnock)
             return;
-        IsBusy = true;
-        ErrorText = null;
-        try
-        {
-            var reason = string.IsNullOrWhiteSpace(KnockReason) ? null : KnockReason.Trim();
-            await _chat.Session.KnockRoomAsync(_target, reason, _lifetimeToken);
-            if (Preview != null)
-                Preview = Preview with { IsKnocked = true };
-        }
-        catch (OperationCanceledException) when (_lifetimeToken.IsCancellationRequested)
-        {
-        }
-        catch (Exception ex)
-        {
-            ErrorText = $"Asking to join failed: {ex.Message}";
-        }
-        finally
-        {
-            IsBusy = false;
-        }
-    }
+        var reason = string.IsNullOrWhiteSpace(KnockReason) ? null : KnockReason.Trim();
+        await _chat.Client.KnockAsync(_target, reason, _lifetimeToken);
+        _chat.RefreshKnockedRooms();
+    });
 
     [RelayCommand]
-    private async Task CancelKnockAsync()
+    private Task CancelKnockAsync() => RunAsync("Canceling the request", async () =>
     {
-        if (!CanAct || Preview is not { IsKnocked: true } preview)
+        if (CanCancelKnock && Preview != null)
+            await _chat.WithdrawKnockAsync(Preview.RoomId, _lifetimeToken);
+    });
+
+    private async Task RunAsync(string action, Func<Task> run)
+    {
+        if (_disposed || !CanAct)
             return;
         IsBusy = true;
         ErrorText = null;
         try
         {
-            await _chat.Session.WithdrawKnockAsync(preview.RoomId, _lifetimeToken);
-            Preview = preview with { IsKnocked = false };
+            await run();
         }
         catch (OperationCanceledException) when (_lifetimeToken.IsCancellationRequested)
         {
         }
         catch (Exception ex)
         {
-            ErrorText = $"Canceling the request failed: {ex.Message}";
+            ErrorText = $"{action} failed: {ex.Message}";
         }
         finally
         {

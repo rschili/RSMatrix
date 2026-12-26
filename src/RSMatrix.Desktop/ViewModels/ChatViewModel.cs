@@ -33,12 +33,10 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     private readonly RoomGroupViewModel _directMessages = new(RoomGroupKind.DirectMessages, "direct-messages", "Direct messages");
     private readonly RoomGroupViewModel _roomsWithoutSpace = new(RoomGroupKind.RoomsWithoutSpace, "rooms-without-space", "Rooms");
     private List<RoomGroupViewModel> _spaces = [];
-    private List<ChatSpaceInfo> _allSpaces = [];
     private Dictionary<string, ChatSpaceInfo> _spacesById = new(StringComparer.Ordinal);
     private readonly HashSet<string> _collapsedSubspaces = new(StringComparer.Ordinal);
     private readonly Dictionary<(string ParentId, string SpaceId, int Depth), SubspaceHeaderViewModel> _subspaceHeaders = new();
     private HashSet<string> _roomIdsInSpaces = new(StringComparer.Ordinal);
-    private string? _spaceToBrowseOnJoin;
 
     /// <param name="onSessionEnded">Called with an error message, or null when the user signed out.</param>
     public ChatViewModel(IChatSession session, Action<string?> onSessionEnded, Action? onSettingsRequested = null,
@@ -59,7 +57,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         Search = new SearchViewModel(this);
         PinnedMessages = new PinnedMessagesViewModel(this);
         Threads = new ThreadsPopupViewModel(this);
-        _knockedRooms = session.KnockedRooms.ToList();
+        KnockedRooms = Client.KnockedRooms;
         _security = session.Security;
         KeyBackupState = session.KeyBackupState;
         ShowSecurityScreen(null);
@@ -445,8 +443,9 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
 
     internal RoomViewModel? FindRoom(string roomId) => _roomsById.GetValueOrDefault(roomId);
     internal ChatSpaceInfo? FindSpace(string spaceId) => _spacesById.GetValueOrDefault(spaceId);
-    internal IReadOnlyList<ChatSpaceInfo> GetAllSpaces() => _allSpaces;
-    internal IReadOnlyList<ChatSpaceInfo> GetRootSpaces() => _spaces.Select(g => g.SpaceInfo).OfType<ChatSpaceInfo>().ToList();
+    internal IReadOnlyList<ChatSpaceInfo> AllSpaces { get; private set; } = [];
+    internal IEnumerable<ChatSpaceInfo> RootSpaces => _spaces.Select(g => g.SpaceInfo).OfType<ChatSpaceInfo>();
+    internal IEnumerable<RoomViewModel> StandaloneRooms => Rooms.Where(room => !room.IsDirect && !_roomIdsInSpaces.Contains(room.RoomId));
 
     internal IReadOnlyList<string> GetRestrictionSpaceIdsForRoom(string roomId)
     {
@@ -459,7 +458,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         }
         if (roots.Count > 0)
             return roots;
-        return _allSpaces.Where(s => s.RoomIds.Contains(roomId)).Select(s => s.SpaceId).ToList();
+        return AllSpaces.Where(s => s.RoomIds.Contains(roomId)).Select(s => s.SpaceId).ToList();
     }
 
     private string FindRootSpaceId(string spaceId)
@@ -570,17 +569,15 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     private readonly Dictionary<(string RoomId, string UserId), Models.JoinRequest> _pendingJoinRequests = new();
     // Open join request questions by (roomId, userId).
     private readonly Dictionary<(string RoomId, string UserId), QuestionViewModel> _joinRequestQuestions = new();
-    // Pending outgoing join requests (knocked rooms), shown in Manage rooms → Invites and Discover.
-    private List<ChatKnockedRoom> _knockedRooms = [];
-    // The room of an invite the user accepted here, opened once it is joined.
+    // The SDK may finish a join before Desktop receives the room or space.
     private string? _roomToOpenOnJoin;
 
     public IReadOnlyList<Models.RoomInvite> PendingInvites => _pendingInvites;
     public int PendingInviteCount => _pendingInvites.Count;
     public bool HasPendingInvites => _pendingInvites.Count > 0;
-    public IReadOnlyList<ChatKnockedRoom> KnockedRooms => _knockedRooms;
+    internal IReadOnlyList<Models.KnockedRoom> KnockedRooms { get; private set; }
 
-    internal bool IsRoomKnocked(string roomId) => _knockedRooms.Any(k => k.RoomId == roomId);
+    private Models.KnockedRoom? FindKnock(Models.MatrixId roomId) => KnockedRooms.FirstOrDefault(k => k.RoomId == roomId);
 
     internal IReadOnlyList<Models.JoinRequest> GetPendingJoinRequests(string roomId)
         => _pendingJoinRequests.Values.Where(r => r.Room.RoomId.Full == roomId).ToList();
@@ -665,12 +662,8 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         await invite.AcceptAsync(_lifetimeToken);
         var roomId = invite.RoomId.Full;
         RemovePendingInvite(roomId);
-        if (!invite.IsSpace)
+        if (!invite.IsSpace || openDiscoverForSpace)
             OpenWhenJoined(roomId);
-        else if (openDiscoverForSpace && _spacesById.ContainsKey(roomId))
-            SelectSpaceAndBrowse(roomId);
-        else if (openDiscoverForSpace)
-            _spaceToBrowseOnJoin = roomId;
     }
 
     internal async Task DeclinePendingInviteAsync(Models.RoomInvite invite)
@@ -686,15 +679,13 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         RemovePendingInvite(invite.RoomId.Full);
     }
 
-    private void OnInvitedRoomJoined(string roomId)
+    private void OnRoomJoined(string roomId)
     {
         RemovePendingInvite(roomId);
-        if (_roomToOpenOnJoin == roomId && _roomsById.TryGetValue(roomId, out var room))
-        {
-            _roomToOpenOnJoin = null;
-            SelectedConversation = room;
-        }
-        ManageRooms?.OnRoomJoined(roomId);
+        if (_roomToOpenOnJoin == roomId)
+            OpenWhenJoined(roomId);
+        ManageRooms?.OnMembershipChanged();
+        RoomPreview?.RefreshAccess();
     }
 
     private void AskAboutJoinRequest(Models.JoinRequest request)
@@ -794,27 +785,33 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             ManageRooms = null;
     }
 
-    internal void OpenJoinedRoom(string roomId)
+    internal RoomAccess GetRoomAccess(Models.RoomPreview preview, bool? pendingKnock = null)
     {
-        if (_roomsById.TryGetValue(roomId, out var room))
+        if (preview.Membership == Models.Membership.Join || Joined(preview.RoomId))
+            return RoomAccess.Open;
+        if ((pendingKnock ?? preview.Membership == Models.Membership.Knock) || FindKnock(preview.RoomId) != null)
+            return RoomAccess.Withdraw;
+        return preview.JoinRule switch
         {
-            SelectedConversation = room;
-            CloseManageRooms();
-        }
+            JoinRule.Public => RoomAccess.Join,
+            JoinRule.Restricted or JoinRule.KnockRestricted when preview.AllowedRoomIds.Any(Joined) => RoomAccess.Join,
+            JoinRule.Knock or JoinRule.KnockRestricted => RoomAccess.Knock,
+            _ => RoomAccess.InviteOnly,
+        };
+
+        bool Joined(Models.MatrixId id) => _roomsById.ContainsKey(id.Full) || _spacesById.ContainsKey(id.Full);
     }
 
     /// <summary>Opens the room now if it is here already, else once it is joined. For a space, selects it and opens its room browser.</summary>
     internal void OpenWhenJoined(string roomId)
     {
+        _roomToOpenOnJoin = null;
         if (_roomsById.TryGetValue(roomId, out var room))
             SelectedConversation = room;
         else if (_spacesById.ContainsKey(roomId))
             SelectSpaceAndBrowse(roomId);
         else
-        {
             _roomToOpenOnJoin = roomId;
-            _spaceToBrowseOnJoin = roomId;
-        }
     }
 
     private void SelectSpaceAndBrowse(string spaceId)
@@ -858,7 +855,12 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         }
         try
         {
-            OpenWhenJoined(await Session.OpenDirectChatAsync(userId, _lifetimeToken));
+            var room = await Client.GetOrCreateDirectRoomAsync(ChatUser.ToUserId(userId), Lifetime);
+            OpenWhenJoined(room.RoomId.Full);
+        }
+        catch (MatrixResponseException ex) when (ex.ErrorCode == "M_INVITE_BLOCKED")
+        {
+            ReportIssue($"{userId} doesn't accept invites.");
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -1278,7 +1280,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         {
             case RoomJoined joined:
                 AddRoom(joined.Room, joined.LatestMessage);
-                OnInvitedRoomJoined(joined.Room.RoomId.Full);
+                OnRoomJoined(joined.Room.RoomId.Full);
                 break;
             case InviteReceived(var invite):
                 AskAboutInvite(invite);
@@ -1286,8 +1288,8 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             case JoinRequestReceived(var request):
                 AskAboutJoinRequest(request);
                 break;
-            case KnockedRoomsChanged knocked:
-                ApplyKnockedRooms(knocked.Rooms);
+            case KnockedRoomsChanged:
+                RefreshKnockedRooms();
                 break;
             case DeviceVerificationRequested requested:
                 AskAboutDeviceVerification(requested.Request);
@@ -1471,7 +1473,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
 
     private void ApplySpaces(IReadOnlyList<ChatSpaceInfo> spaces)
     {
-        _allSpaces = spaces.ToList();
+        AllSpaces = spaces;
         _spacesById = spaces.ToDictionary(space => space.SpaceId, StringComparer.Ordinal);
 
         // Root spaces have no joined parent space. If spaces form a cycle without an outside parent, list them too so none disappear.
@@ -1516,14 +1518,10 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
 
         RefreshSidebar();
         ManageRooms?.OnSpacesChanged();
+        RoomPreview?.RefreshAccess();
 
-        if (_spaceToBrowseOnJoin is { } targetSpaceId && _spacesById.ContainsKey(targetSpaceId))
-        {
-            _spaceToBrowseOnJoin = null;
-            if (_roomToOpenOnJoin == targetSpaceId)
-                _roomToOpenOnJoin = null;
-            SelectSpaceAndBrowse(targetSpaceId);
-        }
+        if (_roomToOpenOnJoin is { } id && _spacesById.ContainsKey(id))
+            OpenWhenJoined(id);
     }
 
     private bool ContainsRoomInSubtree(string spaceId, string roomId)
@@ -1569,7 +1567,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     {
         RoomGroupKind.DirectMessages => Rooms.Where(room => room.IsDirect),
         RoomGroupKind.Space => RoomsInSpaceSubtree(group.Id),
-        _ => Rooms.Where(room => !room.IsDirect && !_roomIdsInSpaces.Contains(room.RoomId)),
+        _ => StandaloneRooms,
     }).OrderByDescending(room => room.IsFavourite);
 
     /// <summary>Where a room is shown when the user opens it from outside its group. A room can be in several spaces.</summary>
@@ -1580,10 +1578,18 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         return _spaces.FirstOrDefault(space => ContainsRoomInSubtree(space.Id, room.RoomId)) ?? _roomsWithoutSpace;
     }
 
-    private void ApplyKnockedRooms(IReadOnlyList<ChatKnockedRoom> rooms)
+    internal async Task WithdrawKnockAsync(Models.MatrixId roomId, CancellationToken cancellationToken)
     {
-        _knockedRooms = rooms.ToList();
+        if (FindKnock(roomId) is { } knock)
+            await knock.WithdrawAsync(cancellationToken);
+        RefreshKnockedRooms();
+    }
+
+    internal void RefreshKnockedRooms()
+    {
+        KnockedRooms = Client.KnockedRooms;
         ManageRooms?.RefreshSentRequests();
+        RoomPreview?.RefreshAccess(knocksChanged: true);
     }
 
     internal void RefreshSidebar()
@@ -1983,7 +1989,8 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         if (SelectedConversation?.Room == room)
             SelectedConversation = (SelectedRoomGroup is { } group ? RoomsOf(group).FirstOrDefault() : null) ?? Rooms.FirstOrDefault();
         RefreshSidebar();
-        ManageRooms?.RefreshMyRooms();
+        ManageRooms?.OnMembershipChanged();
+        RoomPreview?.RefreshAccess();
     }
 
     private void AddMessage(RoomViewModel room, Models.Message message)

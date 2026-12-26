@@ -48,44 +48,6 @@ public interface IChatSession : IAsyncDisposable
     /// Failures throw with a message for the user.
     /// </summary>
     Task<IEmojiVerification> VerifyUserAsync(string userId, CancellationToken cancellationToken);
-
-    /// <summary>Rooms the current user knocked on and is waiting to be invited to.</summary>
-    IReadOnlyList<ChatKnockedRoom> KnockedRooms { get; }
-
-    /// <summary>Loads a preview of a room by room ID, alias or link.</summary>
-    Task<ChatRoomPreview> GetRoomPreviewAsync(string roomIdAliasOrLink, CancellationToken cancellationToken);
-
-    /// <summary>Knocks on a room to ask for permission to join.</summary>
-    Task KnockRoomAsync(string roomIdAliasOrLink, string? reason, CancellationToken cancellationToken);
-
-    /// <summary>Withdraws a pending knock on a room.</summary>
-    Task WithdrawKnockAsync(string roomId, CancellationToken cancellationToken);
-
-    /// <summary>Searches or browses a server's room directory, page by page.</summary>
-    Task<ChatRoomDirectoryPage> BrowseRoomDirectoryAsync(string? searchTerm, string? server, ChatRoomDirectoryKind kind, int limit,
-        CancellationToken cancellationToken);
-
-    /// <summary>Queries the server for rooms and subspaces listed in a space, including unjoined ones.</summary>
-    Task<ChatSpaceDirectoryPage> BrowseSpaceAsync(string spaceId, int? maxDepth, bool suggestedOnly, int limit,
-        CancellationToken cancellationToken);
-
-    /// <summary>Creates a space (or subspace when <see cref="CreateSpaceRequest.ParentSpaceId"/> is set) and returns its ID.</summary>
-    Task<string> CreateSpaceAsync(CreateSpaceRequest request, CancellationToken cancellationToken);
-
-    /// <summary>
-    /// Joins a room by room ID, alias or link and returns the room's ID. The room comes as <see cref="RoomJoined"/>.
-    /// Throws <see cref="ArgumentException"/> for text that is no room.
-    /// </summary>
-    Task<string> JoinRoomAsync(string roomIdAliasOrLink, CancellationToken cancellationToken);
-
-    /// <summary>Creates a room and returns its ID. The room comes as <see cref="RoomJoined"/>.</summary>
-    Task<string> CreateRoomAsync(CreateRoomRequest request, CancellationToken cancellationToken);
-
-    /// <summary>
-    /// Returns the ID of the direct chat with the user, or creates one, invites them and returns its ID. A new chat is
-    /// unencrypted and comes as <see cref="RoomJoined"/>. Throws <see cref="ArgumentException"/> when the text isn't a user ID.
-    /// </summary>
-    Task<string> OpenDirectChatAsync(string userId, CancellationToken cancellationToken);
 }
 
 /// <summary>
@@ -195,15 +157,6 @@ public sealed record ChatUser(string UserId, string DisplayName, string? AvatarU
 public sealed record ChatMember(ChatUser User, bool IsInvited, ChatPresence? Presence = null, RoomRole Role = RoomRole.User,
     bool IsIgnored = false, bool CanKick = false, bool CanBan = false, bool IsMuted = false, ChatUserEncryption? Encryption = null);
 
-public sealed record CreateRoomRequest(string Name, string? Topic = null, bool IsPublic = false,
-    string? AliasLocalpart = null, bool ListInDirectory = false, IReadOnlyList<string>? InviteUserIds = null,
-    JoinRule? JoinRule = null, IReadOnlyList<string>? AllowedRoomIds = null, string? ParentSpaceId = null,
-    bool IsEncrypted = false);
-
-public sealed record CreateSpaceRequest(string Name, string? Topic = null, bool IsPublic = false,
-    string? AliasLocalpart = null, bool ListInDirectory = false, IReadOnlyList<string>? InviteUserIds = null,
-    string? ParentSpaceId = null);
-
 /// <summary>A user's presence as the server reported it.</summary>
 /// <param name="StatusMessage">A text the user set, like "lunch".</param>
 /// <param name="LastActiveAt">When the user was last active, as of the report.</param>
@@ -214,30 +167,6 @@ public sealed record ChatPresence(Presence State, string? StatusMessage = null, 
     public static ChatPresence? From(User user) => user.Presence is { } state
         ? new(state, user.StatusMessage, user.LastActiveAt, user.CurrentlyActive == true) : null;
 }
-
-public enum ChatRoomDirectoryKind
-{
-    All,
-    Rooms,
-    Spaces,
-}
-
-public sealed record ChatRoomPreview(string RoomId, string DisplayName, string? Topic, string? AvatarUrl, string? CanonicalAlias,
-    int MemberCount, JoinRule JoinRule, bool IsSpace, bool IsWorldReadable, bool? IsEncrypted,
-    bool IsJoined, bool IsKnocked, bool CanJoinRestricted);
-
-public sealed record ChatRoomDirectoryPage(IReadOnlyList<ChatRoomPreview> Rooms, int? TotalEstimate, bool HasMore,
-    Func<CancellationToken, Task<ChatRoomDirectoryPage>>? NextPage);
-
-public sealed record ChatSpaceDirectoryEntry(ChatRoomPreview Room, string ParentSpaceId, bool IsSuggested, bool IsJoined,
-    IReadOnlyList<string> Via, Func<CancellationToken, Task<string>> JoinAsync,
-    string? ReplacementRoomId = null, bool IsReplaced = false);
-
-public sealed record ChatSpaceDirectoryPage(IReadOnlyList<ChatSpaceDirectoryEntry> Rooms, bool HasMore,
-    Func<CancellationToken, Task<ChatSpaceDirectoryPage>>? NextPage);
-
-public sealed record ChatKnockedRoom(string RoomId, string DisplayName, string? Topic, string? AvatarUrl,
-    string? CanonicalAlias, bool IsEncrypted, bool IsSpace);
 
 /// <summary>A joined space and its position in the sidebar hierarchy.</summary>
 public sealed record ChatSpaceInfo(Room Space, IReadOnlyList<string> RoomIds, IReadOnlyList<string> Subspaces,
@@ -284,8 +213,7 @@ public sealed record RoomLeft(string RoomId, RoomRemoval? Removal = null) : Chat
 /// <summary>The user's spaces in their order. Comes at the start and after any change to a space or its rooms.</summary>
 public sealed record SpacesChanged(IReadOnlyList<ChatSpaceInfo> Spaces) : ChatEvent;
 
-/// <summary>Rooms the user knocked on and is waiting to join. Comes at the start and on every change.</summary>
-public sealed record KnockedRoomsChanged(IReadOnlyList<ChatKnockedRoom> Rooms) : ChatEvent;
+public sealed record KnockedRoomsChanged : ChatEvent;
 
 /// <summary>Someone asked to join a room where the user can invite and kick members.</summary>
 public sealed record JoinRequestReceived(JoinRequest Request) : ChatEvent;

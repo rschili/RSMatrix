@@ -1,8 +1,7 @@
+using System.Text.Json;
 using RSMatrix.Desktop.Chat;
-using RSMatrix.Desktop.Content;
 using RSMatrix.Desktop.ViewModels;
 using static RSMatrix.Desktop.Tests.TestChatSession;
-using JoinRule = RSMatrix.Models.JoinRule;
 using UnreadCount = RSMatrix.Models.UnreadCount;
 
 namespace RSMatrix.Desktop.Tests;
@@ -15,8 +14,7 @@ public class SpaceAndThreadTests
     [Test]
     public async Task NestedSpaces_ShowRootInSpaceBar_AndCollapsibleSubspacesInSidebar()
     {
-        var session = new SpaceThreadSession();
-        await using var chat = new ChatViewModel(session, _ => { });
+        await using var chat = new ChatViewModel(new TestChatSession(), _ => { });
         chat.Join(new TestRoom("!welcome:example.org", "welcome"));
         chat.Join(new TestRoom("!bruecke:example.org", "bruecke", NotificationCount: 2, HasUnread: true));
         chat.Apply(new SpacesChanged([
@@ -47,34 +45,66 @@ public class SpaceAndThreadTests
     }
 
     [Test]
-    public async Task CreateRoomInSpace_DefaultsToSpaceMembersRestrictedRule()
+    public async Task CyclicSpaces_RenderOncePerPathAndExcludeAncestorsFromThePicker()
     {
-        var session = new SpaceThreadSession();
+        const string a = "!a:example.org", b = "!b:example.org", c = "!c:example.org";
+        await using var chat = new ChatViewModel(new TestChatSession(), _ => { });
+        chat.Apply(new SpacesChanged([
+            chat.Space(a, "A", [], subspaces: [b], parentSpaces: [b]),
+            chat.Space(b, "B", [], subspaces: [a], parentSpaces: [a]),
+            chat.Space(c, "C", []),
+        ]));
+        chat.OpenManageRoomsCommand.Execute(null);
+        var manage = chat.ManageRooms!;
+        await Assert.That(manage.SpaceTreeEntries.Select(e => (e.RoomId, e.Depth)))
+            .IsEquivalentTo([(a, 0), (b, 1), (c, 0)], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        manage.SpaceTreeEntries[1].AddExistingRoomCommand.Execute(null);
+        await Assert.That(manage.AvailableRoomsToAdd.Single().RoomId.Full).IsEqualTo(c);
+    }
+
+    [Test]
+    public async Task CreateRoomInSubspace_DefaultsToRootSpaceMembersAndLinksToSubspace()
+    {
+        var session = new TestChatSession();
+        session.RespondOnce("/createRoom", new { room_id = "!created:example.org" });
         await using var chat = new ChatViewModel(session, _ => { });
         chat.Apply(new SpacesChanged([
-            chat.Space("!nein:example.org", "Nein", []),
+            chat.Space("!nein:example.org", "Nein", [], subspaces: ["!piraten:example.org"]),
+            chat.Space("!piraten:example.org", "Piratenbucht", [], parentSpaces: ["!nein:example.org"]),
         ]));
         chat.Apply(new ConnectionChanged(ConnectionState.Online, null));
 
-        chat.AskToCreateRoomInSpace("!nein:example.org");
+        chat.AskToCreateRoomInSpace("!piraten:example.org");
         var dialog = chat.CreateRoom!;
         await Assert.That(dialog.HasSpaceMembersOption).IsTrue();
         await Assert.That(dialog.IsSpaceMembers).IsTrue();
         dialog.Name = "bruecke";
-        await dialog.CreateCommand.ExecuteAsync(null);
+        dialog.IsEncrypted = false;
+        var creating = dialog.CreateCommand.ExecuteAsync(null);
+        await session.Context.Process("""
+            {"next_batch":"created","rooms":{"join":{
+              "!created:example.org":{"state":{"events":[{"type":"m.room.name","state_key":"","event_id":"$name",
+                "sender":"@me:example.org","origin_server_ts":1,"content":{"name":"bruecke"}}]}},
+              "!piraten:example.org":{"state":{"events":[{"type":"m.space.child","state_key":"!created:example.org","event_id":"$child",
+                "sender":"@me:example.org","origin_server_ts":2,"content":{"via":["example.org"]}}]}}
+            }}}
+            """);
+        await creating.WaitAsync(TimeSpan.FromSeconds(5));
 
-        var req = session.CreatedRooms.Single();
-        await Assert.That(req.Name).IsEqualTo("bruecke");
-        await Assert.That(req.JoinRule).IsEqualTo(JoinRule.Restricted);
-        await Assert.That(req.AllowedRoomIds).IsEquivalentTo(["!nein:example.org"]);
-        await Assert.That(req.ParentSpaceId).IsEqualTo("!nein:example.org");
+        await Assert.That(chat.CreateRoom).IsNull();
+        var request = JsonSerializer.Deserialize<JsonElement>(session.Context.Requests.Single(r => r.Path.EndsWith("/createRoom")).Body);
+        var rules = request.GetProperty("initial_state").EnumerateArray()
+            .Single(e => e.GetProperty("type").GetString() == "m.room.join_rules").GetProperty("content");
+        await Assert.That(rules.GetProperty("join_rule").GetString()).IsEqualTo("restricted");
+        await Assert.That(rules.GetProperty("allow").EnumerateArray().Single().GetProperty("room_id").GetString()).IsEqualTo("!nein:example.org");
+        await Assert.That(session.Context.Requests.Any(r => Uri.UnescapeDataString(r.Path)
+            .EndsWith("/!piraten:example.org/state/m.space.child/!created:example.org"))).IsTrue();
     }
 
     [Test]
     public async Task ManageRooms_MyRooms_RefreshesTreeAndChildPickerAndExcludesDms()
     {
-        var session = new SpaceThreadSession();
-        await using var chat = new ChatViewModel(session, _ => { });
+        await using var chat = new ChatViewModel(new TestChatSession(), _ => { });
         chat.Join(new TestRoom("!a:example.org", "Alpha"));
         chat.Join(new TestRoom("!b:example.org", "Beta"));
         chat.Join(new TestRoom("!dm:example.org", "Alice", IsDirect: true));
@@ -117,21 +147,20 @@ public class SpaceAndThreadTests
     [Test]
     public async Task ManageRooms_Discover_LoadsSpacePagesAndJoinsSuggestedRooms()
     {
-        var session = new SpaceThreadSession();
-        var suggestedPreview = new ChatRoomPreview("!r1:example.org", "General", "Chat", null, null, 5,
-            JoinRule.Public, IsSpace: false, IsWorldReadable: false, IsEncrypted: false,
-            IsJoined: false, IsKnocked: false, CanJoinRestricted: false);
-        var optionalPreview = new ChatRoomPreview("!r2:example.org", "Random", null, null, null, 2,
-            JoinRule.Public, IsSpace: false, IsWorldReadable: false, IsEncrypted: false,
-            IsJoined: false, IsKnocked: false, CanJoinRestricted: false);
-        session.SpacePages.Add(new ChatSpaceDirectoryPage([
-            new ChatSpaceDirectoryEntry(suggestedPreview, "!space:example.org", IsSuggested: true, IsJoined: false, ["example.org"],
-                _ => { session.Log.Add("join-entry !r1:example.org"); return Task.FromResult("!r1:example.org"); }),
-        ], HasMore: true, NextPage: null));
-        session.SpacePages.Add(new ChatSpaceDirectoryPage([
-            new ChatSpaceDirectoryEntry(optionalPreview, "!space:example.org", IsSuggested: false, IsJoined: false, ["example.org"],
-                _ => { session.Log.Add("join-entry !r2:example.org"); return Task.FromResult("!r2:example.org"); }),
-        ], HasMore: false, NextPage: null));
+        var session = new TestChatSession();
+        var content = new { via = new[] { "example.org" }, suggested = true };
+        var suggested = new { type = "m.space.child", state_key = "!r1:example.org", content };
+        session.RespondOnce("/hierarchy", new
+        {
+            rooms = new object[]
+            {
+                new { room_id = "!space:example.org", room_type = "m.space", children_state = new[] { suggested } },
+                new { room_id = "!r1:example.org", join_rule = "public" },
+            },
+            next_batch = "more",
+        });
+        session.RespondOnce("/hierarchy", new { rooms = new[] { new { room_id = "!r2:example.org", join_rule = "public" } } });
+        session.RespondOnce("/join/!r1:example.org", new { room_id = "!r1:example.org" });
 
         await using var chat = new ChatViewModel(session, _ => { });
         chat.Apply(new SpacesChanged([chat.Space("!space:example.org", "Team", [])]));
@@ -139,10 +168,9 @@ public class SpaceAndThreadTests
 
         chat.OpenManageRooms(ManageRoomsPage.JoinRooms);
         var manage = chat.ManageRooms!;
-        await manage.LoadSpaceRoomsAsync();
+        await Wait.UntilAsync(() => !manage.IsLoadingSpaceRooms);
 
-        await Assert.That(manage.SpaceEntries.Count).IsEqualTo(1);
-        await Assert.That(manage.SpaceEntries[0].SpaceLabel).IsEqualTo("In Team");
+        await Assert.That(manage.SpaceEntries.Single().SpaceLabel).IsEqualTo("In Team");
         await Assert.That(manage.CanJoinSuggested).IsTrue();
         await Assert.That(manage.CanLoadMoreSpaceRooms).IsTrue();
 
@@ -150,32 +178,61 @@ public class SpaceAndThreadTests
         await Assert.That(manage.SpaceEntries.Count).IsEqualTo(2);
         await Assert.That(manage.CanLoadMoreSpaceRooms).IsFalse();
 
-        await manage.JoinSuggestedAsync();
-        await Assert.That(session.Log).IsEquivalentTo(["join-entry !r1:example.org"]);
-        await Assert.That(manage.SpaceEntries[0].IsJoined).IsTrue();
+        var joining = manage.JoinSuggestedAsync();
+        await Assert.That(manage.SpaceEntries[0].IsJoined).IsFalse();
+        await session.Context.Process("""{"next_batch":"joined","rooms":{"join":{"!r1:example.org":{}}}}""");
+        await joining.WaitAsync(TimeSpan.FromSeconds(5));
         await Assert.That(manage.SpaceEntries[0].ActionText).IsEqualTo("Open");
-        await Assert.That(manage.SpaceEntries[1].IsJoined).IsFalse();
+        await Assert.That(manage.SpaceEntries[1].ActionText).IsEqualTo("Join");
+        await Assert.That(manage.CanJoinSuggested).IsFalse();
+    }
+
+    [Test]
+    public async Task SpaceRefresh_ReplacesPendingPaginationAndRechecksRestrictedAccess()
+    {
+        const string team = "!team:example.org";
+        var session = new TestChatSession();
+        await using var chat = new ChatViewModel(session, _ => { });
+        var space = chat.Space(team, "Team", []);
+        chat.Apply(new SpacesChanged([space]));
+        session.RespondOnce("/hierarchy", new { rooms = new[] { new { room_id = team } }, next_batch = "old" });
+        chat.OpenManageRooms(ManageRoomsPage.JoinRooms);
+        var manage = chat.ManageRooms!;
+        var stale = session.DelayResponse("/hierarchy");
+        var loading = manage.LoadMoreSpaceRoomsAsync();
+        var club = new { room_id = "!club:example.org", join_rule = "knock_restricted", allowed_room_ids = new[] { team } };
+        session.RespondOnce("/hierarchy", new { rooms = new[] { club }, next_batch = "new" });
+        chat.Apply(new SpacesChanged([space]));
+        await Assert.That(manage.CanLoadMoreSpaceRooms).IsTrue();
+        stale.SetException(new InvalidOperationException("Stale failure"));
+        await loading;
+        await Assert.That(manage.SpaceRoomsError).IsNull();
+        var entry = manage.SpaceEntries.Single();
+        await Assert.That(entry.ActionText).IsEqualTo("Join");
+        entry.PreviewRoomCommand.Execute(null);
+        await Assert.That(chat.RoomPreview!.CanJoin).IsTrue();
+        chat.Apply(new SpacesChanged([]));
+        await Assert.That(chat.RoomPreview.CanKnock).IsTrue();
+        await Assert.That(manage.CanLoadMoreSpaceRooms).IsFalse();
     }
 
     [Test]
     public async Task ManageRooms_Discover_FiltersJoinedAndReplacedRooms_AndMarksUpgradedAndPending()
     {
-        var session = new SpaceThreadSession();
-        static ChatRoomPreview Preview(string id, string name, bool isSpace = false, bool isJoined = false, bool isKnocked = false,
-            JoinRule rule = JoinRule.Public) => new(
-            id, name, null, null, null, 5, rule, IsSpace: isSpace, IsWorldReadable: false,
-            IsEncrypted: false, IsJoined: isJoined, IsKnocked: isKnocked, CanJoinRestricted: false);
-
-        session.SpacePages.Add(new ChatSpaceDirectoryPage([
-            new ChatSpaceDirectoryEntry(Preview("!old:example.org", "General", isJoined: true), "!space:example.org", IsSuggested: true, IsJoined: true,
-                ["example.org"], _ => Task.FromResult("!old:example.org"), ReplacementRoomId: "!new:example.org", IsReplaced: true),
-            new ChatSpaceDirectoryEntry(Preview("!joined:example.org", "Already In", isJoined: true), "!space:example.org", IsSuggested: false, IsJoined: true,
-                ["example.org"], _ => Task.FromResult("!joined:example.org")),
-            new ChatSpaceDirectoryEntry(Preview("!up:example.org", "Legacy"), "!space:example.org", IsSuggested: false, IsJoined: false,
-                ["example.org"], _ => Task.FromResult("!up:example.org"), ReplacementRoomId: "!next:example.org", IsReplaced: false),
-            new ChatSpaceDirectoryEntry(Preview("!knock:example.org", "Club", isKnocked: true, rule: JoinRule.Knock), "!space:example.org",
-                IsSuggested: false, IsJoined: false, ["example.org"], _ => Task.FromResult("!knock:example.org")),
-        ], HasMore: false, NextPage: null));
+        var session = new TestChatSession();
+        session.Context.Room("!old:example.org").IsReplaced = true;
+        session.Context.Room("!joined:example.org").IsJoined = true;
+        session.Context.Room("!up:example.org").ReplacementRoomId = Models.RoomId.Parse("!next:example.org");
+        session.RespondOnce("/hierarchy", new
+        {
+            rooms = new object[]
+            {
+                new { room_id = "!old:example.org" },
+                new { room_id = "!joined:example.org" },
+                new { room_id = "!up:example.org", join_rule = "public" },
+                new { room_id = "!knock:example.org", join_rule = "knock", membership = "knock" },
+            },
+        });
 
         await using var chat = new ChatViewModel(session, _ => { });
         chat.Apply(new SpacesChanged([chat.Space("!space:example.org", "Team", [])]));
@@ -183,7 +240,7 @@ public class SpaceAndThreadTests
 
         chat.OpenManageRooms(ManageRoomsPage.JoinRooms);
         var manage = chat.ManageRooms!;
-        await manage.LoadSpaceRoomsAsync();
+        await Wait.UntilAsync(() => !manage.IsLoadingSpaceRooms);
 
         var entries = manage.SpaceEntries;
         await Assert.That(entries.Select(e => e.RoomId))
@@ -194,7 +251,7 @@ public class SpaceAndThreadTests
         await Assert.That(upgraded.ActionText).IsEqualTo("Join");
 
         var pending = entries[1];
-        await Assert.That(pending.ShowPendingBadge).IsTrue();
+        await Assert.That(pending.IsKnocked).IsTrue();
         await Assert.That(pending.ActionText).IsEqualTo("Cancel request");
         await Assert.That(pending.CanAct).IsTrue();
     }
@@ -296,8 +353,7 @@ public class SpaceAndThreadTests
     [Test]
     public async Task ThreadedReceipt_DoesNotOverwriteMainTimelineReceipt()
     {
-        var session = new SpaceThreadSession();
-        await using var chat = new ChatViewModel(session, _ => { });
+        await using var chat = new ChatViewModel(new TestChatSession(), _ => { });
         var roomInfo = new TestRoom("!room:example.org", "General");
         var mainMsg = chat.Message(roomInfo, "$main", Bob, "Main", DateTimeOffset.UtcNow);
         var threadReply = chat.Message(roomInfo, "$reply", Bob, "Reply", DateTimeOffset.UtcNow, threadRootId: "$main");
@@ -319,8 +375,7 @@ public class SpaceAndThreadTests
     [Test]
     public async Task SpaceRemoval_ShowsRemovalNotice_AndClosesOpenSpaceSettings()
     {
-        var session = new SpaceThreadSession();
-        await using var chat = new ChatViewModel(session, _ => { });
+        await using var chat = new ChatViewModel(new TestChatSession(), _ => { });
         var space = chat.Space("!team:example.org", "Team", []);
         chat.Apply(new SpacesChanged([space]));
         chat.OpenSpaceSettings(space.SpaceId);
@@ -336,29 +391,5 @@ public class SpaceAndThreadTests
         space.Space.Name = "After";
         spaceSettings.Room.Refresh();
         await Assert.That(spaceSettingsChanged).IsFalse();
-    }
-
-    private sealed class SpaceThreadSession : TestChatSession
-    {
-        public List<string> Log { get; } = [];
-        public List<CreateRoomRequest> CreatedRooms { get; } = [];
-        public List<ChatSpaceDirectoryPage> SpacePages { get; } = [];
-
-        public override Task<string> CreateRoomAsync(CreateRoomRequest request, CancellationToken cancellationToken)
-        {
-            CreatedRooms.Add(request);
-            return Task.FromResult("!created:example.org");
-        }
-
-        public override Task<ChatSpaceDirectoryPage> BrowseSpaceAsync(string spaceId, int? maxDepth, bool suggestedOnly, int limit,
-            CancellationToken cancellationToken)
-            => Task.FromResult(SpacePages.Count == 0 ? new ChatSpaceDirectoryPage([], false, null) : SpacePageAt(0));
-
-        private ChatSpaceDirectoryPage SpacePageAt(int index)
-        {
-            var page = SpacePages[index];
-            var hasMore = index + 1 < SpacePages.Count;
-            return page with { HasMore = hasMore, NextPage = hasMore ? _ => Task.FromResult(SpacePageAt(index + 1)) : null };
-        }
     }
 }

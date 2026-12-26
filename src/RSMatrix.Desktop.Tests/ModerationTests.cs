@@ -18,9 +18,9 @@ public class ModerationTests
     private static readonly TestRoom AliceDirect = new("!alice:example.org", "Alice", IsEncrypted: true, IsDirect: true) { Members = [Alice] };
     private static readonly TestRoom DaveDirect = new("!dave:example.org", "Dave", IsDirect: true);
 
-    private static async Task<ChatViewModel> OpenMemberListAsync(TestRoom room, ModerationSession? session = null)
+    private static async Task<ChatViewModel> OpenMemberListAsync(TestRoom room, TestChatSession? session = null)
     {
-        var chat = new ChatViewModel(session ?? new ModerationSession(), _ => { });
+        var chat = new ChatViewModel(session ?? new TestChatSession(), _ => { });
         chat.Join(room);
         chat.SelectedConversation = chat.Rooms.Single();
         chat.ToggleMemberListCommand.Execute(null);
@@ -98,20 +98,22 @@ public class ModerationTests
     [Test]
     public async Task Message_Opens_The_Direct_Chat_With_The_Member()
     {
-        var session = new ModerationSession();
+        var session = new TestChatSession();
         await using var chat = await OpenMemberListAsync(General, session);
 
-        await Member(chat, "Dave").MessageCommand.ExecuteAsync(null);
-        await Assert.That(session.Calls).IsEquivalentTo(["direct @dave:example.org"]);
-
         chat.Join(DaveDirect);
+        await session.Context.Process("""
+            {"next_batch":"dm","account_data":{"events":[{"type":"m.direct","content":{"@dave:example.org":["!dave:example.org"]}}]}}
+            """);
+        await Member(chat, "Dave").MessageCommand.ExecuteAsync(null).WaitAsync(TimeSpan.FromSeconds(5));
+        await Assert.That(session.Context.Requests.Any(r => r.Path.EndsWith("/createRoom"))).IsFalse();
         await Assert.That(chat.SelectedConversation?.Room.RoomId).IsEqualTo(DaveDirect.RoomId);
     }
 
     [Test]
     public async Task A_User_Card_Is_The_Member_List_Entry_Or_Fills_In_Once_The_Members_Are_Loaded()
     {
-        await using var chat = new ChatViewModel(new ModerationSession(), _ => { });
+        await using var chat = new ChatViewModel(new TestChatSession(), _ => { });
         chat.Join(General);
         chat.SelectedConversation = chat.Rooms.Single();
         var dave = new ChatUser("@dave:example.org", "Dave");
@@ -143,7 +145,7 @@ public class ModerationTests
     [Test]
     public async Task Banning_Asks_For_A_Reason_And_Trims_It()
     {
-        var session = new ModerationSession();
+        var session = new TestChatSession();
         await using var chat = await OpenMemberListAsync(General, session);
 
         Member(chat, "Dave").AskToBanCommand.Execute(null);
@@ -158,7 +160,7 @@ public class ModerationTests
     [Test]
     public async Task Unbanning_And_Canceling_An_Invite_Ask_First_And_Take_The_Row_Away()
     {
-        var session = new ModerationSession();
+        var session = new TestChatSession();
         var ban = new
         {
             type = "m.room.member", state_key = "@mallory:example.org", sender = session.CurrentUser.UserId, event_id = "$ban", origin_server_ts = 1,
@@ -187,7 +189,7 @@ public class ModerationTests
     [Test]
     public async Task Ignoring_Asks_First_And_Account_Settings_Can_Undo_It()
     {
-        var session = new ModerationSession();
+        var session = new TestChatSession();
         await using var chat = await OpenMemberListAsync(General, session);
 
         session.Client.GetKnownUser(Erin.MatrixId)!.ProfileName = "Erin's profile";
@@ -210,7 +212,7 @@ public class ModerationTests
     [Test]
     public async Task Muted_Users_Stay_Quiet_In_Member_List_And_Account_Settings()
     {
-        var session = new ModerationSession();
+        var session = new TestChatSession();
         await using var chat = await OpenMemberListAsync(General, session);
 
         var erin = Member(chat, "Erin");
@@ -251,16 +253,5 @@ public class ModerationTests
         await Assert.That(chat.Rooms).IsEmpty();
         await Assert.That(chat.RoomSettings).IsNull();
         await Assert.That(chat.Issue).IsEqualTo("Alice banned you from General: Off topic");
-    }
-
-    private sealed class ModerationSession : TestChatSession
-    {
-        public List<string> Calls { get; } = [];
-
-        public override Task<string> OpenDirectChatAsync(string userId, CancellationToken cancellationToken)
-        {
-            Calls.Add($"direct {userId}");
-            return Task.FromResult(DaveDirect.RoomId);
-        }
     }
 }

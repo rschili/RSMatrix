@@ -1,6 +1,8 @@
+using System.Net;
+using System.Text.Json;
 using RSMatrix.Desktop.Chat;
-using RSMatrix.Tests;
 using RSMatrix.Desktop.ViewModels;
+using RSMatrix.Tests;
 using JoinRule = RSMatrix.Models.JoinRule;
 
 namespace RSMatrix.Desktop.Tests;
@@ -24,9 +26,9 @@ public class RoomManagementTests
     };
 
     [Test]
-    public async Task CreateRoomDialog_CreatesPublicRoomWithOptions_AndValidatesInput()
+    public async Task CreateRoomDialog_ValidatesInputAndOpensPublicRoomOnceJoined()
     {
-        var session = new RoomManagementSession();
+        var session = new TestChatSession();
         await using var chat = new ChatViewModel(session, _ => { });
 
         chat.OpenCreateRoomDialog();
@@ -39,34 +41,34 @@ public class RoomManagementTests
         dialog.IsPublic = true;
         dialog.AliasLocalpart = "#bad:example.org";
         await dialog.CreateCommand.ExecuteAsync(null);
-        await Assert.That(dialog.ErrorText).IsNotNull();
-        await Assert.That(session.CreatedRequest).IsNull();
+        await Assert.That(dialog.ErrorText).Contains("address name");
 
         dialog.AliasLocalpart = "design";
         dialog.InviteUsersText = "not-a-user";
         await dialog.CreateCommand.ExecuteAsync(null);
-        await Assert.That(dialog.ErrorText).IsNotNull();
-        await Assert.That(session.CreatedRequest).IsNull();
+        await Assert.That(dialog.ErrorText).Contains("Matrix IDs");
 
-        dialog.InviteUsersText = "@alice:example.org, @bob:example.org";
+        var created = new TestRoom("!design:example.org", "Design");
+        created.Apply(chat);
+        session.RespondOnce("/createRoom", new { room_id = created.RoomId });
+        dialog.InviteUsersText = "@alice:example.org, @bob:example.org; @alice:example.org";
         dialog.ListInDirectory = true;
-        await dialog.CreateCommand.ExecuteAsync(null);
+        await dialog.CreateCommand.ExecuteAsync(null).WaitAsync(TimeSpan.FromSeconds(5));
 
         await Assert.That(chat.CreateRoom).IsNull();
-        await Assert.That(session.CreatedRequest).IsNotNull();
-        await Assert.That(session.CreatedRequest!.Name).IsEqualTo("Design");
-        await Assert.That(session.CreatedRequest.Topic).IsEqualTo("Weekly notes");
-        await Assert.That(session.CreatedRequest.IsPublic).IsTrue();
-        await Assert.That(session.CreatedRequest.AliasLocalpart).IsEqualTo("design");
-        await Assert.That(session.CreatedRequest.ListInDirectory).IsTrue();
-        await Assert.That(session.CreatedRequest.IsEncrypted).IsFalse();
-        await Assert.That(session.CreatedRequest.InviteUserIds).IsEquivalentTo(["@alice:example.org", "@bob:example.org"]);
+        var body = JsonSerializer.Deserialize<JsonElement>(session.Context.Requests.Single(r => r.Path.EndsWith("/createRoom")).Body);
+        await Assert.That(body.GetProperty("topic").GetString()).IsEqualTo("Weekly notes");
+        await Assert.That(body.GetProperty("visibility").GetString()).IsEqualTo("public");
+        await Assert.That(body.GetProperty("invite").Deserialize<string[]>()).IsEquivalentTo(["@alice:example.org", "@bob:example.org"]);
+        await Assert.That(chat.SelectedConversation).IsNull();
+        chat.Join(created);
+        await Assert.That(chat.SelectedConversation?.Room.RoomId).IsEqualTo(created.RoomId);
     }
 
     [Test]
-    public async Task CreateRoomDialog_EncryptionDefaultsOnForPrivateRooms_AndHidesForPublicAndSpaces()
+    public async Task CreateRoomDialog_SwitchingToPrivateAfterAddressConflictIgnoresPublicOptions()
     {
-        var session = new RoomManagementSession();
+        var session = new TestChatSession();
         await using var chat = new ChatViewModel(session, _ => { });
 
         chat.OpenCreateRoomDialog();
@@ -74,49 +76,36 @@ public class RoomManagementTests
         await Assert.That(dialog.ShowEncryptionOption).IsTrue();
         await Assert.That(dialog.IsEncrypted).IsTrue();
 
+        dialog.Name = General.Name;
         dialog.IsPublic = true;
         await Assert.That(dialog.ShowEncryptionOption).IsFalse();
+        dialog.AliasLocalpart = "general";
+        dialog.ListInDirectory = true;
+        session.DelayResponse("/createRoom").SetResult(MatrixTestContext.Json(
+            """{"errcode":"M_ROOM_IN_USE","error":"Conflict"}""", HttpStatusCode.BadRequest));
+        await dialog.CreateCommand.ExecuteAsync(null);
+        await Assert.That(chat.CreateRoom).IsSameReferenceAs(dialog);
+        await Assert.That(dialog.ErrorText).Contains("already taken");
+
         dialog.IsPrivate = true;
         await Assert.That(dialog.ShowEncryptionOption).IsTrue();
-
-        dialog.Name = "Secret";
-        await dialog.CreateCommand.ExecuteAsync(null);
-        await Assert.That(session.CreatedRequest!.IsEncrypted).IsTrue();
-
-        // Can opt out for a private room.
-        chat.OpenCreateRoomDialog();
-        dialog = chat.CreateRoom!;
-        dialog.Name = "Plain";
         dialog.IsEncrypted = false;
-        await dialog.CreateCommand.ExecuteAsync(null);
-        await Assert.That(session.CreatedRequest!.IsEncrypted).IsFalse();
+        General.Apply(chat);
+        session.RespondOnce("/createRoom", new { room_id = General.RoomId });
+        await dialog.CreateCommand.ExecuteAsync(null).WaitAsync(TimeSpan.FromSeconds(5));
+        await Assert.That(chat.CreateRoom).IsNull();
+        var body = session.Context.Requests.Last(r => r.Path.EndsWith("/createRoom")).Body;
+        await Assert.That(body).DoesNotContain("room_alias_name");
+        await Assert.That(body).DoesNotContain("public");
 
-        // Spaces never show encryption.
         chat.AskToCreateSpace();
         await Assert.That(chat.CreateRoom!.ShowEncryptionOption).IsFalse();
     }
 
     [Test]
-    public async Task CreateRoomDialog_KeepsDialogOpenOnServerError()
-    {
-        var session = new RoomManagementSession { FailCreate = new InvalidOperationException("That room address is already taken.") };
-        await using var chat = new ChatViewModel(session, _ => { });
-
-        chat.OpenCreateRoomDialog();
-        var dialog = chat.CreateRoom!;
-        dialog.Name = "Design";
-        dialog.IsPublic = true;
-        dialog.AliasLocalpart = "design";
-        await dialog.CreateCommand.ExecuteAsync(null);
-
-        await Assert.That(chat.CreateRoom).IsSameReferenceAs(dialog);
-        await Assert.That(dialog.ErrorText).Contains("already taken");
-    }
-
-    [Test]
     public async Task RoomSettings_GeneralPage_SavesNameTopicAndPicture()
     {
-        var session = new RoomManagementSession();
+        var session = new TestChatSession();
         await using var chat = new ChatViewModel(session, _ => { });
         chat.Join(General);
 
@@ -151,7 +140,7 @@ public class RoomManagementTests
     [Test]
     public async Task RoomSettings_GeneralPage_RespectsPermissions()
     {
-        var session = new RoomManagementSession();
+        var session = new TestChatSession();
         await using var chat = new ChatViewModel(session, _ => { });
         chat.Join(General with
         {
@@ -256,7 +245,7 @@ public class RoomManagementTests
     [Test]
     public async Task EnableEncryption_WarnsOnlyForPublicRooms_AndClosesSearchOnSync()
     {
-        var session = new RoomManagementSession();
+        var session = new TestChatSession();
         await using var chat = new ChatViewModel(session, _ => { });
         var dmInfo = new TestRoom("!dm:example.org", "Alice", IsDirect: true);
         var publicInfo = General with { JoinRule = JoinRule.Public };
@@ -302,19 +291,5 @@ public class RoomManagementTests
         await Assert.That(chat.Rooms.Single(r => r.RoomId == noPerm.RoomId).CanEnableEncryption).IsFalse();
         chat.UpdateRoom(noPerm with { RestrictedEvents = [], IsUpgraded = true });
         await Assert.That(chat.Rooms.Single(r => r.RoomId == noPerm.RoomId).CanEnableEncryption).IsFalse();
-    }
-
-    private sealed class RoomManagementSession : TestChatSession
-    {
-        public CreateRoomRequest? CreatedRequest { get; private set; }
-        public Exception? FailCreate { get; set; }
-
-        public override Task<string> CreateRoomAsync(CreateRoomRequest request, CancellationToken cancellationToken)
-        {
-            if (FailCreate != null)
-                return Task.FromException<string>(FailCreate);
-            CreatedRequest = request;
-            return Task.FromResult("!created:example.org");
-        }
     }
 }

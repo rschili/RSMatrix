@@ -135,10 +135,10 @@ public sealed partial class ChatViewModel
 
     partial void OnRoomPreviewChanged(RoomPreviewViewModel? oldValue, RoomPreviewViewModel? newValue) => oldValue?.Dispose();
 
-    internal void OpenRoomPreview(string target, ChatRoomPreview? initialPreview = null)
+    internal void OpenRoomPreview(string target, DirectoryEntryViewModel? entry = null)
     {
         var preview = OpenDialog(() => RoomPreview, value => RoomPreview = value,
-            close => new RoomPreviewViewModel(this, target, close, initialPreview));
+            close => new RoomPreviewViewModel(this, target, close, entry));
         _ = preview.LoadAsync();
     }
 
@@ -215,32 +215,17 @@ public sealed partial class ChatViewModel
 
     private void OpenCreateDialog(bool isSpace, string? parentSpaceId)
     {
-        string? parentName = null;
-        string? restrictedSpaceId = null;
-        string? restrictedSpaceName = null;
-        if (parentSpaceId != null && _spacesById.TryGetValue(parentSpaceId, out var parent))
+        var parent = parentSpaceId == null ? null : FindSpace(parentSpaceId)?.Space;
+        if (parentSpaceId != null && parent == null)
+            return;
+        var root = parentSpaceId == null ? null : FindSpace(FindRootSpaceId(parentSpaceId))?.Space;
+        OpenDialog(() => CreateRoom, value => CreateRoom = value, close => new CreateRoomViewModel(Client, Lifetime, createdId =>
         {
-            parentName = parent.Name;
             if (!isSpace)
-            {
-                restrictedSpaceId = FindRootSpaceId(parentSpaceId);
-                restrictedSpaceName = _spacesById.TryGetValue(restrictedSpaceId, out var root) ? root.Name : parent.Name;
-            }
-        }
-        OpenDialog(() => CreateRoom, value => CreateRoom = value, close => new CreateRoomViewModel(Session, _lifetimeToken, createdId =>
-        {
-            if (isSpace)
-            {
-                var rootId = parentSpaceId != null ? FindRootSpaceId(parentSpaceId) : createdId;
-                if (_spaces.FirstOrDefault(s => s.Id == rootId) is { } group)
-                    SelectedRoomGroup = group;
-            }
-            else
-            {
                 OpenWhenJoined(createdId);
-            }
-        }, close, isSpace: isSpace, parentSpaceId: parentSpaceId, parentSpaceName: parentName,
-            restrictedSpaceId: restrictedSpaceId, restrictedSpaceName: restrictedSpaceName));
+            else if (_spaces.FirstOrDefault(s => s.Id == (root?.RoomId.Full ?? createdId)) is { } group)
+                SelectedRoomGroup = group;
+        }, close, isSpace, parent, root));
     }
 
     /// <summary>The open dialog for choosing a user's name color, if any.</summary>
