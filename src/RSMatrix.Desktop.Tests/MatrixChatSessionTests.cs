@@ -109,4 +109,71 @@ public class MatrixChatSessionTests
             "/_matrix/client/v1/media/thumbnail/example.org/second",
         ]);
     }
+
+    [Test]
+    public async Task EditThatReplacesTheImage_LoadsTheNewImage()
+    {
+        using var context = new MatrixTestContext();
+        await using var session = new MatrixChatSession(context.Client, NullLogger.Instance, recoveryKeyFile: null);
+        using var loader = new MediaLoader(session);
+        var (original, edited) = await ReceiveAndEditAsync(context, session,
+            """{"msgtype":"m.image","body":"picture.png","url":"mxc://example.org/old"}""",
+            """{"msgtype":"m.image","body":"picture.png","url":"mxc://example.org/new"}""");
+        context.Requests.Clear();
+
+        await loader.LoadImageAsync(original.Content.Blocks.OfType<ImageBlock>().Single().Image);
+        await Assert.That(context.Requests.Select(r => r.Path)).Contains(path => path.Contains("/example.org/old"));
+        context.Requests.Clear();
+        await loader.LoadImageAsync(edited.Content.Blocks.OfType<ImageBlock>().Single().Image);
+        await Assert.That(context.Requests.Select(r => r.Path)).Contains(path => path.Contains("/example.org/new"));
+    }
+
+    [Test]
+    public async Task EditThatReplacesTheVideo_UsesTheNewThumbnailAndFile()
+    {
+        using var context = new MatrixTestContext();
+        await using var session = new MatrixChatSession(context.Client, NullLogger.Instance, recoveryKeyFile: null);
+        using var loader = new MediaLoader(session);
+        var (original, edited) = await ReceiveAndEditAsync(context, session,
+            """{"msgtype":"m.video","body":"clip.mp4","url":"mxc://example.org/old","info":{"thumbnail_url":"mxc://example.org/oldthumb"}}""",
+            """{"msgtype":"m.video","body":"clip.mp4","url":"mxc://example.org/new","info":{"thumbnail_url":"mxc://example.org/newthumb"}}""");
+        // The server answers each download with the path it was asked for.
+        context.Send = (request, _) => Task.FromResult(MatrixTestContext.Json(request.RequestUri!.AbsolutePath));
+        var before = original.Content.Blocks.OfType<VideoBlock>().Single();
+        var after = edited.Content.Blocks.OfType<VideoBlock>().Single();
+        context.Requests.Clear();
+
+        await loader.LoadThumbnailAsync(before.Media);
+        await loader.LoadThumbnailAsync(after.Media);
+        await Assert.That(context.Requests.Select(r => r.Path.Split('?')[0])).IsEquivalentTo([
+            "/_matrix/client/v1/media/thumbnail/example.org/oldthumb",
+            "/_matrix/client/v1/media/thumbnail/example.org/newthumb",
+        ]);
+
+        var oldPath = await loader.DownloadToTempAsync(before.Media, before.FileName, before.MimeType, new Progress<long>(), CancellationToken.None);
+        await Assert.That(loader.TryGetTempFile(after.Media, after.FileName, after.MimeType)).IsNull();
+        var newPath = await loader.DownloadToTempAsync(after.Media, after.FileName, after.MimeType, new Progress<long>(), CancellationToken.None);
+        await Assert.That(await File.ReadAllTextAsync(oldPath)).EndsWith("/example.org/old");
+        await Assert.That(await File.ReadAllTextAsync(newPath)).EndsWith("/example.org/new");
+    }
+
+    private static async Task<(ChatMessage Original, ChatMessage Edited)> ReceiveAndEditAsync(MatrixTestContext context,
+        MatrixChatSession session, string content, string newContent)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var events = session.ReadEventsAsync(timeout.Token);
+        await context.Process(Sync("$one", content));
+        var original = (await events.OfType<MessageReceived>().FirstAsync()).Message;
+        await context.Process(Sync("$edit", $$$"""
+            {"msgtype":"m.text","body":"* edited","m.new_content":{{{newContent}}},"m.relates_to":{"rel_type":"m.replace","event_id":"$one"}}
+            """));
+        var edited = (await events.OfType<MessageUpdated>().FirstAsync()).Message!;
+        return (original, edited);
+
+        static string Sync(string eventId, string content) => $$$"""
+            {"next_batch":"{{{eventId}}}","rooms":{"join":{"!room:example.org":{"timeline":{"events":[
+              {"type":"m.room.message","sender":"@alice:example.org","event_id":"{{{eventId}}}","origin_server_ts":1000,"content":{{{content}}}}
+            ]
+            """ + "}}}}}";
+    }
 }

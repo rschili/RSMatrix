@@ -717,7 +717,6 @@ public sealed record MessagesSkipped(string RoomId) : ChatEvent;
 /// <param name="Message">The message as it is now, or null when the session doesn't hold it.</param>
 public sealed record MessageUpdated(string RoomId, string EventId, ChatMessage? Message) : ChatEvent;
 
-/// <param name="Key">Usually an emoji. A user reacts at most once with the same key.</param>
 /// <summary>The reactions of a message changed.</summary>
 /// <param name="Reactions">All reactions the message has now, or null when the session doesn't hold the message.</param>
 public sealed record ReactionsChanged(string RoomId, string TargetEventId, IReadOnlyList<ChatReaction>? Reactions) : ChatEvent;

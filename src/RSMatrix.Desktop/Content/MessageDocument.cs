@@ -77,11 +77,12 @@ public sealed record MediaReference(string MxcUri, string? Description = null, i
         : this(attachment.MxcUri, attachment.FileName, attachment.Width, attachment.Height)
     {
         Attachment = attachment;
-        CacheKey = eventId;
+        CacheKey = $"{eventId} {attachment.MxcUri}";
     }
 
     public Attachment? Attachment { get; }
 
-    // Two messages can refer to the same URI with different thumbnails or encryption metadata.
+    // Two messages can refer to the same URI with different thumbnails or encryption metadata, and an edit can replace
+    // the file while the event ID stays the same.
     public string CacheKey { get; } = MxcUri;
 }
