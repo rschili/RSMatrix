@@ -16,9 +16,7 @@
       <Setter Property="IsVisible">
         <MultiBinding Converter="{x:Static BoolConverters.And}">
           <Binding Path="$parent[views:TimelineView].((vm:ConversationViewModel)DataContext).Room.IsEncrypted" />
-          <Binding Path="!IsEncrypted" />
-          <Binding Path="IsSent" />
-          <Binding Path="!IsDeleted" />
+          <Binding Path="IsSentInPlaintext" />
         </MultiBinding>
       </Setter>
       <Setter Property="ToolTip.Tip" Value="Not encrypted" />
@@ -48,6 +46,18 @@
   </UserControl.DataTemplates>
 
   <UserControl.Resources>
+    <DataTemplate x:Key="BackupInfo" x:DataType="vm:MessageViewModel">
+      <Border Background="Transparent" Padding="2">
+        <ToolTip.Tip>
+          <StackPanel Spacing="4" MaxWidth="280">
+            <TextBlock FontWeight="SemiBold" Text="Restored from backup" />
+            <TextBlock TextWrapping="Wrap" Text="This device obtained the message key from your backup and cannot independently confirm the sender." />
+          </StackPanel>
+        </ToolTip.Tip>
+        <Path Classes="icon" Width="13" Height="13" Data="{StaticResource InfoIcon}" Stroke="{DynamicResource TextTertiaryBrush}" />
+      </Border>
+    </DataTemplate>
+
     <!-- The message text, or a note with a Show link when a filter hides it -->
     <DataTemplate x:Key="MessageBody" x:DataType="vm:MessageViewModel">
       <StackPanel Spacing="2">
@@ -170,7 +180,7 @@
             <TextBlock Opacity="0" IsHitTestVisible="False" FontFeatures="tnum" Text="{x:Static vm:MessageViewModel.WidestTimeText}" />
             <TextBlock Classes="tertiary" FontFeatures="tnum" Text="{Binding TimeText}" ToolTip.Tip="{Binding FullTimeText}" />
           </Panel>
-          <Grid Grid.Row="1" Grid.Column="1" Width="{DynamicResource ClassicNameWidth}" Margin="0,2,10,0" ColumnDefinitions="*,Auto" ColumnSpacing="4">
+          <Grid Grid.Row="1" Grid.Column="1" Width="{DynamicResource ClassicNameWidth}" Margin="0,2,10,0" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="2">
             <TextBlock FontWeight="SemiBold" TextAlignment="Right" TextTrimming="CharacterEllipsis" VerticalAlignment="Top"
                        controls:NameColor.AvatarUserId="{Binding Sender.UserId}"
                        Text="{Binding Sender.DisplayName}" controls:HoverCard.Content="{Binding Sender}" />
@@ -184,6 +194,8 @@
             <Border Classes="plaintext" Grid.Column="1" VerticalAlignment="Top" Margin="0,1,0,0">
               <Path Classes="icon plaintext" Width="12" Height="12" Data="{StaticResource OpenLockIcon}" />
             </Border>
+            <ContentControl Grid.Column="2" VerticalAlignment="Top" Margin="0,1,0,0" IsVisible="{Binding ShowBackupInfo}"
+                            Content="{Binding}" ContentTemplate="{StaticResource BackupInfo}" />
           </Grid>
           <Border Grid.Column="2" Grid.RowSpan="2" Classes="classicDivider" />
 
@@ -237,6 +249,8 @@
                   <Border Classes="plaintext">
                     <Path Classes="icon plaintext" Width="13" Height="13" Data="{StaticResource OpenLockIcon}" />
                   </Border>
+                  <ContentControl IsVisible="{Binding ShowBackupInfo}" VerticalAlignment="Center"
+                                  Content="{Binding}" ContentTemplate="{StaticResource BackupInfo}" />
                   <TextBlock Classes="caption tertiary" VerticalAlignment="Bottom" Margin="2,0,0,1"
                              Text="{Binding TimeText}" ToolTip.Tip="{Binding FullTimeText}" />
                 </StackPanel>
@@ -315,6 +329,8 @@
                       <Border Classes="plaintext">
                         <Path Classes="icon plaintext" Width="13" Height="13" Data="{StaticResource OpenLockIcon}" />
                       </Border>
+                      <ContentControl IsVisible="{Binding ShowBackupInfo}" VerticalAlignment="Center"
+                                      Content="{Binding}" ContentTemplate="{StaticResource BackupInfo}" />
                       <TextBlock Classes="caption tertiary" VerticalAlignment="Bottom" Margin="2,0,0,1"
                                  Text="{Binding TimeText}" ToolTip.Tip="{Binding FullTimeText}" />
                     </StackPanel>

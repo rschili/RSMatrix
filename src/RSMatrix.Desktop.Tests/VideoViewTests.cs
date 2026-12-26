@@ -70,7 +70,7 @@ public class VideoViewTests
         var roomInfo = new TestRoom("!room:example.org", "Room");
         var video = new VideoBlock(new MediaReference("mxc://example.org/wildcam"), "wildcam.mp4", 13 * 1024 * 1024, 1920, 1080, TimeSpan.FromSeconds(14), "video/mp4");
         var message = new ChatMessage(roomInfo.RoomId, "$video1", session.CurrentUser, DateTimeOffset.Now, ChatMessageKind.Video,
-            "wildcam.mp4", new MessageDocument([video]), IsEncrypted: false);
+            "wildcam.mp4", new MessageDocument([video]));
 
         chat.Receive(roomInfo, message);
 

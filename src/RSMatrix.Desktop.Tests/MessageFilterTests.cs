@@ -148,5 +148,5 @@ public class MessageFilterTests
 
     private static ChatMessage Message(string eventId, string body, ChatUser sender, int days = 0, int minutes = 0)
         => new(Games.RoomId, eventId, sender, Noon.AddDays(days).AddMinutes(minutes), ChatMessageKind.Text, body,
-            PlainTextParser.Parse(body), IsEncrypted: false);
+            PlainTextParser.Parse(body));
 }

@@ -1,6 +1,7 @@
 using RSMatrix.Desktop.Chat;
 using RSMatrix.Desktop.Content;
 using RSMatrix.Desktop.ViewModels;
+using MessageEncryptionSource = RSMatrix.Models.MessageEncryptionSource;
 
 namespace RSMatrix.Desktop.Tests;
 
@@ -159,6 +160,42 @@ public class EditAndDeleteTests
     }
 
     [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task The_Echo_Sets_The_Encryption_Indicator_And_Regroups_The_Local_Message(bool echoFirst)
+    {
+        var session = new SendSession();
+        await using var chat = new ChatViewModel(session, _ => { });
+        var encrypted = Room with { IsEncrypted = true };
+        chat.Receive(encrypted, Text("$previous", Me, "Hello") with
+        {
+            Timestamp = DateTimeOffset.Now, EncryptionSource = MessageEncryptionSource.SenderDevice,
+        });
+        var room = chat.Rooms.Single();
+        room.Draft = "Again";
+        var sending = room.SendCommand.ExecuteAsync(null);
+        var pending = room.Timeline.LastMessage!;
+        await Assert.That(pending.IsSentInPlaintext).IsFalse();
+        await Assert.That(pending.ShowBackupInfo).IsFalse();
+        await Assert.That(pending.IsGroupStart).IsFalse();
+
+        var echo = Text("$sent", Me, "Again") with
+        {
+            TransactionId = pending.TransactionId, EncryptionSource = MessageEncryptionSource.KeyBackup,
+        };
+        if (echoFirst)
+            chat.Receive(encrypted, echo);
+        session.Answers.Dequeue().SetResult("$sent");
+        await sending;
+        if (!echoFirst)
+            chat.Receive(encrypted, echo);
+
+        await Assert.That(room.Timeline.MessageCount).IsEqualTo(2);
+        await Assert.That(pending.ShowBackupInfo).IsTrue();
+        await Assert.That(pending.IsGroupStart).IsTrue();
+    }
+
+    [Test]
     public async Task The_Sync_Echo_Confirms_A_Message_Before_The_Send_Returns()
     {
         var session = new SendSession();
@@ -221,7 +258,7 @@ public class EditAndDeleteTests
     private static MessageViewModel Find(RoomViewModel room, string eventId) => room.Timeline.Messages.Find(eventId)!;
 
     private static ChatMessage Text(string eventId, ChatUser sender, string body)
-        => new(Room.RoomId, eventId, sender, Noon, ChatMessageKind.Text, body, PlainTextParser.Parse(body), IsEncrypted: false);
+        => new(Room.RoomId, eventId, sender, Noon, ChatMessageKind.Text, body, PlainTextParser.Parse(body));
 
     /// <summary>Each sent message waits for an answer from <see cref="Answers"/>.</summary>
     private sealed class SendSession : TestChatSession

@@ -148,17 +148,19 @@ internal sealed partial class EncryptionEngine
         var response = await RequestAsync("Querying own device keys", "/_matrix/client/v3/keys/query", HttpMethod.Post, query, retry: true,
             cancellationToken).ConfigureAwait(false);
         var result = new List<DeviceKeys>();
-        if (!response.TryGetProperty("device_keys", out var users) || users.ValueKind != JsonValueKind.Object ||
-            !users.TryGetProperty(_userId, out var userDevices) || userDevices.ValueKind != JsonValueKind.Object)
+        var userDevices = KeyQuery.GetUserKey(response, "device_keys", _userId);
+        if (userDevices.ValueKind != JsonValueKind.Object)
             return result;
         foreach (var property in userDevices.EnumerateObject())
         {
-            if (property.Name == identity.MasterKey || property.Name == identity.SelfSigningKey || property.Name == identity.UserSigningKey)
+            if (KeyQuery.ReadName(property) is not { } deviceId)
+                continue;
+            if (deviceId == identity.MasterKey || deviceId == identity.SelfSigningKey || deviceId == identity.UserSigningKey)
                 throw new InvalidOperationException(
                     "Refusing to verify: one of the account's device IDs matches a cross-signing key.");
-            if (property.Name == _deviceId)
+            if (deviceId == _deviceId)
                 continue;
-            if (ParseDeviceKeys(property.Value, _userId, property.Name) is not { } device)
+            if (ParseDeviceKeys(property.Value, _userId, deviceId) is not { } device)
                 continue;
             if (_pinnedSigningKeys.TryGetValue(device.Id, out var pinned) && pinned != device.Ed25519)
                 continue;
@@ -189,18 +191,20 @@ internal sealed partial class EncryptionEngine
             cancellationToken).ConfigureAwait(false);
         var identity = CrossSigning.ReadIdentity(response, otherUserId)
             ?? throw new InvalidOperationException("This user hasn't set up encryption.");
-        var masterKeyJson = response.GetProperty("master_keys").GetProperty(otherUserId).Clone();
+        var masterKeyJson = KeyQuery.GetUserKey(response, "master_keys", otherUserId).Clone();
         var devices = new List<DeviceKeys>();
-        if (response.TryGetProperty("device_keys", out var users) && users.ValueKind == JsonValueKind.Object &&
-            users.TryGetProperty(otherUserId, out var userDevices) && userDevices.ValueKind == JsonValueKind.Object)
+        var userDevices = KeyQuery.GetUserKey(response, "device_keys", otherUserId);
+        if (userDevices.ValueKind == JsonValueKind.Object)
         {
             foreach (var property in userDevices.EnumerateObject())
             {
+                if (KeyQuery.ReadName(property) is not { } deviceId)
+                    continue;
                 // Spec security rule: refuse to verify when a device ID collides with a cross-signing key.
-                if (property.Name == identity.MasterKey || property.Name == identity.SelfSigningKey || property.Name == identity.UserSigningKey)
+                if (deviceId == identity.MasterKey || deviceId == identity.SelfSigningKey || deviceId == identity.UserSigningKey)
                     throw new InvalidOperationException(
                         "Refusing to verify this user: one of their device IDs matches a cross-signing key.");
-                if (ParseDeviceKeys(property.Value, otherUserId, property.Name) is not { } device)
+                if (ParseDeviceKeys(property.Value, otherUserId, deviceId) is not { } device)
                     continue;
                 if (_pinnedSigningKeys.TryGetValue(device.Id, out var pinned) && pinned != device.Ed25519)
                     continue;
@@ -627,9 +631,8 @@ internal sealed partial class EncryptionEngine
                 throw new InvalidOperationException("This device no longer holds the account's self-signing key.");
             var query = new JsonObject { ["device_keys"] = new JsonObject { [_userId] = new JsonArray(device.DeviceId) } };
             var response = await RequestAsync("Querying device keys", "/_matrix/client/v3/keys/query", HttpMethod.Post, query, retry: true).ConfigureAwait(false);
-            if (!response.TryGetProperty("device_keys", out var users) || !users.TryGetProperty(_userId, out var devices) ||
-                !devices.TryGetProperty(device.DeviceId, out var published) ||
-                ParseDeviceKeys(published, _userId, device.DeviceId) is not { } keys ||
+            var published = KeyQuery.GetDevice(response, _userId, device.DeviceId);
+            if (ParseDeviceKeys(published, _userId, device.DeviceId) is not { } keys ||
                 keys.Ed25519 != device.Ed25519 || keys.Curve25519 != device.Curve25519)
                 throw new InvalidOperationException($"Device {device.DeviceId} changed its keys during the verification.");
 

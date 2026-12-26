@@ -685,6 +685,55 @@ public class EncryptionEngineTests
     }
 
     [Test]
+    public async Task MalformedUserAndMasterKeyNames_DoNotHideAnotherUsersIdentity()
+    {
+        var key = Ed25519KeyPair.Generate();
+        var master = CrossSigning.CreateKey("@alice:example.org", CrossSigning.Master, key, null);
+        var response = JsonSerializer.Deserialize<JsonElement>($$$"""
+            {"master_keys":{
+              "@alice:example.org":{{{master}}},
+              "@bob:example.org":{"user_id":"@bob:example.org","usage":["master"],"keys":{"\ud800":"AA"}},
+              "@alice:example.or\ud800":{}
+            }}
+            """);
+        await Assert.That(CrossSigning.ReadIdentity(response, "@bob:example.org")).IsNull();
+        await Assert.That(CrossSigning.ReadIdentity(response, "@alice:example.org")?.MasterKey).IsEqualTo(CryptoPrimitives.ToBase64(key.PublicKey));
+    }
+
+    [Test]
+    public async Task MalformedDeviceAndCrossSigningKeys_AreSkippedIndividually_AndSyncContinues()
+    {
+        using var fixture = await EncryptedRoomFixture.StartAsync();
+        var respond = fixture.Context.Send!;
+        fixture.Context.Send = async (request, token) =>
+        {
+            if (!request.RequestUri!.AbsolutePath.EndsWith("/keys/query"))
+                return await respond(request, token);
+            using var response = await respond(request, token);
+            var json = await response.Content.ReadAsStringAsync(token);
+            return MatrixTestContext.Json(json
+                .Replace("\"ALICE\":{", """
+                    "\ud800":{},
+                    "BAD":{"user_id":"@alice:example.org","device_id":"\ud800"},
+                    "ALICE":{
+                    """)
+                .Replace("""["user_signing"]""", """["\ud800"]"""));
+        };
+
+        await fixture.Context.Process("""{"next_batch":"mixed","device_lists":{"changed":["@alice:example.org"]}}""");
+
+        var alice = fixture.Store.Data.TrackedUsers["@alice:example.org"];
+        var device = alice.Devices.Single();
+        await Assert.That(device.DeviceId).IsEqualTo("ALICE");
+        await Assert.That(device.IsCrossSigned).IsTrue();
+        await Assert.That(alice.Identity!.UserSigningKey).IsNull();
+
+        fixture.Context.Send = respond;
+        await fixture.Context.Process("""{"next_batch":"next","device_lists":{"changed":["@alice:example.org"]}}""");
+        await Assert.That(fixture.Store.Data.TrackedUsers["@alice:example.org"].Identity!.UserSigningKey).IsNotNull();
+    }
+
+    [Test]
     public async Task TimeoutWhileQueryingKeys_DoesNotStopTheSync()
     {
         using var fixture = await EncryptedRoomFixture.StartAsync();

@@ -14,7 +14,7 @@ public class RoomEncryptionTests
         var room = context.Room();
         var sender = context.Client.CurrentUser;
         var message = new Message("$original", room, context.Client.GetOrAddUser(sender, room),
-            DateTimeOffset.UtcNow, true, false, null, "$thread",
+            DateTimeOffset.UtcNow, true, MessageEncryptionSource.Unencrypted, null, "$thread",
             new MessageContent(MessageKind.Text, "received", null, []));
 
         Func<Task>[] sends = [

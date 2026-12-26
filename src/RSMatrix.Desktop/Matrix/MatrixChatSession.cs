@@ -1245,7 +1245,7 @@ public sealed class MatrixChatSession : IChatSession
                 thread.CurrentUserParticipated)
             : null;
         var chatMessage = new ChatMessage(message.Room.RoomId.Full, message.Id, sender, message.Timestamp, kind,
-            message.Body, content, message.IsEncrypted, message.ThreadRoot?.Id, message.ReplyTo?.Id,
+            message.Body, content, message.EncryptionSource, message.ThreadRoot?.Id, message.ReplyTo?.Id,
             Reactions: ToChatReactions(message.Reactions), IsEdited: message.EditedAt != null, IsDeleted: message.IsDeleted,
             TransactionId: message.TransactionId,
             MentionsCurrentUser: message.Mentions.Any(user => user.User.UserId.Equals(_client.CurrentUser.UserId)),

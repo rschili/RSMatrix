@@ -20,7 +20,7 @@ public class PinnedMessagesTests
         bool isDeleted = false, string? threadRootId = null, ChatServerNotice? serverNotice = null)
         => new(roomId, eventId, kind == ChatMessageKind.ServerNotice ? Server : Alice, Noon, kind,
             isDeleted ? "" : body, isDeleted ? MessageDocument.Empty : PlainTextParser.Parse(body),
-            IsEncrypted: false, ThreadRootId: threadRootId, IsDeleted: isDeleted, ServerNotice: serverNotice);
+            ThreadRootId: threadRootId, IsDeleted: isDeleted, ServerNotice: serverNotice);
 
     private sealed class PinnedSession : TestChatSession
     {

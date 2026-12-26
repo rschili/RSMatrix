@@ -47,6 +47,9 @@ public class CanonicalJsonTests
     [Test]
     [Arguments("""{"a":1,"a":2,"signatures":{"domain":{"ed25519:1":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}}}""", false)]
     [Arguments("""{"a":1.5,"signatures":{"domain":{"ed25519:1":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}}}""", false)]
+    [Arguments("""{"\ud800":1,"signatures":{"domain":{"ed25519:1":"AA"}}}""", false)]
+    [Arguments("""{"a":"\ud800","signatures":{"domain":{"ed25519:1":"AA"}}}""", false)]
+    [Arguments("""{"signatures":{"domain":{"ed25519:1":"\ud800"}}}""", false)]
     [Arguments("""{"signatures":{"domain":{"ed25519:1":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}}}""", true)]
     public async Task Verify_IsFalse_ForValuesThatArentCanonicalJson_OrKeysOffTheCurve(string input, bool invalidKey)
     {

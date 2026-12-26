@@ -8,6 +8,47 @@ namespace RSMatrix.Crypto;
 /// <param name="UserSigningKey">Only published to the user themselves. Null when missing or its signature does not check out.</param>
 internal sealed record UserIdentity(string MasterKey, string? SelfSigningKey, string? UserSigningKey = null);
 
+/// <summary>Reads /keys/query maps without letting an invalid property name hide the other entries.</summary>
+internal static class KeyQuery
+{
+    public static string? ReadName(JsonProperty property)
+    {
+        try
+        {
+            return property.Name;
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
+    public static JsonElement GetDevice(JsonElement response, string userId, string deviceId)
+        => GetProperty(GetUserKey(response, "device_keys", userId), deviceId);
+
+    public static JsonElement GetUserKey(JsonElement response, string property, string userId)
+        => GetProperty(GetProperty(response, property), userId);
+
+    public static JsonElement GetProperty(JsonElement map, string name)
+    {
+        if (map.ValueKind != JsonValueKind.Object)
+            return default;
+        try
+        {
+            return map.TryGetProperty(name, out var value) ? value : default;
+        }
+        catch (InvalidOperationException)
+        {
+            // TryGetProperty can hit an unpaired surrogate in another entry. Keep its last-match behavior.
+            JsonElement result = default;
+            foreach (var property in map.EnumerateObject())
+                if (ReadName(property) == name)
+                    result = property.Value;
+            return result;
+        }
+    }
+}
+
 /// <summary>The cross-signing key format and the checks for "is this device cross-signed by its owner".</summary>
 internal static class CrossSigning
 {
@@ -56,8 +97,8 @@ internal static class CrossSigning
     /// <summary>Reads a user's identity from a <c>/keys/query</c> response, or null if the user has no valid master key.</summary>
     public static UserIdentity? ReadIdentity(JsonElement queryResponse, string userId)
     {
-        if (!queryResponse.TryGetProperty("master_keys", out var masterKeys) || masterKeys.ValueKind != JsonValueKind.Object ||
-            !masterKeys.TryGetProperty(userId, out var masterKey) || ReadPublicKey(masterKey, userId, Master) is not { } master)
+        var masterKey = KeyQuery.GetUserKey(queryResponse, "master_keys", userId);
+        if (ReadPublicKey(masterKey, userId, Master) is not { } master)
             return null;
 
         return new UserIdentity(master, ReadSignedKey(queryResponse, "self_signing_keys", userId, SelfSigning, master),
@@ -65,9 +106,10 @@ internal static class CrossSigning
     }
 
     private static string? ReadSignedKey(JsonElement queryResponse, string property, string userId, string usage, string master)
-        => queryResponse.TryGetProperty(property, out var keys) && keys.ValueKind == JsonValueKind.Object &&
-           keys.TryGetProperty(userId, out var key) && ReadPublicKey(key, userId, usage) is { } publicKey &&
-           IsSignedBy(key, userId, master) ? publicKey : null;
+    {
+        var key = KeyQuery.GetUserKey(queryResponse, property, userId);
+        return ReadPublicKey(key, userId, usage) is { } publicKey && IsSignedBy(key, userId, master) ? publicKey : null;
+    }
 
     /// <summary>Whether the user's self-signing key signed these device keys.</summary>
     public static bool IsDeviceCrossSigned(JsonElement deviceKeys, string userId, string deviceId, UserIdentity? identity)
@@ -81,9 +123,7 @@ internal static class CrossSigning
     /// <summary>Whether <paramref name="signerUserId"/>'s user-signing key signed <paramref name="targetUserId"/>'s master key.</summary>
     public static bool IsMasterKeySignedBy(JsonElement queryResponse, string targetUserId, string signerUserId, string userSigningPublicKey)
     {
-        if (!queryResponse.TryGetProperty("master_keys", out var masterKeys) || masterKeys.ValueKind != JsonValueKind.Object ||
-            !masterKeys.TryGetProperty(targetUserId, out var masterKey))
-            return false;
+        var masterKey = KeyQuery.GetUserKey(queryResponse, "master_keys", targetUserId);
         return IsSignedBy(masterKey, signerUserId, userSigningPublicKey);
     }
 
@@ -102,24 +142,24 @@ internal static class CrossSigning
     /// <summary>The single Ed25519 key of a cross-signing key object, if it belongs to the user and has the expected usage.</summary>
     private static string? ReadPublicKey(JsonElement value, string userId, string usage)
     {
-        if (value.ValueKind != JsonValueKind.Object ||
-            !value.TryGetProperty("user_id", out var user) || user.ValueKind != JsonValueKind.String || user.GetString() != userId ||
-            !value.TryGetProperty("usage", out var usages) || usages.ValueKind != JsonValueKind.Array ||
-            !usages.EnumerateArray().Any(u => u.ValueKind == JsonValueKind.String && u.GetString() == usage) ||
-            !value.TryGetProperty("keys", out var keys) || keys.ValueKind != JsonValueKind.Object)
-            return null;
-
-        var entries = keys.EnumerateObject().ToList();
-        if (entries.Count != 1 || entries[0].Value.ValueKind != JsonValueKind.String)
-            return null;
-        var publicKey = entries[0].Value.GetString()!;
-        if (entries[0].Name != $"ed25519:{publicKey}")
-            return null;
         try
         {
+            if (value.ValueKind != JsonValueKind.Object ||
+                !value.TryGetProperty("user_id", out var user) || user.ValueKind != JsonValueKind.String || user.GetString() != userId ||
+                !value.TryGetProperty("usage", out var usages) || usages.ValueKind != JsonValueKind.Array ||
+                !usages.EnumerateArray().Any(u => u.ValueKind == JsonValueKind.String && u.GetString() == usage) ||
+                !value.TryGetProperty("keys", out var keys) || keys.ValueKind != JsonValueKind.Object)
+                return null;
+
+            var entries = keys.EnumerateObject().ToList();
+            if (entries.Count != 1 || entries[0].Value.ValueKind != JsonValueKind.String)
+                return null;
+            var publicKey = entries[0].Value.GetString()!;
+            if (entries[0].Name != $"ed25519:{publicKey}")
+                return null;
             return CryptoPrimitives.FromBase64(publicKey).Length == 32 ? publicKey : null;
         }
-        catch (FormatException)
+        catch (Exception ex) when (ex is FormatException or InvalidOperationException)
         {
             return null;
         }

@@ -5,6 +5,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Added
+- SDK: `Message.EncryptionSource` tells whether a message needed a room key from backup. Desktop marks these messages with a grey info icon.
 - SDK: look up a known user with `GetKnownUser`, list pending join requests with `GetJoinRequestsAsync` and check event power levels with `RoomPowerLevels.GetRequiredLevel`.
 - Desktop app: a red open lock marks unencrypted messages in encrypted rooms.
 
@@ -13,6 +14,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - SDK: `RoomChanged` reports changes to the server notice tag and newly discovered memberships when loading the full member list.
 
 ### Fixed
+- SDK: restoring a room key from backup alone no longer counts as confirming the sender.
+- SDK: malformed device keys are skipped without stopping sync.
 - SDK: opening several member lists in parallel now loads the room’s members only once.
 - Desktop app: attachments keep their own thumbnails and download information, even after loading a long history.
 - Desktop app: reactions on the last message now stay in view when you're at the bottom of the chat.

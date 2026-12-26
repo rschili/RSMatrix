@@ -66,25 +66,50 @@ internal sealed record StoredDeviceKeys(string DeviceId, string Curve25519, stri
 internal sealed class InboundGroupSession
 {
     public required string RoomId { get; init; }
-    /// <summary>Null for sessions restored from the server backup, which doesn't store the sender's user ID.</summary>
-    public string? SenderUserId { get; set; }
-    /// <summary>Curve25519 key of the device that shared the session with us over Olm.</summary>
+    /// <summary>Only a direct room key or our own session establishes a sender. Never populated from backup.</summary>
+    public string? SenderUserId { get; init; }
+    /// <summary>The sending device's Curve25519 key. For backup-only sessions this is a claim.</summary>
     public required string SenderKey { get; init; }
     /// <summary>Ed25519 signing key of the sending device, included when backing up the session.</summary>
-    public string? SenderEd25519Key { get; set; }
+    public string? SenderEd25519Key { get; init; }
     /// <summary>The unsigned Megolm export, starting at the earliest index we can decrypt.</summary>
     public required string Export { get; init; }
-    /// <summary>
-    /// Whether the owner had cross-signed the device that shared the session. Sessions stored with null or false are
-    /// not decrypted until the sender's device is cross-signed.
-    /// </summary>
+    /// <summary>Whether the owner cross-signed the device that shared this session directly.</summary>
     public bool? SenderCrossSigned { get; set; }
     /// <summary>The server-side backup version this session has been uploaded to or restored from.</summary>
     public string? BackedUpVersion { get; set; }
 
     [JsonIgnore]
+    public bool IsBackupOnly => SenderUserId == null;
+    // Older stores also set SenderCrossSigned for backup-only sessions, which have no sender ID.
+    [JsonIgnore]
+    public bool HasConfirmedSender => !IsBackupOnly && SenderCrossSigned == true;
+
+    [JsonIgnore]
     public MegolmInboundSession Session => _session ??= MegolmInboundSession.FromExport(Export);
     private MegolmInboundSession? _session;
+
+    /// <summary>Keep the earliest usable key and the sender established by direct delivery, in either order.</summary>
+    public InboundGroupSession Merge(InboundGroupSession incoming)
+    {
+        if (RoomId != incoming.RoomId || SenderKey != incoming.SenderKey ||
+            (!IsBackupOnly && !incoming.IsBackupOnly && SenderUserId != incoming.SenderUserId) ||
+            !Session.IsConnectedTo(incoming.Session))
+            return IsBackupOnly && !incoming.IsBackupOnly ? incoming : this;
+
+        var earlier = Session.FirstKnownIndex < incoming.Session.FirstKnownIndex ? this : incoming;
+        var sender = incoming.IsBackupOnly || (HasConfirmedSender && !incoming.HasConfirmedSender) ? this : incoming;
+        return new InboundGroupSession
+        {
+            RoomId = RoomId,
+            SenderKey = SenderKey,
+            SenderUserId = sender.SenderUserId,
+            SenderEd25519Key = sender.SenderEd25519Key,
+            SenderCrossSigned = sender.IsBackupOnly ? null : HasConfirmedSender || incoming.HasConfirmedSender,
+            Export = earlier.Export,
+            BackedUpVersion = earlier.BackedUpVersion
+        };
+    }
 }
 
 /// <summary>

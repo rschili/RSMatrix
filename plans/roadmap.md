@@ -8,8 +8,6 @@ These are ideas I’d pick up as the need arises. See the [feature table](../REA
 
 | Area | What I’d like to improve |
 | --- | --- |
-| [Backup authenticity](#backup-authenticity) | Distinguish restored messages from those confirmed by the sender's device. |
-| [Malformed device keys](#malformed-device-keys) | Skip invalid device keys without interrupting sync. |
 | [Encryption responsiveness](#encryption-responsiveness) | Keep sync and sends moving when one server or a large backup is slow. |
 | People | Search the user directory when starting a DM or inviting people. Fetch profiles on demand. |
 | Profiles | Set a room-specific name and avatar in Room settings via membership events. Keep the account badge global. Check `m.profile_fields` for optional fields like timezone (`m.tz`). |
@@ -19,20 +17,6 @@ These are ideas I’d pick up as the need arises. See the [feature table](../REA
 | Personalization | Choose an accent color in App settings. Possibly choose notification sounds globally or per room or user. |
 
 ## Design questions
-
-### Backup authenticity
-
-Anyone with the public backup key, including the homeserver, can create backup entries. `KeyBackup.DecryptSession` currently sets `SenderCrossSigned` to `true` and leaves `SenderUserId` empty. Without a sender to check against, `DecryptRoomEvent` accepts the sender named in the event.
-
-Keep restored history readable. Track how we obtained a room key separately from whether the sender's device was cross-signed. Preserve direct confirmation when merging keys in either order. Treat older `encryption.json` entries conservatively where the source is unclear. Backup alone should never qualify a key for upload as `is_verified: true`.
-
-Expose the distinction on `Message` for both history and live updates, including edits. In Desktop, use a subtle indicator when the sender is unconfirmed and keep the red open lock for plaintext in encrypted rooms.
-
-### Malformed device keys
-
-A property name with an unpaired surrogate (`\ud800`) can make `CanonicalJson.Verify` throw `InvalidOperationException`. During a device list refresh, that exception can end sync. Whether homeservers pass such keys on is unclear.
-
-Reject malformed signed JSON and skip the affected device. Test that valid devices in the same `/keys/query` response are still processed and the next sync succeeds.
 
 ### Encryption responsiveness
 

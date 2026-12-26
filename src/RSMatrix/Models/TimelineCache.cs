@@ -6,11 +6,11 @@ internal abstract record TimelineEntry(string EventId);
 /// <summary>A message as the server delivered it, before edits from the timeline are applied.</summary>
 /// <param name="IsDeleted">The server delivered it deleted already.</param>
 /// <param name="BundledEdit">The latest edit the server bundled into the message, checked against it already.</param>
-internal sealed record MessageEntry(string EventId, RoomUser Sender, DateTimeOffset Timestamp, bool IsOwn, bool IsEncrypted,
+internal sealed record MessageEntry(string EventId, RoomUser Sender, DateTimeOffset Timestamp, bool IsOwn, MessageEncryptionSource EncryptionSource,
     string? ReplyToId, string? ThreadRootId, MessageContent Content, bool IsDeleted, MessageEdit? BundledEdit,
     BundledThreadSummary? BundledThread, string? TransactionId = null) : TimelineEntry(EventId);
 
-internal sealed record EditEntry(string EventId, string TargetId, string SenderId, bool IsEncrypted, MessageEdit Edit) : TimelineEntry(EventId);
+internal sealed record EditEntry(string EventId, string TargetId, string SenderId, MessageEdit Edit) : TimelineEntry(EventId);
 
 internal sealed record ReactionEntry(string EventId, string TargetId, string Key, RoomUser User) : TimelineEntry(EventId);
 
@@ -222,7 +222,7 @@ internal sealed class TimelineCache(Room room, bool holdsNewest)
         var related = (IReadOnlyList<TimelineEntry>?)_relatedByTarget.GetValueOrDefault(message.EventId) ?? [];
         if (message.IsDeleted || related.Any(r => r is RedactionEntry))
         {
-            return new Message(message.EventId, room, message.Sender, message.Timestamp, message.IsOwn, message.IsEncrypted, null, null,
+            return new Message(message.EventId, room, message.Sender, message.Timestamp, message.IsOwn, message.EncryptionSource, null, null,
                 MessageContent.Deleted, isDeleted: true, hasAllReactions: holdsNewest, transactionId: message.TransactionId);
         }
 
@@ -235,7 +235,7 @@ internal sealed class TimelineCache(Room room, bool holdsNewest)
         var reactions = related.OfType<ReactionEntry>().Where(r => !IsDeleted(r.EventId) && !room.Client.IsIgnored(r.User.User.UserId))
             .Select(r => new ReactionEvent(r.EventId, r.Key, r.User)).ToList();
 
-        return new Message(message.EventId, room, message.Sender, message.Timestamp, message.IsOwn, message.IsEncrypted,
+        return new Message(message.EventId, room, message.Sender, message.Timestamp, message.IsOwn, message.EncryptionSource,
             message.ReplyToId, message.ThreadRootId, message.Content, currentEdit, reactions, BuildThread(message, related),
             hasAllReactions: holdsNewest, transactionId: message.TransactionId);
     }
@@ -262,7 +262,8 @@ internal sealed class TimelineCache(Room room, bool holdsNewest)
 
     /// <summary>Only the sender can edit a message, and an encrypted message is only edited by an encrypted edit.</summary>
     public static bool IsValidEdit(MessageEntry message, EditEntry edit)
-        => message.Sender.User.UserId.Full == edit.SenderId && (!message.IsEncrypted || edit.IsEncrypted);
+        => message.Sender.User.UserId.Full == edit.SenderId &&
+           (message.EncryptionSource == MessageEncryptionSource.Unencrypted || edit.Edit.EncryptionSource != MessageEncryptionSource.Unencrypted);
 
     private bool IsDeleted(string eventId)
         => _relatedByTarget.TryGetValue(eventId, out var related) && related.Any(r => r is RedactionEntry);

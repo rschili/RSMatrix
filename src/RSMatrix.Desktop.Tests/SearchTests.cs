@@ -234,7 +234,7 @@ public class SearchTests
 
     private static ChatMessage Message(string eventId, string body, string? threadRootId = null)
         => new(Room.RoomId, eventId, Alice, Noon, ChatMessageKind.Text, body, PlainTextParser.Parse(body),
-            IsEncrypted: false, ThreadRootId: threadRootId);
+            ThreadRootId: threadRootId);
 
     private static async Task WaitUntil(Func<bool> condition)
     {

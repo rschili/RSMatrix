@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using RSMatrix.Desktop.Chat;
 using RSMatrix.Desktop.Content;
 using RSMatrix.Desktop.ViewModels;
+using MessageEncryptionSource = RSMatrix.Models.MessageEncryptionSource;
 
 namespace RSMatrix.Desktop.Tests;
 
@@ -17,18 +18,70 @@ public class ChatViewModelTests
         await using var chat = CreateChat();
         var room = Room with { IsEncrypted = true };
         var first = Message("$2", Noon.AddSeconds(1), "Plaintext");
-        chat.Receive(room, Message("$1", Noon, "Encrypted") with { IsEncrypted = true });
+        chat.Receive(room, Message("$1", Noon, "Encrypted") with { EncryptionSource = MessageEncryptionSource.SenderDevice });
         chat.Receive(room, first);
         chat.Receive(room, Message("$3", Noon.AddSeconds(2), "More plaintext"));
-        chat.Receive(room, Message("$4", Noon.AddSeconds(3), "Encrypted again") with { IsEncrypted = true });
+        chat.Receive(room, Message("$4", Noon.AddSeconds(3), "Encrypted again") with { EncryptionSource = MessageEncryptionSource.SenderDevice });
 
         var messages = chat.Rooms.Single().Timeline.Messages;
+        await Assert.That(messages.Find("$1")!.IsSentInPlaintext).IsFalse();
+        await Assert.That(messages.Find("$1")!.ShowBackupInfo).IsFalse();
+        await Assert.That(messages.Find("$2")!.IsSentInPlaintext).IsTrue();
+        await Assert.That(messages.Find("$2")!.ShowBackupInfo).IsFalse();
         await Assert.That(messages.Find("$2")!.IsGroupStart).IsTrue();
         await Assert.That(messages.Find("$3")!.IsGroupStart).IsFalse();
         await Assert.That(messages.Find("$4")!.IsGroupStart).IsTrue();
 
         chat.Apply(new MessageUpdated(room.RoomId, first.EventId, first with { IsDeleted = true }));
+        await Assert.That(messages.Find("$2")!.IsSentInPlaintext).IsFalse();
         await Assert.That(messages.Find("$3")!.IsGroupStart).IsTrue();
+    }
+
+    [Test]
+    public async Task A_Backup_Edit_Separates_The_Message_From_Both_Neighbours_Until_The_Edit_Is_Removed()
+    {
+        await using var chat = CreateChat();
+        var room = Room with { IsEncrypted = true };
+        var original = Message("$2", Noon, "Middle") with { EncryptionSource = MessageEncryptionSource.SenderDevice };
+        chat.Receive(room, original with { EventId = "$1" });
+        chat.Receive(room, original);
+        chat.Receive(room, original with { EventId = "$3" });
+        var messages = chat.Rooms.Single().Timeline.Messages;
+        var middle = messages.Find("$2")!;
+        var next = messages.Find("$3")!;
+        await Assert.That(middle.IsGroupStart).IsFalse();
+
+        var edited = original with { IsEdited = true, EncryptionSource = MessageEncryptionSource.KeyBackup };
+        chat.Apply(new MessageUpdated(room.RoomId, "$2", edited));
+        await Assert.That(middle.ShowBackupInfo).IsTrue();
+        await Assert.That(middle.IsSentInPlaintext).IsFalse();
+        await Assert.That(middle.IsGroupStart).IsTrue();
+        await Assert.That(next.IsGroupStart).IsTrue();
+
+        chat.Apply(new MessageUpdated(room.RoomId, "$2", original));
+        await Assert.That(middle.ShowBackupInfo).IsFalse();
+        await Assert.That(middle.IsGroupStart).IsFalse();
+        await Assert.That(next.IsGroupStart).IsFalse();
+    }
+
+    [Test]
+    [Arguments(MessageEncryptionSource.KeyBackup)]
+    [Arguments(MessageEncryptionSource.Redacted)]
+    public async Task Deleting_A_Backup_Header_Moves_The_Indicator_To_The_Next_Message(MessageEncryptionSource deletedSource)
+    {
+        await using var chat = CreateChat();
+        var room = Room with { IsEncrypted = true };
+        var first = Message("$1", Noon, "Restored") with { EncryptionSource = MessageEncryptionSource.KeyBackup };
+        chat.Receive(room, first);
+        chat.Receive(room, first with { EventId = "$2" });
+        var messages = chat.Rooms.Single().Timeline.Messages;
+        await Assert.That(messages.Find("$2")!.IsGroupStart).IsFalse();
+
+        chat.Apply(new MessageUpdated(room.RoomId, "$1", first with { IsDeleted = true, EncryptionSource = deletedSource }));
+        await Assert.That(messages.Find("$1")!.ShowBackupInfo).IsFalse();
+        await Assert.That(messages.Find("$1")!.IsSentInPlaintext).IsFalse();
+        await Assert.That(messages.Find("$2")!.IsGroupStart).IsTrue();
+        await Assert.That(messages.Find("$2")!.ShowBackupInfo).IsTrue();
     }
 
     [Test]
@@ -401,7 +454,7 @@ public class ChatViewModelTests
         var session = new EncryptionStatusSession();
         var encryptedRoom = Room with { IsEncrypted = true, Members = [Alice] };
         var otherRoom = encryptedRoom with { RoomId = "!other:example.org", Name = "Other" };
-        var message = Message("$m1", Noon, "hello") with { IsEncrypted = true };
+        var message = Message("$m1", Noon, "hello") with { EncryptionSource = MessageEncryptionSource.KeyBackup };
         session.MembersByRoom[encryptedRoom.RoomId] = [new ChatMember(Alice, IsInvited: false)];
 
         await using var chat = new ChatViewModel(session, _ => { }, getNow: () => Noon);
@@ -437,6 +490,7 @@ public class ChatViewModelTests
         await Assert.That(otherVm.HasEncryptionWarning).IsFalse();
         await Assert.That(chat.Members.Single(m => m.User.UserId == Alice.UserId).HasEncryptionNotice).IsFalse();
         await Assert.That(roomVm.Timeline.Messages.Find("$m1")!.ShowSenderEncryptionWarning).IsFalse();
+        await Assert.That(roomVm.Timeline.Messages.Find("$m1")!.ShowBackupInfo).IsTrue();
     }
 
     [Test]
@@ -452,7 +506,7 @@ public class ChatViewModelTests
         chat.IsMemberListOpen = true;
         chat.Join(encryptedRoom);
         chat.SelectedConversation = chat.Rooms.Single();
-        chat.Receive(encryptedRoom, Message("$m1", Noon, "hello") with { IsEncrypted = true });
+        chat.Receive(encryptedRoom, Message("$m1", Noon, "hello") with { EncryptionSource = MessageEncryptionSource.SenderDevice });
 
         await Assert.That(chat.Members.Single().ShowVerifiedShield).IsTrue();
         await Assert.That(chat.Rooms.Single().Timeline.Messages.Find("$m1")!.ShowSenderEncryptionWarning).IsFalse();
@@ -677,7 +731,7 @@ public class ChatViewModelTests
 
     private static ChatMessage Message(string eventId, DateTimeOffset timestamp, string body, string? threadRootId = null)
         => new(Room.RoomId, eventId, Alice, timestamp, ChatMessageKind.Text, body, PlainTextParser.Parse(body),
-            IsEncrypted: false, threadRootId);
+            ThreadRootId: threadRootId);
 
     private static string SidebarTitles(ChatViewModel chat)
         => string.Join(" | ", chat.SidebarEntries.Select(entry => entry switch

@@ -5,6 +5,7 @@ using CommunityToolkit.Mvvm.Input;
 using RSMatrix.Desktop.Chat;
 using RSMatrix.Desktop.Content;
 using RSMatrix.Desktop.Storage;
+using RSMatrix.Models;
 
 namespace RSMatrix.Desktop.ViewModels;
 
@@ -51,7 +52,6 @@ public sealed partial class MessageViewModel : TimelineItemViewModel
         ApplyContent(message);
         if (filters != null)
             ApplyFilter(filters);
-        IsEncrypted = message.IsEncrypted;
         ThreadRootId = message.ThreadRootId;
         ReplyToEventId = message.ReplyToEventId;
         TransactionId = message.TransactionId;
@@ -63,7 +63,7 @@ public sealed partial class MessageViewModel : TimelineItemViewModel
         nameof(IsSenderSevereEncryptionWarning), nameof(SenderEncryptionWarningToolTip))]
     public partial ChatUserEncryption? SenderEncryption { get; set; }
 
-    public bool ShowSenderEncryptionWarning => IsEncrypted && SenderEncryption?.Notice != null;
+    public bool ShowSenderEncryptionWarning => Message.EncryptionSource != MessageEncryptionSource.Unencrypted && SenderEncryption?.Notice != null;
 
     public bool IsSenderSevereEncryptionWarning => SenderEncryption?.Notice?.Kind == ChatUserEncryptionNoticeKind.VerifiedIdentityChanged;
 
@@ -71,7 +71,7 @@ public sealed partial class MessageViewModel : TimelineItemViewModel
 
     /// <summary>Empty while a sent message waits for the server.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsSent))]
+    [NotifyPropertyChangedFor(nameof(IsSent), nameof(IsSentInPlaintext), nameof(ShowBackupInfo))]
     [NotifyCanExecuteChangedFor(nameof(ToggleReactionCommand))]
     public partial string EventId { get; set; }
 
@@ -95,11 +95,13 @@ public sealed partial class MessageViewModel : TimelineItemViewModel
     public partial bool IsEdited { get; private set; }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(PreviewText))]
+    [NotifyPropertyChangedFor(nameof(PreviewText), nameof(IsSentInPlaintext), nameof(ShowBackupInfo))]
     [NotifyCanExecuteChangedFor(nameof(ToggleReactionCommand))]
     public partial bool IsDeleted { get; private set; }
 
-    public bool IsEncrypted { get; }
+    public bool IsSentInPlaintext => IsSent && !IsDeleted && Message.EncryptionSource == MessageEncryptionSource.Unencrypted;
+
+    public bool ShowBackupInfo => IsSent && !IsDeleted && Message.EncryptionSource == MessageEncryptionSource.KeyBackup;
 
     public string? ThreadRootId { get; }
 
@@ -252,7 +254,14 @@ public sealed partial class MessageViewModel : TimelineItemViewModel
     /// <summary>Shows the message's text after an edit or deletion.</summary>
     internal void ApplyContent(ChatMessage message)
     {
+        var previousSource = Message?.EncryptionSource;
         Message = message;
+        if (previousSource != null && previousSource != message.EncryptionSource)
+        {
+            OnPropertyChanged(nameof(IsSentInPlaintext));
+            OnPropertyChanged(nameof(ShowBackupInfo));
+            OnPropertyChanged(nameof(ShowSenderEncryptionWarning));
+        }
         Kind = message.Kind;
         Body = message.Body;
         IsEdited = message.IsEdited && !message.IsDeleted;
@@ -696,15 +705,16 @@ public sealed class RoomTimeline(RoomMessages messages, Func<DateOnly> getToday)
     {
         var shown = Messages.Find(message.EventId);
         var wasDeleted = shown?.IsDeleted;
+        var previousSource = shown?.Message.EncryptionSource;
         if (Messages.ApplyUpdate(message, filters))
         {
             RebuildItems();
             return;
         }
-        if (shown == null || shown.IsDeleted == wasDeleted)
+        if (shown == null || (shown.IsDeleted == wasDeleted && shown.Message.EncryptionSource == previousSource))
             return;
 
-        // A deleted group header can't carry the plaintext warning for the messages that follow.
+        // The group header carries the encryption indicator for the messages that follow.
         var index = Items.IndexOf(shown);
         if (index < 0)
             return;
@@ -842,7 +852,7 @@ public sealed class RoomTimeline(RoomMessages messages, Func<DateOnly> getToday)
            previous.Sender.UserId != message.Sender.UserId ||
            previous.LocalDate != message.LocalDate ||
            message.Timestamp - previous.Timestamp > GroupingWindow ||
-           previous.IsEncrypted != message.IsEncrypted ||
+           previous.Message.EncryptionSource != message.Message.EncryptionSource ||
            previous.IsDeleted && !message.IsDeleted ||
            previous.IsNotice != message.IsNotice ||
            message.IsReply;

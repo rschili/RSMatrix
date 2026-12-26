@@ -101,8 +101,8 @@ public sealed class MatrixClient : IAsyncDisposable
     /// Whether this client can read and send in encrypted rooms. Encryption needs a store directory, and the device takes
     /// part only after <see cref="SetUpEncryptionAsync"/>, <see cref="VerifyWithRecoveryKeyAsync"/>,
     /// <see cref="RequestDeviceVerificationAsync"/> or <see cref="ResetEncryptionAsync"/>: these publish its keys, logging
-    /// in doesn't. Clients that follow the spec only share keys with devices verified with the account's keys, and only show
-    /// encrypted messages from them, so this device works in encrypted rooms once it is <see cref="EncryptionState.Operational"/>.
+    /// in doesn't. Once <see cref="EncryptionState.Operational"/>, this device shares room keys with cross-signed devices.
+    /// See <see cref="Message.EncryptionSource"/> for messages decrypted with a key from backup.
     /// When another client sets up or resets the account's encryption, <see cref="Updates"/> reports <see cref="EncryptionChanged"/>.
     /// </summary>
     public EncryptionState EncryptionState => Encryption?.State ?? EncryptionState.NoStore;
@@ -227,7 +227,8 @@ public sealed class MatrixClient : IAsyncDisposable
     /// <remarks>Only one verification runs at a time. Dispose the returned verification to cancel it.</remarks>
     /// <exception cref="InvalidOperationException">
     /// This device isn't verified or doesn't hold the account's user-signing key, <paramref name="userId"/> is the
-    /// current user, the other user hasn't set up encryption, or another verification is already running.
+    /// current user, the other user hasn't set up encryption, a previously verified identity change still needs
+    /// <see cref="User.AcceptEncryptionChangeAsync"/>, or another verification is already running.
     /// </exception>
     public Task<EmojiVerification> VerifyUserAsync(MatrixId userId, CancellationToken cancellationToken = default)
     {

@@ -223,18 +223,23 @@ public class MessageUpdateTests
         UserId.TryParse("@alice:example.org", out var aliceId);
         var alice = context.Client.GetOrAddUser(context.Client.GetOrAddUser(aliceId!), room);
         var content = new MessageContent(MessageKind.Text, "secret", null, []);
-        var message = new MessageEntry("$m", alice, DateTimeOffset.UnixEpoch, false, IsEncrypted: true, null, null, content,
+        var message = new MessageEntry("$m", alice, DateTimeOffset.UnixEpoch, false, MessageEncryptionSource.SenderDevice, null, null, content,
             IsDeleted: false, BundledEdit: null, BundledThread: null);
         room.Cache.Append(message);
 
         // The server could add an unencrypted edit to an encrypted room.
-        room.Cache.Append(new EditEntry("$forged", "$m", "@alice:example.org", IsEncrypted: false,
-            new MessageEdit("$forged", DateTimeOffset.UnixEpoch.AddSeconds(1), content with { Body = "forged" })));
+        room.Cache.Append(new EditEntry("$forged", "$m", "@alice:example.org",
+            new MessageEdit("$forged", DateTimeOffset.UnixEpoch.AddSeconds(1), content with { Body = "forged" }, MessageEncryptionSource.Unencrypted)));
         await Assert.That(room.Cache.Build(message).Body).IsEqualTo("secret");
 
-        room.Cache.Append(new EditEntry("$edit", "$m", "@alice:example.org", IsEncrypted: true,
-            new MessageEdit("$edit", DateTimeOffset.UnixEpoch.AddSeconds(1), content with { Body = "edited" })));
-        await Assert.That(room.Cache.Build(message).Body).IsEqualTo("edited");
+        room.Cache.Append(new EditEntry("$edit", "$m", "@alice:example.org",
+            new MessageEdit("$edit", DateTimeOffset.UnixEpoch.AddSeconds(1), content with { Body = "edited" }, MessageEncryptionSource.KeyBackup)));
+        var edited = room.Cache.Build(message);
+        await Assert.That(edited.Body).IsEqualTo("edited");
+        await Assert.That(edited.EncryptionSource).IsEqualTo(MessageEncryptionSource.KeyBackup);
+
+        room.Cache.Append(new RedactionEntry("$undo", "$edit", alice));
+        await Assert.That(room.Cache.Build(message).EncryptionSource).IsEqualTo(MessageEncryptionSource.SenderDevice);
     }
 
     [Test]
