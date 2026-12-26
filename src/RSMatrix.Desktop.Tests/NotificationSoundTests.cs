@@ -79,11 +79,11 @@ public class NotificationSoundTests
         var session = new TestChatSession();
         await using var chat = CreateChat(session);
 
-        Receive(chat, AliceChat, "$1", kind: ChatMessageKind.Notice);
+        Receive(chat, AliceChat, "$1", kind: Models.MessageKind.Notice);
         await Assert.That(_sounds).IsEqualTo(0);
 
         session.NotificationSettings = session.NotificationSettings with { BotMessagesNotify = true };
-        Receive(chat, AliceChat, "$2", kind: ChatMessageKind.Notice);
+        Receive(chat, AliceChat, "$2", kind: Models.MessageKind.Notice);
         await Assert.That(_sounds).IsEqualTo(1);
     }
 
@@ -193,7 +193,7 @@ public class NotificationSoundTests
 
     /// <summary>Each message comes a second after the previous one, so the limit of one sound a second stays out of the way.</summary>
     private void Receive(ChatViewModel chat, TestRoom room, string eventId, bool mentionsMe = false, string? threadRootId = null,
-        ChatMessageKind kind = ChatMessageKind.Text, string body = "hi")
+        Models.MessageKind kind = Models.MessageKind.Text, string body = "hi")
     {
         _now += TimeSpan.FromSeconds(1);
         chat.Receive(room, Message(room, eventId, body) with
@@ -205,5 +205,5 @@ public class NotificationSoundTests
     }
 
     private ChatMessage Message(TestRoom room, string eventId, string body = "hi")
-        => new(room.RoomId, eventId, Alice, _now, ChatMessageKind.Text, body, PlainTextParser.Parse(body));
+        => new(room.RoomId, eventId, Alice, _now, Models.MessageKind.Text, body, PlainTextParser.Parse(body));
 }

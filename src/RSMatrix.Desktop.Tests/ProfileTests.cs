@@ -84,13 +84,13 @@ public class ProfileTests
         await Assert.That(settings.InvitesBlocked).IsFalse();
 
         settings.InvitesBlocked = true;
-        await WaitUntil(() => !settings.IsSavingInvitesBlocked);
+        await Wait.UntilAsync(() => !settings.IsSavingInvitesBlocked);
         await Assert.That(session.InvitesBlocked).IsTrue();
         await Assert.That(settings.InvitesBlockedError).IsNull();
 
         session.FailSetInvitesBlocked = true;
         settings.InvitesBlocked = false;
-        await WaitUntil(() => !settings.IsSavingInvitesBlocked);
+        await Wait.UntilAsync(() => !settings.IsSavingInvitesBlocked);
         await Assert.That(settings.InvitesBlocked).IsTrue();
         await Assert.That(settings.InvitesBlockedError).Contains("boom");
 
@@ -135,12 +135,6 @@ public class ProfileTests
             null => new Uri("https://auth.example.org/account/"),
             _ => null,
         };
-    }
-
-    private static async Task WaitUntil(Func<bool> condition)
-    {
-        for (var i = 0; i < 100 && !condition(); i++)
-            await Task.Delay(10);
     }
 
     private sealed class AccountActionsSession : TestChatSession

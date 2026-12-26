@@ -1,8 +1,7 @@
-using System.Text.Json;
 using RSMatrix.Desktop.Chat;
 using RSMatrix.Desktop.Content;
 using RSMatrix.Desktop.ViewModels;
-using RSMatrix.Tests;
+using static RSMatrix.Desktop.Tests.TestChatSession;
 using JoinRule = RSMatrix.Models.JoinRule;
 using RoomRole = RSMatrix.Models.RoomRole;
 using UnreadCount = RSMatrix.Models.UnreadCount;
@@ -224,7 +223,7 @@ public class SpaceAndThreadTests
 
         chat.OpenLeaveSpace("!space:example.org");
         var dialog = chat.LeaveSpace!;
-        await WaitUntilAsync(() => session.CheckedMemberRooms.Count == 2 &&
+        await Wait.UntilAsync(() => session.CheckedMemberRooms.Count == 2 &&
             dialog.Items.Single(i => i.RoomId == "!r1:example.org").IsLastOwner);
         await Assert.That(dialog.Items.Single(i => i.RoomId == "!r1:example.org").IsLastOwner).IsTrue();
         await Assert.That(dialog.Items.Single(i => i.RoomId == "!r2:example.org").IsLastOwner).IsFalse();
@@ -237,24 +236,11 @@ public class SpaceAndThreadTests
     [Test]
     public async Task ThreadsPopup_ListsThreadsWithUnreadBadges_AndOpensAndMarksThreadRead()
     {
-        var now = DateTimeOffset.UtcNow;
-        var root1 = TestChatSession.RoomEvent("$root1", Alice.UserId, "Deploy plan", now);
-        root1["unsigned"] = new Dictionary<string, object?>
-        {
-            ["m.relations"] = new Dictionary<string, object?>
-            {
-                ["m.thread"] = new Dictionary<string, object?>
-                {
-                    ["count"] = 2,
-                    ["current_user_participated"] = true,
-                    ["latest_event"] = TestChatSession.RoomEvent("$r2", Bob.UserId, "Ready!", now, threadRootId: "$root1"),
-                },
-            },
-        };
-        var session = new SpaceThreadSession
-        {
-            ThreadEvents = [root1],
-        };
+        var session = new SpaceThreadSession();
+        var root = TextEvent("$root1", "Deploy plan");
+        var thread = new Models.BundledThread { Count = 2, LatestEvent = TextEvent("$r2", "Ready!", "$root1") };
+        root.Unsigned = new() { Relations = new() { Thread = thread } };
+        session.RespondOnce("/threads", new { chunk = new[] { root } });
         await using var chat = new ChatViewModel(session, _ => { });
         chat.IsWindowActive = true;
         chat.Join(new TestRoom("!room:example.org", "General")
@@ -271,47 +257,37 @@ public class SpaceAndThreadTests
         await Assert.That(room.UnreadThreadCount).IsEqualTo(1);
 
         chat.Threads.ToggleCommand.Execute(null);
-        await WaitUntilAsync(() => chat.Threads.Items.Count == 1);
+        await Wait.UntilAsync(() => !chat.Threads.IsLoading);
         await Assert.That(chat.Threads.IsOpen).IsTrue();
-        await Assert.That(chat.Threads.Items.Count).IsEqualTo(1);
-        var item = chat.Threads.Items[0];
+        var item = chat.Threads.Items.Single();
         await Assert.That(item.UnreadCount).IsEqualTo(2);
         await Assert.That(item.HasMention).IsTrue();
+        await Assert.That(item.LatestReplyText).EndsWith(": Ready!");
         await Assert.That(item.ReplyCountText).IsEqualTo("2 replies");
 
         chat.Threads.OpenThreadCommand.Execute(item);
-        await WaitUntilAsync(() => session.Log.Contains("mark-thread-read !room:example.org $root1"));
+        await Wait.UntilAsync(() => session.Log.Contains("mark-thread-read !room:example.org $root1"));
         await Assert.That(chat.Threads.IsOpen).IsFalse();
         await Assert.That(chat.SelectedConversation).IsTypeOf<ThreadViewModel>();
-        await Assert.That(((ThreadViewModel)chat.SelectedConversation!).RootEventId).IsEqualTo("$root1");
-        await Assert.That(session.Log).Contains("mark-thread-read !room:example.org $root1");
+        var opened = (ThreadViewModel)chat.SelectedConversation!;
+        await Assert.That(opened.Root?.Body).IsEqualTo("Deploy plan");
+        await Assert.That(session.Context.Requests.Where(r => r.Path.Contains("/event/"))).IsEmpty();
     }
 
     [Test]
     public async Task ThreadsPopup_PaginatesAndFiltersParticipatedThreads()
     {
-        var now = DateTimeOffset.UtcNow;
-        var session = new SpaceThreadSession();
-        session.ThreadResponses.Enqueue(MatrixTestContext.Json(JsonSerializer.Serialize(new
-        {
-            chunk = new[] { TestChatSession.RoomEvent("$t1", Alice.UserId, "First thread", now) },
-            next_batch = "page-2",
-        })));
-        session.ThreadResponses.Enqueue(MatrixTestContext.Json(JsonSerializer.Serialize(new
-        {
-            chunk = new[] { TestChatSession.RoomEvent("$t2", Bob.UserId, "Second thread", now) },
-        })));
-        session.ThreadResponses.Enqueue(MatrixTestContext.Json(JsonSerializer.Serialize(new
-        {
-            chunk = new[] { TestChatSession.RoomEvent("$mine", Alice.UserId, "My thread", now) },
-        })));
+        var session = new TestChatSession();
+        session.RespondOnce("/threads", new { chunk = new[] { TextEvent("$t1", "First thread") }, next_batch = "page-2" });
+        session.RespondOnce("/threads", new { chunk = new[] { TextEvent("$t2", "Second thread") } });
+        session.RespondOnce("/threads", new { chunk = new[] { TextEvent("$mine", "My thread") } });
 
         await using var chat = new ChatViewModel(session, _ => { });
         chat.Join(new TestRoom("!room:example.org", "General"));
         chat.SelectedConversation = chat.Rooms.Single();
 
         chat.Threads.ToggleCommand.Execute(null);
-        await WaitUntilAsync(() => !chat.Threads.IsLoading && chat.Threads.Items.Count == 1);
+        await Wait.UntilAsync(() => !chat.Threads.IsLoading && chat.Threads.Items.Count == 1);
         await Assert.That(chat.Threads.HasMore).IsTrue();
 
         await chat.Threads.LoadMoreCommand.ExecuteAsync(null);
@@ -320,7 +296,8 @@ public class SpaceAndThreadTests
         await Assert.That(chat.Threads.HasMore).IsFalse();
 
         chat.Threads.ParticipatedOnly = true;
-        await WaitUntilAsync(() => !chat.Threads.IsLoading && chat.Threads.Items.Select(i => i.RootEventId).SequenceEqual(["$mine"]));
+        await Wait.UntilAsync(() => !chat.Threads.IsLoading);
+        await Assert.That(chat.Threads.Items.Single().RootEventId).IsEqualTo("$mine");
         await Assert.That(session.Context.Requests.Last(r => r.Path.Contains("/threads")).Path).Contains("include=participated");
     }
 
@@ -330,9 +307,9 @@ public class SpaceAndThreadTests
         var session = new SpaceThreadSession();
         await using var chat = new ChatViewModel(session, _ => { });
         var roomInfo = new TestRoom("!room:example.org", "General");
-        var mainMsg = new ChatMessage("!room:example.org", "$main", Bob, DateTimeOffset.UtcNow, ChatMessageKind.Text,
+        var mainMsg = new ChatMessage("!room:example.org", "$main", Bob, DateTimeOffset.UtcNow, Models.MessageKind.Text,
             "Main", PlainTextParser.Parse("Main"));
-        var threadReply = new ChatMessage("!room:example.org", "$reply", Bob, DateTimeOffset.UtcNow, ChatMessageKind.Text,
+        var threadReply = new ChatMessage("!room:example.org", "$reply", Bob, DateTimeOffset.UtcNow, Models.MessageKind.Text,
             "Reply", PlainTextParser.Parse("Reply"), ThreadRootId: "$main");
 
         chat.Join(roomInfo);
@@ -376,8 +353,6 @@ public class SpaceAndThreadTests
         public List<string> Log { get; } = [];
         public List<CreateRoomRequest> CreatedRooms { get; } = [];
         public List<ChatSpaceDirectoryPage> SpacePages { get; } = [];
-        public List<Dictionary<string, object?>> ThreadEvents { get; init; } = [];
-        public Queue<HttpResponseMessage> ThreadResponses { get; } = [];
         public Dictionary<string, IReadOnlyList<ChatMember>> MembersByRoom { get; } = new(StringComparer.Ordinal);
 
         public override Task<string> CreateRoomAsync(CreateRoomRequest request, CancellationToken cancellationToken)
@@ -423,28 +398,10 @@ public class SpaceAndThreadTests
             return page with { HasMore = hasMore, NextPage = hasMore ? _ => Task.FromResult(SpacePageAt(index + 1)) : null };
         }
 
-        internal override Task<HttpResponseMessage> DefaultSendAsync(HttpRequestMessage request, CancellationToken token)
-        {
-            if (request.Method == HttpMethod.Get && request.RequestUri!.AbsolutePath.EndsWith("/threads", StringComparison.Ordinal))
-            {
-                return Task.FromResult(ThreadResponses.Count > 0
-                    ? ThreadResponses.Dequeue()
-                    : MatrixTestContext.Json(JsonSerializer.Serialize(new { chunk = ThreadEvents })));
-            }
-            return base.DefaultSendAsync(request, token);
-        }
-
         public override Task MarkThreadAsReadAsync(string roomId, string threadRootId, CancellationToken cancellationToken)
         {
             Log.Add($"mark-thread-read {roomId} {threadRootId}");
             return Task.CompletedTask;
         }
-    }
-
-    private static async Task WaitUntilAsync(Func<bool> condition)
-    {
-        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(5);
-        while (!condition() && DateTime.UtcNow < deadline)
-            await Task.Delay(10);
     }
 }

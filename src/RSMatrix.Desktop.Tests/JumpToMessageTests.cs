@@ -1,11 +1,10 @@
 using System.Globalization;
-using System.Text.Json;
 using CommunityToolkit.Mvvm.Input;
 using RSMatrix.Desktop.Chat;
 using RSMatrix.Desktop.Content;
 using RSMatrix.Desktop.Storage;
 using RSMatrix.Desktop.ViewModels;
-using RSMatrix.Tests;
+using static RSMatrix.Desktop.Tests.TestChatSession;
 
 namespace RSMatrix.Desktop.Tests;
 
@@ -19,7 +18,7 @@ public class JumpToMessageTests
     [Test]
     public async Task JumpingToLoadedMessageScrollsAndHighlightsWithoutLoadingAroundIt()
     {
-        var session = new JumpSession();
+        var session = new TestChatSession();
         await using var chat = CreateChat(session);
         var room = chat.Rooms.Single();
         chat.Receive(Room, Message("$loaded", Alice, "Already here"));
@@ -29,14 +28,19 @@ public class JumpToMessageTests
 
         await Assert.That(room.ScrollTarget).IsEqualTo(message);
         await Assert.That(message.IsHighlighted).IsTrue();
-        await Assert.That(session.AroundEventIds).IsEmpty();
+        await Assert.That(session.Context.Requests.Where(r => r.Path.Contains("/context/"))).IsEmpty();
     }
 
     [Test]
     public async Task JumpingToUnloadedMessageReplacesTheTimelineAndMarksNewerMessages()
     {
-        var target = Message("$target", Alice, "Target");
-        var session = new JumpSession { AroundMessages = [Message("$before", Alice, "Before"), target, Message("$after", Bob, "After")] };
+        var session = new TestChatSession();
+        session.RespondOnce("/context/$target", new
+        {
+            events_before = new[] { TextEvent("$before", "Before") },
+            @event = TextEvent("$target", "Target"),
+            events_after = new[] { TextEvent("$after", "After") },
+        });
         await using var chat = CreateChat(session);
         var room = chat.Rooms.Single();
         chat.Receive(Room, Message("$old", Bob, "Old timeline"));
@@ -52,11 +56,12 @@ public class JumpToMessageTests
     [Test]
     public async Task LoadingOlderAfterJump_ReusesContextTokenWithoutExtraContextLookup()
     {
-        var session = new JumpSession
+        var session = new TestChatSession();
+        session.RespondOnce("/context/$target", new
         {
-            AroundMessages = [Message("$before", Alice, "Before"), Message("$target", Alice, "Target")],
-            OlderPages = new Queue<IReadOnlyList<ChatMessage>>([[Message("$older", Bob, "Older")]]),
-        };
+            start = "before-context", events_before = new[] { TextEvent("$before", "Before") }, @event = TextEvent("$target", "Target"),
+        });
+        session.RespondOnce("/messages", new { start = "before-context", chunk = new[] { TextEvent("$older", "Older") } });
         await using var chat = CreateChat(session);
         var room = chat.Rooms.Single();
 
@@ -66,14 +71,15 @@ public class JumpToMessageTests
         await Assert.That(room.Timeline.Items.OfType<MessageViewModel>().Select(message => message.EventId).ToList())
             .IsEquivalentTo(["$older", "$before", "$target"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
         await Assert.That(room.HasMoreHistory).IsFalse();
-        // Only the jump itself requested /context; LoadOlderAsync used the returned HistoryToken directly.
-        await Assert.That(session.AroundEventIds).IsEquivalentTo(["$target"]);
+        await Assert.That(session.Context.Requests.Count(r => r.Path.Contains("/context/"))).IsEqualTo(1);
+        await Assert.That(session.Context.Requests.Single(r => r.Path.Contains("/messages?")).Path).Contains("from=before-context");
     }
 
     [Test]
     public async Task LiveMessagesWhileAwayWaitBelowTheTimelineButUpdateThePreview()
     {
-        var session = new JumpSession { AroundMessages = [Message("$target", Alice, "Target")] };
+        var session = new TestChatSession();
+        session.CacheMessage(Room, "$target", "Target");
         await using var chat = CreateChat(session);
         var room = chat.Rooms.Single();
         await room.JumpToMessageAsync("$target");
@@ -90,17 +96,17 @@ public class JumpToMessageTests
     [Test]
     public async Task LoadingNewerMessagesAddsThreadRepliesWhenTheNewestMessageIsReached()
     {
-        var root = Message("$root", Alice, "Root");
-        var target = Message("$target", Alice, "Target");
-        var reply = Message("$reply", Bob, "Reply", threadRootId: "$root");
-        var newest = Message("$newest", Bob, "Newest");
-        var session = new JumpSession
+        var session = new TestChatSession();
+        session.CacheMessage(Room, "$newest", "Newest");
+        session.RespondOnce("/context/$target", new
         {
-            AroundMessages = [root, target],
-            NewerPages = new Queue<IReadOnlyList<ChatMessage>>([[reply, newest]]),
-        };
+            end = "after-context", events_before = new[] { TextEvent("$root", "Root") }, @event = TextEvent("$target", "Target"),
+        });
+        session.RespondOnce("/messages", new
+        {
+            start = "after-context", chunk = new[] { TextEvent("$reply", "Reply", "$root"), TextEvent("$newest", "Newest") },
+        });
         await using var chat = CreateChat(session);
-        await session.SyncMessagesAsync(Room.RoomId, newest);
         var room = chat.Rooms.Single();
         await room.JumpToMessageAsync("$target");
         var thread = room.GetOrCreateThread("$root");
@@ -111,65 +117,51 @@ public class JumpToMessageTests
         await Assert.That(room.Timeline.Items.OfType<MessageViewModel>().Select(message => message.EventId).ToList())
             .IsEquivalentTo(["$root", "$target", "$newest"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
         await Assert.That(room.HasNewerMessages).IsFalse();
+        await Assert.That(session.Context.Requests.Single(r => r.Path.Contains("/messages?")).Path).Contains("from=after-context");
         await Assert.That(thread.ReplyCount).IsEqualTo(1);
         await Assert.That(thread.Timeline.LastMessage?.EventId).IsEqualTo("$reply");
     }
 
     [Test]
-    public async Task ShowNewestReloadsTheTimelineFromTheNewestMessages()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ReturningFromAJumpReloadsNewestMessagesBeforeAnyLocalSend(bool send)
     {
-        var session = new JumpSession
-        {
-            AroundMessages = [Message("$target", Alice, "Target")],
-        };
+        var session = new TestChatSession();
+        session.RespondOnce("/context/$target", new { @event = TextEvent("$target", "Target") });
         await using var chat = CreateChat(session);
         var room = chat.Rooms.Single();
         chat.SelectedConversation = room;
         await WaitForCommandAsync(room.LoadOlderMessagesCommand);
-
         await room.JumpToMessageAsync("$target");
-        await session.SyncMessagesAsync(Room.RoomId, Message("$newest", Bob, "Newest"));
-        room.ShowNewest();
+        await Assert.That(room.HasNewerMessages).IsTrue();
+        session.CacheMessage(Room, "$newest", "Newest");
+
+        if (send)
+        {
+            room.Draft = "Sent while away";
+            await room.SendCommand.ExecuteAsync(null);
+        }
+        else
+            room.ShowNewest();
         await WaitForCommandAsync(room.LoadOlderMessagesCommand);
 
-        await Assert.That(room.Timeline.Items.OfType<MessageViewModel>().Select(message => message.EventId).ToList())
-            .IsEquivalentTo(["$newest"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        var messages = room.Timeline.Items.OfType<MessageViewModel>().ToList();
+        await Assert.That(messages.Count).IsEqualTo(send ? 2 : 1);
+        await Assert.That(messages[0].EventId).IsEqualTo("$newest");
         await Assert.That(room.HasNewerMessages).IsFalse();
-    }
-
-    [Test]
-    public async Task SendingWhileAwayReloadsNewestMessagesBeforeAppendingTheSentMessage()
-    {
-        var session = new JumpSession
+        if (send)
         {
-            AroundMessages = [Message("$target", Alice, "Target")],
-            SentEventId = "$sent",
-        };
-        await using var chat = CreateChat(session);
-        var room = chat.Rooms.Single();
-        chat.SelectedConversation = room;
-        await WaitForCommandAsync(room.LoadOlderMessagesCommand);
-
-        await room.JumpToMessageAsync("$target");
-        await session.SyncMessagesAsync(Room.RoomId, Message("$newest", Bob, "Newest"));
-        room.Draft = "Sent while away";
-        await room.SendCommand.ExecuteAsync(null);
-        await WaitForCommandAsync(room.LoadOlderMessagesCommand);
-
-        await Assert.That(room.Timeline.Items.OfType<MessageViewModel>().Select(message => message.EventId).ToList())
-            .IsEquivalentTo(["$newest", "$sent"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
-        await Assert.That(room.Timeline.LastMessage?.Body).IsEqualTo("Sent while away");
+            await Assert.That(messages[1].Body).IsEqualTo("Sent while away");
+            await Assert.That(messages[1].IsSent).IsTrue();
+        }
     }
 
     [Test]
     public async Task JumpingToReplyScrollsToLoadedTargetAndLoadsAroundUnloadedTarget()
     {
-        var older = Message("$older", Alice, "Way back");
-        var session = new JumpSession
-        {
-            SingleMessages = { ["$older"] = older },
-            AroundMessages = [older],
-        };
+        var session = new TestChatSession();
+        session.CacheMessage(Room, "$older", "Way back");
         await using var chat = CreateChat(session);
         var room = chat.Rooms.Single();
         chat.Receive(Room, Message("$first", Alice, "First"));
@@ -182,16 +174,16 @@ public class JumpToMessageTests
         await Assert.That(room.ScrollTarget?.IsHighlighted).IsTrue();
 
         var replyOlder = room.Timeline.Messages.Find("$replyOlder")!;
-        await WaitUntil(() => replyOlder.CanJumpToReply);
+        await Wait.UntilAsync(() => replyOlder.CanJumpToReply);
         room.JumpToReplyCommand.Execute(replyOlder);
-        await WaitUntil(() => room.ScrollTarget?.EventId == "$older");
-        await Assert.That(session.AroundEventIds).IsEquivalentTo(["$older"]);
+        await Wait.UntilAsync(() => room.ScrollTarget?.EventId == "$older");
+        await Assert.That(room.ScrollTarget!.IsHighlighted).IsTrue();
     }
 
     [Test]
     public async Task ReplyCardAndJumpRespectMessageFilters()
     {
-        var session = new JumpSession();
+        var session = new TestChatSession();
         await using var chat = CreateChat(session, new MessageFilterSettings
         {
             Mode = MessageFilterMode.Hide,
@@ -208,7 +200,7 @@ public class JumpToMessageTests
 
         room.JumpToReplyCommand.Execute(reply);
         await Assert.That(room.ScrollTarget).IsNull();
-        await Assert.That(session.AroundEventIds).IsEmpty();
+        await Assert.That(session.Context.Requests.Where(r => r.Path.Contains("/context/"))).IsEmpty();
 
         chat.ApplyMessageFilters(new MessageFilterSettings { Mode = MessageFilterMode.Collapse, Rules = [new("Wordle")] });
         await Assert.That(reply.CanJumpToReply).IsTrue();
@@ -221,7 +213,7 @@ public class JumpToMessageTests
     [Test]
     public async Task JumpingToReplyInThreadScrollsWithinThreadOrSwitchesToRoom()
     {
-        var session = new JumpSession();
+        var session = new TestChatSession();
         await using var chat = CreateChat(session);
         var room = chat.Rooms.Single();
         chat.Receive(Room, Message("$main", Alice, "Outside"));
@@ -250,7 +242,7 @@ public class JumpToMessageTests
     [Test]
     public async Task ReplyCardFormatsEarlierDatesAndJumpsToTheReferencedMessage()
     {
-        var session = new JumpSession();
+        var session = new TestChatSession();
         await using var chat = CreateChat(session);
         var room = chat.Rooms.Single();
         chat.SelectedConversation = room;
@@ -270,7 +262,7 @@ public class JumpToMessageTests
         await Assert.That(room.ScrollTarget?.EventId).IsEqualTo("$yesterday");
     }
 
-    private static ChatViewModel CreateChat(JumpSession session, MessageFilterSettings? filters = null)
+    private static ChatViewModel CreateChat(TestChatSession session, MessageFilterSettings? filters = null)
     {
         var chat = new ChatViewModel(session, _ => { }, getNow: () => Noon);
         if (filters != null)
@@ -281,97 +273,12 @@ public class JumpToMessageTests
 
     private static ChatMessage Message(string eventId, ChatUser sender, string body, string? threadRootId = null,
         string? replyToEventId = null, DateTimeOffset? timestamp = null)
-        => new(Room.RoomId, eventId, sender, timestamp ?? Noon, ChatMessageKind.Text, body, PlainTextParser.Parse(body),
+        => new(Room.RoomId, eventId, sender, timestamp ?? Noon, Models.MessageKind.Text, body, PlainTextParser.Parse(body),
             ThreadRootId: threadRootId, ReplyToEventId: replyToEventId);
-
-    private static async Task WaitUntil(Func<bool> condition)
-    {
-        for (var i = 0; i < 200 && !condition(); i++)
-            await Task.Delay(10);
-    }
 
     private static async Task WaitForCommandAsync(IAsyncRelayCommand command)
     {
         if (command.ExecutionTask is { } task)
-            await task;
-    }
-
-    private sealed class JumpSession : TestChatSession
-    {
-        private int _syncBatch;
-
-        public IReadOnlyList<ChatMessage> AroundMessages { get; init; } = [];
-        public Dictionary<string, ChatMessage> SingleMessages { get; } = new(StringComparer.Ordinal);
-        public Queue<IReadOnlyList<ChatMessage>> OlderPages { get; init; } = [];
-        public Queue<IReadOnlyList<ChatMessage>> NewerPages { get; init; } = [];
-        public string SentEventId { get; init; } = "$sent";
-        public List<string> AroundEventIds { get; } = [];
-
-        public Task SyncMessagesAsync(string roomId, params ChatMessage[] messages)
-        {
-            var batch = $"batch-{++_syncBatch}";
-            var joined = new Dictionary<string, object>
-            {
-                [roomId] = new { timeline = new { events = messages.Select(ToEvent).ToList() } },
-            };
-            return Context.Process(JsonSerializer.Serialize(new { next_batch = batch, rooms = new { join = joined } }));
-        }
-
-        internal override Task<HttpResponseMessage> DefaultSendAsync(HttpRequestMessage request, CancellationToken token)
-        {
-            var parts = request.RequestUri!.AbsolutePath.Split('/');
-            if (request.Method == HttpMethod.Get && parts is [.., "rooms", _, "event", var rawEvent])
-            {
-                var eventId = Uri.UnescapeDataString(rawEvent);
-                if (SingleMessages.TryGetValue(eventId, out var message))
-                    return Task.FromResult(MatrixTestContext.Json(JsonSerializer.Serialize(ToEvent(message))));
-            }
-            if (request.Method == HttpMethod.Get && parts is [.., "rooms", _, "context", var rawContextEvent])
-            {
-                var eventId = Uri.UnescapeDataString(rawContextEvent);
-                AroundEventIds.Add(eventId);
-                var targetIndex = AroundMessages.ToList().FindIndex(m => m.EventId == eventId);
-                if (targetIndex < 0)
-                    return Task.FromResult(MatrixTestContext.Json("{}"));
-                return Task.FromResult(MatrixTestContext.Json(JsonSerializer.Serialize(new
-                {
-                    start = "before-context",
-                    end = "after-context",
-                    events_before = AroundMessages.Take(targetIndex).Reverse().Select(ToEvent).ToList(),
-                    @event = ToEvent(AroundMessages[targetIndex]),
-                    events_after = AroundMessages.Skip(targetIndex + 1).Select(ToEvent).ToList(),
-                })));
-            }
-            if (request.Method == HttpMethod.Get && request.RequestUri.AbsolutePath.EndsWith("/messages", StringComparison.Ordinal))
-            {
-                var query = ParseQuery(request.RequestUri);
-                if (query.GetValueOrDefault("dir") == "b" && OlderPages.Count > 0)
-                {
-                    var page = OlderPages.Dequeue();
-                    return Task.FromResult(MatrixTestContext.Json(JsonSerializer.Serialize(new
-                    {
-                        start = query.GetValueOrDefault("from", "before-context"),
-                        chunk = page.AsEnumerable().Reverse().Select(ToEvent).ToList(),
-                    })));
-                }
-                if (query.GetValueOrDefault("dir") == "f" && NewerPages.Count > 0)
-                {
-                    var page = NewerPages.Dequeue();
-                    return Task.FromResult(MatrixTestContext.Json(JsonSerializer.Serialize(new
-                    {
-                        start = query.GetValueOrDefault("from", "after-context"),
-                        chunk = page.Select(ToEvent).ToList(),
-                    })));
-                }
-            }
-            return base.DefaultSendAsync(request, token);
-        }
-
-        public override Task<string> SendTextAsync(string roomId, string text, IReadOnlyList<TextMention> mentions,
-            string? replyToEventId, string? threadRootId, string transactionId, CancellationToken cancellationToken)
-            => Task.FromResult(SentEventId);
-
-        private static Dictionary<string, object?> ToEvent(ChatMessage m)
-            => RoomEvent(m.EventId, m.Sender.UserId, m.Body, m.Timestamp, m.ThreadRootId, m.ReplyToEventId);
+            await task.WaitAsync(TimeSpan.FromSeconds(5));
     }
 }

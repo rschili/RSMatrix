@@ -543,22 +543,6 @@ public sealed record ChatSpaceInfo(Room Space, IReadOnlyList<string> RoomIds, IR
     public RoomPermissions Permissions => Space.Permissions;
 }
 
-public sealed record ChatThreadSummary(int ReplyCount, ChatMessage? LatestReply, bool CurrentUserParticipated);
-
-public enum ChatMessageKind
-{
-    Text,
-    Notice,
-    ServerNotice,
-    Emote,
-    Image,
-    Video,
-    Sticker,
-}
-
-/// <summary>Details of an official notice from the homeserver (<see cref="ChatMessageKind.ServerNotice"/>).</summary>
-public sealed record ChatServerNotice(string? Type, string? LimitType, string? AdminContact);
-
 /// <param name="Body">Plain text, used for previews and copying.</param>
 /// <param name="ThreadRootId">Event ID of the thread's first message when this is a reply in a thread.</param>
 /// <param name="ReplyToEventId">The message this one replies to.</param>
@@ -567,13 +551,12 @@ public sealed record ChatServerNotice(string? Type, string? LimitType, string? A
 /// <param name="IsDeleted">The sender or a moderator deleted the message; its text and content are empty.</param>
 /// <param name="TransactionId">The ID this client sent the message with; null for messages from elsewhere.</param>
 /// <param name="MentionsCurrentUser">The sender mentioned the current user.</param>
-/// <param name="ServerNotice">Details when <see cref="Kind"/> is <see cref="ChatMessageKind.ServerNotice"/>.</param>
 public sealed record ChatMessage(
     string RoomId,
     string EventId,
     ChatUser Sender,
     DateTimeOffset Timestamp,
-    ChatMessageKind Kind,
+    MessageKind Kind,
     string Body,
     MessageDocument Content,
     MessageEncryptionSource EncryptionSource = MessageEncryptionSource.Unencrypted,
@@ -583,66 +566,16 @@ public sealed record ChatMessage(
     bool IsEdited = false,
     bool IsDeleted = false,
     string? TransactionId = null,
-    bool MentionsCurrentUser = false,
-    ChatServerNotice? ServerNotice = null,
-    ChatThreadSummary? Thread = null)
+    bool MentionsCurrentUser = false)
 {
     public static ChatMessage From(Message message, string currentUserId)
     {
-        var sender = ChatUser.From(message.Sender);
-        var kind = message.Kind switch
-        {
-            MessageKind.Notice => ChatMessageKind.Notice,
-            MessageKind.ServerNotice => ChatMessageKind.ServerNotice,
-            MessageKind.Emote => ChatMessageKind.Emote,
-            MessageKind.Sticker => ChatMessageKind.Sticker,
-            _ => ChatMessageKind.Text,
-        };
-        var content = message.Html is { } html ? MatrixHtmlParser.Parse(html) : PlainTextParser.Parse(message.Body);
-        var serverNotice = message.ServerNotice is { } notice
-            ? new ChatServerNotice(notice.Type, notice.LimitType, notice.AdminContact)
-            : null;
-        var threadSummary = message.Thread is { } thread
-            ? new ChatThreadSummary(thread.ReplyCount, thread.LatestReply is { } latest ? From(latest, currentUserId) : null,
-                thread.CurrentUserParticipated)
-            : null;
-        var chatMessage = new ChatMessage(message.Room.RoomId.Full, message.Id, sender, message.Timestamp, kind,
-            message.Body, content, message.EncryptionSource, message.ThreadRoot?.Id, message.ReplyTo?.Id,
+        return new ChatMessage(message.Room.RoomId.Full, message.Id, ChatUser.From(message.Sender), message.Timestamp,
+            MessageDocument.DisplayKind(message), MessageDocument.DisplayBody(message), MessageDocument.From(message),
+            message.EncryptionSource, message.ThreadRoot?.Id, message.ReplyTo?.Id,
             Reactions: message.Reactions.Select(ChatReaction.From).ToList(), IsEdited: message.EditedAt != null,
             IsDeleted: message.IsDeleted, TransactionId: message.TransactionId,
-            MentionsCurrentUser: message.Mentions.Any(user => user.User.UserId.Full == currentUserId),
-            ServerNotice: serverNotice, Thread: threadSummary);
-        if (message.Attachment is not { } attachment)
-            return chatMessage;
-        var media = new MediaReference(attachment, message.Id);
-        if (message.Kind == MessageKind.Sticker)
-        {
-            var sticker = new ImageBlock(media with { Description = message.Body }, IsSticker: true);
-            return chatMessage with { Kind = ChatMessageKind.Sticker, Content = new MessageDocument([sticker]) };
-        }
-        var caption = chatMessage.Content.Blocks;
-        if (message.Kind == MessageKind.Image)
-        {
-            var picture = new ImageBlock(media);
-            return chatMessage with { Kind = ChatMessageKind.Image, Content = new MessageDocument([picture, .. caption]) };
-        }
-        if (message.Kind == MessageKind.Video)
-        {
-            var video = new VideoBlock(media, attachment.FileName, attachment.Size, attachment.Width, attachment.Height,
-                attachment.Duration, attachment.MimeType);
-            return chatMessage with
-            {
-                Kind = ChatMessageKind.Video,
-                Body = message.Body.Length > 0 ? message.Body : attachment.FileName,
-                Content = new MessageDocument([video, .. caption]),
-            };
-        }
-        // Files and audio. The file name stands in for a missing caption in previews.
-        return chatMessage with
-        {
-            Body = message.Body.Length > 0 ? message.Body : attachment.FileName,
-            Content = new MessageDocument([new FileBlock(media, attachment.FileName, attachment.Size), .. caption]),
-        };
+            MentionsCurrentUser: message.Mentions.Any(user => user.User.UserId.Full == currentUserId));
     }
 }
 

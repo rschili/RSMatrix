@@ -25,7 +25,7 @@ public class HistoryVisibilityTests
 
         session.Context.Send = session.EchoStateAsync;
         settings.IsInvitedHistory = true;
-        await WaitUntil(() => !settings.IsSavingHistoryVisibility);
+        await Wait.UntilAsync(() => !settings.IsSavingHistoryVisibility);
 
         await Assert.That(settings.Room.Model.HistoryVisibility).IsEqualTo(HistoryVisibility.Invited);
         await Assert.That((settings.IsInvitedHistory, settings.IsSharedHistory)).IsEqualTo((true, false));
@@ -41,7 +41,7 @@ public class HistoryVisibilityTests
 
         session.Context.Send = (_, _) => throw new InvalidOperationException("Not allowed");
         settings.IsWorldReadableHistory = true;
-        await WaitUntil(() => !settings.IsSavingHistoryVisibility);
+        await Wait.UntilAsync(() => !settings.IsSavingHistoryVisibility);
 
         await Assert.That(settings.HistoryVisibilityError).IsEqualTo("Saving failed: Not allowed");
         await Assert.That((settings.IsJoinedHistory, settings.IsWorldReadableHistory)).IsEqualTo((true, false));
@@ -66,11 +66,5 @@ public class HistoryVisibilityTests
         var settings = OpenSettings(chat, General with { RestrictedEvents = ["m.room.history_visibility"] });
 
         await Assert.That(settings.CanChangeHistoryVisibility).IsFalse();
-    }
-
-    private static async Task WaitUntil(Func<bool> condition)
-    {
-        for (var i = 0; i < 100 && !condition(); i++)
-            await Task.Delay(20);
     }
 }

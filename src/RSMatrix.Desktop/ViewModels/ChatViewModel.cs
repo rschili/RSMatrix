@@ -277,7 +277,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             return false;
         if (IsUserMuted(message.Sender.UserId))
             return false;
-        if (message.Kind == ChatMessageKind.Notice && !settings.BotMessagesNotify)
+        if (message.Kind == Models.MessageKind.Notice && !settings.BotMessagesNotify)
             return false;
         if (!message.IsDeleted && MessageFilters.Matches(message.Body, message.Sender.UserId))
             return false;

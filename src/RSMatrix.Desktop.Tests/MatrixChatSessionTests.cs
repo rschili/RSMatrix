@@ -193,7 +193,7 @@ public class MatrixChatSessionTests
         var room = chat.Rooms.Single();
         chat.SelectedConversation = room;
         room.Timeline.Append(room.CreateMessageViewModel(new ChatMessage(room.RoomId, "", session.CurrentUser,
-            DateTimeOffset.FromUnixTimeMilliseconds(2500), ChatMessageKind.Text, "Pending", PlainTextParser.Parse("Pending"))));
+            DateTimeOffset.FromUnixTimeMilliseconds(2500), MessageKind.Text, "Pending", PlainTextParser.Parse("Pending"))));
 
         await context.Process("""
             {"next_batch":"s2","rooms":{"join":{"!room:example.org":{"timeline":{"limited":true,"prev_batch":"gap-prev","events":[

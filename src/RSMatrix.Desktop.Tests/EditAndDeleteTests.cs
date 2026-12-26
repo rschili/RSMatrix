@@ -248,17 +248,14 @@ public class EditAndDeleteTests
         var chat = new ChatViewModel(session, _ => { });
         chat.Receive(Room, Text("$alice", Alice, "Hi"));
         chat.Receive(Room, Text("$mine", Me, "Hello"));
-        chat.Receive(Room, Text("$file", Me, "notes.txt") with
-        {
-            Content = new MessageDocument([new FileBlock(new MediaReference("mxc://example.org/notes"), "notes.txt", 12)]),
-        });
+        chat.Receive(Room, Text("$file", Me, "notes.txt") with { Kind = Models.MessageKind.File });
         return chat;
     }
 
     private static MessageViewModel Find(RoomViewModel room, string eventId) => room.Timeline.Messages.Find(eventId)!;
 
     private static ChatMessage Text(string eventId, ChatUser sender, string body)
-        => new(Room.RoomId, eventId, sender, Noon, ChatMessageKind.Text, body, PlainTextParser.Parse(body));
+        => new(Room.RoomId, eventId, sender, Noon, Models.MessageKind.Text, body, PlainTextParser.Parse(body));
 
     /// <summary>Each sent message waits for an answer from <see cref="Answers"/>.</summary>
     private sealed class SendSession : TestChatSession

@@ -21,8 +21,7 @@ public sealed partial class RoomViewModel : ConversationViewModel
     private readonly List<MessageViewModel> _unsentWhileAway = [];
     private int _jumpRequest;
     private int _reloadCount;
-    private string? _previewEventId;
-    private ChatMessage? _previewMessage;
+    private Preview? _preview;
     private bool _isSeen;
     private MessageViewModel? _newestSeenWhileScrolledUp;
 
@@ -645,27 +644,21 @@ public sealed partial class RoomViewModel : ConversationViewModel
         OnPropertyChanged(nameof(CanMarkAsRead));
     }
 
-    public ThreadViewModel GetOrCreateThread(string rootEventId)
+    public ThreadViewModel GetOrCreateThread(string rootEventId, Message? loadedRoot = null)
     {
-        if (_threadsByRootId.TryGetValue(rootEventId, out var thread))
-            return thread;
-        thread = new ThreadViewModel(this, rootEventId, Chat);
-        _threadsByRootId.Add(rootEventId, thread);
-        if (ThreadUnreadCounts.TryGetValue(rootEventId, out var unread))
-            thread.ApplyServerUnread(unread);
-        if (Timeline.Messages.Find(rootEventId) is { } root)
-            LinkThread(root, thread);
-        else
-            _ = LoadThreadRootAsync(thread);
-        return thread;
-    }
-
-    /// <summary>Opens a thread from the threads popup, reusing the loaded root message right away.</summary>
-    internal ThreadViewModel OpenThreadFromSummary(ChatMessage rootMessage)
-    {
-        var thread = GetOrCreateThread(rootMessage.EventId);
-        if (thread.Root == null)
-            thread.Root = CreateMessageViewModel(rootMessage);
+        if (!_threadsByRootId.TryGetValue(rootEventId, out var thread))
+        {
+            thread = new ThreadViewModel(this, rootEventId, Chat);
+            _threadsByRootId.Add(rootEventId, thread);
+            if (ThreadUnreadCounts.TryGetValue(rootEventId, out var unread))
+                thread.ApplyServerUnread(unread);
+            if (Timeline.Messages.Find(rootEventId) is { } root)
+                LinkThread(root, thread);
+            else if (loadedRoot == null)
+                _ = LoadThreadRootAsync(thread);
+        }
+        if (thread.Root == null && loadedRoot != null)
+            thread.Root = CreateMessageViewModel(ChatMessage.From(loadedRoot, Chat.CurrentUser.UserId));
         return thread;
     }
 
@@ -685,7 +678,7 @@ public sealed partial class RoomViewModel : ConversationViewModel
             }
             thread.RefreshTitle();
         }
-        if (message.EventId == _previewEventId)
+        if (message.EventId == _preview?.EventId)
             SetPreview(message);
     }
 
@@ -701,8 +694,8 @@ public sealed partial class RoomViewModel : ConversationViewModel
                 root.ApplyFilter(filters);
             thread.RefreshTitle();
         }
-        if (_previewMessage != null)
-            SetPreview(_previewMessage);
+        if (_preview is { } preview)
+            SetPreview(preview);
     }
 
     private async Task LoadReplyTargetAsync(string eventId)
@@ -968,32 +961,27 @@ public sealed partial class RoomViewModel : ConversationViewModel
     /// <summary>Shows the newest message the session holds, after ignoring someone or no longer ignoring them.</summary>
     internal void RefreshPreview()
     {
-        if (Model.LatestMessage is { IsDeleted: false } latest && latest.Id != _previewEventId)
-            SetPreview(ChatMessage.From(latest, Chat.CurrentUser.UserId));
+        if (Model.LatestMessage is { IsDeleted: false } latest && latest.Id != _preview?.EventId)
+            SetPreview(new Preview(latest.Id, ChatUser.From(latest.Sender), MessageDocument.DisplayKind(latest),
+                MessageDocument.DisplayBody(latest), IsDeleted: false));
     }
 
+    private readonly record struct Preview(string EventId, ChatUser Sender, MessageKind Kind, string Body, bool IsDeleted);
+
     private void SetPreview(ChatMessage message)
+        => SetPreview(new Preview(message.EventId, message.Sender, message.Kind, message.Body, message.IsDeleted));
+
+    private void SetPreview(Preview message)
     {
-        _previewEventId = message.EventId;
-        _previewMessage = message;
+        _preview = message;
         var isMine = message.Sender.UserId == Chat.CurrentUser.UserId;
-        if (!isMine && !message.IsDeleted && Chat.MessageFilters.Matches(message.Body, message.Sender.UserId))
+        var filtered = !isMine && !message.IsDeleted && Chat.MessageFilters.Matches(message.Body, message.Sender.UserId);
+        if (filtered && Chat.MessageFilters.Mode == MessageFilterMode.Hide)
         {
-            if (Chat.MessageFilters.Mode == MessageFilterMode.Hide)
-            {
-                LastMessagePreview = "";
-                return;
-            }
-            LastMessagePreview = IsDirect
-                ? MessageViewModel.FilteredPreviewText
-                : $"{message.Sender.DisplayName}: {MessageViewModel.FilteredPreviewText}";
+            LastMessagePreview = "";
             return;
         }
-        var preview = message.IsDeleted ? "Message deleted"
-            : message.Kind == ChatMessageKind.Image ? "Image"
-            : message.Kind == ChatMessageKind.Video ? "Video"
-            : message.Kind == ChatMessageKind.Sticker ? (string.IsNullOrWhiteSpace(message.Body) ? "Sticker" : message.Body)
-            : PlainTextParser.ToPreview(message.Body);
+        var preview = MessageViewModel.FormatPreview(message.Kind, message.Body, message.IsDeleted, filtered);
         LastMessagePreview = IsDirect && !isMine ? preview : $"{(isMine ? "You" : message.Sender.DisplayName)}: {preview}";
     }
 

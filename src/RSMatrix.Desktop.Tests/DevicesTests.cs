@@ -150,8 +150,7 @@ public class DevicesTests
     {
         chat.OpenAccountSettingsCommand.Execute(null);
         var devices = chat.AccountSettings!.Devices;
-        for (var i = 0; i < 100 && devices.CurrentDevice == null; i++)
-            await Task.Delay(20);
+        await Wait.UntilAsync(() => devices.CurrentDevice != null);
         return devices;
     }
 

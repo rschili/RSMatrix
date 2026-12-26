@@ -69,8 +69,7 @@ public class UserVerificationTests
         await Assert.That(dialog.Page).IsEqualTo(UserVerificationPage.Waiting);
 
         request.Verification.Emojis.SetResult(SomeEmojis);
-        for (var i = 0; i < 100 && dialog.Page != UserVerificationPage.CompareEmojis; i++)
-            await Task.Delay(10);
+        await Wait.UntilAsync(() => dialog.Page == UserVerificationPage.CompareEmojis);
         await Assert.That(dialog.Page).IsEqualTo(UserVerificationPage.CompareEmojis);
 
         await dialog.EmojisMatchCommand.ExecuteAsync(null);
@@ -99,8 +98,7 @@ public class UserVerificationTests
         chat.Apply(new UserVerificationRequested(request));
 
         request.Expire();
-        for (var i = 0; i < 100 && chat.IncomingUserVerification != null; i++)
-            await Task.Delay(10);
+        await Wait.UntilAsync(() => chat.IncomingUserVerification == null);
         await Assert.That(chat.IncomingUserVerification).IsNull();
     }
 

@@ -81,7 +81,7 @@ public sealed partial class MessageViewModel : TimelineItemViewModel
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsNotice), nameof(IsEmote), nameof(PreviewText))]
-    public partial ChatMessageKind Kind { get; private set; }
+    public partial MessageKind Kind { get; private set; }
 
     /// <summary>Plain text for copying and previews.</summary>
     [ObservableProperty]
@@ -112,15 +112,14 @@ public sealed partial class MessageViewModel : TimelineItemViewModel
     public bool IsSent => EventId.Length > 0;
 
     /// <summary>The current user can change the text: an own text message, sent and not deleted. Captions of files, videos and stickers can't be edited.</summary>
-    public bool CanEdit => IsOwn && IsSent && !IsDeleted && Kind is not (ChatMessageKind.Image or ChatMessageKind.Video or ChatMessageKind.Sticker or ChatMessageKind.ServerNotice)
-        && !Content.Blocks.Any(block => block is FileBlock or VideoBlock);
+    public bool CanEdit => IsOwn && IsSent && !IsDeleted && Kind is MessageKind.Text or MessageKind.Notice or MessageKind.Emote or MessageKind.Unknown;
 
     /// <summary>The message as last shown, to build an edited or deleted version from.</summary>
     internal ChatMessage Message { get; private set; } = null!;
 
-    public bool IsNotice => Kind is ChatMessageKind.Notice or ChatMessageKind.ServerNotice;
+    public bool IsNotice => Kind is MessageKind.Notice or MessageKind.ServerNotice;
 
-    public bool IsEmote => Kind == ChatMessageKind.Emote;
+    public bool IsEmote => Kind == MessageKind.Emote;
 
     public bool IsReply => ReplyToEventId != null;
 
@@ -133,15 +132,28 @@ public sealed partial class MessageViewModel : TimelineItemViewModel
 
     public string FullTimeText => Timestamp.ToLocalTime().ToString("f", CultureInfo.CurrentCulture);
 
-    public string PreviewText => IsDeleted ? DeletedText
-        : IsCollapsedByFilter || IsHiddenCompletely ? FilteredPreviewText
-        : Kind == ChatMessageKind.Image ? "Image"
-        : Kind == ChatMessageKind.Video ? "Video"
-        : Kind == ChatMessageKind.Sticker ? (string.IsNullOrWhiteSpace(Body) ? "Sticker" : Body)
-        : PlainTextParser.ToPreview(Body);
+    internal static (string Short, string Full) FormatCardTime(DateTimeOffset timestamp, DateOnly today)
+    {
+        var local = timestamp.ToLocalTime();
+        var date = DateOnly.FromDateTime(local.DateTime);
+        var time = local.ToString("t", CultureInfo.CurrentCulture);
+        var shortTime = date == today ? time : $"{date.ToString("d", CultureInfo.CurrentCulture)} {time}";
+        return (shortTime, local.ToString("f", CultureInfo.CurrentCulture));
+    }
+
+    public string PreviewText => FormatPreview(Kind, Body, IsDeleted, IsCollapsedByFilter || IsHiddenCompletely);
+
+    internal static string FormatPreview(MessageKind kind, string body, bool deleted, bool filtered)
+        => deleted ? DeletedText : filtered ? FilteredPreviewText : kind switch
+        {
+            MessageKind.Image => "Image",
+            MessageKind.Video => "Video",
+            MessageKind.Sticker => string.IsNullOrWhiteSpace(body) ? "Sticker" : body,
+            _ => PlainTextParser.ToPreview(body),
+        };
 
     private const string DeletedText = "Message deleted";
-    internal const string FilteredPreviewText = "Message hidden by filter";
+    private const string FilteredPreviewText = "Message hidden by filter";
 
     /// <summary>True when a filter collapses this message behind a placeholder.</summary>
     [ObservableProperty]
@@ -267,7 +279,7 @@ public sealed partial class MessageViewModel : TimelineItemViewModel
         IsEdited = message.IsEdited && !message.IsDeleted;
         IsDeleted = message.IsDeleted;
         Content = message.IsDeleted ? new MessageDocument([new ParagraphBlock([new TextInline(DeletedText, InlineStyle.Italic)])])
-            : message.Kind == ChatMessageKind.Emote ? PrefixEmote(message.Sender, message.Content)
+            : IsEmote ? message.Content.WithPrefix(new TextInline($"* {message.Sender.DisplayName} ", InlineStyle.Italic))
             : message.Content;
     }
 
@@ -336,15 +348,6 @@ public sealed partial class MessageViewModel : TimelineItemViewModel
                 return i;
         }
         return -1;
-    }
-
-    /// <summary>Emotes read as "* Bob waves".</summary>
-    private static MessageDocument PrefixEmote(ChatUser sender, MessageDocument content)
-    {
-        var prefix = new TextInline($"* {sender.DisplayName} ", InlineStyle.Italic);
-        if (content.Blocks.Count > 0 && content.Blocks[0] is ParagraphBlock first)
-            return new MessageDocument([new ParagraphBlock([prefix, .. first.Inlines]), .. content.Blocks.Skip(1)]);
-        return new MessageDocument([new ParagraphBlock([prefix]), .. content.Blocks]);
     }
 }
 
@@ -867,10 +870,7 @@ public sealed partial class ReplyCardViewModel
     {
         Message = message;
         _jump = jump;
-        var local = message.Timestamp.ToLocalTime();
-        var date = DateOnly.FromDateTime(local.DateTime);
-        var time = local.ToString("t", CultureInfo.CurrentCulture);
-        TimeText = date == today ? time : $"{date.ToString("d", CultureInfo.CurrentCulture)} {time}";
+        TimeText = MessageViewModel.FormatCardTime(message.Timestamp, today).Short;
     }
 
     public MessageViewModel Message { get; }

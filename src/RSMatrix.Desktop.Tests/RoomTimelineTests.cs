@@ -295,9 +295,9 @@ public class RoomTimelineTests
     [Test]
     public async Task Sticker_Cannot_Be_Edited_And_Uses_Description_For_Preview()
     {
-        var withText = new MessageViewModel(new ChatMessage("!room:example.org", "$s1", Me, Noon, ChatMessageKind.Sticker,
+        var withText = new MessageViewModel(new ChatMessage("!room:example.org", "$s1", Me, Noon, Models.MessageKind.Sticker,
             "Cat waving", new MessageDocument([new ImageBlock(new MediaReference("mxc://example.org/s1", "Cat waving"), IsSticker: true)])), Me.UserId);
-        var withoutText = new MessageViewModel(new ChatMessage("!room:example.org", "$s2", Me, Noon, ChatMessageKind.Sticker,
+        var withoutText = new MessageViewModel(new ChatMessage("!room:example.org", "$s2", Me, Noon, Models.MessageKind.Sticker,
             "", new MessageDocument([new ImageBlock(new MediaReference("mxc://example.org/s2", ""), IsSticker: true)])), Me.UserId);
 
         await Assert.That(withText.CanEdit).IsFalse();
@@ -309,10 +309,10 @@ public class RoomTimelineTests
         => new(new RoomMessages(Me.UserId), () => DateOnly.FromDateTime(Noon.LocalDateTime));
 
     private static ChatMessage Chat(string eventId, ChatUser sender, DateTimeOffset timestamp, string body)
-        => new("!room:example.org", eventId, sender, timestamp, ChatMessageKind.Text, body, PlainTextParser.Parse(body));
+        => new("!room:example.org", eventId, sender, timestamp, Models.MessageKind.Text, body, PlainTextParser.Parse(body));
 
     private static MessageViewModel Message(string eventId, ChatUser sender, DateTimeOffset timestamp, string? replyTo = null,
         IReadOnlyList<ChatReaction>? reactions = null)
-        => new(new ChatMessage("!room:example.org", eventId, sender, timestamp, ChatMessageKind.Text, "text",
+        => new(new ChatMessage("!room:example.org", eventId, sender, timestamp, Models.MessageKind.Text, "text",
             PlainTextParser.Parse("text"), ReplyToEventId: replyTo, Reactions: reactions), Me.UserId);
 }

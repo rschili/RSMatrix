@@ -1,8 +1,7 @@
-using System.Text.Json;
 using RSMatrix.Desktop.Chat;
 using RSMatrix.Desktop.Content;
 using RSMatrix.Desktop.ViewModels;
-using RSMatrix.Tests;
+using static RSMatrix.Desktop.Tests.TestChatSession;
 using RoomNotificationMode = RSMatrix.Models.RoomNotificationMode;
 
 namespace RSMatrix.Desktop.Tests;
@@ -187,14 +186,15 @@ public class ReadStateTests
     public async Task With_The_Setting_A_Room_Opens_At_Its_First_Unread_Message_And_Stays_Unread_Until_Seen()
     {
         var session = new ReadStateSession();
-        session.History.AddRange(Enumerable.Range(1, 100).Select(i => Message($"${i}", $"message {i}")));
+        for (var i = 1; i <= 100; i++)
+            session.CacheMessage(Lounge, $"${i}", $"message {i}");
         session.FirstUnread[Lounge.RoomId] = "$40";
         await using var chat = CreateChat(session);
         chat.OpenRoomsAtFirstUnread = true;
         var lounge = chat.Rooms.Single(r => r.RoomId == Lounge.RoomId);
 
         chat.SelectedConversation = lounge;
-        await WaitForAsync(() => !lounge.IsOpening);
+        await Wait.UntilAsync(() => !lounge.IsOpening);
 
         await Assert.That(lounge.OpenAt?.EventId).IsEqualTo("$40");
         await Assert.That(lounge.IsAtNewest).IsFalse();
@@ -209,17 +209,20 @@ public class ReadStateTests
     public async Task A_First_Unread_Message_Too_Far_Back_Opens_The_Room_At_The_Newest_Message()
     {
         var session = new ReadStateSession();
-        session.History.AddRange(Enumerable.Range(1, 1000).Select(i => Message($"${i}", $"message {i}")));
+        for (var i = 1; i <= 1000; i++)
+            session.CacheMessage(Lounge, $"${i}", $"message {i}");
         session.FirstUnread[Lounge.RoomId] = "$2";
         await using var chat = CreateChat(session);
         chat.OpenRoomsAtFirstUnread = true;
         var lounge = chat.Rooms.Single(r => r.RoomId == Lounge.RoomId);
 
         chat.SelectedConversation = lounge;
-        await WaitForAsync(() => !lounge.IsOpening);
+        await Wait.UntilAsync(() => !lounge.IsOpening);
 
         await Assert.That(lounge.OpenAt).IsNull();
-        await Assert.That(lounge.Timeline.MessageCount).IsLessThan(1000);
+        await Assert.That(lounge.Timeline.MessageCount).IsBetween(1, 999);
+        await Assert.That(lounge.HasMoreHistory).IsTrue();
+        await Assert.That(lounge.Timeline.LastMessage?.EventId).IsEqualTo("$1000");
         await Assert.That(session.MarkedAsRead).IsEquivalentTo([Lounge.RoomId]);
     }
 
@@ -316,7 +319,7 @@ public class ReadStateTests
         await Assert.That(session.MarkedAsRead).IsEmpty();
 
         lookupGate.SetResult("$2");
-        await WaitForAsync(() => !lounge.IsOpening);
+        await Wait.UntilAsync(() => !lounge.IsOpening);
 
         var lineIndex = lounge.Timeline.Items.IndexOf(lounge.Timeline.Items.OfType<UnreadLineViewModel>().SingleOrDefault()!);
         await Assert.That(lineIndex).IsGreaterThanOrEqualTo(0);
@@ -328,7 +331,8 @@ public class ReadStateTests
     public async Task Starting_In_Background_Waits_For_Activation_Before_Opening_And_Marking_Read()
     {
         var session = new ReadStateSession();
-        session.History.AddRange(Enumerable.Range(1, 50).Select(i => Message($"${i}", $"message {i}")));
+        var history = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        session.RespondOnce("/messages", history.Task);
         session.FirstUnread[Lounge.RoomId] = "$20";
         await using var chat = new ChatViewModel(session, _ => { }, getNow: () => Noon)
         {
@@ -345,17 +349,14 @@ public class ReadStateTests
         await Assert.That(lounge.HasUnread).IsTrue();
 
         chat.IsWindowActive = true;
-        await WaitForAsync(() => !lounge.IsOpening);
+        await Assert.That(lounge.IsOpening).IsTrue();
+        await Assert.That(session.MarkedAsRead).IsEmpty();
+        history.SetResult(Json(new { start = "latest", chunk = new[] { TextEvent("$21", "Newer"), TextEvent("$20", "First unread") } }));
+        await Wait.UntilAsync(() => !lounge.IsOpening);
 
         await Assert.That(lounge.OpenAt?.EventId).IsEqualTo("$20");
         await Assert.That(lounge.Timeline.FirstUnreadEventId).IsEqualTo("$20");
         await Assert.That(session.MarkedAsRead).IsEmpty();
-    }
-
-    private static async Task WaitForAsync(Func<bool> condition)
-    {
-        for (var i = 0; i < 200 && !condition(); i++)
-            await Task.Delay(10);
     }
 
     private static ChatViewModel CreateChat(ReadStateSession session)
@@ -367,39 +368,13 @@ public class ReadStateTests
     }
 
     private static ChatMessage Message(string eventId, string body)
-        => new(Lounge.RoomId, eventId, Alice, Noon, ChatMessageKind.Text, body, PlainTextParser.Parse(body));
+        => new(Lounge.RoomId, eventId, Alice, Noon, Models.MessageKind.Text, body, PlainTextParser.Parse(body));
 
-    /// <summary>Records which rooms the app marks as read. History comes from <see cref="History"/>; lookups find nothing.</summary>
     private sealed class ReadStateSession : TestChatSession
     {
         public List<string> MarkedAsRead { get; } = [];
         public Dictionary<string, string> FirstUnread { get; } = [];
         public Dictionary<string, Task<string?>> PendingFirstUnread { get; } = [];
-
-        /// <summary>The history of every room, oldest first.</summary>
-        public List<ChatMessage> History { get; } = [];
-
-        internal override async Task<HttpResponseMessage> DefaultSendAsync(HttpRequestMessage request, CancellationToken token)
-        {
-            if (request.Method == HttpMethod.Get && request.RequestUri!.AbsolutePath.EndsWith("/messages", StringComparison.Ordinal))
-            {
-                await Task.Yield();
-                var query = ParseQuery(request.RequestUri);
-                var limit = query.TryGetValue("limit", out var rawLimit) ? int.Parse(rawLimit) : 50;
-                var end = query.TryGetValue("from", out var from) ? int.Parse(from) : History.Count;
-                var start = Math.Max(0, end - limit);
-                var chunk = History[start..end].AsEnumerable().Reverse()
-                    .Select(m => RoomEvent(m.EventId, m.Sender.UserId, m.Body, m.Timestamp))
-                    .ToList();
-                return MatrixTestContext.Json(JsonSerializer.Serialize(new
-                {
-                    start = end.ToString(),
-                    end = start > 0 ? start.ToString() : null,
-                    chunk,
-                }));
-            }
-            return await base.DefaultSendAsync(request, token);
-        }
 
         public override Task<string?> GetFirstUnreadEventIdAsync(string roomId, CancellationToken cancellationToken)
             => PendingFirstUnread.TryGetValue(roomId, out var pending)

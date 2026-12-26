@@ -16,7 +16,7 @@ public class ModerationTests
         chat.Join(room);
         chat.SelectedConversation = chat.Rooms.Single();
         chat.ToggleMemberListCommand.Execute(null);
-        await WaitUntil(() => chat.Members.Count > 0);
+        await Wait.UntilAsync(() => chat.Members.Count > 0);
         return chat;
     }
 
@@ -112,11 +112,11 @@ public class ModerationTests
 
         var card = chat.GetUserCard(dave)!;
         var alice = chat.GetUserCard(new ChatUser("@alice:example.org", "Alice"))!;
-        await WaitUntil(() => card.CanKick && alice.RoleText != null);
+        await Wait.UntilAsync(() => card.CanKick && alice.RoleText != null);
         await Assert.That(alice.CardDetailText).IsEqualTo("Admin");
 
         chat.ToggleMemberListCommand.Execute(null);
-        await WaitUntil(() => chat.Members.Count > 0);
+        await Wait.UntilAsync(() => chat.Members.Count > 0);
         await Assert.That(chat.GetUserCard(dave)).IsSameReferenceAs(Member(chat, "Dave"));
 
         var own = chat.GetOwnCard();
@@ -146,7 +146,7 @@ public class ModerationTests
 
         ((RoomViewModel)chat.SelectedConversation!).OpenRoomSettingsCommand.Execute(null);
         var settings = chat.RoomSettings!;
-        await WaitUntil(() => !settings.IsLoading);
+        await Wait.UntilAsync(() => !settings.IsLoading);
         await Assert.That(settings.Banned.Select(b => $"{b.User.DisplayName}, {b.Detail}"))
             .IsEquivalentTo(["Dave, Banned by Me: Spam links", "Mallory, Banned by Alice: Spam links"]);
         await Assert.That(settings.Invited.Select(i => i.User.DisplayName)).IsEquivalentTo(["Frank"]);
@@ -158,7 +158,7 @@ public class ModerationTests
         await using var chat = await OpenMemberListAsync(General);
         chat.OpenRoomSettings((RoomViewModel)chat.SelectedConversation!);
         var settings = chat.RoomSettings!;
-        await WaitUntil(() => !settings.IsLoading);
+        await Wait.UntilAsync(() => !settings.IsLoading);
 
         settings.Banned.Single().ActCommand.Execute(null);
         await chat.AnswerCommand.ExecuteAsync(Choice(chat, "Cancel"));
@@ -181,17 +181,17 @@ public class ModerationTests
 
         Member(chat, "Erin").ToggleIgnoreCommand.Execute(null);
         await chat.AnswerCommand.ExecuteAsync(Choice(chat, "Ignore"));
-        await WaitUntil(() => Member(chat, "Erin").IsIgnored);
+        await Wait.UntilAsync(() => Member(chat, "Erin").IsIgnored);
         await Assert.That(Member(chat, "Erin").IgnoreText).IsEqualTo("Stop ignoring");
 
         chat.OpenAccountSettingsCommand.Execute(null);
         var settings = chat.AccountSettings!;
         await Assert.That(settings.IgnoredUsers.Select(u => u.User.DisplayName)).IsEquivalentTo(["Best Deals", "Erin"]);
         settings.IgnoredUsers.Single(u => u.User.DisplayName == "Erin").ActCommand.Execute(null);
-        await WaitUntil(() => settings.IgnoredUsers.Count == 1);
+        await Wait.UntilAsync(() => settings.IgnoredUsers.Count == 1);
 
         await Assert.That(session.IgnoredUsers.Select(u => u.UserId)).IsEquivalentTo(["@deals:example.org"]);
-        await WaitUntil(() => !Member(chat, "Erin").IsIgnored);
+        await Wait.UntilAsync(() => !Member(chat, "Erin").IsIgnored);
         await Assert.That(Member(chat, "Erin").IsIgnored).IsFalse();
     }
 
@@ -204,7 +204,7 @@ public class ModerationTests
         var erin = Member(chat, "Erin");
         await Assert.That(erin.MuteText).IsEqualTo("Mute notifications");
         erin.ToggleMuteCommand.Execute(null);
-        await WaitUntil(() => Member(chat, "Erin").IsMuted);
+        await Wait.UntilAsync(() => Member(chat, "Erin").IsMuted);
         await Assert.That(Member(chat, "Erin").MuteText).IsEqualTo("Unmute notifications");
         await Assert.That(Member(chat, "Erin").ShowMutedBadge).IsTrue();
 
@@ -212,10 +212,10 @@ public class ModerationTests
         var settings = chat.AccountSettings!;
         await Assert.That(settings.MutedUsers.Select(u => u.User.DisplayName)).IsEquivalentTo(["Erin"]);
         settings.MutedUsers.Single().ActCommand.Execute(null);
-        await WaitUntil(() => settings.MutedUsers.Count == 0);
+        await Wait.UntilAsync(() => settings.MutedUsers.Count == 0);
 
         await Assert.That(session.MutedUsers).IsEmpty();
-        await WaitUntil(() => !Member(chat, "Erin").IsMuted);
+        await Wait.UntilAsync(() => !Member(chat, "Erin").IsMuted);
     }
 
     [Test]
@@ -230,12 +230,6 @@ public class ModerationTests
         await Assert.That(chat.Rooms).IsEmpty();
         await Assert.That(chat.RoomSettings).IsNull();
         await Assert.That(chat.Issue).IsEqualTo("Alice banned you from General: Off topic");
-    }
-
-    private static async Task WaitUntil(Func<bool> condition)
-    {
-        for (var i = 0; i < 100 && !condition(); i++)
-            await Task.Delay(20);
     }
 
     /// <summary>

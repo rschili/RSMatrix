@@ -1,5 +1,4 @@
 using System.Collections.ObjectModel;
-using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using RSMatrix.Desktop.Chat;
@@ -92,8 +91,7 @@ public sealed partial class ThreadsPopupViewModel(ChatViewModel chat) : Observab
         if (item == null || _room is not { } room)
             return;
         IsOpen = false;
-        var thread = room.OpenThreadFromSummary(ChatMessage.From(item.RootMessage, chat.CurrentUser.UserId));
-        chat.SelectedConversation = thread;
+        chat.SelectedConversation = room.GetOrCreateThread(item.RootEventId, item.RootMessage);
         chat.RefreshSidebar();
     }
 
@@ -213,7 +211,6 @@ public sealed partial class ThreadListItemViewModel : ObservableObject
     public ThreadListItemViewModel(Message root, DateOnly today, UnreadCount? unread)
     {
         RootMessage = root;
-        RootEventId = root.Id;
         Sender = ChatUser.From(root.Sender);
         RootPreview = FormatLine(root.IsDeleted ? "Message deleted" : root.Body);
         var summary = root.Thread;
@@ -223,21 +220,13 @@ public sealed partial class ThreadListItemViewModel : ObservableObject
         {
             var latestBody = FormatLine(latest.IsDeleted ? "Message deleted" : latest.Body);
             LatestReplyText = $"{latest.Sender.DisplayName}: {latestBody}";
-            var local = latest.Timestamp.ToLocalTime();
-            TimeText = FormatTime(local, today);
-            FullTimeText = local.ToString("f", CultureInfo.CurrentCulture);
         }
-        else
-        {
-            var local = root.Timestamp.ToLocalTime();
-            TimeText = FormatTime(local, today);
-            FullTimeText = local.ToString("f", CultureInfo.CurrentCulture);
-        }
+        (TimeText, FullTimeText) = MessageViewModel.FormatCardTime((summary?.LatestReply ?? root).Timestamp, today);
         UpdateUnread(unread);
     }
 
     internal Message RootMessage { get; }
-    public string RootEventId { get; }
+    public string RootEventId => RootMessage.Id;
     public ChatUser Sender { get; }
     public string RootPreview { get; }
     public string ReplyCountText { get; }
@@ -266,12 +255,5 @@ public sealed partial class ThreadListItemViewModel : ObservableObject
         var trimmed = text.Trim();
         var nl = trimmed.IndexOfAny(['\r', '\n']);
         return nl >= 0 ? trimmed[..nl] : trimmed;
-    }
-
-    private static string FormatTime(DateTimeOffset local, DateOnly today)
-    {
-        var date = DateOnly.FromDateTime(local.DateTime);
-        var time = local.ToString("t", CultureInfo.CurrentCulture);
-        return date == today ? time : $"{date.ToString("d", CultureInfo.CurrentCulture)} {time}";
     }
 }

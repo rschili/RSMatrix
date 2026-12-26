@@ -308,7 +308,7 @@ public abstract partial class ConversationViewModel : ObservableObject
             ShowNewest();
         var replyTo = ReplyingTo?.EventId;
         ReplyingTo = null;
-        var message = new ChatMessage(Room.RoomId, "", Chat.CurrentUser, DateTimeOffset.Now, ChatMessageKind.Text,
+        var message = new ChatMessage(Room.RoomId, "", Chat.CurrentUser, DateTimeOffset.Now, MessageKind.Text,
             text, MentionText.ToDocument(text, mentions), LocalEncryptionSource, ThreadRootId, replyTo, TransactionId: NewTransactionId());
         var pending = CreateMessageViewModel(message);
         pending.IsPending = true;
@@ -331,10 +331,10 @@ public abstract partial class ConversationViewModel : ObservableObject
         // Like received ones: images without a caption have an empty body, files show their name.
         var transactionId = NewTransactionId();
         var message = file.Image is { } image
-            ? new ChatMessage(Room.RoomId, "", Chat.CurrentUser, DateTimeOffset.Now, ChatMessageKind.Image, "",
+            ? new ChatMessage(Room.RoomId, "", Chat.CurrentUser, DateTimeOffset.Now, MessageKind.Image, "",
                 new MessageDocument([new ImageBlock(new MediaReference(localUri, file.FileName, image.Width, image.Height))]),
                 LocalEncryptionSource, ThreadRootId, replyTo, TransactionId: transactionId)
-            : new ChatMessage(Room.RoomId, "", Chat.CurrentUser, DateTimeOffset.Now, ChatMessageKind.Text, file.FileName,
+            : new ChatMessage(Room.RoomId, "", Chat.CurrentUser, DateTimeOffset.Now, MessageKind.File, file.FileName,
                 new MessageDocument([new FileBlock(new MediaReference(localUri), file.FileName, file.Size)]), LocalEncryptionSource, ThreadRootId, replyTo,
                 TransactionId: transactionId);
         var pending = CreateMessageViewModel(message);

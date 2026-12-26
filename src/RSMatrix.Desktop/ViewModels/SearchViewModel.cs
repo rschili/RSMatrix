@@ -1,5 +1,4 @@
 using System.Collections.ObjectModel;
-using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using RSMatrix.Desktop.Chat;
@@ -199,11 +198,7 @@ public sealed class SearchResultViewModel
         Sender = ChatUser.From(message.Sender);
         Highlights = highlights;
         Fragment = CreateFragment(message.Body, highlights);
-        var local = message.Timestamp.ToLocalTime();
-        var date = DateOnly.FromDateTime(local.DateTime);
-        var time = local.ToString("t", CultureInfo.CurrentCulture);
-        TimeText = date == today ? time : $"{date.ToString("d", CultureInfo.CurrentCulture)} {time}";
-        FullTimeText = local.ToString("f", CultureInfo.CurrentCulture);
+        (TimeText, FullTimeText) = MessageViewModel.FormatCardTime(message.Timestamp, today);
     }
 
     public string EventId { get; }

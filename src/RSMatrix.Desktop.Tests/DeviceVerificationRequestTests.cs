@@ -76,8 +76,7 @@ public class DeviceVerificationRequestTests
 
         first.Expire();
         // The dialog closes from a continuation of the expiry.
-        for (var i = 0; i < 100 && chat.DeviceVerificationRequest != null; i++)
-            await Task.Delay(10);
+        await Wait.UntilAsync(() => chat.DeviceVerificationRequest == null);
         await Assert.That(chat.DeviceVerificationRequest).IsNull();
     }
 

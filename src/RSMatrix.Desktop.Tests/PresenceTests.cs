@@ -60,7 +60,7 @@ public class PresenceTests
         // Another device keeps the user online.
         presence.ApplyReported(new ChatPresence(PresenceState.Online));
         await Assert.That(presence.LineText).IsEqualTo("Invisible");
-        await WaitUntil(() => presence.OthersSee != null);
+        await Wait.UntilAsync(() => presence.OthersSee != null);
         await Assert.That(presence.LineText).IsEqualTo("Invisible · others see you online");
 
         presence.ApplyReported(new ChatPresence(PresenceState.Offline, "lunch"));
@@ -102,7 +102,7 @@ public class PresenceTests
         chat.Join(new TestRoom("!general:example.org", "General"));
         chat.SelectedConversation = chat.Rooms.Single();
         chat.ToggleMemberListCommand.Execute(null);
-        await WaitUntil(() => chat.Members.Count > 0);
+        await Wait.UntilAsync(() => chat.Members.Count > 0);
 
         var dave = chat.Members.Single(m => m.User.DisplayName == "Dave");
         await Assert.That(dave.IsOffline).IsTrue();
@@ -112,12 +112,6 @@ public class PresenceTests
         await Assert.That(dave.IsOnline).IsTrue();
         await Assert.That(dave.StatusMessage).IsEqualTo("back");
         await Assert.That(chat.Members.Single(m => m.User.DisplayName == "Frank").HasPresence).IsFalse();
-    }
-
-    private static async Task WaitUntil(Func<bool> condition)
-    {
-        for (var i = 0; i < 100 && !condition(); i++)
-            await Task.Delay(20);
     }
 
     /// <summary>Records what the app sets.</summary>

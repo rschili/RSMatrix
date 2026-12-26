@@ -12,12 +12,21 @@ namespace RSMatrix.Desktop.Tests;
 /// </summary>
 internal class TestChatSession : IChatSession
 {
+    private readonly Queue<(string PathSuffix, Task<HttpResponseMessage> Response)> _responses = [];
     private MatrixTestContext? _context;
     internal MatrixTestContext Context => _context ??= new(userId: CurrentUser.UserId) { Send = DefaultSendAsync };
 
-    internal virtual Task<HttpResponseMessage> DefaultSendAsync(HttpRequestMessage request, CancellationToken token)
+    internal void RespondOnce(string pathSuffix, object body) => RespondOnce(pathSuffix, Task.FromResult(Json(body)));
+
+    internal void RespondOnce(string pathSuffix, Task<HttpResponseMessage> response) => _responses.Enqueue((pathSuffix, response));
+
+    internal static HttpResponseMessage Json(object body) => MatrixTestContext.Json(JsonSerializer.Serialize(body));
+
+    private Task<HttpResponseMessage> DefaultSendAsync(HttpRequestMessage request, CancellationToken token)
     {
-        var path = request.RequestUri!.AbsolutePath;
+        var path = Uri.UnescapeDataString(request.RequestUri!.AbsolutePath);
+        if (_responses.TryPeek(out var next) && path.EndsWith(next.PathSuffix, StringComparison.Ordinal))
+            return _responses.Dequeue().Response;
         if (request.Method == HttpMethod.Get)
         {
             if (path.EndsWith("/messages", StringComparison.Ordinal))
@@ -45,74 +54,31 @@ internal class TestChatSession : IChatSession
         var state = new { type, state_key = "", event_id = id, sender = CurrentUser.UserId, origin_server_ts = 1, content };
         var joined = new Dictionary<string, object> { [Uri.UnescapeDataString(room)] = new { state = new { events = new[] { state } } } };
         await Context.Process(JsonSerializer.Serialize(new { next_batch = id, rooms = new { join = joined } }));
-        return MatrixTestContext.Json(JsonSerializer.Serialize(new { event_id = id }));
+        return Json(new { event_id = id });
     }
 
-    internal static Dictionary<string, object?> RoomEvent(string eventId, string sender, string body, DateTimeOffset timestamp,
-        string? threadRootId = null, string? replyToEventId = null, bool isDeleted = false,
-        ChatMessageKind kind = ChatMessageKind.Text, ChatServerNotice? serverNotice = null)
+    internal void CacheMessage(TestRoom room, string id, string body, string? threadRootId = null,
+        bool deleted = false, ServerNotice? notice = null)
     {
-        var ts = timestamp.ToUnixTimeMilliseconds();
-        if (isDeleted)
-        {
-            return new Dictionary<string, object?>
-            {
-                ["type"] = "m.room.message",
-                ["event_id"] = eventId,
-                ["sender"] = sender,
-                ["origin_server_ts"] = ts,
-                ["content"] = new { },
-                ["unsigned"] = new
-                {
-                    redacted_because = new { type = "m.room.redaction", event_id = $"{eventId}-redaction", sender, origin_server_ts = ts, content = new { } },
-                },
-            };
-        }
-        var content = new Dictionary<string, object?>
-        {
-            ["msgtype"] = kind == ChatMessageKind.ServerNotice || serverNotice != null ? "m.server_notice" : "m.text",
-            ["body"] = body,
-        };
-        if (serverNotice != null)
-        {
-            if (serverNotice.Type != null)
-                content["server_notice_type"] = serverNotice.Type;
-            if (serverNotice.LimitType != null)
-                content["limit_type"] = serverNotice.LimitType;
-            if (serverNotice.AdminContact != null)
-                content["admin_contact"] = serverNotice.AdminContact;
-        }
-        if (threadRootId != null)
-        {
-            content["m.relates_to"] = new Dictionary<string, object?>
-            {
-                ["rel_type"] = "m.thread",
-                ["event_id"] = threadRootId,
-                ["m.in_reply_to"] = new Dictionary<string, object?> { ["event_id"] = replyToEventId ?? threadRootId },
-            };
-        }
-        else if (replyToEventId != null)
-        {
-            content["m.relates_to"] = new Dictionary<string, object?>
-            {
-                ["m.in_reply_to"] = new Dictionary<string, object?> { ["event_id"] = replyToEventId },
-            };
-        }
-        return new Dictionary<string, object?>
-        {
-            ["type"] = "m.room.message",
-            ["event_id"] = eventId,
-            ["sender"] = sender,
-            ["origin_server_ts"] = ts,
-            ["content"] = content,
-        };
+        var model = Context.Room(room.RoomId);
+        var alice = Context.Client.GetOrAddUser(UserId.Parse("@alice:example.org"));
+        var sender = Context.Client.GetOrAddUser(alice, model);
+        var content = new MessageContent(notice == null ? MessageKind.Text : MessageKind.ServerNotice, body, null, [], ServerNotice: notice);
+        var entry = new MessageEntry(id, sender, DateTimeOffset.UnixEpoch, false, MessageEncryptionSource.Unencrypted,
+            null, threadRootId, content, deleted, null, null);
+        lock (model.TimelineLock)
+            model.Cache.Append(entry);
     }
 
-    internal static Dictionary<string, string> ParseQuery(Uri uri)
-        => uri.Query.TrimStart('?')
-            .Split('&', StringSplitOptions.RemoveEmptyEntries)
-            .Select(pair => pair.Split('=', 2))
-            .ToDictionary(parts => Uri.UnescapeDataString(parts[0]), parts => parts.Length > 1 ? Uri.UnescapeDataString(parts[1]) : "");
+    internal static RoomEvent TextEvent(string id, string body, string? threadRootId = null) => new()
+    {
+        EventId = id, Type = "m.room.message", Sender = "@alice:example.org", OriginServerTs = 1,
+        Content = JsonSerializer.SerializeToElement(new RoomMessageContent
+        {
+            MsgType = "m.text", Body = body,
+            RelatesTo = threadRootId == null ? null : new RelatesTo { RelType = "m.thread", EventId = threadRootId },
+        }),
+    };
 
     public virtual ChatUser CurrentUser { get; protected set; } = new("@me:example.org", "Me");
     public virtual ChatPresence? CurrentUserPresence => null;

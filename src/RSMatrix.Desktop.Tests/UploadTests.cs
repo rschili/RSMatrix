@@ -141,12 +141,6 @@ public class UploadTests
         return (upload, sent, () => closed);
     }
 
-    private static async Task WaitUntilShrunkAsync(UploadViewModel upload)
-    {
-        for (var i = 0; i < 200 && !upload.UploadCommand.CanExecute(null); i++)
-            await Task.Delay(25);
-    }
-
     [Test]
     public async Task LargeImage_IsShrunkByDefault_AndSentWithThumbnail()
     {
@@ -154,7 +148,7 @@ public class UploadTests
         var (upload, sent, isClosed) = CreateUpload("noise.png", original);
 
         await upload.LoadAsync();
-        await WaitUntilShrunkAsync(upload);
+        await Wait.UntilAsync(() => upload.UploadCommand.CanExecute(null));
 
         await Assert.That(original.Length).IsGreaterThan((int)UploadViewModel.ShrinkByDefaultAbove);
         await Assert.That(upload.IsImage).IsTrue();
@@ -346,14 +340,14 @@ public class UploadTests
 
         // Read half the stream, then seek back (as a 429 retry does), then finish reading.
         await session.ReadChunkAsync(2048);
-        await WaitUntil(() => pending.Upload.UploadedBytes == 2048);
+        await Wait.UntilAsync(() => pending.Upload.UploadedBytes == 2048);
         await Assert.That(pending.Upload.StatusText).IsEqualTo("Uploading 2 KB of 4 KB");
 
         session.SeekToStart();
-        await WaitUntil(() => pending.Upload.UploadedBytes == 0);
+        await Wait.UntilAsync(() => pending.Upload.UploadedBytes == 0);
 
         await session.ReadChunkAsync(4096);
-        await WaitUntil(() => pending.Upload.UploadedBytes == 4096);
+        await Wait.UntilAsync(() => pending.Upload.UploadedBytes == 4096);
 
         session.Complete("$file1");
         await sendTask;
@@ -381,12 +375,6 @@ public class UploadTests
 
         await Assert.That(session.WasCanceled).IsTrue();
         await Assert.That(room.Timeline.Items.OfType<MessageViewModel>().Count()).IsEqualTo(0);
-    }
-
-    private static async Task WaitUntil(Func<bool> condition)
-    {
-        for (var i = 0; i < 100 && !condition(); i++)
-            await Task.Delay(10);
     }
 
     private sealed class ControllableUploadSession : TestChatSession
