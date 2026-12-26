@@ -557,18 +557,27 @@ public sealed partial class RoomViewModel : ConversationViewModel
     /// Marks the room as read up to the newest message the user saw while scrolled up, when they leave the room or the
     /// window. At the bottom, the whole room is marked as read already.
     /// </summary>
-    internal void MarkSeenAsRead()
+    internal async Task MarkSeenAsReadAsync()
     {
         var newest = _newestSeenWhileScrolledUp;
         _newestSeenWhileScrolledUp = null;
-        if (newest != null && !IsAtNewest)
-            _ = Chat.MarkAsReadUpToAsync(this, newest.EventId);
+        if (newest == null || IsAtNewest)
+            return;
+        try
+        {
+            if (await Model.GetMessageAsync(newest.EventId, Chat.Lifetime) is { } message)
+                await message.MarkAsReadAsync(Chat.Lifetime);
+        }
+        catch (Exception)
+        {
+            // The room stays unread until the user reads it again.
+        }
     }
 
-    private int _openRequest;
+    private object? _openRequest;
 
     /// <summary>The room looks for its first unread message to open at. It isn't marked as read meanwhile.</summary>
-    internal bool IsOpening { get; private set; }
+    internal bool IsOpening => _openRequest != null;
 
     /// <summary>
     /// The user opens the room or returns to it: shows the "New" line and, with <paramref name="atFirstUnread"/>, loads
@@ -576,11 +585,22 @@ public sealed partial class RoomViewModel : ConversationViewModel
     /// </summary>
     internal async Task OpenAsync(bool atFirstUnread, bool keepLine = false)
     {
-        var request = ++_openRequest;
-        IsOpening = true;
+        var request = _openRequest = new object();
         try
         {
-            await ShowUnreadLineAsync(keepLine);
+            Message? firstUnread;
+            try
+            {
+                firstUnread = await Model.GetFirstUnreadMessageAsync(Chat.Lifetime);
+            }
+            catch (Exception)
+            {
+                return;
+            }
+            if (request != _openRequest)
+                return;
+            if (firstUnread != null || !keepLine)
+                Timeline.FirstUnreadEventId = firstUnread?.Id;
             // After jumping to a message far back, the room opens where the reader left it.
             if (!atFirstUnread || HasNewerMessages || Timeline.FirstUnreadEventId is not { } eventId)
                 return;
@@ -605,35 +625,12 @@ public sealed partial class RoomViewModel : ConversationViewModel
         }
         finally
         {
-            if (request == _openRequest && IsOpening)
+            if (request == _openRequest)
             {
-                IsOpening = false;
+                _openRequest = null;
                 Chat.MarkSelectedRoomAsReadIfSeen();
             }
         }
-    }
-
-    private int _unreadLineRequest;
-
-    /// <summary>
-    /// The user comes to the room: the "New" line moves above the first message they haven't read. Call it before marking
-    /// the room as read.
-    /// </summary>
-    /// <param name="keepLine">Keeps a line the user is still looking at when nothing new arrived.</param>
-    internal async Task ShowUnreadLineAsync(bool keepLine)
-    {
-        var request = ++_unreadLineRequest;
-        string? eventId;
-        try
-        {
-            eventId = await Chat.Session.GetFirstUnreadEventIdAsync(RoomId, Chat.Lifetime);
-        }
-        catch (Exception)
-        {
-            return;
-        }
-        if (request == _unreadLineRequest && (eventId != null || !keepLine))
-            Timeline.FirstUnreadEventId = eventId;
     }
 
     private void ApplyReadState()
@@ -747,6 +744,7 @@ public sealed partial class RoomViewModel : ConversationViewModel
         var request = ++_jumpRequest;
         if (Timeline.Messages.Find(eventId) is { } loaded && Timeline.Items.Contains(loaded))
         {
+            _openRequest = null;
             ScrollTo(loaded);
             return;
         }
@@ -768,7 +766,7 @@ public sealed partial class RoomViewModel : ConversationViewModel
             return;
 
         _reloadCount++;
-        _openRequest++;
+        _openRequest = null;
         _unsentWhileAway.AddRange(Timeline.RemoveAll());
         _threadRepliesWhileAway.Clear();
         _newestSeenWhileScrolledUp = null;

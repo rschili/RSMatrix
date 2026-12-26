@@ -101,7 +101,19 @@ public abstract partial class ConversationViewModel : ObservableObject
     {
         DraftMentions = MentionText.Track(oldValue, newValue, DraftMentions);
         if (Editing == null)
-            _ = Chat.SetTypingAsync(Room, !string.IsNullOrWhiteSpace(newValue));
+            _ = SetTypingAsync(!string.IsNullOrWhiteSpace(newValue));
+    }
+
+    private async Task SetTypingAsync(bool isTyping)
+    {
+        try
+        {
+            await Room.Model.SetTypingAsync(isTyping, Chat.Lifetime);
+        }
+        catch (Exception)
+        {
+            // The next keystroke tries again.
+        }
     }
 
     /// <summary>The users named in the draft, kept in place as the draft changes.</summary>
@@ -314,8 +326,9 @@ public abstract partial class ConversationViewModel : ObservableObject
         pending.IsPending = true;
         Timeline.Append(pending);
         OnMessageAdded(pending);
-        await DeliverAsync(pending, () => Chat.Session.SendTextAsync(Room.RoomId, text, mentions, replyTo, ThreadRootId,
-            transactionId, Chat.Lifetime), Chat.Lifetime);
+        await DeliverAsync(pending, () => Room.Model.SendMessageAsync(text, MentionText.ToHtml(text, mentions),
+            replyToId: replyTo, threadRootId: ThreadRootId, mentions: MentionText.UserIds(mentions),
+            transactionId: transactionId, cancellationToken: Chat.Lifetime), Chat.Lifetime);
     }
 
     private bool CanSend() => !string.IsNullOrWhiteSpace(Draft);
@@ -350,13 +363,20 @@ public abstract partial class ConversationViewModel : ObservableObject
             }
         });
         pending.Upload = upload;
-        var progress = new Progress<long>(upload.Report);
-        var trackedFile = file with { OpenContent = () => new ReadProgressStream(file.OpenContent(), progress) };
         Timeline.Append(pending);
         OnMessageAdded(pending);
-        await DeliverAsync(pending,
-            () => Chat.Session.SendFileAsync(Room.RoomId, trackedFile, replyTo, ThreadRootId, transactionId, cancellation.Token),
-            cancellation.Token, localUri);
+        await DeliverAsync(pending, UploadAsync, cancellation.Token, localUri);
+
+        async Task<string> UploadAsync()
+        {
+            await using var content = new ReadProgressStream(file.OpenContent(), new Progress<long>(upload.Report));
+            if (file.Image is not { } picture)
+                return await Room.Model.SendFileAsync(content, file.MimeType, file.FileName, replyToId: replyTo,
+                    threadRootId: ThreadRootId, transactionId: transactionId, cancellationToken: cancellation.Token);
+            var thumbnail = picture.Thumbnail is { } t ? new ThumbnailUpload(t.Content, t.MimeType, t.Width, t.Height) : null;
+            return await Room.Model.SendImageAsync(content, file.MimeType, file.FileName, picture.Width, picture.Height, thumbnail,
+                replyToId: replyTo, threadRootId: ThreadRootId, transactionId: transactionId, cancellationToken: cancellation.Token);
+        }
     }
 
     private MessageEncryptionSource LocalEncryptionSource => Room.IsEncrypted ? MessageEncryptionSource.SenderDevice : MessageEncryptionSource.Unencrypted;
@@ -446,7 +466,8 @@ public abstract partial class ConversationViewModel : ObservableObject
             ? Task.CompletedTask
             : ApplyOptimisticAsync(message,
                 message.Displayed with { Body = text, Content = MentionText.ToDocument(text, mentions), IsEdited = true },
-                () => Chat.Session.EditMessageAsync(Room.RoomId, message.EventId, text, mentions, Chat.Lifetime),
+                () => Room.Model.EditMessageAsync(message.EventId, text, MentionText.ToHtml(text, mentions),
+                    MentionText.UserIds(mentions), Chat.Lifetime),
                 "Couldn't edit the message");
 
     /// <summary>Own messages, and those of others when the user may delete them.</summary>
@@ -475,7 +496,7 @@ public abstract partial class ConversationViewModel : ObservableObject
             ReplyingTo = null;
         return ApplyOptimisticAsync(message,
             message.Displayed with { Body = "", Content = MessageDocument.Empty, IsDeleted = true },
-            () => Chat.Session.DeleteMessageAsync(Room.RoomId, message.EventId, Chat.Lifetime),
+            () => Room.Model.RedactEventAsync(message.EventId, cancellationToken: Chat.Lifetime),
             "Couldn't delete the message");
     }
 

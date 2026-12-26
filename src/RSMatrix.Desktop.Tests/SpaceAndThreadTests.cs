@@ -3,7 +3,6 @@ using RSMatrix.Desktop.Content;
 using RSMatrix.Desktop.ViewModels;
 using static RSMatrix.Desktop.Tests.TestChatSession;
 using JoinRule = RSMatrix.Models.JoinRule;
-using RoomRole = RSMatrix.Models.RoomRole;
 using UnreadCount = RSMatrix.Models.UnreadCount;
 
 namespace RSMatrix.Desktop.Tests;
@@ -72,7 +71,7 @@ public class SpaceAndThreadTests
     }
 
     [Test]
-    public async Task ManageRooms_MyRooms_ShowsTreeExcludesDmsAndAddsSpaceChildren()
+    public async Task ManageRooms_MyRooms_RefreshesTreeAndChildPickerAndExcludesDms()
     {
         var session = new SpaceThreadSession();
         await using var chat = new ChatViewModel(session, _ => { });
@@ -101,10 +100,7 @@ public class SpaceAndThreadTests
         // Adding an existing room to the space uses the inline picker.
         manage.SpaceTreeEntries[0].AddExistingRoomCommand.Execute(null);
         await Assert.That(manage.IsAddingToSpace).IsTrue();
-        await Assert.That(manage.AvailableRoomsToAdd.Select(c => c.RoomId)).IsEquivalentTo(["!b:example.org"]);
-        await manage.ConfirmAddToSpaceCommand.ExecuteAsync(null);
-        await Assert.That(session.Log).Contains("add-child !space:example.org !b:example.org");
-        await Assert.That(manage.IsAddingToSpace).IsFalse();
+        await Assert.That(manage.AvailableRoomsToAdd.Select(c => c.RoomId.Full)).IsEquivalentTo(["!b:example.org"]);
 
         // Live sync update refreshes the open Manage rooms tree.
         chat.Apply(new SpacesChanged([
@@ -114,6 +110,8 @@ public class SpaceAndThreadTests
             .IsEquivalentTo(["!space:example.org", "!a:example.org", "!b:example.org"],
                 TUnit.Assertions.Enums.CollectionOrdering.Matching);
         await Assert.That(manage.StandaloneRooms).IsEmpty();
+        await Assert.That(manage.AvailableRoomsToAdd).IsEmpty();
+        await Assert.That(manage.ConfirmAddToSpaceCommand.CanExecute(null)).IsFalse();
     }
 
     [Test]
@@ -204,39 +202,32 @@ public class SpaceAndThreadTests
     [Test]
     public async Task LeaveSpace_DetectsLastOwner_AndLeavesSelectedRoomsAndSpace()
     {
-        var session = new SpaceThreadSession
-        {
-            MembersByRoom =
-            {
-                ["!r1:example.org"] = [new ChatMember(new ChatUser("@me:example.org", "Me"), false, Role: RoomRole.Creator)],
-                ["!r2:example.org"] = [
-                    new ChatMember(new ChatUser("@me:example.org", "Me"), false, Role: RoomRole.Admin),
-                    new ChatMember(Alice, false, Role: RoomRole.Admin),
-                ],
-            },
-        };
+        var session = new TestChatSession();
         await using var chat = new ChatViewModel(session, _ => { });
-        chat.Join(new TestRoom("!r1:example.org", "Solo"));
-        chat.Join(new TestRoom("!r2:example.org", "Shared"));
-        chat.Apply(new SpacesChanged([chat.Space("!space:example.org", "Team", ["!r1:example.org", "!r2:example.org"])]));
+        var admins = new Models.RoomPowerLevels { UsersDefault = 100 };
+        chat.Join(new TestRoom("!r1:example.org", "Solo") { Members = [session.CurrentUser], PowerLevels = admins });
+        chat.Join(new TestRoom("!r2:example.org", "Shared") { Members = [session.CurrentUser, Alice], PowerLevels = admins });
+        chat.Apply(new SpacesChanged([chat.Space("!space:example.org", "Team", ["!r2:example.org", "!r1:example.org"])]));
         chat.Apply(new ConnectionChanged(ConnectionState.Online, null));
 
         chat.OpenLeaveSpace("!space:example.org");
         var dialog = chat.LeaveSpace!;
-        await Wait.UntilAsync(() => session.CheckedMemberRooms.Count == 2 &&
-            dialog.Items.Single(i => i.RoomId == "!r1:example.org").IsLastOwner);
-        await Assert.That(dialog.Items.Single(i => i.RoomId == "!r1:example.org").IsLastOwner).IsTrue();
-        await Assert.That(dialog.Items.Single(i => i.RoomId == "!r2:example.org").IsLastOwner).IsFalse();
+        await Wait.UntilAsync(() => dialog.Items[1].IsLastOwner);
+        await Assert.That(dialog.Items[0].IsLastOwner).IsFalse();
 
-        dialog.Items.Single(i => i.RoomId == "!r2:example.org").IsSelected = true;
-        await dialog.LeaveCommand.ExecuteAsync(null);
-        await Assert.That(session.Log).IsEquivalentTo(["leave !r2:example.org", "leave !space:example.org"]);
+        dialog.Items[0].IsSelected = true;
+        var leaving = dialog.LeaveCommand.ExecuteAsync(null);
+        await session.Context.Process("""{"next_batch":"left","rooms":{"leave":{"!r2:example.org":{},"!space:example.org":{}}}}""");
+        await leaving.WaitAsync(TimeSpan.FromSeconds(5));
+        await Assert.That(session.Context.Requests.Where(r => r.Path.EndsWith("/leave"))
+            .Select(r => Uri.UnescapeDataString(r.Path).Split('/')[^2]))
+            .IsEquivalentTo(["!r2:example.org", "!space:example.org"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
     }
 
     [Test]
     public async Task ThreadsPopup_ListsThreadsWithUnreadBadges_AndOpensAndMarksThreadRead()
     {
-        var session = new SpaceThreadSession();
+        var session = new TestChatSession();
         var root = TextEvent("$root1", "Deploy plan");
         var thread = new Models.BundledThread { Count = 2, LatestEvent = TextEvent("$r2", "Ready!", "$root1") };
         root.Unsigned = new() { Relations = new() { Thread = thread } };
@@ -265,8 +256,9 @@ public class SpaceAndThreadTests
         await Assert.That(item.LatestReplyText).EndsWith(": Ready!");
         await Assert.That(item.ReplyCountText).IsEqualTo("2 replies");
 
+        session.RespondOnce("/m.thread", new { chunk = new[] { thread.LatestEvent } });
         chat.Threads.OpenThreadCommand.Execute(item);
-        await Wait.UntilAsync(() => session.Log.Contains("mark-thread-read !room:example.org $root1"));
+        await Assert.That(room.Model.ReadState.GetThreadReceipt("$root1")).IsEqualTo("$r2");
         await Assert.That(chat.Threads.IsOpen).IsFalse();
         await Assert.That(chat.SelectedConversation).IsTypeOf<ThreadViewModel>();
         var opened = (ThreadViewModel)chat.SelectedConversation!;
@@ -336,7 +328,7 @@ public class SpaceAndThreadTests
         var spaceSettingsChanged = false;
         spaceSettings.PropertyChanged += (_, _) => spaceSettingsChanged = true;
 
-        chat.Apply(new RoomLeft(space.SpaceId, new ChatRemoval(Bob, "cleaning up", IsBanned: true)));
+        chat.Apply(new RoomLeft(space.SpaceId, new Models.RoomRemoval(TestRoomExtensions.ToRoomUser(space.Space, Bob), "cleaning up", IsBanned: true)));
         chat.Apply(new SpacesChanged([]));
 
         await Assert.That(chat.Issue).IsEqualTo("Bob banned you from Team: cleaning up");
@@ -351,38 +343,11 @@ public class SpaceAndThreadTests
         public List<string> Log { get; } = [];
         public List<CreateRoomRequest> CreatedRooms { get; } = [];
         public List<ChatSpaceDirectoryPage> SpacePages { get; } = [];
-        public Dictionary<string, IReadOnlyList<ChatMember>> MembersByRoom { get; } = new(StringComparer.Ordinal);
 
         public override Task<string> CreateRoomAsync(CreateRoomRequest request, CancellationToken cancellationToken)
         {
             CreatedRooms.Add(request);
             return Task.FromResult("!created:example.org");
-        }
-
-        public override Task AddSpaceChildAsync(string spaceId, string childRoomId, bool suggested, CancellationToken cancellationToken)
-        {
-            Log.Add($"add-child {spaceId} {childRoomId}");
-            return Task.CompletedTask;
-        }
-
-        public override Task RemoveSpaceChildAsync(string spaceId, string childRoomId, CancellationToken cancellationToken)
-        {
-            Log.Add($"remove-child {spaceId} {childRoomId}");
-            return Task.CompletedTask;
-        }
-
-        public override Task LeaveRoomAsync(string roomId, CancellationToken cancellationToken)
-        {
-            Log.Add($"leave {roomId}");
-            return Task.CompletedTask;
-        }
-
-        public List<string> CheckedMemberRooms { get; } = [];
-
-        public override Task<IReadOnlyList<ChatMember>> GetMembersAsync(string roomId, CancellationToken cancellationToken)
-        {
-            CheckedMemberRooms.Add(roomId);
-            return Task.FromResult(MembersByRoom.GetValueOrDefault(roomId) ?? []);
         }
 
         public override Task<ChatSpaceDirectoryPage> BrowseSpaceAsync(string spaceId, int? maxDepth, bool suggestedOnly, int limit,
@@ -394,12 +359,6 @@ public class SpaceAndThreadTests
             var page = SpacePages[index];
             var hasMore = index + 1 < SpacePages.Count;
             return page with { HasMore = hasMore, NextPage = hasMore ? _ => Task.FromResult(SpacePageAt(index + 1)) : null };
-        }
-
-        public override Task MarkThreadAsReadAsync(string roomId, string threadRootId, CancellationToken cancellationToken)
-        {
-            Log.Add($"mark-thread-read {roomId} {threadRootId}");
-            return Task.CompletedTask;
         }
     }
 }

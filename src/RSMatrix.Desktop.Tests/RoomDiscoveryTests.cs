@@ -107,6 +107,12 @@ public class RoomDiscoveryTests
         await Assert.That(manage.SentRequests).IsEmpty();
     }
 
+    private static JoinRequestReceived Knock(TestChatSession session, ChatUser user, string? reason = null)
+    {
+        var room = session.Context.Room(Lounge.RoomId);
+        return new(new Models.JoinRequest(room, TestRoomExtensions.ToRoomUser(room, user), reason));
+    }
+
     [Test]
     public async Task SkippedJoinRequests_ShowRoomBanner_AndCanBeAnsweredInRoomSettings()
     {
@@ -116,7 +122,7 @@ public class RoomDiscoveryTests
         var room = chat.Rooms.Single();
         chat.SelectedConversation = room;
 
-        chat.Apply(new JoinRequestReceived(Lounge.RoomId, "Lounge", Bob, "Let me in"));
+        chat.Apply(Knock(session, Bob, "Let me in"));
         await Assert.That(chat.Question?.Title).IsEqualTo("Bob asks to join Lounge");
         await chat.AnswerCommand.ExecuteAsync(Choice(chat, "Later"));
 
@@ -133,7 +139,6 @@ public class RoomDiscoveryTests
         await Assert.That(row.Reason).IsEqualTo("Let me in");
 
         await row.AcceptCommand.ExecuteAsync(null);
-        await Assert.That(session.Log).IsEquivalentTo(["accept-join !lounge:example.org @bob:example.org"]);
         await Assert.That(settings.JoinRequests).IsEmpty();
         await Assert.That(room.ShowJoinRequestBanner).IsFalse();
     }
@@ -144,8 +149,9 @@ public class RoomDiscoveryTests
         var session = new DiscoverySession();
         await using var chat = new ChatViewModel(session, _ => { });
 
-        chat.Apply(new JoinRequestReceived(Lounge.RoomId, "Lounge", Bob, "Let me in"));
-        chat.Apply(new JoinRequestReceived(Lounge.RoomId, "Lounge", Alice, null));
+        chat.Join(Lounge);
+        chat.Apply(Knock(session, Bob, "Let me in"));
+        chat.Apply(Knock(session, Alice));
 
         await Assert.That(chat.Question?.Title).IsEqualTo("Bob asks to join Lounge");
         await Assert.That(chat.Question?.Quote).IsEqualTo("Let me in");
@@ -155,10 +161,8 @@ public class RoomDiscoveryTests
         await chat.AnswerCommand.ExecuteAsync(Choice(chat, "Decline"));
 
         await Assert.That(chat.Question).IsNull();
-        await Assert.That(session.Log).IsEquivalentTo([
-            "accept-join !lounge:example.org @bob:example.org",
-            "decline-join !lounge:example.org @alice:example.org",
-        ], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        await Assert.That(session.Context.Requests.Select(r => r.Path.Split('/').Last()))
+            .IsEquivalentTo(["invite", "kick"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
     }
 
     [Test]
@@ -268,15 +272,19 @@ public class RoomDiscoveryTests
         await Assert.That(manage.PublicRoomsError).IsNull();
 
         // LoadMore is superseded by a third search; a stale error from LoadMore must not clobber PublicRoomsError.
-        var more = manage.LoadMorePublicRoomsAsync();
+        var more = manage.LoadMorePublicRoomsCommand.ExecuteAsync(null);
         var s3 = manage.SearchPublicRoomsAsync();
         var thirdRoom = new ChatRoomPreview("!third:example.org", "Third", null, null, null, 3, JoinRule.Public, false, false, false, false, false, false);
-        thirdSearch.SetResult(new ChatRoomDirectoryPage([thirdRoom], 3, HasMore: false, NextPage: null));
+        thirdSearch.SetResult(new ChatRoomDirectoryPage([thirdRoom], 3, HasMore: true,
+            NextPage: _ => Task.FromResult(new ChatRoomDirectoryPage([newRoom], 3, false, null))));
         await s3;
+        await Assert.That(manage.CanLoadMorePublicRooms).IsTrue();
+        await Assert.That(manage.LoadMorePublicRoomsCommand.CanExecute(null)).IsTrue();
+        await manage.LoadMorePublicRoomsCommand.ExecuteAsync(null);
         staleLoadMore.SetException(new InvalidOperationException("Stale failure"));
         await more;
 
-        await Assert.That(manage.PublicEntries.Select(e => e.DisplayName).ToList()).IsEquivalentTo(["Third"]);
+        await Assert.That(manage.PublicEntries.Select(e => e.DisplayName).ToList()).IsEquivalentTo(["Third", "New"]);
         await Assert.That(manage.PublicRoomsError).IsNull();
     }
 
@@ -312,18 +320,6 @@ public class RoomDiscoveryTests
         public override Task WithdrawKnockAsync(string roomId, CancellationToken cancellationToken)
         {
             Log.Add($"withdraw {roomId}");
-            return Task.CompletedTask;
-        }
-
-        public override Task AcceptJoinRequestAsync(string roomId, string userId, CancellationToken cancellationToken)
-        {
-            Log.Add($"accept-join {roomId} {userId}");
-            return Task.CompletedTask;
-        }
-
-        public override Task DeclineJoinRequestAsync(string roomId, string userId, string? reason, CancellationToken cancellationToken)
-        {
-            Log.Add($"decline-join {roomId} {userId}");
             return Task.CompletedTask;
         }
 

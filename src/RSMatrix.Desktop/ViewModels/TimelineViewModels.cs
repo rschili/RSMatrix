@@ -141,6 +141,10 @@ public sealed partial class MessageViewModel : TimelineItemViewModel
     /// <summary>Bumped on every content change so a failed optimistic edit won't overwrite a newer update.</summary>
     internal int ContentVersion { get; private set; }
 
+    // A direct update or another reload supersedes an in-flight request for the same part of this row.
+    internal int ContentRequest { get; set; }
+    internal int ReactionRequest { get; set; }
+
     /// <summary>True once content from the server (initial delivery, edit, deletion or media echo) has been applied.</summary>
     internal bool HasServerContent { get; private set; }
 
@@ -295,6 +299,7 @@ public sealed partial class MessageViewModel : TimelineItemViewModel
     {
         var previousSource = Displayed?.EncryptionSource;
         Displayed = content;
+        ContentRequest++;
         ContentVersion++;
         if (fromServer)
             HasServerContent = true;
@@ -360,6 +365,7 @@ public sealed partial class MessageViewModel : TimelineItemViewModel
 
     internal void SetReactions(IReadOnlyList<Reaction> reactions, string currentUserId)
     {
+        ReactionRequest++;
         Reactions.Clear();
         foreach (var reaction in reactions)
             Reactions.Add(new ReactionViewModel(reaction.Key, reaction.Users.Select(ChatUser.From).ToList(), currentUserId));
@@ -566,12 +572,6 @@ public sealed class RoomMessages(string currentUserId)
     {
         if (_messagesByEventId.TryGetValue(targetEventId, out var message))
             message.RemoveReaction(key, sender.UserId, currentUserId);
-    }
-
-    public void SetReactions(string targetEventId, IReadOnlyList<Reaction> reactions)
-    {
-        if (_messagesByEventId.TryGetValue(targetEventId, out var message))
-            message.SetReactions(reactions, currentUserId);
     }
 
     /// <summary>Moves the user's avatar to the message they read last in the main timeline or a thread. The current user's receipts are not shown.</summary>

@@ -1,4 +1,5 @@
 using System.Text;
+using RSMatrix.Models;
 
 namespace RSMatrix.Desktop.Content;
 
@@ -97,9 +98,14 @@ public static class MentionText
 
     public static string ToLink(string userId) => $"https://matrix.to/#/{userId}";
 
-    /// <summary>The formatted body: mentions as links to the user, the rest as escaped text.</summary>
-    public static string ToHtml(string text, IReadOnlyList<TextMention> mentions)
+    internal static List<MatrixId>? UserIds(IReadOnlyList<TextMention> mentions)
+        => mentions.Count == 0 ? null : mentions.Select(m => m.UserId).Distinct().Select(UserId.Parse).ToList();
+
+    /// <summary>Only messages with mentions need HTML, to link each name to its user.</summary>
+    public static string? ToHtml(string text, IReadOnlyList<TextMention> mentions)
     {
+        if (mentions.Count == 0)
+            return null;
         var html = new StringBuilder(text.Length + mentions.Count * 64);
         var position = 0;
         foreach (var mention in mentions.OrderBy(m => m.Start))

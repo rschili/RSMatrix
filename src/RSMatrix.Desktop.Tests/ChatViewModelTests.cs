@@ -607,13 +607,9 @@ public class ChatViewModelTests
     {
         var members1 = new TaskCompletionSource<IReadOnlyList<ChatMember>>();
         var members2 = new TaskCompletionSource<IReadOnlyList<ChatMember>>();
-        var msg1 = new TaskCompletionSource<HttpResponseMessage>();
-        var msg2 = new TaskCompletionSource<HttpResponseMessage>();
-        var react1 = new TaskCompletionSource<IReadOnlyList<Models.Reaction>?>();
-        var react2 = new TaskCompletionSource<IReadOnlyList<Models.Reaction>?>();
-        var session = new OverlappingReloadSession([members1.Task, members2.Task], [react1.Task, react2.Task]);
-        session.RespondOnce("/event/$m1", msg1.Task);
-        session.RespondOnce("/event/$m1", msg2.Task);
+        var session = new OverlappingReloadSession([members1.Task, members2.Task]);
+        var msg1 = session.DelayResponse("/event/$m1");
+        var msg2 = session.DelayResponse("/event/$m1");
 
         await using var chat = new ChatViewModel(session, _ => { }, getNow: () => Noon);
         chat.Receive(Room, Message(chat, Room, "$m1", Noon, "Original"));
@@ -632,15 +628,32 @@ public class ChatViewModelTests
         chat.Apply(new MessageUpdated(Room.RoomId, "$m1", null));
         msg2.SetResult(Json(TextEvent("$m1", "Second edit")));
         msg1.SetResult(Json(TextEvent("$m1", "First edit")));
-        await Assert.That(room.Timeline.Messages.Find("$m1")!.Body).IsEqualTo("Second edit");
+        var target = room.Timeline.Messages.Find("$m1")!;
+        await Assert.That(target.Body).IsEqualTo("Second edit");
 
-        // Trigger two reaction reloads for the same event: second finishes first, then stale first finishes.
-        var alice = TestRoomExtensions.ToRoomUser(room.Model, Alice);
-        chat.Apply(new ReactionsChanged(Room.RoomId, "$m1", null));
-        chat.Apply(new ReactionsChanged(Room.RoomId, "$m1", null));
-        react2.SetResult([new Models.Reaction("🔥", [alice])]);
-        react1.SetResult([new Models.Reaction("👍", [alice])]);
-        await Assert.That(room.Timeline.Messages.Find("$m1")!.Reactions.Select(r => r.Key).ToList()).IsEquivalentTo(["🔥"]);
+        var first = ReloadReactions();
+        var second = ReloadReactions();
+        second.SetResult(Reaction("🔥"));
+        var third = ReloadReactions();
+        first.SetResult(Reaction("👍"));
+        await Assert.That(target.Reactions.Single().Key).IsEqualTo("🔥");
+
+        chat.Apply(new ReactionsChanged(Room.RoomId, "$m1", []));
+        third.SetResult(Reaction("👍"));
+        await Assert.That(target.Reactions).IsEmpty();
+
+        TaskCompletionSource<HttpResponseMessage> ReloadReactions()
+        {
+            session.RespondOnce("/event/$m1", TextEvent("$m1", "Second edit"));
+            var pending = session.DelayResponse("/m.annotation");
+            chat.Apply(new ReactionsChanged(Room.RoomId, "$m1", null));
+            return pending;
+        }
+
+        static HttpResponseMessage Reaction(string key) => RSMatrix.Tests.MatrixTestContext.Json($$$"""
+            {"chunk":[{"type":"m.reaction","event_id":"$r","sender":"@alice:example.org","origin_server_ts":2,
+              "content":{"m.relates_to":{"rel_type":"m.annotation","event_id":"$m1","key":"{{{key}}}"}} }]}
+            """);
     }
 
     [Test]
@@ -682,18 +695,12 @@ public class ChatViewModelTests
         await Assert.That(chat.Lifetime.IsCancellationRequested).IsTrue();
     }
 
-    private sealed class OverlappingReloadSession(
-        IEnumerable<Task<IReadOnlyList<ChatMember>>> memberLoads,
-        IEnumerable<Task<IReadOnlyList<Models.Reaction>?>> reactionLoads) : TestChatSession
+    private sealed class OverlappingReloadSession(IEnumerable<Task<IReadOnlyList<ChatMember>>> loads) : TestChatSession
     {
-        private readonly Queue<Task<IReadOnlyList<ChatMember>>> _members = new(memberLoads);
-        private readonly Queue<Task<IReadOnlyList<Models.Reaction>?>> _reactions = new(reactionLoads);
+        private readonly Queue<Task<IReadOnlyList<ChatMember>>> _members = new(loads);
 
         public override Task<IReadOnlyList<ChatMember>> GetMembersAsync(string roomId, CancellationToken cancellationToken)
             => _members.Count > 0 ? _members.Dequeue() : Task.FromResult<IReadOnlyList<ChatMember>>([]);
-
-        public override Task<IReadOnlyList<Models.Reaction>?> GetReactionsAsync(string roomId, string eventId, CancellationToken cancellationToken)
-            => _reactions.Count > 0 ? _reactions.Dequeue() : Task.FromResult<IReadOnlyList<Models.Reaction>?>(null);
     }
 
     private static ChatViewModel CreateChat(string? roomIdToOpenAtStart = null)

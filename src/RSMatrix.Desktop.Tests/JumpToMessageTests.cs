@@ -35,6 +35,7 @@ public class JumpToMessageTests
     public async Task JumpingToUnloadedMessageReplacesTheTimelineAndMarksNewerMessages()
     {
         var session = new TestChatSession();
+        var lookup = session.DelayResponse("/event/$unread");
         session.RespondOnce("/context/$target", new
         {
             events_before = new[] { TextEvent("$before", "Before") },
@@ -44,8 +45,14 @@ public class JumpToMessageTests
         await using var chat = CreateChat(session);
         var room = chat.Rooms.Single();
         chat.Receive(Room, Message(chat, "$old", Bob, "Old timeline"));
+        room.Model.ReadState.Add("$unread", isOwn: false, isMessage: true, isThreadReply: false);
+        var opening = room.OpenAsync(atFirstUnread: true);
 
         await room.JumpToMessageAsync("$target");
+        lookup.SetResult(Json(TextEvent("$unread", "Unread")));
+        await opening;
+        await Assert.That(room.IsOpening).IsFalse();
+        await Assert.That(room.Timeline.FirstUnreadEventId).IsNull();
 
         await Assert.That(room.Timeline.Items.OfType<MessageViewModel>().Select(message => message.EventId).ToList())
             .IsEquivalentTo(["$before", "$target", "$after"], TUnit.Assertions.Enums.CollectionOrdering.Matching);

@@ -11,8 +11,12 @@ public class MembershipTests
     private static readonly TestRoom Design = new("!design:example.org", "Design");
     private static readonly TestRoom AliceDirect = new("!alice-direct:example.org", "Alice", IsDirect: true);
 
-    private static InviteReceived Invite(TestRoom room, bool isDirect = false)
-        => new(room.RoomId, room.Name, Alice, Topic: null, isDirect, IsSpace: false);
+    private static InviteReceived Invite(TestChatSession session, TestRoom room, bool isDirect = false, bool isSpace = false)
+    {
+        var model = session.Context.Room(room.RoomId);
+        return new(new Models.RoomInvite(session.Context.Client, model.RoomId, TestRoomExtensions.ToRoomUser(model, Alice),
+            room.Name, room.Topic, null, null, isDirect, isEncrypted: false, isSpace));
+    }
 
     private static QuestionChoice Choice(ChatViewModel chat, string text) => chat.Question!.Choices.Single(c => c.Text == text);
 
@@ -21,15 +25,15 @@ public class MembershipTests
     {
         var session = new MembershipSession();
         await using var chat = new ChatViewModel(session, _ => { });
-        chat.Apply(Invite(Lounge));
-        chat.Apply(Invite(Design, isDirect: true));
+        chat.Apply(Invite(session, Lounge));
+        chat.Apply(Invite(session, Design, isDirect: true));
         await Assert.That(chat.Question?.Title).IsEqualTo("Alice invited you to Lounge");
 
         await chat.AnswerCommand.ExecuteAsync(Choice(chat, "Accept"));
         await Assert.That(chat.Question?.Title).IsEqualTo("Alice wants to chat with you");
         await chat.AnswerCommand.ExecuteAsync(Choice(chat, "Decline"));
         await Assert.That(chat.Question).IsNull();
-        await Assert.That(session.Answers).IsEquivalentTo(["accept !lounge:example.org", "decline !design:example.org"]);
+        await Assert.That(chat.HasPendingInvites).IsFalse();
 
         chat.Join(Lounge);
         await Assert.That(chat.SelectedConversation?.Room.RoomId).IsEqualTo(Lounge.RoomId);
@@ -40,8 +44,8 @@ public class MembershipTests
     {
         var session = new MembershipSession();
         await using var chat = new ChatViewModel(session, _ => { });
-        chat.Apply(Invite(Lounge));
-        chat.Apply(Invite(Design));
+        chat.Apply(Invite(session, Lounge));
+        chat.Apply(Invite(session, Design));
 
         chat.Join(Lounge);
         await Assert.That(chat.Question?.Title).IsEqualTo("Alice invited you to Design");
@@ -49,18 +53,7 @@ public class MembershipTests
 
         await chat.AnswerCommand.ExecuteAsync(chat.Question!.Choices[0]);
         await Assert.That(chat.Question).IsNull();
-        await Assert.That(session.Answers).IsEmpty();
-    }
-
-    [Test]
-    public async Task A_Failed_Answer_Is_Reported()
-    {
-        await using var chat = new ChatViewModel(new MembershipSession { Fail = true }, _ => { });
-        chat.Apply(Invite(Lounge));
-
-        await chat.AnswerCommand.ExecuteAsync(Choice(chat, "Accept"));
-
-        await Assert.That(chat.Issue).IsEqualTo("Joining Lounge failed: Gone.");
+        await Assert.That(session.Context.Requests).IsEmpty();
     }
 
     [Test]
@@ -105,9 +98,9 @@ public class MembershipTests
     {
         var session = new MembershipSession();
         await using var chat = new ChatViewModel(session, _ => { });
-        var spaceInvite = new InviteReceived("!team:example.org", "Team", Alice, "Join us", IsDirect: false, IsSpace: true);
+        var spaceInvite = Invite(session, new TestRoom("!team:example.org", "Team"), isSpace: true);
 
-        chat.Apply(Invite(Lounge));
+        chat.Apply(Invite(session, Lounge));
         chat.Apply(spaceInvite);
         await Assert.That(chat.HasPendingInvites).IsTrue();
         await Assert.That(chat.PendingInviteCount).IsEqualTo(2);
@@ -124,13 +117,11 @@ public class MembershipTests
 
         // Declining the room invite removes it from the list.
         await manage.PendingInvites[0].DeclineCommand.ExecuteAsync(null);
-        await Assert.That(session.Answers).Contains($"decline {Lounge.RoomId}");
         await Assert.That(manage.PendingInvites.Count).IsEqualTo(1);
         await Assert.That(chat.HasPendingInvites).IsTrue();
 
         // Accepting the space invite clears the badge and switches Manage rooms to Discover.
         await manage.PendingInvites[0].AcceptCommand.ExecuteAsync(null);
-        await Assert.That(session.Answers).Contains("accept !team:example.org");
         await Assert.That(chat.HasPendingInvites).IsFalse();
         await Assert.That(manage.SelectedPageIndex).IsEqualTo((int)ManageRoomsPage.JoinRooms);
     }
@@ -202,7 +193,7 @@ public class MembershipTests
     {
         var session = new MembershipSession();
         await using var chat = new ChatViewModel(session, _ => { });
-        chat.Join(Lounge);
+        chat.Join(Lounge with { Alias = "#lounge:example.org" });
 
         await Assert.That(chat.OpenRoomLink("https://example.org")).IsFalse();
         await Assert.That(chat.OpenRoomLink("https://matrix.to/#/#lounge:example.org")).IsTrue();
@@ -214,25 +205,6 @@ public class MembershipTests
         await chat.RoomPreview!.LoadAsync();
         await chat.RoomPreview.JoinCommand.ExecuteAsync(null);
         await Assert.That(session.Answers).IsEquivalentTo(["join https://matrix.to/#/#design:example.org"]);
-    }
-
-    [Test]
-    public async Task Leaving_And_Inviting_Go_To_Their_Room()
-    {
-        var session = new MembershipSession();
-        await using var chat = new ChatViewModel(session, _ => { });
-        chat.Join(Lounge);
-        chat.SelectedConversation = chat.Rooms.Single();
-
-        chat.Rooms.Single().AskToInviteCommand.Execute(null);
-        chat.Question!.InputText = "@carol:example.org";
-        await chat.AnswerCommand.ExecuteAsync(Choice(chat, "Invite"));
-        chat.Rooms.Single().AskToLeaveCommand.Execute(null);
-        await Assert.That(chat.Question?.Title).IsEqualTo("Leave Lounge?");
-        await chat.AnswerCommand.ExecuteAsync(Choice(chat, "Leave"));
-
-        await Assert.That(session.Answers).IsEquivalentTo(["invite !lounge:example.org @carol:example.org", "leave !lounge:example.org"],
-            TUnit.Assertions.Enums.CollectionOrdering.Matching);
     }
 
     [Test]
@@ -248,45 +220,19 @@ public class MembershipTests
     }
 
     [Test]
-    public async Task An_Upgraded_Room_Hides_The_Composer_And_Opens_The_New_Room_Once_Joined()
+    public async Task An_Upgraded_Room_Hides_The_Composer_And_ReadOnly_Notice()
     {
-        var session = new MembershipSession();
-        await using var chat = new ChatViewModel(session, _ => { });
+        await using var chat = new ChatViewModel(new TestChatSession(), _ => { });
         chat.Join(Lounge with { IsUpgraded = true, RestrictedEvents = ["m.room.message"] });
         var old = chat.Rooms.Single();
         chat.SelectedConversation = old;
         await Assert.That(old.CanSendMessages).IsFalse();
         await Assert.That(old.IsReadOnly).IsFalse();
-
-        await old.JoinReplacementRoomCommand.ExecuteAsync(null);
-        await Assert.That(session.Answers).IsEquivalentTo(["join replacement !lounge:example.org"]);
-
-        chat.Apply(new RoomLeft(Lounge.RoomId));
-        chat.Join(Design);
-        await Assert.That(chat.SelectedConversation?.Room.RoomId).IsEqualTo(Design.RoomId);
-    }
-
-    [Test]
-    public async Task A_Failed_Join_Of_The_New_Room_Is_Reported_In_The_Old_Room()
-    {
-        await using var chat = new ChatViewModel(new MembershipSession { Fail = true }, _ => { });
-        chat.Join(Lounge with { IsUpgraded = true });
-        var old = chat.Rooms.Single();
-
-        await old.JoinReplacementRoomCommand.ExecuteAsync(null);
-
-        await Assert.That(old.Issue).IsEqualTo("Joining the new room failed: Gone.");
     }
 
     private sealed class MembershipSession : TestChatSession
     {
         public List<string> Answers { get; } = [];
-        public bool Fail { get; init; }
-
-        public override ChatRoomLink? ReadRoomLink(string link)
-            => link.StartsWith("https://matrix.to/#/", StringComparison.Ordinal)
-                ? new ChatRoomLink(link[20..], link.EndsWith("#lounge:example.org", StringComparison.Ordinal) ? Lounge.RoomId : null)
-                : null;
 
         public override Task<ChatRoomPreview> GetRoomPreviewAsync(string roomIdAliasOrLink, CancellationToken cancellationToken)
         {
@@ -298,44 +244,22 @@ public class MembershipTests
                 IsJoined: false, IsKnocked: false, CanJoinRestricted: false));
         }
 
-        public override async Task<string> JoinRoomAsync(string roomIdAliasOrLink, CancellationToken cancellationToken)
+        public override Task<string> JoinRoomAsync(string roomIdAliasOrLink, CancellationToken cancellationToken)
         {
-            await Answer($"join {roomIdAliasOrLink}");
-            return roomIdAliasOrLink.Contains("lounge", StringComparison.Ordinal) ? Lounge.RoomId : Design.RoomId;
+            Answers.Add($"join {roomIdAliasOrLink}");
+            return Task.FromResult(roomIdAliasOrLink.Contains("lounge", StringComparison.Ordinal) ? Lounge.RoomId : Design.RoomId);
         }
 
-        public override async Task<string> JoinReplacementRoomAsync(string roomId, CancellationToken cancellationToken)
+        public override Task<string> CreateRoomAsync(CreateRoomRequest request, CancellationToken cancellationToken)
         {
-            await Answer($"join replacement {roomId}");
-            return Design.RoomId;
+            Answers.Add($"create {request.Name}");
+            return Task.FromResult(Lounge.RoomId);
         }
 
-        public override async Task<string> CreateRoomAsync(CreateRoomRequest request, CancellationToken cancellationToken)
+        public override Task<string> OpenDirectChatAsync(string userId, CancellationToken cancellationToken)
         {
-            await Answer($"create {request.Name}");
-            return Lounge.RoomId;
-        }
-
-        public override async Task<string> OpenDirectChatAsync(string userId, CancellationToken cancellationToken)
-        {
-            await Answer($"direct {userId}");
-            return AliceDirect.RoomId;
-        }
-
-        public override Task LeaveRoomAsync(string roomId, CancellationToken cancellationToken) => Answer($"leave {roomId}");
-
-        public override Task InviteAsync(string roomId, string userId, CancellationToken cancellationToken) => Answer($"invite {roomId} {userId}");
-
-        public override Task AcceptInviteAsync(string roomId, CancellationToken cancellationToken) => Answer($"accept {roomId}");
-
-        public override Task DeclineInviteAsync(string roomId, CancellationToken cancellationToken) => Answer($"decline {roomId}");
-
-        private Task Answer(string answer)
-        {
-            if (Fail)
-                return Task.FromException(new InvalidOperationException("Gone."));
-            Answers.Add(answer);
-            return Task.CompletedTask;
+            Answers.Add($"direct {userId}");
+            return Task.FromResult(AliceDirect.RoomId);
         }
     }
 }

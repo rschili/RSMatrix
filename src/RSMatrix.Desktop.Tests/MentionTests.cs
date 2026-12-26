@@ -124,7 +124,11 @@ public class MentionTests
 
         await room.SendCommand.ExecuteAsync(null);
 
-        await Assert.That(session.Sent.Single()).IsEqualTo(("sikk look", new TextMention(0, 4, Sikk.UserId)));
+        var body = session.Context.Requests.Single(r => r.Path.Contains("/send/")).Body;
+        var content = System.Text.Json.JsonSerializer.Deserialize<Models.RoomMessageContent>(body)!;
+        await Assert.That(content.Body).IsEqualTo("sikk look");
+        await Assert.That(content.Mentions!.UserIds).IsEquivalentTo([Sikk.UserId]);
+        await Assert.That(content.FormattedBody).Contains(MentionText.ToLink(Sikk.UserId));
         var sent = room.Timeline.Items.OfType<MessageViewModel>().Last();
         var mention = ((ParagraphBlock)sent.Content.Blocks.Single()).Inlines.OfType<TextInline>().First();
         await Assert.That(mention.Style).IsEqualTo(InlineStyle.Mention);
@@ -140,16 +144,7 @@ public class MentionTests
 
     private sealed class MentionSession : TestChatSession
     {
-        public List<(string Text, TextMention Mention)> Sent { get; } = [];
-
         public override Task<IReadOnlyList<ChatMember>> GetMembersAsync(string roomId, CancellationToken cancellationToken)
             => Task.FromResult<IReadOnlyList<ChatMember>>([new(Me, false), new(Sikk, false), new(Sidus, false), new(Carol, false)]);
-
-        public override Task<string> SendTextAsync(string roomId, string text, IReadOnlyList<TextMention> mentions,
-            string? replyToEventId, string? threadRootId, string transactionId, CancellationToken cancellationToken)
-        {
-            Sent.Add((text, mentions.Single()));
-            return base.SendTextAsync(roomId, text, mentions, replyToEventId, threadRootId, transactionId, cancellationToken);
-        }
     }
 }

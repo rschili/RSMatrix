@@ -1,5 +1,4 @@
 using RSMatrix.Desktop.Chat;
-using RSMatrix.Desktop.Content;
 using RSMatrix.Desktop.ViewModels;
 using static RSMatrix.Desktop.Tests.TestChatSession;
 using RoomNotificationMode = RSMatrix.Models.RoomNotificationMode;
@@ -16,8 +15,7 @@ public class ReadStateTests
     [Test]
     public async Task Rooms_Show_The_Server_Counts_Except_The_Open_Room()
     {
-        var session = new ReadStateSession();
-        await using var chat = CreateChat(session);
+        await using var chat = CreateChat();
         chat.SelectedConversation = chat.Rooms.Single(r => r.RoomId == Builds.RoomId);
 
         chat.UpdateRoom(Lounge with { NotificationCount = 3, MentionCount = 1, HasUnread = true });
@@ -30,53 +28,51 @@ public class ReadStateTests
         chat.SelectedConversation = lounge;
         await Assert.That((lounge.HasBadge, lounge.HasUnread)).IsEqualTo((false, false));
 
+        chat.UpdateRoom(Lounge with { NotificationCount = 1 });
+        await Assert.That(lounge.HasBadge).IsFalse();
         chat.IsWindowActive = false;
-        await Assert.That(lounge.HasUnread).IsTrue();
+        await Assert.That(lounge.HasBadge).IsTrue();
     }
 
     [Test]
     public async Task The_Open_Room_Is_Marked_As_Read_While_Its_Newest_Message_Is_Seen()
     {
-        var session = new ReadStateSession();
-        await using var chat = CreateChat(session);
+        await using var chat = CreateChat();
         var lounge = chat.Rooms.Single(r => r.RoomId == Lounge.RoomId);
 
+        var state = lounge.Model.ReadState;
+        Receive(chat, "$1");
         chat.SelectedConversation = lounge;
-        await Assert.That(session.MarkedAsRead).IsEquivalentTo([Lounge.RoomId]);
-
-        chat.Receive(Lounge, Message(chat, Lounge, "$1", "one"));
-        await Assert.That(session.MarkedAsRead.Count).IsEqualTo(2);
+        await Assert.That(state.ReceiptEventId).IsEqualTo("$1");
+        Receive(chat, "$2");
+        await Assert.That(state.ReceiptEventId).IsEqualTo("$2");
 
         lounge.IsAtNewest = false;
-        chat.Receive(Lounge, Message(chat, Lounge, "$2", "two"));
-        await Assert.That(session.MarkedAsRead.Count).IsEqualTo(2);
+        Receive(chat, "$3");
+        await Assert.That(state.ReceiptEventId).IsEqualTo("$2");
         lounge.IsAtNewest = true;
-        await Assert.That(session.MarkedAsRead.Count).IsEqualTo(3);
+        await Assert.That(state.ReceiptEventId).IsEqualTo("$3");
 
         chat.IsWindowActive = false;
-        chat.Receive(Lounge, Message(chat, Lounge, "$3", "three"));
-        await Assert.That(session.MarkedAsRead.Count).IsEqualTo(3);
+        Receive(chat, "$4");
+        await Assert.That(state.ReceiptEventId).IsEqualTo("$3");
         chat.IsWindowActive = true;
-        await Assert.That(session.MarkedAsRead.Count).IsEqualTo(4);
-
-        chat.Receive(Builds, Message(chat, Builds, "$4", "elsewhere"));
-        await Assert.That(session.MarkedAsRead.Count).IsEqualTo(4);
+        await Assert.That(state.ReceiptEventId).IsEqualTo("$4");
     }
 
     [Test]
     public async Task An_Open_Thread_Neither_Marks_The_Room_Nor_Counts_Its_Own_Replies()
     {
-        var session = new ReadStateSession();
-        await using var chat = CreateChat(session);
+        await using var chat = CreateChat();
         chat.Apply(new ConnectionChanged(ConnectionState.Online, null));
         var lounge = chat.Rooms.Single(r => r.RoomId == Lounge.RoomId);
         chat.Receive(Lounge, Message(chat, Lounge, "$root", "root"));
         var thread = lounge.GetOrCreateThread("$root");
         chat.SelectedConversation = thread;
-        session.MarkedAsRead.Clear();
+        Receive(chat, "$unseen");
 
         chat.Receive(Lounge, Message(chat, Lounge, "$r1", "reply", threadRootId: "$root"));
-        await Assert.That(session.MarkedAsRead).IsEmpty();
+        await Assert.That(lounge.Model.ReadState.ReceiptEventId).IsNull();
         await Assert.That(thread.HasBadge).IsFalse();
 
         chat.SelectedConversation = lounge;
@@ -90,47 +86,37 @@ public class ReadStateTests
     [Test]
     public async Task Leaving_A_Room_Scrolled_Up_Marks_It_As_Read_Up_To_The_Newest_Message_Seen()
     {
-        var session = new ReadStateSession();
-        await using var chat = CreateChat(session);
+        await using var chat = CreateChat();
         var lounge = chat.Rooms.Single(r => r.RoomId == Lounge.RoomId);
         var builds = chat.Rooms.Single(r => r.RoomId == Builds.RoomId);
-        foreach (var id in new[] { "$1", "$2", "$3" })
-            chat.Receive(Lounge, Message(chat, Lounge, id, id));
-        MessageViewModel Find(string eventId) => lounge.Timeline.Messages.Find(eventId)!;
-
+        var state = lounge.Model.ReadState;
         chat.SelectedConversation = lounge;
         lounge.IsAtNewest = false;
-        session.MarkedAsRead.Clear();
+        foreach (var id in new[] { "$1", "$2", "$3" })
+            Receive(chat, id);
+        MessageViewModel Find(string id) => lounge.Timeline.Messages.Find(id)!;
         lounge.ReportSeen(Find("$2"));
         lounge.ReportSeen(Find("$1"));
         chat.SelectedConversation = builds;
-        await Assert.That(session.MarkedAsRead).IsEquivalentTo([$"{Lounge.RoomId} up to $2", Builds.RoomId]);
+        await Assert.That(state.ReceiptEventId).IsEqualTo("$2");
 
-        // Seen while the window was in the background doesn't count.
         chat.SelectedConversation = lounge;
-        lounge.IsAtNewest = false;
-        session.MarkedAsRead.Clear();
         chat.IsWindowActive = false;
         lounge.ReportSeen(Find("$3"));
         chat.IsWindowActive = true;
-        lounge.IsAtNewest = false;
-        session.MarkedAsRead.Clear();
         chat.SelectedConversation = builds;
-        await Assert.That(session.MarkedAsRead).IsEquivalentTo([Builds.RoomId]);
+        await Assert.That(state.ReceiptEventId).IsEqualTo("$2");
 
-        // Leaving the window counts as leaving; back at the bottom, the whole room is read already.
         chat.SelectedConversation = lounge;
-        lounge.IsAtNewest = false;
         lounge.ReportSeen(Find("$3"));
-        session.MarkedAsRead.Clear();
         chat.IsWindowActive = false;
-        await Assert.That(session.MarkedAsRead).IsEquivalentTo([$"{Lounge.RoomId} up to $3"]);
+        await Assert.That(state.ReceiptEventId).IsEqualTo("$3");
     }
 
     [Test]
     public async Task Messages_From_Others_Below_Are_Counted_Until_The_Reader_Is_Back_At_The_Newest()
     {
-        await using var chat = CreateChat(new ReadStateSession());
+        await using var chat = CreateChat();
         var lounge = chat.Rooms.Single(r => r.RoomId == Lounge.RoomId);
         chat.SelectedConversation = lounge;
 
@@ -150,71 +136,66 @@ public class ReadStateTests
     [Test]
     public async Task The_New_Line_Is_Placed_When_The_User_Comes_To_The_Room_And_Stays_While_They_Read()
     {
-        var session = new ReadStateSession();
-        await using var chat = CreateChat(session);
+        await using var chat = CreateChat();
         var lounge = chat.Rooms.Single(r => r.RoomId == Lounge.RoomId);
         var builds = chat.Rooms.Single(r => r.RoomId == Builds.RoomId);
-        foreach (var id in new[] { "$1", "$2", "$3" })
-            chat.Receive(Lounge, Message(chat, Lounge, id, id));
-        string? LineAbove()
-        {
-            var index = lounge.Timeline.Items.IndexOf(lounge.Timeline.Items.OfType<UnreadLineViewModel>().SingleOrDefault()!);
-            return index < 0 ? null : ((MessageViewModel)lounge.Timeline.Items[index + 1]).EventId;
-        }
-
-        session.FirstUnread[Lounge.RoomId] = "$2";
+        Receive(chat, "$1");
+        lounge.Model.ReadState.SetReceipt("$1");
+        Receive(chat, "$2");
+        Receive(chat, "$3");
         chat.SelectedConversation = lounge;
-        await Assert.That(LineAbove()).IsEqualTo("$2");
+        await Assert.That(lounge.Timeline.FirstUnreadEventId).IsEqualTo("$2");
 
         // Read now, so coming back to the window with nothing new keeps the line.
         chat.IsWindowActive = false;
         chat.IsWindowActive = true;
-        await Assert.That(LineAbove()).IsEqualTo("$2");
+        await Assert.That(lounge.Timeline.FirstUnreadEventId).IsEqualTo("$2");
 
         chat.IsWindowActive = false;
-        chat.Receive(Lounge, Message(chat, Lounge, "$4", "four"));
-        session.FirstUnread[Lounge.RoomId] = "$4";
+        Receive(chat, "$4");
         chat.IsWindowActive = true;
-        await Assert.That(LineAbove()).IsEqualTo("$4");
+        await Assert.That(lounge.Timeline.FirstUnreadEventId).IsEqualTo("$4");
 
         chat.SelectedConversation = builds;
         chat.SelectedConversation = lounge;
-        await Assert.That(LineAbove()).IsNull();
+        await Assert.That(lounge.Timeline.FirstUnreadEventId).IsNull();
     }
 
     [Test]
     public async Task With_The_Setting_A_Room_Opens_At_Its_First_Unread_Message_And_Stays_Unread_Until_Seen()
     {
-        var session = new ReadStateSession();
+        var session = new TestChatSession();
         for (var i = 1; i <= 100; i++)
             session.CacheMessage(Lounge, $"${i}", $"message {i}");
-        session.FirstUnread[Lounge.RoomId] = "$40";
         await using var chat = CreateChat(session);
         chat.OpenRoomsAtFirstUnread = true;
         var lounge = chat.Rooms.Single(r => r.RoomId == Lounge.RoomId);
+        lounge.Model.ReadState.Add("$40", isOwn: false, isMessage: true, isThreadReply: false);
+        lounge.Model.ReadState.Add("$100", isOwn: false, isMessage: true, isThreadReply: false);
 
         chat.SelectedConversation = lounge;
         await Wait.UntilAsync(() => !lounge.IsOpening);
 
         await Assert.That(lounge.OpenAt?.EventId).IsEqualTo("$40");
         await Assert.That(lounge.IsAtNewest).IsFalse();
-        await Assert.That(session.MarkedAsRead).IsEmpty();
+        await Assert.That(lounge.Model.ReadState.ReceiptEventId).IsNull();
 
         // The view scrolled to the newest message.
         lounge.IsAtNewest = true;
-        await Assert.That(session.MarkedAsRead).IsEquivalentTo([Lounge.RoomId]);
+        await Assert.That(lounge.Model.ReadState.ReceiptEventId).IsEqualTo("$100");
     }
 
     [Test]
     public async Task A_First_Unread_Message_Too_Far_Back_Opens_The_Room_At_The_Newest_Message()
     {
-        var session = new ReadStateSession();
+        var session = new TestChatSession();
         for (var i = 1; i <= 1000; i++)
             session.CacheMessage(Lounge, $"${i}", $"message {i}");
-        session.FirstUnread[Lounge.RoomId] = "$2";
         await using var chat = CreateChat(session);
         chat.OpenRoomsAtFirstUnread = true;
         var lounge = chat.Rooms.Single(r => r.RoomId == Lounge.RoomId);
+        lounge.Model.ReadState.Add("$2", isOwn: false, isMessage: true, isThreadReply: false);
+        lounge.Model.ReadState.Add("$1000", isOwn: false, isMessage: true, isThreadReply: false);
 
         chat.SelectedConversation = lounge;
         await Wait.UntilAsync(() => !lounge.IsOpening);
@@ -223,13 +204,13 @@ public class ReadStateTests
         await Assert.That(lounge.Timeline.MessageCount).IsBetween(1, 999);
         await Assert.That(lounge.HasMoreHistory).IsTrue();
         await Assert.That(lounge.Timeline.LastMessage?.EventId).IsEqualTo("$1000");
-        await Assert.That(session.MarkedAsRead).IsEquivalentTo([Lounge.RoomId]);
+        await Assert.That(lounge.Model.ReadState.ReceiptEventId).IsEqualTo("$1000");
     }
 
     [Test]
     public async Task The_Title_Marks_Alerting_Messages_While_The_Window_Was_In_The_Background()
     {
-        await using var chat = CreateChat(new ReadStateSession());
+        await using var chat = CreateChat();
         chat.PlaySound = false;
         chat.Apply(new ConnectionChanged(ConnectionState.Online, null));
         chat.SelectedConversation = chat.Rooms.Single(r => r.RoomId == Lounge.RoomId);
@@ -255,7 +236,7 @@ public class ReadStateTests
     [Test]
     public async Task MarkAsRead_Menu_Clears_Rooms_Threads_And_Spaces_And_Muted_Rooms_Do_Not_Light_Up_Space_Dot()
     {
-        var session = new ReadStateSession();
+        var session = new TestChatSession();
         await using var chat = new ChatViewModel(session, _ => { }, getNow: () => Noon);
         var dm = new TestRoom("!dm:example.org", "Alice", IsDirect: true, NotificationCount: 1, HasUnread: true);
         var muted = new TestRoom("!muted:example.org", "Muted", HasUnread: true)
@@ -284,7 +265,7 @@ public class ReadStateTests
         chat.Receive(Builds, Message(chat, Builds, "$t1", "root"));
         chat.Receive(Builds, Message(chat, Builds, "$t2", "reply", threadRootId: "$t1"));
         await buildsRoom.MarkAsReadCommand.ExecuteAsync(null);
-        await Assert.That(session.MarkedAsRead).Contains(Builds.RoomId);
+        await Assert.That(buildsRoom.Model.HasUnread).IsFalse();
         await Assert.That(buildsRoom.ActiveThreads.Single().HasUnread).IsFalse();
 
         chat.UpdateRoom(Builds with { NotificationCount = 0, HasUnread = false });
@@ -293,47 +274,44 @@ public class ReadStateTests
 
         // Marking the Direct Messages space as read marks its unread DM room.
         await chat.MarkGroupAsReadCommand.ExecuteAsync(dmGroup);
-        await Assert.That(session.MarkedAsRead).Contains(dm.RoomId);
+        await Assert.That(session.Context.Room(dm.RoomId).HasUnread).IsFalse();
     }
 
     [Test]
     public async Task Opening_Startup_Room_Holds_MarkAsRead_Until_Async_Unread_Lookup_Places_New_Line()
     {
-        var session = new ReadStateSession();
-        var lookupGate = new TaskCompletionSource<string?>();
-        session.PendingFirstUnread[Lounge.RoomId] = lookupGate.Task;
+        var session = new TestChatSession();
+        var lookup = session.DelayResponse("/event/$unread");
+        var refocus = session.DelayResponse("/event/$unread");
         await using var chat = new ChatViewModel(session, _ => { }, getNow: () => Noon) { RoomIdToOpenAtStart = Lounge.RoomId };
-        chat.Join(Lounge with { HasUnread = true, NotificationCount = 1 });
-        foreach (var id in new[] { "$1", "$2", "$3" })
-            chat.Receive(Lounge, Message(chat, Lounge, id, id));
+        chat.Join(Lounge with { HasUnread = true });
+        chat.Receive(Lounge, Message(chat, Lounge, "$unread", "Unread"));
         chat.Apply(new ConnectionChanged(ConnectionState.Online, null));
 
         var lounge = chat.Rooms.Single();
         await Assert.That(chat.SelectedConversation).IsEqualTo(lounge);
         // Must not mark read while the async unread lookup is still running.
-        await Assert.That(session.MarkedAsRead).IsEmpty();
+        await Assert.That(lounge.Model.ReadState.ReceiptEventId).IsNull();
 
         // Even if the window deactivates and activates while the lookup is in flight, the room still isn't marked read early.
         chat.IsWindowActive = false;
         chat.IsWindowActive = true;
-        await Assert.That(session.MarkedAsRead).IsEmpty();
+        await Assert.That(lounge.Model.ReadState.ReceiptEventId).IsNull();
 
-        lookupGate.SetResult("$2");
+        lookup.SetResult(Json(TextEvent("$unread", "Unread")));
+        await Assert.That(lounge.IsOpening).IsTrue();
+        refocus.SetResult(Json(TextEvent("$unread", "Unread")));
         await Wait.UntilAsync(() => !lounge.IsOpening);
-
-        var lineIndex = lounge.Timeline.Items.IndexOf(lounge.Timeline.Items.OfType<UnreadLineViewModel>().SingleOrDefault()!);
-        await Assert.That(lineIndex).IsGreaterThanOrEqualTo(0);
-        await Assert.That(((MessageViewModel)lounge.Timeline.Items[lineIndex + 1]).EventId).IsEqualTo("$2");
-        await Assert.That(session.MarkedAsRead).IsEquivalentTo([Lounge.RoomId]);
+        await Assert.That(lounge.Timeline.Items.OfType<UnreadLineViewModel>().Count()).IsEqualTo(1);
+        await Assert.That(lounge.Model.ReadState.ReceiptEventId).IsEqualTo("$unread");
     }
 
     [Test]
     public async Task Starting_In_Background_Waits_For_Activation_Before_Opening_And_Marking_Read()
     {
-        var session = new ReadStateSession();
-        var history = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
-        session.RespondOnce("/messages", history.Task);
-        session.FirstUnread[Lounge.RoomId] = "$20";
+        var session = new TestChatSession();
+        var history = session.DelayResponse("/messages");
+        session.RespondOnce("/event/$unread", TextEvent("$unread", "First unread"));
         await using var chat = new ChatViewModel(session, _ => { }, getNow: () => Noon)
         {
             IsWindowActive = false,
@@ -345,54 +323,37 @@ public class ReadStateTests
 
         var lounge = chat.Rooms.Single();
         await Assert.That(chat.SelectedConversation).IsEqualTo(lounge);
-        await Assert.That(session.MarkedAsRead).IsEmpty();
+        await Assert.That(lounge.Model.ReadState.ReceiptEventId).IsNull();
         await Assert.That(lounge.HasUnread).IsTrue();
 
         chat.IsWindowActive = true;
         await Assert.That(lounge.IsOpening).IsTrue();
-        await Assert.That(session.MarkedAsRead).IsEmpty();
-        history.SetResult(Json(new { start = "latest", chunk = new[] { TextEvent("$21", "Newer"), TextEvent("$20", "First unread") } }));
+        await Assert.That(lounge.Model.ReadState.ReceiptEventId).IsNull();
+        history.SetResult(Json(new { start = "latest", chunk = new[] { TextEvent("$21", "Newer"), TextEvent("$unread", "First unread") } }));
         await Wait.UntilAsync(() => !lounge.IsOpening);
 
-        await Assert.That(lounge.OpenAt?.EventId).IsEqualTo("$20");
-        await Assert.That(lounge.Timeline.FirstUnreadEventId).IsEqualTo("$20");
-        await Assert.That(session.MarkedAsRead).IsEmpty();
+        await Assert.That(lounge.OpenAt?.EventId).IsEqualTo("$unread");
+        await Assert.That(lounge.Timeline.FirstUnreadEventId).IsEqualTo("$unread");
+        await Assert.That(lounge.Model.ReadState.ReceiptEventId).IsNull();
     }
 
-    private static ChatViewModel CreateChat(ReadStateSession session)
+    private static ChatViewModel CreateChat(TestChatSession? session = null)
     {
-        var chat = new ChatViewModel(session, _ => { }, getNow: () => Noon);
+        var chat = new ChatViewModel(session ?? new TestChatSession(), _ => { }, getNow: () => Noon);
         chat.Join(Lounge);
         chat.Join(Builds);
         return chat;
     }
 
+    private static void Receive(ChatViewModel chat, string id)
+    {
+        var session = (TestChatSession)chat.Session;
+        session.CacheMessage(Lounge, id, id);
+        session.Context.Room(Lounge.RoomId).ReadState.Add(id, isOwn: false, isMessage: true, isThreadReply: false);
+        chat.Receive(Lounge, Message(chat, Lounge, id, id));
+    }
+
     private static Models.Message Message(ChatViewModel chat, TestRoom room, string eventId, string body,
         ChatUser? sender = null, string? threadRootId = null)
         => chat.Message(room, eventId, sender ?? Alice, body, Noon, threadRootId: threadRootId);
-
-    private sealed class ReadStateSession : TestChatSession
-    {
-        public List<string> MarkedAsRead { get; } = [];
-        public Dictionary<string, string> FirstUnread { get; } = [];
-        public Dictionary<string, Task<string?>> PendingFirstUnread { get; } = [];
-
-        public override Task<string?> GetFirstUnreadEventIdAsync(string roomId, CancellationToken cancellationToken)
-            => PendingFirstUnread.TryGetValue(roomId, out var pending)
-                ? pending
-                : Task.FromResult(FirstUnread.GetValueOrDefault(roomId));
-
-        public override Task MarkAsReadAsync(string roomId, CancellationToken cancellationToken)
-        {
-            MarkedAsRead.Add(roomId);
-            FirstUnread.Remove(roomId);
-            return Task.CompletedTask;
-        }
-
-        public override Task MarkAsReadUpToAsync(string roomId, string eventId, CancellationToken cancellationToken)
-        {
-            MarkedAsRead.Add($"{roomId} up to {eventId}");
-            return Task.CompletedTask;
-        }
-    }
 }

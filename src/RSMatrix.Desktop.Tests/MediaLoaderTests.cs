@@ -56,6 +56,8 @@ public class MediaLoaderTests
         await using var chat = new ChatViewModel(session, _ => { });
         chat.Receive(Room, chat.Message(Room, "$alice", new ChatUser("@alice:example.org", "Alice"), "Hi", DateTimeOffset.Now));
         var room = chat.Rooms.Single();
+        session.RespondOnce("/upload", new { content_uri = ServerUri });
+        var response = session.DelayResponse("/send/m.room.message");
         var sending = room.SendFileAsync(new OutgoingFile("cat.png", "image/png", 3, () => new MemoryStream([1, 2, 3]),
             new OutgoingImage(10, 10, null)));
         var sent = room.Timeline.Items.OfType<MessageViewModel>().Last();
@@ -70,7 +72,7 @@ public class MediaLoaderTests
 
         if (echoBeforeTheSendReturns)
             chat.Receive(Room, echo);
-        session.Sent.SetResult("$cat");
+        response.SetResult(TestChatSession.Json(new { event_id = "$cat" }));
         await sending;
         if (!echoBeforeTheSendReturns)
             chat.Receive(Room, echo);
@@ -338,11 +340,10 @@ public class MediaLoaderTests
 
     private static MediaReference Image(int number) => new($"mxc://example.org/{number}");
 
-    /// <summary>Counts thumbnail downloads, which find nothing. A sent file waits for <see cref="Sent"/>.</summary>
+    /// <summary>Counts thumbnail downloads, which find nothing.</summary>
     private sealed class MediaSession : TestChatSession
     {
         public int Thumbnails { get; private set; }
-        public TaskCompletionSource<string> Sent { get; } = new();
 
         public override Task<byte[]?> DownloadThumbnailAsync(MediaReference media, int width, int height, bool crop,
             CancellationToken cancellationToken)
@@ -350,9 +351,6 @@ public class MediaLoaderTests
             Thumbnails++;
             return Task.FromResult<byte[]?>(null);
         }
-
-        public override Task<string> SendFileAsync(string roomId, OutgoingFile file, string? replyToEventId, string? threadRootId,
-            string transactionId, CancellationToken cancellationToken) => Sent.Task;
     }
 
     /// <summary>Writes another size into the PNG's header and fixes the header's checksum. The pixel data stays as it is.</summary>

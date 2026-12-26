@@ -172,34 +172,32 @@ public sealed partial class ChatViewModel
     {
         if (!_spacesById.TryGetValue(spaceId, out var info))
             return;
-        var children = CollectLeaveSpaceChildren(spaceId);
+        var children = CollectLeaveSpaceChildren(info);
         OpenDialog(() => LeaveSpace, value => LeaveSpace = value,
-            close => new LeaveSpaceViewModel(this, spaceId, info.Name, children, close));
+            close => new LeaveSpaceViewModel(this, info.Space, children, close));
     }
 
-    private List<(string Id, string Name, string? AvatarUrl, bool IsSpace)> CollectLeaveSpaceChildren(string spaceId)
+    private List<LeaveSpaceItemViewModel> CollectLeaveSpaceChildren(ChatSpaceInfo space)
     {
-        var result = new List<(string Id, string Name, string? AvatarUrl, bool IsSpace)>();
-        var visitedSpaces = new HashSet<string>(StringComparer.Ordinal) { spaceId };
+        var result = new List<LeaveSpaceItemViewModel>();
+        var visitedSpaces = new HashSet<string>(StringComparer.Ordinal) { space.SpaceId };
         var seenRooms = new HashSet<string>(StringComparer.Ordinal);
-        void Walk(string currentId)
+        void Walk(ChatSpaceInfo current)
         {
-            if (!_spacesById.TryGetValue(currentId, out var current))
-                return;
             foreach (var roomId in current.RoomIds)
             {
                 if (seenRooms.Add(roomId) && _roomsById.TryGetValue(roomId, out var room))
-                    result.Add((room.RoomId, room.Name, room.AvatarUrl, false));
+                    result.Add(new(room.Model, room.Name, room.AvatarUrl));
             }
             foreach (var subId in current.Subspaces)
             {
                 if (!visitedSpaces.Add(subId) || !_spacesById.TryGetValue(subId, out var sub))
                     continue;
-                result.Add((sub.SpaceId, sub.Name, sub.AvatarUrl, true));
-                Walk(subId);
+                result.Add(new(sub.Space, sub.Name, sub.AvatarUrl));
+                Walk(sub);
             }
         }
-        Walk(spaceId);
+        Walk(space);
         return result;
     }
 

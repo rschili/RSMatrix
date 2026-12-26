@@ -78,15 +78,11 @@ public sealed partial class ManageRoomsViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsAddingToSpace), nameof(AddToSpaceTitle))]
     [NotifyCanExecuteChangedFor(nameof(ConfirmAddToSpaceCommand))]
-    public partial string? AddingToSpaceId { get; private set; }
+    private partial Room? AddingToSpace { get; set; }
 
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(AddToSpaceTitle))]
-    public partial string? AddingToSpaceName { get; private set; }
+    public bool IsAddingToSpace => AddingToSpace != null;
 
-    public bool IsAddingToSpace => AddingToSpaceId != null;
-
-    public string AddToSpaceTitle => AddingToSpaceName is { } name ? $"Add an existing room or space to {name}" : "";
+    public string AddToSpaceTitle => AddingToSpace is { } space ? $"Add an existing room or space to {space.DisplayName}" : "";
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasAvailableRoomsToAdd))]
@@ -172,9 +168,9 @@ public sealed partial class ManageRoomsViewModel : ObservableObject, IDisposable
                 this, room, parentSpaceId: null, canRemoveFromParent: false, depth: 0));
         }
 
-        if (AddingToSpaceId is { } addingId)
+        if (AddingToSpace is { } addingTo)
         {
-            if (spacesById.TryGetValue(addingId, out var target) && target.Permissions.ManageSpaceChildren)
+            if (spacesById.TryGetValue(addingTo.RoomId.Full, out var target) && target.Permissions.ManageSpaceChildren)
                 PopulateCandidatesForSpace(target);
             else
                 CancelAddToSpace();
@@ -208,13 +204,12 @@ public sealed partial class ManageRoomsViewModel : ObservableObject, IDisposable
         if (_chat.FindSpace(spaceId) is not { } space || !space.Permissions.ManageSpaceChildren)
             return;
         MyRoomsError = null;
-        AddingToSpaceId = space.SpaceId;
-        AddingToSpaceName = space.Name;
         PopulateCandidatesForSpace(space);
     }
 
     private void PopulateCandidatesForSpace(ChatSpaceInfo space)
     {
+        AddingToSpace = space.Space;
         var excludedIds = new HashSet<string>(StringComparer.Ordinal) { space.SpaceId };
         foreach (var roomId in space.RoomIds)
             excludedIds.Add(roomId);
@@ -242,31 +237,31 @@ public sealed partial class ManageRoomsViewModel : ObservableObject, IDisposable
             .Where(r => !r.IsDirect && !excludedIds.Contains(r.RoomId))
             .OrderBy(r => r.Name, StringComparer.CurrentCultureIgnoreCase))
         {
-            candidates.Add(new SpaceCandidateOption(room.RoomId, room.Name, IsSpace: false));
+            candidates.Add(new SpaceCandidateOption(room.Model.RoomId, room.Name));
         }
         foreach (var otherSpace in allSpaces
             .Where(s => !excludedIds.Contains(s.SpaceId))
             .OrderBy(s => s.Name, StringComparer.CurrentCultureIgnoreCase))
         {
-            candidates.Add(new SpaceCandidateOption(otherSpace.SpaceId, $"{otherSpace.Name} (Space)", IsSpace: true));
+            candidates.Add(new SpaceCandidateOption(otherSpace.Space.RoomId, $"{otherSpace.Name} (Space)"));
         }
         AvailableRoomsToAdd = candidates;
         if (SelectedRoomToAdd == null || !candidates.Any(c => c.RoomId == SelectedRoomToAdd.RoomId))
             SelectedRoomToAdd = candidates.FirstOrDefault();
     }
 
-    private bool CanConfirmAddToSpace() => !IsSavingSpaceChild && AddingToSpaceId != null && SelectedRoomToAdd != null;
+    private bool CanConfirmAddToSpace() => !IsSavingSpaceChild && IsAddingToSpace && SelectedRoomToAdd != null;
 
     [RelayCommand(CanExecute = nameof(CanConfirmAddToSpace))]
     private async Task ConfirmAddToSpaceAsync()
     {
-        if (AddingToSpaceId is not { } spaceId || SelectedRoomToAdd is not { } candidate)
+        if (AddingToSpace is not { } space || SelectedRoomToAdd is not { } candidate)
             return;
         IsSavingSpaceChild = true;
         MyRoomsError = null;
         try
         {
-            await _chat.Session.AddSpaceChildAsync(spaceId, candidate.RoomId, suggested: false, _lifetimeToken);
+            await space.AddChildAsync(candidate.RoomId, cancellationToken: _lifetimeToken);
             CancelAddToSpace();
         }
         catch (OperationCanceledException) when (_lifetimeToken.IsCancellationRequested)
@@ -285,8 +280,7 @@ public sealed partial class ManageRoomsViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void CancelAddToSpace()
     {
-        AddingToSpaceId = null;
-        AddingToSpaceName = null;
+        AddingToSpace = null;
         AvailableRoomsToAdd = [];
         SelectedRoomToAdd = null;
     }
@@ -448,7 +442,7 @@ public sealed partial class ManageRoomsViewModel : ObservableObject, IDisposable
         if (target.Length == 0)
             return;
         AddressInput = "";
-        if (_chat.TryOpenJoinedRoomLink(target))
+        if (RoomLink.TryParse(target, out var link) && _chat.TryOpenJoinedRoom(link!.RoomIdOrAlias))
         {
             Close();
             return;
@@ -594,6 +588,7 @@ public sealed partial class ManageRoomsViewModel : ObservableObject, IDisposable
         _spaceDiscoverLifetime?.Dispose();
         _spaceDiscoverLifetime = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeToken);
         var token = _spaceDiscoverLifetime.Token;
+        IsLoadingMoreSpaceRooms = false;
 
         var roots = _chat.GetRootSpaces()
             .OrderBy(s => s.Name, StringComparer.CurrentCultureIgnoreCase)
@@ -669,7 +664,7 @@ public sealed partial class ManageRoomsViewModel : ObservableObject, IDisposable
             _moreSpacePages.Add((space, page.NextPage));
     }
 
-    [RelayCommand]
+    [RelayCommand(AllowConcurrentExecutions = true)]
     public async Task LoadMoreSpaceRoomsAsync()
     {
         if (!CanLoadMoreSpaceRooms || _spaceDiscoverLifetime is not { } lifetime)
@@ -818,6 +813,7 @@ public sealed partial class ManageRoomsViewModel : ObservableObject, IDisposable
         var token = _publicSearchLifetime.Token;
 
         IsLoadingPublicRooms = true;
+        IsLoadingMorePublicRooms = false;
         PublicRoomsError = null;
         PublicSummaryText = null;
         HasMorePublicRooms = false;
@@ -852,7 +848,7 @@ public sealed partial class ManageRoomsViewModel : ObservableObject, IDisposable
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(AllowConcurrentExecutions = true)]
     public async Task LoadMorePublicRoomsAsync()
     {
         if (!CanLoadMorePublicRooms || _nextPublicPage is not { } nextPage || _publicSearchLifetime is not { } search)
@@ -1078,26 +1074,26 @@ public sealed partial class ManagedRoomRowViewModel : ObservableObject
 }
 
 /// <summary>An existing room or space that can be added to a space.</summary>
-public sealed record SpaceCandidateOption(string RoomId, string DisplayName, bool IsSpace)
+public sealed record SpaceCandidateOption(MatrixId RoomId, string DisplayName)
 {
     public override string ToString() => DisplayName;
 }
 
 /// <summary>A pending invite row in Manage rooms → Invites.</summary>
-public sealed partial class PendingInviteRowViewModel(ManageRoomsViewModel owner, InviteReceived invite) : ObservableObject
+public sealed partial class PendingInviteRowViewModel(ManageRoomsViewModel owner, RoomInvite invite) : ObservableObject
 {
-    internal InviteReceived Invite => invite;
-    public string RoomId => invite.RoomId;
-    public string Name => invite.Name;
+    internal RoomInvite Invite => invite;
+    public string RoomId => invite.RoomId.Full;
+    public string Name => invite.DisplayName;
     public string? Topic => invite.Topic;
     public bool HasTopic => !string.IsNullOrWhiteSpace(Topic);
     public bool IsDirect => invite.IsDirect;
     public bool IsSpace => invite.IsSpace;
     public string TypeLabel => invite.IsDirect ? "Direct message" : invite.IsSpace ? "Space" : "Room";
     public string InviterText => $"Invited by {invite.From.DisplayName}";
-    public string InviterId => invite.From.UserId;
+    public string InviterId => invite.From.User.UserId.Full;
     public string? AvatarUrl => invite.IsDirect ? invite.From.AvatarUrl : null;
-    public string ColorSeed => invite.IsDirect ? invite.From.UserId : invite.RoomId;
+    public string ColorSeed => invite.IsDirect ? InviterId : RoomId;
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(AcceptCommand), nameof(DeclineCommand))]

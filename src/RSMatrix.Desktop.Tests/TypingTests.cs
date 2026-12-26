@@ -14,7 +14,7 @@ public class TypingTests
     [Test]
     public async Task The_Typing_Line_Names_Up_To_Three_People()
     {
-        await using var chat = new ChatViewModel(new TypingSession(), _ => { });
+        await using var chat = new ChatViewModel(new TestChatSession(), _ => { });
         chat.Join(Room);
         var room = chat.Rooms.Single();
 
@@ -33,7 +33,7 @@ public class TypingTests
     [Test]
     public async Task The_Composer_Reports_Typing_Until_It_Is_Empty_Or_Sent()
     {
-        var session = new TypingSession();
+        var session = new TestChatSession();
         await using var chat = new ChatViewModel(session, _ => { });
         chat.Join(Room);
         var room = chat.Rooms.Single();
@@ -44,13 +44,17 @@ public class TypingTests
         room.Draft = "Hello";
         await room.SendCommand.ExecuteAsync(null);
 
-        await Assert.That(string.Join(",", session.TypingCalls)).IsEqualTo("True,True,False,True,False");
+        room.EditLastMessage();
+        room.Draft = "Edited";
+        var typing = session.Context.Requests.Where(r => r.Path.Contains("/typing/"));
+        await Assert.That(typing.Select(r => r.Body.Contains("true")))
+            .IsEquivalentTo([true, false, true, false], TUnit.Assertions.Enums.CollectionOrdering.Matching);
     }
 
     [Test]
     public async Task The_Header_Shows_The_Rooms_Member_Count()
     {
-        await using var chat = new ChatViewModel(new TypingSession(), _ => { });
+        await using var chat = new ChatViewModel(new TestChatSession(), _ => { });
         chat.Join(Room);
         var room = chat.Rooms.Single();
         await Assert.That(room.JoinedMemberCount).IsEqualTo(5);
@@ -58,17 +62,5 @@ public class TypingTests
 
         chat.UpdateRoom(Room with { JoinedMemberCount = 1, InvitedMemberCount = 0 });
         await Assert.That(room.MemberCountToolTip).IsEqualTo("1 member");
-    }
-
-    /// <summary>Records typing calls; sending succeeds, everything else finds nothing.</summary>
-    private sealed class TypingSession : TestChatSession
-    {
-        public List<bool> TypingCalls { get; } = [];
-
-        public override Task SetTypingAsync(string roomId, bool isTyping, CancellationToken cancellationToken)
-        {
-            TypingCalls.Add(isTyping);
-            return Task.CompletedTask;
-        }
     }
 }

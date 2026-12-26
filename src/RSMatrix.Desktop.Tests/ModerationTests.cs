@@ -135,30 +135,35 @@ public class ModerationTests
     }
 
     [Test]
-    public async Task Banning_Asks_For_A_Reason_And_Room_Settings_Lists_The_Ban()
+    public async Task Banning_Asks_For_A_Reason_And_Trims_It()
     {
-        await using var chat = await OpenMemberListAsync(General);
+        var session = new ModerationSession();
+        await using var chat = await OpenMemberListAsync(General, session);
 
         Member(chat, "Dave").AskToBanCommand.Execute(null);
         await Assert.That(chat.Question!.Title).IsEqualTo("Ban Dave from General?");
         chat.Question.InputText = " Spam links ";
         await chat.AnswerCommand.ExecuteAsync(Choice(chat, "Ban"));
 
-        ((RoomViewModel)chat.SelectedConversation!).OpenRoomSettingsCommand.Execute(null);
-        var settings = chat.RoomSettings!;
-        await Wait.UntilAsync(() => !settings.IsLoading);
-        await Assert.That(settings.Banned.Select(b => $"{b.User.DisplayName}, {b.Detail}"))
-            .IsEquivalentTo(["Dave, Banned by Me: Spam links", "Mallory, Banned by Alice: Spam links"]);
-        await Assert.That(settings.Invited.Select(i => i.User.DisplayName)).IsEquivalentTo(["Frank"]);
+        var ban = session.Context.Requests.Single(r => r.Path.EndsWith("/ban"));
+        await Assert.That(ban.Body).Contains("\"Spam links\"");
     }
 
     [Test]
     public async Task Unbanning_And_Canceling_An_Invite_Ask_First_And_Take_The_Row_Away()
     {
-        await using var chat = await OpenMemberListAsync(General);
-        chat.OpenRoomSettings((RoomViewModel)chat.SelectedConversation!);
+        var session = new ModerationSession();
+        await using var chat = await OpenMemberListAsync(General with { Members = [session.CurrentUser] }, session);
+        var ban = new
+        {
+            type = "m.room.member", state_key = "@mallory:example.org", sender = session.CurrentUser.UserId, event_id = "$ban", origin_server_ts = 1,
+            content = new { membership = "ban", displayname = "Mallory", reason = "Spam links" },
+        };
+        session.RespondOnce("/members", new { chunk = new[] { ban } });
+        chat.OpenRoomSettings(chat.Rooms.Single());
         var settings = chat.RoomSettings!;
         await Wait.UntilAsync(() => !settings.IsLoading);
+        await Assert.That(settings.Banned.Single().Detail).IsEqualTo("Banned by Me: Spam links");
 
         settings.Banned.Single().ActCommand.Execute(null);
         await chat.AnswerCommand.ExecuteAsync(Choice(chat, "Cancel"));
@@ -225,28 +230,21 @@ public class ModerationTests
         chat.Join(General);
         chat.OpenRoomSettings(chat.Rooms.Single());
 
-        chat.Apply(new RoomLeft(General.RoomId, new ChatRemoval(new ChatUser("@alice:example.org", "Alice"), "Off topic", IsBanned: true)));
+        var alice = TestRoomExtensions.ToRoomUser(chat.Rooms.Single().Model, new ChatUser("@alice:example.org", "Alice"));
+        chat.Apply(new RoomLeft(General.RoomId, new Models.RoomRemoval(alice, "Off topic", IsBanned: true)));
 
         await Assert.That(chat.Rooms).IsEmpty();
         await Assert.That(chat.RoomSettings).IsNull();
         await Assert.That(chat.Issue).IsEqualTo("Alice banned you from General: Off topic");
     }
 
-    /// <summary>
-    /// General has two admins (the user and Alice), Dave and Erin, and an invite for Frank; Mallory is banned. Removing,
-    /// banning and ignoring change what the session returns afterwards.
-    /// </summary>
     private sealed class ModerationSession : TestChatSession
     {
         private static readonly ChatUser Alice = new("@alice:example.org", "Alice");
         private static readonly ChatUser Dave = new("@dave:example.org", "Dave");
         private static readonly ChatUser Erin = new("@erin:example.org", "Erin");
         private static readonly ChatUser Frank = new("@frank:example.org", "Frank");
-        private static readonly ChatUser Mallory = new("@mallory:example.org", "Mallory");
 
-        private readonly List<ChatUser> _joined = [Alice, Dave, Erin];
-        private readonly List<ChatUser> _invited = [Frank];
-        private readonly List<ChatBan> _banned = [new(Mallory, Alice, "Spam links", CanUnban: true)];
         private readonly List<ChatUser> _ignored = [new("@deals:example.org", "Best Deals")];
         private readonly List<ChatUser> _muted = [];
 
@@ -257,8 +255,8 @@ public class ModerationTests
         public override Task<IReadOnlyList<ChatMember>> GetMembersAsync(string roomId, CancellationToken cancellationToken)
         {
             IReadOnlyList<ChatMember> members = roomId == General.RoomId
-                ? [Member(CurrentUser, RoomRole.Admin), .. _joined.Select(u => Member(u, u == Alice ? RoomRole.Admin : RoomRole.User)),
-                    .. _invited.Select(u => Member(u, RoomRole.User, isInvited: true))]
+                ? [Member(CurrentUser, RoomRole.Admin), Member(Alice, RoomRole.Admin), Member(Dave, RoomRole.User),
+                    Member(Erin, RoomRole.User), Member(Frank, RoomRole.User, isInvited: true)]
                 : [Member(CurrentUser, RoomRole.User), Member(Alice, RoomRole.User)];
             return Task.FromResult(members);
 
@@ -276,28 +274,6 @@ public class ModerationTests
         {
             Calls.Add($"direct {userId}");
             return Task.FromResult(DaveDirect.RoomId);
-        }
-
-        public override Task<IReadOnlyList<ChatBan>> GetBannedUsersAsync(string roomId, CancellationToken cancellationToken)
-            => Task.FromResult<IReadOnlyList<ChatBan>>([.. _banned]);
-
-        public override Task KickAsync(string roomId, string userId, string? reason, CancellationToken cancellationToken)
-        {
-            _joined.RemoveAll(u => u.UserId == userId);
-            _invited.RemoveAll(u => u.UserId == userId);
-            return Task.CompletedTask;
-        }
-
-        public override Task BanAsync(string roomId, string userId, string? reason, CancellationToken cancellationToken)
-        {
-            _banned.Add(new ChatBan(Find(userId), CurrentUser, reason, CanUnban: true));
-            return KickAsync(roomId, userId, reason, cancellationToken);
-        }
-
-        public override Task UnbanAsync(string roomId, string userId, CancellationToken cancellationToken)
-        {
-            _banned.RemoveAll(ban => ban.User.UserId == userId);
-            return Task.CompletedTask;
         }
 
         public override Task IgnoreUserAsync(string userId, CancellationToken cancellationToken)

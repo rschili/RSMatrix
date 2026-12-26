@@ -109,9 +109,8 @@ public class SearchTests
     [Test]
     public async Task SearchThatCompletesAfterSwitchingRoomsDoesNotShowStaleResults()
     {
-        var pending = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
         var session = new TestChatSession();
-        session.RespondOnce("/search", pending.Task);
+        var pending = session.DelayResponse("/search");
         await using var chat = CreateChat(session, OtherRoom);
         chat.Search.Query = "stale";
 
