@@ -2,6 +2,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using RSMatrix.Desktop.Chat;
 using RSMatrix.Desktop.Content;
+using RSMatrix.Models;
 
 namespace RSMatrix.Desktop.ViewModels;
 
@@ -308,7 +309,7 @@ public abstract partial class ConversationViewModel : ObservableObject
         var replyTo = ReplyingTo?.EventId;
         ReplyingTo = null;
         var message = new ChatMessage(Room.RoomId, "", Chat.CurrentUser, DateTimeOffset.Now, ChatMessageKind.Text,
-            text, MentionText.ToDocument(text, mentions), Room.IsEncrypted, ThreadRootId, replyTo, TransactionId: NewTransactionId());
+            text, MentionText.ToDocument(text, mentions), LocalEncryptionSource, ThreadRootId, replyTo, TransactionId: NewTransactionId());
         var pending = CreateMessageViewModel(message);
         pending.IsPending = true;
         Timeline.Append(pending);
@@ -332,9 +333,9 @@ public abstract partial class ConversationViewModel : ObservableObject
         var message = file.Image is { } image
             ? new ChatMessage(Room.RoomId, "", Chat.CurrentUser, DateTimeOffset.Now, ChatMessageKind.Image, "",
                 new MessageDocument([new ImageBlock(new MediaReference(localUri, file.FileName, image.Width, image.Height))]),
-                Room.IsEncrypted, ThreadRootId, replyTo, TransactionId: transactionId)
+                LocalEncryptionSource, ThreadRootId, replyTo, TransactionId: transactionId)
             : new ChatMessage(Room.RoomId, "", Chat.CurrentUser, DateTimeOffset.Now, ChatMessageKind.Text, file.FileName,
-                new MessageDocument([new FileBlock(new MediaReference(localUri), file.FileName, file.Size)]), Room.IsEncrypted, ThreadRootId, replyTo,
+                new MessageDocument([new FileBlock(new MediaReference(localUri), file.FileName, file.Size)]), LocalEncryptionSource, ThreadRootId, replyTo,
                 TransactionId: transactionId);
         var pending = CreateMessageViewModel(message);
         pending.IsPending = true;
@@ -358,6 +359,8 @@ public abstract partial class ConversationViewModel : ObservableObject
             () => Chat.Session.SendFileAsync(Room.RoomId, trackedFile, replyTo, ThreadRootId, transactionId, cancellation.Token),
             cancellation.Token, localUri);
     }
+
+    private MessageEncryptionSource LocalEncryptionSource => Room.IsEncrypted ? MessageEncryptionSource.SenderDevice : MessageEncryptionSource.Unencrypted;
 
     private static string NewTransactionId() => Guid.NewGuid().ToString("N");
 
@@ -549,7 +552,7 @@ public abstract partial class ConversationViewModel : ObservableObject
         if (message.TransactionId is { } transactionId && FindSent(transactionId) is { } sent)
         {
             Timeline.ConfirmSent(sent, message.EventId);
-            UseServerMedia(sent, message);
+            ApplyEcho(sent, message);
             return false;
         }
         // Newer messages load as the reader scrolls down and bring this one along.
@@ -573,12 +576,14 @@ public abstract partial class ConversationViewModel : ObservableObject
     private MessageViewModel? FindSent(string transactionId)
         => Timeline.Items.OfType<MessageViewModel>().FirstOrDefault(m => m.TransactionId == transactionId);
 
-    /// <summary>A sent file shows from the local file until the server's copy of its message arrives.</summary>
-    private void UseServerMedia(MessageViewModel sent, ChatMessage echo)
+    private void ApplyEcho(MessageViewModel sent, ChatMessage echo)
     {
         if (FindMedia(sent.Message.Content) is { } local && FindMedia(echo.Content) is { } server
             && Chat.Media.HandOverLocalFile(local.MxcUri, server.CacheKey))
-            sent.ApplyContent(echo);
+            Timeline.ApplyUpdate(echo, Chat.MessageFilters);
+        // Only the local snapshot has no event ID. A later edit may already have replaced it.
+        else if (sent.Message.EventId.Length == 0 && sent.Message.EncryptionSource != echo.EncryptionSource)
+            Timeline.ApplyUpdate(sent.Message with { EventId = echo.EventId, EncryptionSource = echo.EncryptionSource }, Chat.MessageFilters);
     }
 
     private static MediaReference? FindMedia(MessageDocument content)

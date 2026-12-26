@@ -147,6 +147,17 @@ internal sealed class MegolmInboundSession
 
     public string Export() => CryptoPrimitives.ToBase64(MegolmFormat.Write(1, _initialRatchet, _signingKey));
 
+    /// <summary>Check that the earlier key leads to the same session state before combining two sources.</summary>
+    public bool IsConnectedTo(MegolmInboundSession other)
+    {
+        if (!_signingKey.AsSpan().SequenceEqual(other._signingKey))
+            return false;
+        var (earlier, later) = FirstKnownIndex <= other.FirstKnownIndex ? (this, other) : (other, this);
+        var ratchet = earlier._initialRatchet.Clone();
+        ratchet.AdvanceTo(later.FirstKnownIndex);
+        return CryptographicOperations.FixedTimeEquals(ratchet.Data, later._initialRatchet.Data);
+    }
+
     public (byte[] Plaintext, uint MessageIndex) Decrypt(string ciphertext)
     {
         var message = CryptoPrimitives.FromBase64(ciphertext);

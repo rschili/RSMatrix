@@ -31,17 +31,18 @@ internal static class CanonicalJson
     /// </summary>
     public static bool Verify(JsonElement value, string userId, string keyId, byte[] publicKey)
     {
-        if (value.ValueKind != JsonValueKind.Object ||
-            !value.TryGetProperty("signatures", out var signatures) || signatures.ValueKind != JsonValueKind.Object ||
-            !signatures.TryGetProperty(userId, out var userSignatures) || userSignatures.ValueKind != JsonValueKind.Object ||
-            !userSignatures.TryGetProperty(keyId, out var signature) || signature.ValueKind != JsonValueKind.String)
-            return false;
         try
         {
+            if (value.ValueKind != JsonValueKind.Object ||
+                !value.TryGetProperty("signatures", out var signatures) || signatures.ValueKind != JsonValueKind.Object ||
+                !signatures.TryGetProperty(userId, out var userSignatures) || userSignatures.ValueKind != JsonValueKind.Object ||
+                !userSignatures.TryGetProperty(keyId, out var signature) || signature.ValueKind != JsonValueKind.String)
+                return false;
+
             var node = JsonNode.Parse(value.GetRawText())!.AsObject();
             return Ed25519KeyPair.Verify(publicKey, EncodeForSigning(node), CryptoPrimitives.FromBase64(signature.GetString()!));
         }
-        catch (Exception ex) when (ex is FormatException or JsonException or ArgumentException)
+        catch (Exception ex) when (ex is FormatException or JsonException or ArgumentException or InvalidOperationException)
         {
             return false;
         }

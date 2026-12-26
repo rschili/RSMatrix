@@ -606,7 +606,7 @@ public sealed record ChatMessage(
     ChatMessageKind Kind,
     string Body,
     MessageDocument Content,
-    bool IsEncrypted,
+    MessageEncryptionSource EncryptionSource = MessageEncryptionSource.Unencrypted,
     string? ThreadRootId = null,
     string? ReplyToEventId = null,
     IReadOnlyList<ChatReaction>? Reactions = null,

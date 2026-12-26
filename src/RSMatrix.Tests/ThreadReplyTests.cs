@@ -99,7 +99,7 @@ public class ThreadReplyTests
     {
         using var handler = new CaptureHandler();
         var message = CreateMessage(handler, threaded: true);
-        message.Room.Cache.Append(new MessageEntry(message.Id, message.Sender, message.Timestamp, false, false, null, ThreadRoot,
+        message.Room.Cache.Append(new MessageEntry(message.Id, message.Sender, message.Timestamp, false, MessageEncryptionSource.Unencrypted, null, ThreadRoot,
             new MessageContent(MessageKind.Text, "Incoming message", null, []), IsDeleted: false, BundledEdit: null, BundledThread: null));
 
         await message.Room.SendMessageAsync(Body, threadRootId: ThreadRoot);
@@ -116,7 +116,7 @@ public class ThreadReplyTests
     {
         using var handler = new CaptureHandler();
         var original = CreateMessage(handler, threaded: false);
-        var message = new Message(original.Id, original.Room, original.Sender, original.Timestamp, true, false, null, null,
+        var message = new Message(original.Id, original.Room, original.Sender, original.Timestamp, true, MessageEncryptionSource.Unencrypted, null, null,
             new MessageContent(kind, "old", null, []));
 
         await message.EditAsync("new", "<b>new</b>");
@@ -149,7 +149,7 @@ public class ThreadReplyTests
         using var handler = new CaptureHandler();
         var original = CreateMessage(handler, threaded: false);
         var alice = new RoomUser(new User(ParseUserId("@alice:example.org")));
-        var message = new Message(original.Id, original.Room, original.Sender, original.Timestamp, true, false, null, null,
+        var message = new Message(original.Id, original.Room, original.Sender, original.Timestamp, true, MessageEncryptionSource.Unencrypted, null, null,
             new MessageContent(MessageKind.Text, "Hello Alice", null, [alice]));
 
         await message.EditAsync("Hello Alice and Bob", mentions: [ParseUserId("@alice:example.org"), ParseUserId("@bob:example.org")]);
@@ -247,7 +247,7 @@ public class ThreadReplyTests
         RoomId.TryParse("!room:example.org", out var roomId);
         var room = new Room(roomId!, client);
         var sender = new RoomUser(new User(ParseUserId("@sender:example.org")));
-        return new Message(ReceivedEvent, room, sender, DateTimeOffset.UnixEpoch, false, false, null,
+        return new Message(ReceivedEvent, room, sender, DateTimeOffset.UnixEpoch, false, MessageEncryptionSource.Unencrypted, null,
             threaded ? ThreadRoot : null, new MessageContent(MessageKind.Text, "Incoming message", null, []));
     }
 

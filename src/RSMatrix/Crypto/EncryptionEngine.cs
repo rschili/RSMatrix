@@ -35,8 +35,8 @@ internal sealed class OutboundGroupSession
 /// decrypting and encrypting room events with Megolm.
 /// </summary>
 /// <remarks>
-/// Follows the spec's recommendation to only trust devices that their owner cross-signed:
-/// other devices get no room keys, and messages from them are not decrypted.
+/// Shares room keys with cross-signed devices. Keys available only through backup allow reading history
+/// without confirming the sending device.
 /// </remarks>
 internal sealed partial class EncryptionEngine
 {
@@ -823,30 +823,25 @@ internal sealed partial class EncryptionEngine
             return;
         }
 
-        if (_store.Data.InboundGroupSessions.TryGetValue(sessionId, out var existing))
-        {
-            if (existing.RoomId != roomId || (existing.SenderUserId != null && existing.SenderUserId != sender) || existing.SenderKey != senderKey)
-            {
-                Logger.LogWarning("Ignoring a room key from {Sender} for a session that belongs to someone else.", sender);
-                return;
-            }
-            existing.SenderUserId ??= sender;
-            existing.SenderEd25519Key ??= senderEd25519Key;
-            if (senderCrossSigned && existing.SenderCrossSigned != true)
-                existing.SenderCrossSigned = true;
-            if (session.FirstKnownIndex >= existing.Session.FirstKnownIndex)
-                return;
-        }
-
-        _store.Data.InboundGroupSessions[sessionId] = new InboundGroupSession
+        var received = new InboundGroupSession
         {
             RoomId = roomId,
             SenderUserId = sender,
             SenderKey = senderKey,
             SenderEd25519Key = senderEd25519Key,
             Export = session.Export(),
-            SenderCrossSigned = senderCrossSigned || existing?.SenderCrossSigned == true
+            SenderCrossSigned = senderCrossSigned
         };
+        if (_store.Data.InboundGroupSessions.TryGetValue(sessionId, out var existing))
+        {
+            received = existing.Merge(received);
+            if (received == existing)
+            {
+                Logger.LogWarning("Ignoring a conflicting room key from {Sender} for session {SessionId}.", sender, sessionId);
+                return;
+            }
+        }
+        _store.Data.InboundGroupSessions[sessionId] = received;
         Logger.LogDebug("Received room key {SessionId} for {RoomId} from {Sender}.", sessionId, roomId, sender);
     }
 
@@ -879,7 +874,7 @@ internal sealed partial class EncryptionEngine
             Logger.LogWarning("Discarding event {EventId} in {RoomId}: the session belongs to another room or sender.", encrypted.EventId, roomId);
             return null;
         }
-        if (record.SenderCrossSigned != true)
+        if (!record.IsBackupOnly && record.SenderCrossSigned != true)
         {
             failure = "it was sent from a device that its owner has not cross-signed";
             Logger.LogWarning("Not showing event {EventId} in {RoomId}: the sending device is not cross-signed.", encrypted.EventId, roomId);
@@ -915,6 +910,7 @@ internal sealed partial class EncryptionEngine
             return new RoomEvent
             {
                 Type = type,
+                EncryptionSource = record.IsBackupOnly ? MessageEncryptionSource.KeyBackup : MessageEncryptionSource.SenderDevice,
                 Content = JsonSerializer.SerializeToElement(decryptedContent),
                 Sender = encrypted.Sender,
                 EventId = encrypted.EventId,
@@ -1245,12 +1241,14 @@ internal sealed partial class EncryptionEngine
                 query[user] = new JsonArray();
             var response = await RequestAsync("Querying device keys", "/_matrix/client/v3/keys/query", HttpMethod.Post,
                 new JsonObject { ["device_keys"] = query, ["timeout"] = 10000 }, retry, cancellationToken).ConfigureAwait(false);
-            if (response.TryGetProperty("device_keys", out var deviceKeys) && deviceKeys.ValueKind == JsonValueKind.Object)
+            var deviceKeys = KeyQuery.GetProperty(response, "device_keys");
+            if (deviceKeys.ValueKind == JsonValueKind.Object)
             {
                 var updatedUsers = new List<string>();
                 foreach (var user in missing)
                 {
-                    if (!deviceKeys.TryGetProperty(user, out var userDevices) || userDevices.ValueKind != JsonValueKind.Object)
+                    var userDevices = KeyQuery.GetProperty(deviceKeys, user);
+                    if (userDevices.ValueKind != JsonValueKind.Object)
                         continue; // Unreachable server: query again next time.
                     var identity = CrossSigning.ReadIdentity(response, user);
                     var isVerified = user != _userId && _ownUserSigningKey != null && identity != null &&
@@ -1288,9 +1286,10 @@ internal sealed partial class EncryptionEngine
                     var devices = new Dictionary<string, DeviceKeys>();
                     foreach (var property in userDevices.EnumerateObject())
                     {
-                        if (ParseDeviceKeys(property.Value, user, property.Name) is not { } device)
+                        var deviceId = KeyQuery.ReadName(property);
+                        if (deviceId == null || ParseDeviceKeys(property.Value, user, deviceId) is not { } device)
                         {
-                            Logger.LogWarning("Ignoring device {DeviceId} of {UserId}: invalid or unsigned device keys.", property.Name, user);
+                            Logger.LogWarning("Ignoring device {DeviceId} of {UserId}: invalid or unsigned device keys.", deviceId, user);
                             continue;
                         }
                         var isCrossSigned = CrossSigning.IsDeviceCrossSigned(property.Value, user, device.DeviceId, trustedIdentity);
@@ -1337,24 +1336,24 @@ internal sealed partial class EncryptionEngine
 
     private static DeviceKeys? ParseDeviceKeys(JsonElement value, string userId, string? deviceId)
     {
-        if (value.ValueKind != JsonValueKind.Object || GetString(value, "user_id") != userId ||
-            GetString(value, "device_id") is not { } actualDeviceId || (deviceId != null && actualDeviceId != deviceId) ||
-            !value.TryGetProperty("keys", out var keys) || keys.ValueKind != JsonValueKind.Object ||
-            GetString(keys, $"ed25519:{actualDeviceId}") is not { } ed25519 ||
-            GetString(keys, $"curve25519:{actualDeviceId}") is not { } curve25519)
-            return null;
         try
         {
+            if (value.ValueKind != JsonValueKind.Object || GetString(value, "user_id") != userId ||
+                GetString(value, "device_id") is not { } actualDeviceId || (deviceId != null && actualDeviceId != deviceId) ||
+                !value.TryGetProperty("keys", out var keys) || keys.ValueKind != JsonValueKind.Object ||
+                GetString(keys, $"ed25519:{actualDeviceId}") is not { } ed25519 ||
+                GetString(keys, $"curve25519:{actualDeviceId}") is not { } curve25519)
+                return null;
             if (CryptoPrimitives.FromBase64(curve25519).Length != 32 ||
                 !CanonicalJson.Verify(value, userId, $"ed25519:{actualDeviceId}", CryptoPrimitives.FromBase64(ed25519)))
                 return null;
+            var displayName = value.TryGetProperty("unsigned", out var unsignedData) ? GetString(unsignedData, "device_display_name") : null;
+            return new DeviceKeys(userId, actualDeviceId, curve25519, ed25519, DisplayName: displayName);
         }
-        catch (FormatException)
+        catch (Exception ex) when (ex is FormatException or InvalidOperationException)
         {
             return null;
         }
-        var displayName = value.TryGetProperty("unsigned", out var unsignedData) ? GetString(unsignedData, "device_display_name") : null;
-        return new DeviceKeys(userId, actualDeviceId, curve25519, ed25519, DisplayName: displayName);
     }
 
     private string SendToDevicePath(string type)

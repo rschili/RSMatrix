@@ -119,25 +119,18 @@ internal sealed partial class EncryptionEngine
 
     private bool MergeRestoredSession(string sessionId, InboundGroupSession restored, string version)
     {
+        restored.BackedUpVersion = version;
         if (_store.Data.InboundGroupSessions.TryGetValue(sessionId, out var existing))
         {
-            if (existing.RoomId != restored.RoomId || existing.SenderKey != restored.SenderKey)
+            restored = existing.Merge(restored);
+            if (restored == existing)
                 return false;
-            if (existing.Session.FirstKnownIndex <= restored.Session.FirstKnownIndex)
-            {
-                if (existing.SenderCrossSigned == true && existing.Session.FirstKnownIndex == restored.Session.FirstKnownIndex)
-                    existing.BackedUpVersion = version;
-                return false;
-            }
-            restored.SenderUserId = existing.SenderUserId;
-            restored.SenderEd25519Key ??= existing.SenderEd25519Key;
         }
-        restored.BackedUpVersion = version;
         _store.Data.InboundGroupSessions[sessionId] = restored;
-        return true;
+        return existing == null || restored.Session.FirstKnownIndex < existing.Session.FirstKnownIndex;
     }
 
-    /// <summary>Uploads local cross-signed Megolm sessions that haven't been backed up to the active backup version yet.</summary>
+    /// <summary>Also carry restored history over to a replacement backup, marked as unverified.</summary>
     private async Task TryUploadPendingBackupKeysAsync(CancellationToken cancellationToken = default, bool notify = false)
     {
         if (State != EncryptionState.Operational || _backupDisabled)
@@ -158,7 +151,7 @@ internal sealed partial class EncryptionEngine
 
             var (version, publicKey) = _activeBackup.Value;
             var pending = _store.Data.InboundGroupSessions
-                .Where(kv => kv.Value.SenderCrossSigned == true && kv.Value.BackedUpVersion != version)
+                .Where(kv => kv.Value.BackedUpVersion != version && (kv.Value.IsBackupOnly || kv.Value.SenderCrossSigned == true))
                 .ToList();
             if (pending.Count == 0)
                 return;

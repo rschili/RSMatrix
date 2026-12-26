@@ -205,5 +205,5 @@ public class NotificationSoundTests
     }
 
     private ChatMessage Message(TestRoom room, string eventId, string body = "hi")
-        => new(room.RoomId, eventId, Alice, _now, ChatMessageKind.Text, body, PlainTextParser.Parse(body), IsEncrypted: false);
+        => new(room.RoomId, eventId, Alice, _now, ChatMessageKind.Text, body, PlainTextParser.Parse(body));
 }

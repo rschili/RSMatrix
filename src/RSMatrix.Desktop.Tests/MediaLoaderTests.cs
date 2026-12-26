@@ -54,7 +54,7 @@ public class MediaLoaderTests
         var session = new MediaSession();
         await using var chat = new ChatViewModel(session, _ => { });
         chat.Receive(Room, new ChatMessage(Room.RoomId, "$alice", new ChatUser("@alice:example.org", "Alice"),
-            DateTimeOffset.Now, ChatMessageKind.Text, "Hi", PlainTextParser.Parse("Hi"), IsEncrypted: false));
+            DateTimeOffset.Now, ChatMessageKind.Text, "Hi", PlainTextParser.Parse("Hi")));
         var room = chat.Rooms.Single();
         var sending = room.SendFileAsync(new OutgoingFile("cat.png", "image/png", 3, () => new MemoryStream([1, 2, 3]),
             new OutgoingImage(10, 10, null)));
@@ -62,7 +62,7 @@ public class MediaLoaderTests
         var localUri = ((ImageBlock)sent.Content.Blocks.Single()).Image.MxcUri;
         await chat.Media.LoadImageAsync(new MediaReference(localUri));
         var echo = new ChatMessage(Room.RoomId, "$cat", session.CurrentUser, DateTimeOffset.Now, ChatMessageKind.Image, "",
-            new MessageDocument([new ImageBlock(new MediaReference(ServerUri, "cat.png", 10, 10))]), IsEncrypted: false,
+            new MessageDocument([new ImageBlock(new MediaReference(ServerUri, "cat.png", 10, 10))]),
             TransactionId: sent.TransactionId);
 
         if (echoBeforeTheSendReturns)

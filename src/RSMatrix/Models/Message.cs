@@ -1,5 +1,18 @@
 namespace RSMatrix.Models;
 
+/// <summary>How this device obtained the key for a message.</summary>
+public enum MessageEncryptionSource
+{
+    /// <summary>The message arrived in plaintext.</summary>
+    Unencrypted,
+    /// <summary>This device created the session or received it directly from the sender's cross-signed device.</summary>
+    SenderDevice,
+    /// <summary>The key came from backup and this device couldn't independently confirm the sender.</summary>
+    KeyBackup,
+    /// <summary>The encrypted event arrived already deleted, without content to decrypt.</summary>
+    Redacted
+}
+
 public enum MessageKind
 {
     Text,
@@ -104,7 +117,14 @@ public sealed class Message
     /// Whether the message arrived end-to-end encrypted. A message that is not encrypted
     /// in a room where <see cref="Room.IsEncrypted"/> is true could be read by the server.
     /// </summary>
-    public bool IsEncrypted { get; }
+    public bool IsEncrypted => EncryptionSource != MessageEncryptionSource.Unencrypted;
+
+    /// <summary>
+    /// How this device obtained the message key. For encrypted messages, this is <see cref="MessageEncryptionSource.KeyBackup"/>
+    /// if either the original or the displayed edit relies on backup alone. See <see cref="User.IsVerified"/> for
+    /// whether you personally verified the sender's identity.
+    /// </summary>
+    public MessageEncryptionSource EncryptionSource { get; }
 
     /// <summary>The message this one replies to.</summary>
     public MessageReference? ReplyTo { get; }
@@ -174,7 +194,7 @@ public sealed class Message
     /// <summary>A /relations token for the older replies of this message's thread, if a thread page told us one.</summary>
     internal string? ThreadHistoryToken { get; set; }
 
-    internal Message(string id, Room room, RoomUser sender, DateTimeOffset timestamp, bool isOwn, bool isEncrypted,
+    internal Message(string id, Room room, RoomUser sender, DateTimeOffset timestamp, bool isOwn, MessageEncryptionSource encryptionSource,
         string? replyToId, string? threadRootId, MessageContent content, MessageEdit? currentEdit = null,
         IReadOnlyList<ReactionEvent>? reactionEvents = null, ThreadSummary? thread = null, bool isDeleted = false,
         bool hasAllReactions = false, string? transactionId = null)
@@ -185,7 +205,8 @@ public sealed class Message
         Sender = sender;
         Timestamp = timestamp;
         IsOwn = isOwn;
-        IsEncrypted = isEncrypted;
+        EncryptionSource = encryptionSource == MessageEncryptionSource.SenderDevice && currentEdit?.EncryptionSource == MessageEncryptionSource.KeyBackup
+            ? MessageEncryptionSource.KeyBackup : encryptionSource;
         ReplyTo = replyToId == null ? null : new MessageReference(room, replyToId);
         ThreadRoot = threadRootId == null ? null : new MessageReference(room, threadRootId);
         _content = currentEdit?.Content ?? content;
@@ -304,6 +325,6 @@ internal sealed record MessageContent(MessageKind Kind, string Body, string? Htm
     public static MessageContent Deleted { get; } = new(MessageKind.Unknown, "", null, []);
 }
 
-internal sealed record MessageEdit(string EventId, DateTimeOffset Timestamp, MessageContent Content);
+internal sealed record MessageEdit(string EventId, DateTimeOffset Timestamp, MessageContent Content, MessageEncryptionSource EncryptionSource);
 
 internal sealed record ReactionEvent(string EventId, string Key, RoomUser User);

@@ -264,7 +264,7 @@ public class JumpToMessageTests
     private static ChatMessage Message(string eventId, ChatUser sender, string body, string? threadRootId = null,
         string? replyToEventId = null, DateTimeOffset? timestamp = null)
         => new(Room.RoomId, eventId, sender, timestamp ?? Noon, ChatMessageKind.Text, body, PlainTextParser.Parse(body),
-            IsEncrypted: false, ThreadRootId: threadRootId, ReplyToEventId: replyToEventId);
+            ThreadRootId: threadRootId, ReplyToEventId: replyToEventId);
 
     private static async Task WaitUntil(Func<bool> condition)
     {

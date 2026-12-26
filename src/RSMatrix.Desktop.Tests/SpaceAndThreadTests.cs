@@ -236,9 +236,9 @@ public class SpaceAndThreadTests
     public async Task ThreadsPopup_ListsThreadsWithUnreadBadges_AndOpensAndMarksThreadRead()
     {
         var root1 = new ChatMessage("!room:example.org", "$root1", Alice, DateTimeOffset.UtcNow, ChatMessageKind.Text,
-            "Deploy plan", PlainTextParser.Parse("Deploy plan"), false,
+            "Deploy plan", PlainTextParser.Parse("Deploy plan"),
             Thread: new ChatThreadSummary(2, new ChatMessage("!room:example.org", "$r2", Bob, DateTimeOffset.UtcNow,
-                ChatMessageKind.Text, "Ready!", PlainTextParser.Parse("Ready!"), false, ThreadRootId: "$root1"), true));
+                ChatMessageKind.Text, "Ready!", PlainTextParser.Parse("Ready!"), ThreadRootId: "$root1"), true));
         var session = new SpaceThreadSession
         {
             ThreadPages = [new ChatThreadsPage([root1], HasMore: false, NextPage: null)],
@@ -282,9 +282,9 @@ public class SpaceAndThreadTests
         await using var chat = new ChatViewModel(session, _ => { });
         var roomInfo = new TestRoom("!room:example.org", "General");
         var mainMsg = new ChatMessage("!room:example.org", "$main", Bob, DateTimeOffset.UtcNow, ChatMessageKind.Text,
-            "Main", PlainTextParser.Parse("Main"), false);
+            "Main", PlainTextParser.Parse("Main"));
         var threadReply = new ChatMessage("!room:example.org", "$reply", Bob, DateTimeOffset.UtcNow, ChatMessageKind.Text,
-            "Reply", PlainTextParser.Parse("Reply"), false, ThreadRootId: "$main");
+            "Reply", PlainTextParser.Parse("Reply"), ThreadRootId: "$main");
 
         chat.Join(roomInfo);
         chat.Receive(roomInfo, mainMsg);

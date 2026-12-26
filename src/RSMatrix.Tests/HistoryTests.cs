@@ -57,13 +57,15 @@ public class HistoryTests
             Edit("$e", "$2", "two!", ts: 1700000002500),
             Event("$2", "m.room.message", """{"msgtype":"m.text","body":"two"}""", ts: 1700000002000,
                 extra: $$$""","unsigned":{"m.relations":{"m.replace":{{{Edit("$e", "$2", "two!", ts: 1700000002500)}}}}}"""),
-            Event("$gone", "m.room.message", "{}", ts: 1700000001500, extra: ""","unsigned":{"redacted_because":{"type":"m.room.redaction"}}"""),
+            Event("$gone", "m.room.encrypted", "{}", ts: 1700000001500, extra: ""","unsigned":{"redacted_because":{"type":"m.room.redaction"}}"""),
             Text("$1", "one", ts: 1700000001000))));
 
         var history = await context.Room().GetMessagesAsync(limit: 6);
 
         await Assert.That(Ids(history)).IsEqualTo("$1,$gone,$2,$3");
         await Assert.That(history[1].IsDeleted).IsTrue();
+        await Assert.That(history[1].IsEncrypted).IsTrue();
+        await Assert.That(history[1].EncryptionSource).IsEqualTo(MessageEncryptionSource.Redacted);
         await Assert.That(history[2].Body).IsEqualTo("two!");
         await Assert.That(history[2].EditedAt).IsEqualTo(DateTimeOffset.FromUnixTimeMilliseconds(1700000002500));
         await Assert.That(history[2].Reactions.Single().Key).IsEqualTo("👍");

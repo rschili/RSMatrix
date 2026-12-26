@@ -296,11 +296,9 @@ public class RoomTimelineTests
     public async Task Sticker_Cannot_Be_Edited_And_Uses_Description_For_Preview()
     {
         var withText = new MessageViewModel(new ChatMessage("!room:example.org", "$s1", Me, Noon, ChatMessageKind.Sticker,
-            "Cat waving", new MessageDocument([new ImageBlock(new MediaReference("mxc://example.org/s1", "Cat waving"), IsSticker: true)]),
-            IsEncrypted: false), Me.UserId);
+            "Cat waving", new MessageDocument([new ImageBlock(new MediaReference("mxc://example.org/s1", "Cat waving"), IsSticker: true)])), Me.UserId);
         var withoutText = new MessageViewModel(new ChatMessage("!room:example.org", "$s2", Me, Noon, ChatMessageKind.Sticker,
-            "", new MessageDocument([new ImageBlock(new MediaReference("mxc://example.org/s2", ""), IsSticker: true)]),
-            IsEncrypted: false), Me.UserId);
+            "", new MessageDocument([new ImageBlock(new MediaReference("mxc://example.org/s2", ""), IsSticker: true)])), Me.UserId);
 
         await Assert.That(withText.CanEdit).IsFalse();
         await Assert.That(withText.PreviewText).IsEqualTo("Cat waving");
@@ -311,10 +309,10 @@ public class RoomTimelineTests
         => new(new RoomMessages(Me.UserId), () => DateOnly.FromDateTime(Noon.LocalDateTime));
 
     private static ChatMessage Chat(string eventId, ChatUser sender, DateTimeOffset timestamp, string body)
-        => new("!room:example.org", eventId, sender, timestamp, ChatMessageKind.Text, body, PlainTextParser.Parse(body), IsEncrypted: false);
+        => new("!room:example.org", eventId, sender, timestamp, ChatMessageKind.Text, body, PlainTextParser.Parse(body));
 
     private static MessageViewModel Message(string eventId, ChatUser sender, DateTimeOffset timestamp, string? replyTo = null,
         IReadOnlyList<ChatReaction>? reactions = null)
         => new(new ChatMessage("!room:example.org", eventId, sender, timestamp, ChatMessageKind.Text, "text",
-            PlainTextParser.Parse("text"), IsEncrypted: false, ReplyToEventId: replyTo, Reactions: reactions), Me.UserId);
+            PlainTextParser.Parse("text"), ReplyToEventId: replyTo, Reactions: reactions), Me.UserId);
 }

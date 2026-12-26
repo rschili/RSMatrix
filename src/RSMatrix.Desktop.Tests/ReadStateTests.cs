@@ -365,7 +365,7 @@ public class ReadStateTests
     }
 
     private static ChatMessage Message(string eventId, string body)
-        => new(Lounge.RoomId, eventId, Alice, Noon, ChatMessageKind.Text, body, PlainTextParser.Parse(body), IsEncrypted: false);
+        => new(Lounge.RoomId, eventId, Alice, Noon, ChatMessageKind.Text, body, PlainTextParser.Parse(body));
 
     /// <summary>Records which rooms the app marks as read. History comes from <see cref="History"/>; lookups find nothing.</summary>
     private sealed class ReadStateSession : TestChatSession

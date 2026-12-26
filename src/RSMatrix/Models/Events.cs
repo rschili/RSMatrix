@@ -18,6 +18,9 @@ internal class BasicEvent
 
 internal class RoomEvent
 {
+    [JsonIgnore]
+    public MessageEncryptionSource EncryptionSource { get; init; }
+
     [JsonPropertyName("content")]
     public required JsonElement? Content { get; set; }
 

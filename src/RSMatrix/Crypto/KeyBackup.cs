@@ -76,7 +76,7 @@ internal static class KeyBackup
         {
             ["first_message_index"] = session.Session.FirstKnownIndex,
             ["forwarded_count"] = 0,
-            ["is_verified"] = session.SenderCrossSigned == true,
+            ["is_verified"] = session.HasConfirmedSender,
             ["session_data"] = new JsonObject
             {
                 ["ephemeral"] = CryptoPrimitives.ToBase64(ephemeral.PublicKey),
@@ -136,8 +136,7 @@ internal static class KeyBackup
                 SenderUserId = null,
                 SenderKey = senderKey,
                 SenderEd25519Key = senderEd25519,
-                Export = megolm.Export(),
-                SenderCrossSigned = true
+                Export = megolm.Export()
             };
         }
         catch (Exception ex) when (ex is CryptographicException or FormatException or JsonException or ArgumentException)

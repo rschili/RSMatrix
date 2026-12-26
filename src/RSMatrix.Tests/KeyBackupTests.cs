@@ -39,7 +39,7 @@ public class KeyBackupTests
         await Assert.That(restored!.RoomId).IsEqualTo(RoomId);
         await Assert.That(restored.SenderKey).IsEqualTo("sender-curve");
         await Assert.That(restored.SenderEd25519Key).IsEqualTo("sender-ed25519");
-        await Assert.That(restored.SenderCrossSigned).IsTrue();
+        await Assert.That(restored.SenderCrossSigned).IsNull();
         await Assert.That(restored.Session.SessionId).IsEqualTo(outbound.SessionId);
 
         var ciphertext = outbound.Encrypt(Encoding.UTF8.GetBytes("hello from backup"));
@@ -111,6 +111,117 @@ public class KeyBackupTests
 
         var msg = second.Context.ReadUpdates().Select(u => u.Value).OfType<NewMessage>().Single().Message;
         await Assert.That(msg.Body).IsEqualTo("older history");
+        await Assert.That(msg.EncryptionSource).IsEqualTo(MessageEncryptionSource.KeyBackup);
+        await Assert.That(msg.IsEncrypted).IsTrue();
+    }
+
+    [Test]
+    public async Task LegacyRestore_RemainsReadable_AndCarriesOverToReplacementBackupWithoutVerification()
+    {
+        using var server = new BackupServer();
+        server.SeedIdentityWithoutRecoveryKey(backupKey: null);
+        using var device = await server.OpenDeviceAsync("DEV_OK");
+        var outbound = new MegolmOutboundSession();
+        // Older versions set SenderCrossSigned for restored keys even though they had no sender.
+        device.Store.Data.InboundGroupSessions[outbound.SessionId] = new InboundGroupSession
+        {
+            RoomId = RoomId,
+            SenderKey = "alice-curve",
+            Export = MegolmInboundSession.FromSessionKey(outbound.ExportSessionKey()).Export(),
+            SenderCrossSigned = true,
+            BackedUpVersion = "old"
+        };
+        device.Store.Save();
+        using var reopened = await server.OpenDeviceAsync("DEV_OK", existingDirectory: device.Directory);
+        var ciphertext = outbound.Encrypt(Encoding.UTF8.GetBytes($$"""
+            {"type":"m.room.message","room_id":"{{RoomId}}","content":{"msgtype":"m.text","body":"restored"} }
+            """));
+        await reopened.Context.Process(MessageUpdateTests.Sync(MessageUpdateTests.Event("$legacy", "m.room.encrypted", $$"""
+            {"algorithm":"{{EncryptionEngine.MegolmAlgorithm}}","session_id":"{{outbound.SessionId}}","ciphertext":"{{ciphertext}}"}
+            """)));
+        var message = reopened.Context.ReadMessages().Single();
+        await Assert.That(message.Body).IsEqualTo("restored");
+        await Assert.That(message.EncryptionSource).IsEqualTo(MessageEncryptionSource.KeyBackup);
+
+        await reopened.Context.Client.CreateRecoveryKeyAsync();
+        var uploaded = server.BackedUpSessions[(RoomId, outbound.SessionId)];
+        await Assert.That(uploaded.GetProperty("is_verified").GetBoolean()).IsFalse();
+        var key = KeyBackup.TryParsePrivateKey(reopened.Store.Data.Secrets[KeyBackup.SecretName])!;
+        var restored = KeyBackup.DecryptSession(key, RoomId, outbound.SessionId, uploaded)!;
+        await Assert.That(restored.Session.Decrypt(ciphertext).MessageIndex).IsEqualTo(0u);
+    }
+
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task EarlierBackupAndDirectKey_KeepHistoryAndDirectConfirmation(bool backupFirst)
+    {
+        var outbound = new MegolmOutboundSession();
+        var backup = new InboundGroupSession
+        {
+            RoomId = RoomId, SenderKey = "alice-curve", SenderEd25519Key = "claimed",
+            Export = MegolmInboundSession.FromSessionKey(outbound.ExportSessionKey()).Export(),
+            BackedUpVersion = "1"
+        };
+        var ciphertext = outbound.Encrypt("old"u8);
+        var direct = new InboundGroupSession
+        {
+            RoomId = RoomId, SenderUserId = "@alice:example.org", SenderKey = "alice-curve", SenderEd25519Key = "alice-ed",
+            Export = MegolmInboundSession.FromSessionKey(outbound.ExportSessionKey()).Export(),
+            SenderCrossSigned = true
+        };
+        var merged = backupFirst ? backup.Merge(direct) : direct.Merge(backup);
+        await Assert.That(Encoding.UTF8.GetString(merged.Session.Decrypt(ciphertext).Plaintext)).IsEqualTo("old");
+        await Assert.That(merged.SenderUserId).IsEqualTo(direct.SenderUserId);
+        await Assert.That(merged.SenderEd25519Key).IsEqualTo(direct.SenderEd25519Key);
+        await Assert.That(merged.HasConfirmedSender).IsTrue();
+        await Assert.That(merged.BackedUpVersion).IsEqualTo("1");
+
+        direct.SenderCrossSigned = false;
+        backup.SenderCrossSigned = true;
+        var unconfirmed = backupFirst ? backup.Merge(direct) : direct.Merge(backup);
+        await Assert.That(Encoding.UTF8.GetString(unconfirmed.Session.Decrypt(ciphertext).Plaintext)).IsEqualTo("old");
+        await Assert.That(unconfirmed.IsBackupOnly).IsTrue();
+
+        direct.SenderCrossSigned = true;
+        await Assert.That(unconfirmed.Merge(direct).HasConfirmedSender).IsTrue();
+    }
+
+    [Test]
+    [Arguments("mallory-curve", RoomId)]
+    [Arguments("alice-curve", "!other:example.org")]
+    public async Task ConfirmedDirectKeyWithAnotherOwnerOrRoom_DoesNotReplaceARestoredKey(string senderKey, string roomId)
+    {
+        var outbound = new MegolmOutboundSession();
+        var export = MegolmInboundSession.FromSessionKey(outbound.ExportSessionKey()).Export();
+        var backup = new InboundGroupSession { RoomId = RoomId, SenderKey = "alice-curve", Export = export };
+        var passedOn = new InboundGroupSession
+        {
+            RoomId = roomId, SenderUserId = "@mallory:example.org", SenderKey = senderKey, Export = export, SenderCrossSigned = true
+        };
+        await Assert.That(backup.Merge(passedOn)).IsSameReferenceAs(backup);
+    }
+
+    [Test]
+    public async Task InconsistentBackupCannotReplaceADirectlyReceivedKey()
+    {
+        var outbound = new MegolmOutboundSession();
+        var earlier = MegolmInboundSession.FromSessionKey(outbound.ExportSessionKey());
+        outbound.Encrypt("first"u8);
+        var direct = new InboundGroupSession
+        {
+            RoomId = RoomId, SenderUserId = "@alice:example.org", SenderKey = "alice-curve", SenderCrossSigned = true,
+            Export = MegolmInboundSession.FromSessionKey(outbound.ExportSessionKey()).Export()
+        };
+        var damaged = CryptoPrimitives.FromBase64(earlier.Export());
+        damaged[5] ^= 1; // Damage the ratchet but leave the session ID intact.
+        var backup = new InboundGroupSession { RoomId = RoomId, SenderKey = direct.SenderKey, Export = CryptoPrimitives.ToBase64(damaged) };
+        var next = outbound.Encrypt("next"u8);
+        foreach (var merged in new[] { direct.Merge(backup), backup.Merge(direct) })
+        {
+            await Assert.That(Encoding.UTF8.GetString(merged.Session.Decrypt(next).Plaintext)).IsEqualTo("next");
+            await Assert.That(merged.HasConfirmedSender).IsTrue();
+        }
     }
 
     [Test]

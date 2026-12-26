@@ -158,6 +158,32 @@ public class EncryptionTests
     }
 
     [Test]
+    public async Task NewDevice_RestoresEncryptedHistoryFromKeyBackup()
+    {
+        await using var server = new LocalHomeserver();
+        var bobUser = await server.RegisterUserAsync("bob");
+        var carolUser = await server.RegisterUserAsync("carol");
+        var alice = await server.LoginAsync("alice");
+        var bob = await server.LoginClientAsync(bobUser, Path.Combine(server.StoreRoot, "bob"));
+        var carol = await server.LoginClientAsync(carolUser, Path.Combine(server.StoreRoot, "carol"));
+        var (_, bobRoom) = await CreateEncryptedRoomAsync(alice, bob, [carol],
+            new { algorithm = "m.megolm.v1.aes-sha2" }, server.CancellationToken);
+
+        var eventId = await bobRoom.SendMessageAsync("before the new device");
+        // Sync uploads received room keys before publishing timeline updates.
+        var original = await ReceiveAsync(carol, eventId, server.CancellationToken);
+        await Assert.That(original.EncryptionSource).IsEqualTo(MessageEncryptionSource.SenderDevice);
+        await Assert.That(original.IsEncrypted).IsTrue();
+
+        var carolPhone = await server.LoginClientAsync(carolUser, Path.Combine(server.StoreRoot, "carol-phone"));
+        var restored = (await carolPhone.Rooms.Single().GetMessagesAsync(limit: 1)).Single();
+        await Assert.That(restored.Id).IsEqualTo(eventId);
+        await Assert.That(restored.Body).IsEqualTo("before the new device");
+        await Assert.That(restored.EncryptionSource).IsEqualTo(MessageEncryptionSource.KeyBackup);
+        await Assert.That(restored.IsEncrypted).IsTrue();
+    }
+
+    [Test]
     public async Task NewDevice_ReceivesCurrentKey_CantReadOlderHistory_AndLeaveRotatesKey()
     {
         await using var server = new LocalHomeserver();

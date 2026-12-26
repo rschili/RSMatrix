@@ -485,6 +485,66 @@ public class EncryptionEngineTests
     }
 
     [Test]
+    [Arguments("@alice:example.org")]
+    [Arguments("@mallory:example.org")]
+    public async Task RestoredHistory_StaysReadable_AfterAKeyFromADeviceNotCrossSigned(string keySender)
+    {
+        var alice = OlmAccount.Create();
+        using var fixture = await EncryptedRoomFixture.StartAsync(f =>
+        {
+            f.SetAliceAccount(alice);
+            f.AliceIdentity = null;
+        });
+        var session = new MegolmOutboundSession();
+        fixture.Store.Data.InboundGroupSessions[session.SessionId] = new InboundGroupSession
+        {
+            RoomId = "!room:example.org",
+            SenderKey = fixture.AliceIdentityKey,
+            Export = MegolmInboundSession.FromSessionKey(session.ExportSessionKey()).Export()
+        };
+        var old = fixture.EncryptFromAlice(session, "old");
+
+        // Alice shares the session she still uses, or Mallory passes on the key she got from Alice.
+        var account = keySender == "@alice:example.org" ? alice : OlmAccount.Create();
+        var signingKey = CryptoPrimitives.ToBase64(account.SigningKey);
+        var deviceKeys = new JsonObject
+        {
+            ["user_id"] = keySender,
+            ["device_id"] = "PHONE",
+            ["algorithms"] = new JsonArray(EncryptionEngine.OlmAlgorithm, EncryptionEngine.MegolmAlgorithm),
+            ["keys"] = new JsonObject
+            {
+                ["curve25519:PHONE"] = CryptoPrimitives.ToBase64(account.IdentityKey),
+                ["ed25519:PHONE"] = signingKey
+            }
+        };
+        CanonicalJson.Sign(deviceKeys, keySender, "ed25519:PHONE", data => account.Sign(data));
+        var roomKey = new JsonObject
+        {
+            ["type"] = "m.room_key",
+            ["sender"] = keySender,
+            ["recipient"] = "@bot:example.org",
+            ["recipient_keys"] = new JsonObject { ["ed25519"] = fixture.OwnDeviceKey("ed25519") },
+            ["keys"] = new JsonObject { ["ed25519"] = signingKey },
+            ["sender_device_keys"] = deviceKeys,
+            ["content"] = new JsonObject
+            {
+                ["algorithm"] = EncryptionEngine.MegolmAlgorithm,
+                ["room_id"] = "!room:example.org",
+                ["session_id"] = session.SessionId,
+                ["session_key"] = session.ExportSessionKey()
+            }
+        };
+        var toDevice = fixture.EncryptOlmToBot(account, keySender, roomKey.ToJsonString());
+        await fixture.Context.Process($$"""{"next_batch":"key","to_device":{"events":[{{toDevice}}] } }""");
+
+        await fixture.ProcessEncryptedEvent("$old", "@alice:example.org", old);
+        var message = fixture.Context.ReadUpdates().Select(update => update.Value).OfType<NewMessage>().Single().Message;
+        await Assert.That(message.Body).IsEqualTo("old");
+        await Assert.That(message.EncryptionSource).IsEqualTo(MessageEncryptionSource.KeyBackup);
+    }
+
+    [Test]
     public async Task LegacySessionWithoutTrustInformation_IsNotDecrypted_UntilItsOwnerSignsIt()
     {
         using var fixture = await EncryptedRoomFixture.StartAsync(f => f.AliceIdentity = null);
@@ -682,6 +742,55 @@ public class EncryptionEngineTests
         await Assert.ThrowsAsync<NotSupportedException>(() => room.SendMessageAsync("secret"));
         await Assert.That(resumed.Requests.Any(r => r.Path.Contains("/send/"))).IsFalse();
         await Assert.That(resumed.Room("!plain:example.org").IsEncrypted).IsFalse();
+    }
+
+    [Test]
+    public async Task MalformedUserAndMasterKeyNames_DoNotHideAnotherUsersIdentity()
+    {
+        var key = Ed25519KeyPair.Generate();
+        var master = CrossSigning.CreateKey("@alice:example.org", CrossSigning.Master, key, null);
+        var response = JsonSerializer.Deserialize<JsonElement>($$$"""
+            {"master_keys":{
+              "@alice:example.org":{{{master}}},
+              "@bob:example.org":{"user_id":"@bob:example.org","usage":["master"],"keys":{"\ud800":"AA"}},
+              "@alice:example.or\ud800":{}
+            }}
+            """);
+        await Assert.That(CrossSigning.ReadIdentity(response, "@bob:example.org")).IsNull();
+        await Assert.That(CrossSigning.ReadIdentity(response, "@alice:example.org")?.MasterKey).IsEqualTo(CryptoPrimitives.ToBase64(key.PublicKey));
+    }
+
+    [Test]
+    public async Task MalformedDeviceAndCrossSigningKeys_AreSkippedIndividually_AndSyncContinues()
+    {
+        using var fixture = await EncryptedRoomFixture.StartAsync();
+        var respond = fixture.Context.Send!;
+        fixture.Context.Send = async (request, token) =>
+        {
+            if (!request.RequestUri!.AbsolutePath.EndsWith("/keys/query"))
+                return await respond(request, token);
+            using var response = await respond(request, token);
+            var json = await response.Content.ReadAsStringAsync(token);
+            return MatrixTestContext.Json(json
+                .Replace("\"ALICE\":{", """
+                    "\ud800":{},
+                    "BAD":{"user_id":"@alice:example.org","device_id":"\ud800"},
+                    "ALICE":{
+                    """)
+                .Replace("""["user_signing"]""", """["\ud800"]"""));
+        };
+
+        await fixture.Context.Process("""{"next_batch":"mixed","device_lists":{"changed":["@alice:example.org"]}}""");
+
+        var alice = fixture.Store.Data.TrackedUsers["@alice:example.org"];
+        var device = alice.Devices.Single();
+        await Assert.That(device.DeviceId).IsEqualTo("ALICE");
+        await Assert.That(device.IsCrossSigned).IsTrue();
+        await Assert.That(alice.Identity!.UserSigningKey).IsNull();
+
+        fixture.Context.Send = respond;
+        await fixture.Context.Process("""{"next_batch":"next","device_lists":{"changed":["@alice:example.org"]}}""");
+        await Assert.That(fixture.Store.Data.TrackedUsers["@alice:example.org"].Identity!.UserSigningKey).IsNotNull();
     }
 
     [Test]

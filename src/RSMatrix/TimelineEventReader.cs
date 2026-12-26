@@ -82,7 +82,7 @@ internal sealed class TimelineEventReader(MatrixClient client)
                 if (messageContent == null)
                     return null;
                 return messageContent.RelatesTo?.RelType == "m.replace"
-                    ? ReadEdit(room, e, messageContent, isEncrypted)
+                    ? ReadEdit(room, e, messageContent)
                     : ReadMessage(room, e, messageContent, isEncrypted);
             case "m.sticker":
                 var stickerContent = client.ParseContent<StickerContent>(content, withExamples: !isEncrypted);
@@ -124,7 +124,7 @@ internal sealed class TimelineEventReader(MatrixClient client)
         var replyToId = threadRootId != null && relatesTo!.IsFallingBack == true ? null : relatesTo?.InReplyTo?.EventId;
 
         var message = new MessageEntry(e.EventId, sender, DateTimeOffset.FromUnixTimeMilliseconds(e.OriginServerTs),
-            sender.User.UserId.Equals(client.CurrentUser.UserId), isEncrypted, replyToId, threadRootId,
+            sender.User.UserId.Equals(client.CurrentUser.UserId), e.EncryptionSource, replyToId, threadRootId,
             ToMessageContent(room, e, content),
             IsDeleted: false, BundledEdit: null, BundledThread: null, TransactionId: e.Unsigned?.TransactionId);
 
@@ -159,7 +159,7 @@ internal sealed class TimelineEventReader(MatrixClient client)
             .Where(user => user != null).Select(user => user!).Distinct().ToList() ?? [];
 
         var message = new MessageEntry(e.EventId, sender, DateTimeOffset.FromUnixTimeMilliseconds(e.OriginServerTs),
-            sender.User.UserId.Equals(client.CurrentUser.UserId), isEncrypted, replyToId, threadRootId,
+            sender.User.UserId.Equals(client.CurrentUser.UserId), e.EncryptionSource, replyToId, threadRootId,
             new MessageContent(MessageKind.Sticker, content.Body ?? "", null, mentionedUsers, attachment),
             IsDeleted: false, BundledEdit: null, BundledThread: null, TransactionId: e.Unsigned?.TransactionId);
 
@@ -177,7 +177,8 @@ internal sealed class TimelineEventReader(MatrixClient client)
         if (GetRoomUser(room, e.Sender) is not { } sender)
             return null;
         return new MessageEntry(e.EventId, sender, DateTimeOffset.FromUnixTimeMilliseconds(e.OriginServerTs),
-            sender.User.UserId.Equals(client.CurrentUser.UserId), isEncrypted, null, null, MessageContent.Deleted,
+            sender.User.UserId.Equals(client.CurrentUser.UserId), isEncrypted ? MessageEncryptionSource.Redacted : MessageEncryptionSource.Unencrypted,
+            null, null, MessageContent.Deleted,
             IsDeleted: true, BundledEdit: null, BundledThread: null);
     }
 
@@ -195,18 +196,18 @@ internal sealed class TimelineEventReader(MatrixClient client)
         {
             return null;
         }
-        return ReadEdit(room, edit, editContent, isEncrypted);
+        return ReadEdit(room, edit, editContent);
     }
 
-    private EditEntry? ReadEdit(Room room, RoomEvent e, RoomMessageContent content, bool isEncrypted)
+    private EditEntry? ReadEdit(Room room, RoomEvent e, RoomMessageContent content)
     {
         if (content.RelatesTo?.EventId is not { } targetId || content.NewContent is not { } newContent)
         {
             client.Logger.LogDebug("Ignoring edit {EventId} in room {RoomId}: it has no target or no new content.", e.EventId, room.RoomId.Full);
             return null;
         }
-        return new EditEntry(e.EventId, targetId, e.Sender, isEncrypted, new MessageEdit(e.EventId, DateTimeOffset.FromUnixTimeMilliseconds(e.OriginServerTs),
-            ToMessageContent(room, e, newContent)));
+        return new EditEntry(e.EventId, targetId, e.Sender, new MessageEdit(e.EventId, DateTimeOffset.FromUnixTimeMilliseconds(e.OriginServerTs),
+            ToMessageContent(room, e, newContent), e.EncryptionSource));
     }
 
     private ReactionEntry? ReadReaction(Room room, RoomEvent e, ReactionContent? content)

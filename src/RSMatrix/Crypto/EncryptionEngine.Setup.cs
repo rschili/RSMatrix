@@ -26,8 +26,8 @@ internal sealed partial class EncryptionEngine
     {
         var query = new JsonObject { ["device_keys"] = new JsonObject { [_userId] = new JsonArray(_deviceId) } };
         var response = await RequestAsync("Querying own device keys", "/_matrix/client/v3/keys/query", HttpMethod.Post, query, retry: true, cancellationToken).ConfigureAwait(false);
-        if (response.TryGetProperty("device_keys", out var users) && users.TryGetProperty(_userId, out var devices) &&
-            devices.TryGetProperty(_deviceId, out var published))
+        var published = KeyQuery.GetDevice(response, _userId, _deviceId);
+        if (published.ValueKind != JsonValueKind.Undefined)
         {
             var keys = ParseDeviceKeys(published, _userId, _deviceId);
             if (keys?.Ed25519 != SigningKey || keys.Curve25519 != IdentityKey)
@@ -545,11 +545,10 @@ internal sealed partial class EncryptionEngine
     {
         var query = new JsonObject { ["device_keys"] = new JsonObject { [_userId] = new JsonArray(_deviceId) } };
         var response = await RequestAsync("Querying own cross-signing keys", "/_matrix/client/v3/keys/query", HttpMethod.Post, query, retry: true, cancellationToken).ConfigureAwait(false);
-        JsonElement? ownDevice = response.TryGetProperty("device_keys", out var users) && users.TryGetProperty(_userId, out var devices) &&
-            devices.TryGetProperty(_deviceId, out var device) ? device : null;
+        var device = KeyQuery.GetDevice(response, _userId, _deviceId);
+        JsonElement? ownDevice = device.ValueKind == JsonValueKind.Undefined ? null : device;
         var identity = CrossSigning.ReadIdentity(response, _userId);
-        var hasMasterKey = response.TryGetProperty("master_keys", out var masterKeys) && masterKeys.ValueKind == JsonValueKind.Object &&
-            masterKeys.TryGetProperty(_userId, out _);
+        var hasMasterKey = KeyQuery.GetUserKey(response, "master_keys", _userId).ValueKind != JsonValueKind.Undefined;
         return (identity, ownDevice, identity == null && hasMasterKey);
     }
 
