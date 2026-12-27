@@ -4,6 +4,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+- SDK: `MatrixClient.TargetSpecVersion` now reports v1.20, the latest Matrix specification we’ve reviewed.
+- Desktop app: Server info reworked
+
 ### Fixed
 - Desktop app: moving the pointer onto a message’s hover menu no longer switches to the message above.
 

@@ -9,10 +9,12 @@ These are ideas I’d pick up as the need arises. See the [feature table](../REA
 | Area | What I’d like to improve |
 | --- | --- |
 | [Encryption responsiveness](#encryption-responsiveness) | Keep sync and sends moving when one server or a large backup is slow. |
+| Encryption | Rotate the outbound Megolm session before the next send when history visibility changes between `joined`/`invited` and `shared`/`world_readable`. This applies even without invite-time history sharing. |
 | People | Search the user directory when starting a DM or inviting people. Fetch profiles on demand. |
 | Profiles | Set a room-specific name and avatar in Room settings via membership events. Keep the account badge global. Check `m.profile_fields` for optional fields like timezone (`m.tz`). |
 | [Sending videos](#sending-videos) | Send videos as `m.video`, with a preview when available. |
-| Link previews | Add `GET /_matrix/client/v1/media/preview_url` and optional timeline cards. Decide when it's safe to share URLs with the homeserver, especially in encrypted rooms. Check `m.media_preview_config` and `m.preview_url` when reviewing v1.20. |
+| Media previews | Respect global and per-room [`m.media_preview_config`](https://spec.matrix.org/v1.20/client-server-api/#media-preview-configuration) preferences for automatic previews and invite avatars. For `private`, treat missing or unknown join rules as public. |
+| Link previews | Add `GET /_matrix/client/v1/media/preview_url` and optional timeline cards. Respect `m.preview_url` (assume available if absent). Decide when it's safe to share URLs with the homeserver, especially in encrypted rooms. |
 | SDK extensions | Read and write global and per-room account data. Send and receive custom room events for bots and apps. |
 | Personalization | Choose an accent color in App settings. Possibly choose notification sounds globally or per room or user. |
 
@@ -29,7 +31,7 @@ A slow homeserver or a large key backup can hold up sync and sending. Reduce the
 
 ## Checks for upcoming releases
 
-- **Matrix spec:** review the changelog against the SDK before raising `CurrentSpecVersion`. Update the coverage table in the README at the same time.
+- **Matrix spec:** review breaking changes, clarifications and new features against the SDK and Desktop. Update `CurrentSpecVersion` and README coverage together. Revisit the minimum separately if core features need a newer server.
 - **On a Mac:** check `RSMatrix.app` with `codesign --verify --deep --strict`, Terminal logs, Apple Color Emoji, the default menu bar and Cmd vs Ctrl shortcuts.
 - **On GNOME Wayland:** check XWayland scaling at 125% and 150%.
 
@@ -37,13 +39,14 @@ A slow homeserver or a large key backup can hold up sync and sending. Reduce the
 
 - **Distribution:** revisit Flathub at some point (`io.github.rschili.RSMatrix`, AppStream, offline NuGet manifest, sandbox and portals). Linux arm64 AppImage, AUR, winget and Scoop if requested; Velopack if manual updates get annoying.
 - **Storage:** consider a persistent room and timeline cache if startup or offline access matters. Split `encryption.json` or consider SQLite only if full rewrites cause measurable save latency or disk churn.
-- **History sharing (v1.19):** invite-time `m.room_key_bundle` with inviter attribution, `shared_history` on room keys, Megolm rotation on history-visibility changes.
+- **History sharing (v1.19):** invite-time `m.room_key_bundle` with inviter attribution, `shared_history` on room keys and in backups.
+- **Delayed and sticky events:** consider server-scheduled sends for bots and temporary room state for [MatrixRTC](matrixrtc-calls.md).
 - **Calls:** [MatrixRTC exploration](matrixrtc-calls.md).
 
 ### Other possibilities
 
 - **Reading and notifications:** private receipts, low-priority rooms, notification keywords, DM/group defaults, cross-room search, sender filters and best-match sorting.
-- **People and rooms:** mutual rooms (v1.19), reporting content, peeking at world-readable rooms, server ACL editing and policy lists.
+- **People and rooms:** mutual rooms (v1.19), reporting content, peeking at world-readable rooms, server ACL editing, policy lists and `m.policy` rooms.
 - **Messages and media:** recent emoji (v1.18), caption editing, image packs and stickers, `m.location` details, polls, voice messages, widgets, OS thumbnailers (`IShellItemImageFactory`, `qlmanage`).
 - **Accounts and encryption:** QR verification display, QR login, key export/import files, dehydrated devices, `/logout/all`.
 - **Protocol:** `M_USER_LIMIT_EXCEEDED` fields, `/timestamp_to_event`, sliding sync.

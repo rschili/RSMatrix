@@ -38,14 +38,14 @@ For now I'm keeping the SDK and desktop app versions in sync.
 
 ## Features
 
-Coverage against [Matrix Client-Server API v1.19](https://spec.matrix.org/v1.19/client-server-api/):
+RSMatrix expects a homeserver that supports Matrix v1.12 or later. Older servers may work. We reviewed the [Matrix Client-Server API v1.20](https://spec.matrix.org/v1.20/client-server-api/) for the coverage below.
 
 | Area | Supported | Not supported |
 | --- | --- | --- |
 | Authentication & account | OAuth 2.0, password login, account creation, refresh tokens, session resume, password reset, email addresses, account deactivation | Legacy SSO, guest access |
 | Sync & discovery | Filtered sync, lazy-loaded members, reconnect and retries, server discovery | Custom account data |
-| Messaging | Text, HTML, replies, edits, reactions, deletions, threads, mentions, pins, server notices, search, stickers (receive) | Sending stickers, locations |
-| Media | Authenticated downloads, thumbnails, image and file uploads, encrypted attachments | URL previews |
+| Messaging | Text, HTML, replies, edits, reactions, deletions, threads, mentions, pins, server notices, search, stickers (receive) | Sending stickers, locations, delayed and sticky events |
+| Media | Authenticated downloads, thumbnails, image and file uploads, encrypted attachments | URL previews, media preview preferences |
 | Rooms & spaces | Create, join, invite, leave, knock, kick/ban, power levels, aliases, upgrades, history visibility, directory, spaces, DMs, favourites | Peeking, custom tags, mutual rooms, ACLs, policy lists |
 | Read state & presence | Presence, status text, typing, room and thread receipts, unread counts | Private receipts, mark unread |
 | Notifications & moderation | Push-rule notification modes, bot toggle, muting and ignoring users, invite blocking | Keyword rules, mobile pushers, content reporting |
@@ -55,11 +55,12 @@ Coverage against [Matrix Client-Server API v1.19](https://spec.matrix.org/v1.19/
 
 ### Spec feature profiles
 
-The [Matrix v1.19 feature profiles](https://spec.matrix.org/v1.19/client-server-api/#feature-profiles) define required modules per client kind:
+The [Matrix v1.20 feature profiles](https://spec.matrix.org/v1.20/client-server-api/#feature-profiles) define required modules per client kind.
 
 | Profile | Coverage | Notes |
 | --- | --- | --- |
-| CLI, Embedded | Complete | All required modules supported (7/7 for CLI). |
+| Embedded | No required modules | — |
+| CLI | 7 / 7 required | — |
 | Desktop, Web | 10 / 11 required | Omits legacy VoIP (`m.call.*`) |
 | Mobile | 10 / 13 required | Omits legacy VoIP, mobile push gateways (pushers), and third-party invites (identity servers). |
 

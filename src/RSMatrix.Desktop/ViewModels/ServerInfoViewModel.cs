@@ -17,10 +17,7 @@ public sealed partial class ServerInfoViewModel : ObservableObject
         var server = chat.Client.Homeserver;
         Address = server.AbsoluteUri.TrimEnd('/');
         HostName = server.Host;
-        // Servers with v1.x versions also list the older r0.x ones; those add nothing to read.
-        var versions = chat.Client.ServerSpecVersions;
-        var shown = versions.Any(v => v.StartsWith('v')) ? versions.Where(v => v.StartsWith('v')).ToList() : versions;
-        SpecVersions = shown.Select(v => new SpecVersionViewModel(v, IsNewest: v == shown[^1])).ToList();
+        ServerSpecVersion = chat.Client.ServerSpecVersions.LastOrDefault() ?? "Unknown";
         UploadLimitText = chat.Client.MaxUploadSize is { } limit ? FileRowView.FormatSize(limit) : "Not given";
         _ = LoadSupportAsync();
     }
@@ -32,13 +29,17 @@ public sealed partial class ServerInfoViewModel : ObservableObject
 
     public string Address { get; }
 
-    public IReadOnlyList<SpecVersionViewModel> SpecVersions { get; }
-
-    public bool HasNoSpecVersions => SpecVersions.Count == 0;
-
     public string UploadLimitText { get; }
 
-    public string TargetSpecVersionText => $"RSMatrix is built for Matrix {MatrixClient.TargetSpecVersion}.";
+    public string ServerSpecVersion { get; }
+
+    public string MinimumSpecVersion => MatrixClient.MinimumSpecVersion;
+
+    public string ReferenceSpecVersion => MatrixClient.TargetSpecVersion;
+
+    public bool IsServerTooOld => Chat.Client.MeetsMinimumSpecVersion == false;
+
+    public bool IsServerVersionUnknown => Chat.Client.MeetsMinimumSpecVersion == null;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasSupport), nameof(HasSupportContacts))]
@@ -75,8 +76,6 @@ public sealed partial class ServerInfoViewModel : ObservableObject
     [RelayCommand]
     private void Close() => _close();
 }
-
-public sealed record SpecVersionViewModel(string Text, bool IsNewest);
 
 public sealed class ServerSupportContactViewModel(ServerContact contact)
 {

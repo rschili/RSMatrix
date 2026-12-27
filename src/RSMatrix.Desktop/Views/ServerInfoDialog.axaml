@@ -5,23 +5,6 @@
              x:Class="RSMatrix.Desktop.Views.ServerInfoDialog"
              x:DataType="vm:ServerInfoViewModel" Focusable="True">
   <UserControl.Styles>
-    <Style Selector="Border.specVersion">
-      <Setter Property="Background" Value="{DynamicResource MentionBackgroundBrush}" />
-      <Setter Property="CornerRadius" Value="11" />
-      <Setter Property="Padding" Value="9,2" />
-      <Setter Property="Margin" Value="0,0,6,6" />
-    </Style>
-    <Style Selector="Border.specVersion TextBlock">
-      <Setter Property="Foreground" Value="{DynamicResource MentionForegroundBrush}" />
-      <Setter Property="FontSize" Value="{DynamicResource FontSizeCaption}" />
-    </Style>
-    <Style Selector="Border.specVersion.newest">
-      <Setter Property="Background" Value="{DynamicResource UnreadBadgeBrush}" />
-    </Style>
-    <Style Selector="Border.specVersion.newest TextBlock">
-      <Setter Property="Foreground" Value="White" />
-      <Setter Property="FontWeight" Value="SemiBold" />
-    </Style>
     <Style Selector="TextBlock.label">
       <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
       <Setter Property="VerticalAlignment" Value="Center" />
@@ -66,23 +49,16 @@
 
           <!-- Matrix versions -->
           <StackPanel Spacing="10">
-            <TextBlock Text="Supported Matrix versions" FontWeight="SemiBold" />
-            <ItemsControl ItemsSource="{Binding SpecVersions}">
-              <ItemsControl.ItemsPanel>
-                <ItemsPanelTemplate>
-                  <WrapPanel />
-                </ItemsPanelTemplate>
-              </ItemsControl.ItemsPanel>
-              <ItemsControl.ItemTemplate>
-                <DataTemplate x:DataType="vm:SpecVersionViewModel">
-                  <Border Classes="specVersion" Classes.newest="{Binding IsNewest}">
-                    <TextBlock Text="{Binding Text}" />
-                  </Border>
-                </DataTemplate>
-              </ItemsControl.ItemTemplate>
-            </ItemsControl>
-            <TextBlock Classes="secondary" IsVisible="{Binding HasNoSpecVersions}" TextWrapping="Wrap"
-                       Text="The server lists no version RSMatrix knows." />
+            <TextBlock Text="Matrix specification" FontWeight="SemiBold" />
+            <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="20" RowSpacing="6">
+              <TextBlock Classes="label" Text="Server supports up to" />
+              <TextBlock Grid.Column="1" Text="{Binding ServerSpecVersion}" />
+              <TextBlock Grid.Row="1" Classes="label" Text="RSMatrix minimum" />
+              <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding MinimumSpecVersion}" />
+              <TextBlock Grid.Row="2" Classes="label" Text="RSMatrix reference"
+                         ToolTip.Tip="The latest Matrix specification reviewed for RSMatrix. Feature support varies by server." />
+              <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding ReferenceSpecVersion}" />
+            </Grid>
           </StackPanel>
 
           <!-- Server support contacts (/.well-known/matrix/support) -->
@@ -116,7 +92,10 @@
             </ItemsControl>
           </StackPanel>
 
-          <controls:NoteView Text="{Binding TargetSpecVersionText}" />
+          <controls:NoteView IsVisible="{Binding IsServerTooOld}" IsWarning="True"
+                             Text="This server supports an older Matrix version than RSMatrix expects. Some features may not work." />
+          <controls:NoteView IsVisible="{Binding IsServerVersionUnknown}"
+                             Text="RSMatrix couldn’t check compatibility because it didn’t recognize any of the server’s Matrix versions." />
         </StackPanel>
         </ScrollViewer>
       </DockPanel>

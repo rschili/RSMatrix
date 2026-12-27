@@ -13,11 +13,13 @@ The same approach could work for a private group or a dedicated meeting room. A 
 
 ## MatrixRTC
 
-Legacy Matrix VoIP (`m.call.*`) focuses on one-to-one calls. MatrixRTC gives us a way to represent group calls in rooms. The [MatrixRTC spec source](https://github.com/matrix-org/matrix-spec/blob/main/content/client-server-api/modules/matrixrtc.md) marks the core framework as added in v1.20.
+Legacy Matrix VoIP (`m.call.*`) focuses on one-to-one calls. MatrixRTC gives us a way to represent group calls in rooms. [Matrix v1.20](https://spec.matrix.org/v1.20/client-server-api/#matrixrtc) defines the core framework. An `m.rtc.slot` state event defines an application in a room. Participants send [sticky](https://spec.matrix.org/v1.20/client-server-api/#sticky-events) `m.rtc.member` events so membership stays visible across gaps in sync.
+
+To handle disconnects, a client should schedule a [delayed](https://spec.matrix.org/v1.20/client-server-api/#delayed-events) leave event after joining and restart its timer periodically. If the client disconnects, the homeserver sends the leave when the timer runs out. The spec suggests 15–30 seconds. Check `m.delayed_events` for server limits; if absent, delayed events are unavailable.
 
 Questions to revisit:
 
-- **Participation:** how do `m.rtc.slot` and sticky `m.rtc.member` events describe the call and its participants? How soon does a disconnected participant disappear if the client can’t send a leave event?
+- **Participation:** how should we handle disconnects on servers without delayed events?
 - **Transport:** what does `GET /rtc/transports` advertise? Can participants on different homeservers join the same LiveKit call? What does a self-hosted server need to provide?
 - **Encryption:** how do we protect media frames end to end and handle `m.rtc.encryption_key` updates as participants join and leave? Room encryption alone doesn’t protect the media stream.
 - **Ringing:** when should joining be silent, and when should specific people get a notification?

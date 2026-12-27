@@ -36,10 +36,21 @@ public sealed class MatrixClient : IAsyncDisposable
     }
 
     internal IList<SpecVersion> SupportedSpecVersions { get; }
-    internal static SpecVersion CurrentSpecVersion { get; } = new SpecVersion(1, 19, null, null);
+    internal static SpecVersion CurrentSpecVersion { get; } = new(1, 20, null, null);
+    private static readonly SpecVersion MinimumServerVersion = new(1, 12, null, null);
 
-    /// <summary>The Matrix spec version RSMatrix is built for, like "v1.19".</summary>
+    /// <summary>The latest Matrix specification reviewed for RSMatrix. See the feature list for implemented functionality.</summary>
     public static string TargetSpecVersion => CurrentSpecVersion.VersionString;
+
+    /// <summary>The oldest Matrix specification RSMatrix expects from a homeserver. Older servers may still work.</summary>
+    public static string MinimumSpecVersion => MinimumServerVersion.VersionString;
+
+    /// <summary>
+    /// Whether the server advertises a version at least as new as <see cref="MinimumSpecVersion"/>.
+    /// Null if RSMatrix could not recognize any advertised version.
+    /// </summary>
+    public bool? MeetsMinimumSpecVersion => SupportedSpecVersions.Count == 0
+        ? null : SupportedSpecVersions[^1].CompareTo(MinimumServerVersion) >= 0;
 
     /// <summary>
     /// The Matrix spec versions the server supports, oldest first, like "r0.6.1", "v1.1" … "v1.12". Read once at login and
@@ -1190,10 +1201,6 @@ public sealed class MatrixClient : IAsyncDisposable
         }
         parsedVersions.Sort(SpecVersion.Comparer.Instance);
 
-        if (!parsedVersions.Contains(CurrentSpecVersion))
-            logger.LogWarning("The server supports Matrix up to {ServerVersion}, RSMatrix targets {ExpectedVersion}. Features from newer versions may not work.",
-                parsedVersions.LastOrDefault()?.VersionString, CurrentSpecVersion.VersionString);
-
         var serverCapabilities = await MatrixRetry.ExecuteAsync(http, "Fetching capabilities",
             () => MatrixHelper.FetchCapabilitiesAsync(http)).ConfigureAwait(false);
         var maxUploadSize = await FetchMaxUploadSizeAsync(http).ConfigureAwait(false);
@@ -1210,6 +1217,10 @@ public sealed class MatrixClient : IAsyncDisposable
             _lifetime = lifetime,
             _optionalUpdates = optionalUpdates,
         };
+        if (client.MeetsMinimumSpecVersion == false)
+            logger.LogWarning("The server advertises Matrix up to {ServerVersion}. RSMatrix expects {MinimumVersion} or later. Some features may not work.",
+                parsedVersions[^1].VersionString, MinimumSpecVersion);
+
         if (encryptionStore != null)
             client.Encryption = await EncryptionEngine.StartAsync(encryptionStore, client, recoveryKey, syncToken).ConfigureAwait(false);
         await MatrixRetry.ExecuteAsync(http, "Initializing Matrix", client.InitAsync).ConfigureAwait(false);

@@ -4,6 +4,13 @@ Matrix Client SDK for .NET
 This page shows general usage. 
 A minimal bot example is in [src/RSMatrix.Console](https://github.com/rschili/RSMatrix/blob/main/src/RSMatrix.Console/Program.cs), the rest of the project on [GitHub](https://github.com/rschili/RSMatrix).
 
+## Homeserver compatibility
+
+We track a minimum expected server version (`MatrixClient.MinimumSpecVersion`). The SDK logs a warning for older servers and continues connecting. `MatrixClient.TargetSpecVersion` is the latest specification we’ve reviewed.
+
+At login and resume, `client.ServerSpecVersions` lists the versions the server advertises, oldest first. `client.MeetsMinimumSpecVersion` is `null` if the SDK recognizes none of them.
+The client and server don’t negotiate a single version for the session. Check individual features through `client.Capabilities` where available, since servers can implement features ahead of their advertised versions.
+
 ## Logging in
 
 Homeservers offer signing in with a password, in the browser (OAuth 2.0, like `matrix.org`), or both. `GetAuthOptionsAsync` tells which:

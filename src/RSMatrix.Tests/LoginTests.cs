@@ -93,6 +93,22 @@ public class LoginTests
     }
 
     [Test]
+    [Arguments("""["v1.9","v1.11"]""", false)]
+    [Arguments("""["v1.12","r0.6.1"]""", true)]
+    [Arguments("""["v1.21"]""", true)]
+    [Arguments("""["unknown"]""", null)]
+    public async Task Login_ChecksTheNewestRecognizedVersionWithoutRejectingOlderServers(string versions, bool? meetsMinimum)
+    {
+        using var handler = new LoginHandler(failInitialization: false, versions: versions);
+        using var lifetime = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await using var client = await MatrixClient.LoginWithHttpClientAsync("@bot:example.org", "test-password", lifetime.Token,
+            "fixed-device", null, null, null, NullLogger.Instance, null, new HttpClient(handler, disposeHandler: false),
+            (_, _) => Task.CompletedTask);
+
+        await Assert.That(client.MeetsMinimumSpecVersion).IsEqualTo(meetsMinimum);
+    }
+
+    [Test]
     [Arguments(HttpStatusCode.OK, """{"m.homeserver":{"base_url":"https://matrix.example.org/"}}""", "https://matrix.example.org doesn't answer")]
     [Arguments(HttpStatusCode.OK, """{"m.homeserver":{"base_url":"not a url"}}""", "names no valid homeserver address")]
     [Arguments(HttpStatusCode.OK, "{}", "is broken")]
