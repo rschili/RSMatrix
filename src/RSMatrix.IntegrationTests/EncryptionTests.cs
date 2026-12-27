@@ -112,6 +112,33 @@ public class EncryptionTests
     }
 
     [Test]
+    public async Task Resume_PreviewsQuietEncryptedRoom_AndDeliversMessageWithNewKey()
+    {
+        await using var server = new LocalHomeserver();
+        var ct = server.CancellationToken;
+        var alice = await server.LoginAsync(await server.RegisterUserAsync("alice"));
+        var bob = await server.LoginClientAsync(await server.RegisterUserAsync("bob"), Path.Combine(server.StoreRoot, "bob"));
+        var store = Path.Combine(server.StoreRoot, "carol");
+        var carol = await server.LoginClientAsync(await server.RegisterUserAsync("carol"), store);
+        var encryption = new { algorithm = "m.megolm.v1.aes-sha2" };
+        var (_, quiet) = await CreateEncryptedRoomAsync(alice, bob, [carol], encryption, ct);
+        var (_, active) = await CreateEncryptedRoomAsync(alice, bob, [carol], encryption, ct);
+        var preview = await quiet.SendMessageAsync("before restart");
+        await ReceiveAsync(carol, preview, ct);
+        await carol.DisposeAsync();
+
+        var offline = await active.SendMessageAsync("sent with a new room key");
+        var session = MatrixClient.GetStoredSession(store, carol.CurrentUser.UserId.Full)!;
+        await using var resumed = await MatrixClient.ResumeAsync(session, loadRoomPreviews: true, cancellationToken: ct);
+        var latest = resumed.Rooms.Single(r => r.RoomId == quiet.RoomId).LatestMessage;
+        await Assert.That(latest?.Body).IsEqualTo("before restart");
+        var delivered = await ReceiveAsync(resumed, _ => true, ct);
+        await Assert.That(delivered.Id).IsEqualTo(offline);
+        await Assert.That(delivered.Body).IsEqualTo("sent with a new room key");
+        await Assert.That(ReadIssues(resumed).Any(i => i.Kind == ClientIssueKind.DecryptionFailed)).IsFalse();
+    }
+
+    [Test]
     public async Task LoginAgain_ReplacesStoredSession_AndLogsOutOldDevice()
     {
         await using var server = new LocalHomeserver();

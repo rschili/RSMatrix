@@ -91,7 +91,7 @@ public sealed partial class LoginViewModel : ObservableObject
                 MatrixSignIn.ConnectOAuthAsync(server, createAccount, loginHint, deviceName, recoveryKeyFile, open,
                     localData, loggerFactory, ct));
         _connectLegacy = connectLegacy
-            ?? ((login, ct) => MatrixSignIn.ConnectAsync(login, localData, loggerFactory, ct));
+            ?? ((login, ct) => MatrixSignIn.ConnectAsync(login, localData, loggerFactory, LoadRoomPreviews, ct));
         _registerLegacy = registerLegacy
             ?? ((registration, ct) => MatrixSignIn.RegisterAsync(registration, localData, loggerFactory, ct));
     }
@@ -99,6 +99,7 @@ public sealed partial class LoginViewModel : ObservableObject
     internal event Action? InputFocusRequested;
     internal void RequestInputFocus() => InputFocusRequested?.Invoke();
     internal Action? Dismiss { get; init; }
+    internal bool LoadRoomPreviews { get; init; }
     internal Func<string, bool>? IsConnected { get; init; }
     public bool CanDismiss => Dismiss != null;
     public bool IsDialog { get; init; }

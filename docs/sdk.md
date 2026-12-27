@@ -200,6 +200,8 @@ await using MatrixClient client = session != null
 ```
 
 `ResumeAsync` continues at the stored sync position, so messages sent while the client was offline are delivered after resuming.
+For a room list, `MatrixClient.ResumeAsync(session, loadRoomPreviews: true)` asks for one recent event per room in the existing sync request. Check `room.LatestMessage` for the preview. It can still be `null`, for example if the latest event was a reaction or the device lacks the room key.
+
 The store holds one session per user including their access token, sync position and the device's encryption keys.
 As these are stored unencrypted, protect the directory like a password file.
 

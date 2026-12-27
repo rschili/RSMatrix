@@ -7,7 +7,9 @@ namespace RSMatrix.IntegrationTests;
 public class SessionTests
 {
     [Test]
-    public async Task Restart_ResumesSession_AndDeliversMessagesSentWhileOffline()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Restart_ResumesSession_AndDeliversMessagesSentWhileOffline(bool loadRoomPreviews)
     {
         await using var server = new LocalHomeserver();
         var store = server.StoreRoot;
@@ -27,12 +29,20 @@ public class SessionTests
         await first.DisposeAsync();
         var tokenBefore = SessionStore.Read(store, aliceId)!.AccessToken;
 
-        var offline = await SendTextAsync(bob, roomPath, "while offline");
-        // An intact store resumes the session without the password.
-        var restarted = await server.ResumeClientAsync(aliceName, store, crossSign: false);
-        var received = await ReceiveAsync(restarted, offline, server.CancellationToken);
-        await Assert.That(received.Body).IsEqualTo("while offline");
-        await Assert.That(received.Room.Users.ContainsKey(UserId.Parse($"@{bobName}:localhost"))).IsTrue();
+        var earlier = await SendTextAsync(bob, roomPath, "while offline");
+        var latest = await SendTextAsync(bob, roomPath, "also while offline");
+        var session = MatrixClient.GetStoredSession(store, aliceId)!;
+        await using var restarted = await MatrixClient.ResumeAsync(session, loadRoomPreviews, cancellationToken: server.CancellationToken);
+        List<string> delivered = [];
+        while (restarted.Updates.TryRead(out var update))
+            if (update.Value is NewMessage(var message))
+                delivered.Add(message.Id);
+        await Assert.That(string.Join(",", delivered)).IsEqualTo($"{earlier},{latest}");
+        var room = restarted.Rooms.Single();
+        await Assert.That(room.LatestMessage?.Id).IsEqualTo(latest);
+        var history = await room.GetMessagesAsync(3, cancellationToken: server.CancellationToken);
+        await Assert.That(string.Join(",", history.Select(m => m.Id))).IsEqualTo($"{online},{earlier},{latest}");
+        await Assert.That(room.Users.ContainsKey(UserId.Parse($"@{bobName}:localhost"))).IsTrue();
         await Assert.That(restarted.HttpClientParameters.BearerToken).IsEqualTo(tokenBefore);
     }
 

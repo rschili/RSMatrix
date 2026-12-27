@@ -198,6 +198,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         {
             Dismiss = additional ? CloseAccountLogin : null,
             IsDialog = additional && Chat is { SecurityScreen: null },
+            LoadRoomPreviews = _settings.Appearance.ShowRoomPreviews,
             IsConnected = id => _accounts.Any(a => a.UserId == id && a.Chat != null),
         };
         if (additional)

@@ -67,7 +67,7 @@ internal static class MatrixSignIn
     /// the device.
     /// </summary>
     public static async Task<MatrixClient> ConnectAsync(MatrixLogin login, LocalData localData,
-        ILoggerFactory loggerFactory, CancellationToken cancellationToken)
+        ILoggerFactory loggerFactory, bool loadRoomPreviews, CancellationToken cancellationToken)
     {
         var recoveryKey = login.RecoveryKeyFile is { } recoveryKeyFile && File.Exists(recoveryKeyFile)
             ? (await File.ReadAllTextAsync(recoveryKeyFile, cancellationToken).ConfigureAwait(false)).Trim()
@@ -78,7 +78,8 @@ internal static class MatrixSignIn
         {
             try
             {
-                client = await MatrixClient.ResumeAsync(stored, login.Password, logger, recoveryKey, cancellationToken: cancellationToken).ConfigureAwait(false);
+                client = await MatrixClient.ResumeAsync(stored, loadRoomPreviews, login.Password, logger, recoveryKey,
+                    cancellationToken: cancellationToken).ConfigureAwait(false);
             }
             catch (SessionEndedException) when (login.Password != null)
             {
