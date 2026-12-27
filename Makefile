@@ -83,9 +83,9 @@ desktop-oauth:
 
 # A real account: signs in through the dialog once, then resumes the stored session.
 desktop-real:
-	dotnet run --project $(DESKTOP_PROJECT) -- --data-dir $(DESKTOP_REAL_DATA) 2>&1 | tee temp/desktop-real.log
+	dotnet run --project $(DESKTOP_PROJECT) -- --data-dir $(DESKTOP_REAL_DATA)
 desktop-real-release:
-	dotnet run --configuration Release --project $(DESKTOP_PROJECT) -- --data-dir $(DESKTOP_REAL_DATA) 2>&1 | tee temp/desktop-real.log
+	dotnet run --configuration Release --project $(DESKTOP_PROJECT) -- --data-dir $(DESKTOP_REAL_DATA)
 
 test-desktop:
 	dotnet run --project src/RSMatrix.Desktop.Tests

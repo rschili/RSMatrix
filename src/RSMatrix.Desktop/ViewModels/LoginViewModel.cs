@@ -60,6 +60,7 @@ public sealed partial class LoginViewModel : ObservableObject
 
     private readonly LocalData _localData;
     private readonly ILoggerFactory _loggerFactory;
+    private readonly ILogger _logger;
     private readonly Action<MatrixClient, string?> _onConnected;
     private readonly Action _onSettingsRequested;
     private readonly Action _onAboutRequested;
@@ -82,6 +83,7 @@ public sealed partial class LoginViewModel : ObservableObject
     {
         _localData = localData;
         _loggerFactory = loggerFactory;
+        _logger = loggerFactory.CreateLogger<LoginViewModel>();
         _onConnected = onConnected;
         _onSettingsRequested = onSettingsRequested;
         _onAboutRequested = onAboutRequested;
@@ -308,6 +310,7 @@ public sealed partial class LoginViewModel : ObservableObject
         }
         catch (Exception ex)
         {
+            _logger.LogWarning(ex, "Sign-in failed at {Step}.", Step);
             Step = LoginStep.SignIn;
             ErrorText = ex.Message;
         }
@@ -400,6 +403,7 @@ public sealed partial class LoginViewModel : ObservableObject
         }
         catch (Exception ex)
         {
+            _logger.LogWarning(ex, "Account creation failed at {Step}.", Step);
             Step = LoginStep.CreateAccount;
             ErrorText = ex.Message;
         }
@@ -557,6 +561,7 @@ public sealed partial class LoginViewModel : ObservableObject
         }
         catch (Exception ex)
         {
+            _logger.LogWarning(ex, "Password registration failed.");
             ErrorText = ex.Message;
         }
         finally
@@ -578,6 +583,7 @@ public sealed partial class LoginViewModel : ObservableObject
         }
         catch (Exception ex)
         {
+            _logger.LogWarning(ex, "Could not read the stored session.");
             ErrorText = ex.Message;
             return false;
         }
@@ -811,6 +817,7 @@ public sealed partial class LoginViewModel : ObservableObject
         }
         catch (Exception ex)
         {
+            _logger.LogWarning(ex, "Could not sign in or resume the session.");
             ErrorText = ex.Message;
         }
         finally

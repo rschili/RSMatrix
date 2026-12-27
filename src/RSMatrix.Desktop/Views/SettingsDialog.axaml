@@ -114,6 +114,7 @@
             <ListBoxItem Content="Presence" />
             <ListBoxItem Content="Notifications" />
             <ListBoxItem Content="Filters" />
+            <ListBoxItem Content="Log" />
           </ListBox>
         </Border>
 
@@ -270,6 +271,30 @@
                   </ItemsControl.ItemTemplate>
                 </ItemsControl>
               </StackPanel>
+            </StackPanel>
+          </ScrollViewer>
+
+          <ScrollViewer>
+            <StackPanel Classes="settingsPage">
+              <TextBlock Classes="title" Text="Log" />
+              <StackPanel Spacing="8">
+                <TextBlock Classes="secondary" TextWrapping="Wrap"
+                           Text="RSMatrix keeps up to five log files on this device, about 2 MiB each." />
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="2" HorizontalAlignment="Left">
+                  <SelectableTextBlock Text="{Binding LogDirectory}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                  <controls:CopyButton Grid.Column="1" Text="{Binding LogDirectory}" ToolTip.Tip="Copy folder path" />
+                </Grid>
+                <Button Content="Open folder" Click="OnOpenLogFolderClick" />
+                <TextBlock x:Name="LogFolderError" Classes="error" IsVisible="False" TextWrapping="Wrap"
+                           Text="Couldn't open the log folder." />
+              </StackPanel>
+              <StackPanel Spacing="4">
+                <CheckBox IsChecked="{Binding DebugLogging}" Content="Enable debug logging" />
+                <TextBlock Classes="secondary" TextWrapping="Wrap" Text="Debug logs include request timings." />
+                <controls:NoteView IsVisible="{Binding Verbose}"
+                                   Text="You started RSMatrix with --verbose. Debug logging stays on for this session regardless of this setting." />
+              </StackPanel>
+              <controls:NoteView Text="Logs may contain private information. Review them before sharing." />
             </StackPanel>
           </ScrollViewer>
         </Carousel>

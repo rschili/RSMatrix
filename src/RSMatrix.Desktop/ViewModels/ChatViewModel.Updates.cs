@@ -25,7 +25,7 @@ public sealed partial class ChatViewModel
         }
         catch (AccountLockedException ex)
         {
-            _logger?.LogWarning("Sync stopped: {Reason}", ex.Message);
+            _logger?.LogWarning(ex, "Sync stopped: account locked.");
             SetConnection(ConnectionState.Locked, ex.Message);
         }
         catch (Exception ex)
@@ -164,7 +164,7 @@ public sealed partial class ChatViewModel
                 OnPropertyChanged(nameof(CurrentUser));
                 break;
             case ClientIssue issue:
-                _logger?.LogWarning("{Issue}", issue);
+                _logger?.LogWarning(issue.Exception, "Client issue: {Kind}", issue.Kind);
                 ReportIssue(issue.Kind == ClientIssueKind.DecryptionFailed
                     ? "Some messages couldn't be decrypted, so they aren't shown." : issue.Message,
                     issue.Room == null ? null : _roomsById.GetValueOrDefault(issue.Room.RoomId.Full));

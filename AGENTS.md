@@ -27,6 +27,7 @@ Make the smaller implementation decisions yourself and mention the ones that mat
 ## Documentation and plans
 
 - Keep the README and changelog high-level and consistent with the existing writing style.
+- Treat notes and plans as public. Keep personal context in gitignored `notes/<topic>.local.md` files directly under `notes/`.
 - [Plans](plans/roadmap.md) are public working documents. Keep scope, decisions and progress current. Mark finished plans complete and move them with their supporting files to `plans/archive/`. Search the archive explicitly for past decisions.
 - Use the gitignored `temp/` for scratch files, logs and experiments.
 
