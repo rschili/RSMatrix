@@ -24,11 +24,15 @@ public sealed class App : Application
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
-            var loggerFactory = CreateLoggerFactory(Options.Verbose);
             var localData = new LocalData(Options.DataDirectory ?? LocalData.DefaultDirectory);
-            Appearance.Apply(this, localData.LoadSettings().Appearance);
+            var settings = localData.LoadSettings();
+            var files = new DesktopLog(localData.LogDirectory, Options.Verbose || settings.DebugLogging);
+            localData.DebugLoggingChanged += enabled => files.SetDebugLogging(Options.Verbose || enabled);
+            var loggerFactory = CreateLoggerFactory(files, Options.Verbose);
+            Appearance.Apply(this, settings.Appearance);
             var mainWindow = new MainWindow();
             var appLogger = loggerFactory.CreateLogger<App>();
+            appLogger.LogInformation("Starting RSMatrix Desktop {Version}.", typeof(App).Assembly.GetName().Version);
             Action<Uri> openBrowser = uri => Dispatcher.UIThread.Post(() =>
             {
                 _ = LaunchBrowserAsync(mainWindow, uri, appLogger);
@@ -65,7 +69,10 @@ public sealed class App : Application
         };
         // The console logger writes from a queue that doesn't get to run before the process ends.
         AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+        {
+            logger.LogCritical(e.ExceptionObject as Exception, "Unhandled error, the app closes.");
             Console.Error.WriteLine($"Unhandled error, the app closes: {e.ExceptionObject}");
+        };
     }
 
     private static async Task LaunchBrowserAsync(MainWindow mainWindow, Uri uri, ILogger logger)
@@ -73,15 +80,17 @@ public sealed class App : Application
         try
         {
             if (!await mainWindow.Launcher.LaunchUriAsync(uri))
-                logger.LogWarning("Could not open browser for {Url}.", uri);
+                logger.LogWarning("Could not open browser.");
         }
         catch (Exception ex)
         {
-            logger.LogWarning(ex, "Could not open browser for {Url}.", uri);
+            logger.LogWarning(ex, "Could not open browser.");
         }
     }
 
-    private static ILoggerFactory CreateLoggerFactory(bool verbose) => LoggerFactory.Create(logging => logging
+    internal static ILoggerFactory CreateLoggerFactory(DesktopLog files, bool verbose) => LoggerFactory.Create(logging => logging
+        .AddProvider(files)
+        .AddFilter<DesktopLog>((category, level) => category?.StartsWith("RSMatrix.", StringComparison.Ordinal) == true && level >= LogLevel.Debug)
         .AddSimpleConsole(options =>
         {
             options.SingleLine = true;

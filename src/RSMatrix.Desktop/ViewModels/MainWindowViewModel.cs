@@ -15,6 +15,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private readonly LocalData _localData;
     private readonly ILoggerFactory _loggerFactory;
     private readonly Action<Uri>? _openBrowser;
+    private bool _verbose;
 
     public MainWindowViewModel(LocalData localData, ILoggerFactory loggerFactory, Action<Uri>? openBrowser = null)
     {
@@ -56,6 +57,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     /// </summary>
     public void Start(StartupOptions options)
     {
+        _verbose = options.Verbose;
         var login = CreateLogin();
         if (options.UserId != null)
             login.UserId = options.UserId;
@@ -127,7 +129,12 @@ public sealed partial class MainWindowViewModel : ObservableObject
     {
         var settings = _localData.LoadSettings();
         Settings ??= new SettingsViewModel(settings.Appearance, settings.Presence.IdleMinutes, settings.PlaySound,
-            settings.OpenRoomsAtFirstUnread, Appearance.GetFontFamilies(), CloseSettings, settings.Filters);
+            settings.OpenRoomsAtFirstUnread, Appearance.GetFontFamilies(), CloseSettings, settings.Filters)
+        {
+            LogDirectory = Path.GetFullPath(_localData.LogDirectory),
+            DebugLogging = settings.DebugLogging,
+            Verbose = _verbose,
+        };
     }
 
     private void OpenAbout() => About ??= new AboutViewModel(() =>
@@ -165,6 +172,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         settings.Appearance = result.Appearance;
         settings.Presence = settings.Presence with { IdleMinutes = result.IdleMinutes };
         settings.PlaySound = result.PlaySound;
+        settings.DebugLogging = result.DebugLogging;
         settings.OpenRoomsAtFirstUnread = result.OpenRoomsAtFirstUnread;
         if (result.Filters != null)
             settings.Filters = result.Filters;

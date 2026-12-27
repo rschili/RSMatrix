@@ -2,6 +2,8 @@ using System.ComponentModel;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using RSMatrix.Desktop.ViewModels;
 
@@ -55,6 +57,21 @@ public partial class SettingsDialog : UserControl
             return;
         settings.CancelCommand.Execute(null);
         e.Handled = true;
+    }
+
+    private async void OnOpenLogFolderClick(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is not SettingsViewModel settings || TopLevel.GetTopLevel(this) is not { } topLevel)
+            return;
+        try
+        {
+            var folder = Directory.CreateDirectory(settings.LogDirectory);
+            LogFolderError.IsVisible = !await topLevel.Launcher.LaunchDirectoryInfoAsync(folder);
+        }
+        catch (Exception)
+        {
+            LogFolderError.IsVisible = true;
+        }
     }
 
     private void OnFilterInputKeyDown(object? sender, KeyEventArgs e)

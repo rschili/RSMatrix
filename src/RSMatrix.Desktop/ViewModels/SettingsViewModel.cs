@@ -106,6 +106,13 @@ public sealed partial class SettingsViewModel : ObservableObject
     [ObservableProperty]
     public partial bool PlaySound { get; set; }
 
+    public string LogDirectory { get; init; } = "";
+
+    public bool Verbose { get; init; }
+
+    [ObservableProperty]
+    public partial bool DebugLogging { get; set; }
+
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsCollapseFilterMode), nameof(IsHideFilterMode), nameof(IsOffFilterMode))]
     public partial MessageFilterMode FilterMode { get; set; }
@@ -189,7 +196,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         Mode = FilterMode,
         Rules = FilterRules.ToList(),
-    }.Normalized()));
+    }.Normalized(), DebugLogging));
 
     [RelayCommand]
     private void Cancel() => _onClosed(null);
@@ -215,5 +222,6 @@ public sealed record IdleTimeOption(int Minutes, string Label);
 /// <param name="PlaySound">See <see cref="AppSettings.PlaySound"/>.</param>
 /// <param name="OpenRoomsAtFirstUnread">See <see cref="AppSettings.OpenRoomsAtFirstUnread"/>.</param>
 /// <param name="Filters">See <see cref="AppSettings.Filters"/>.</param>
+/// <param name="DebugLogging">The saved preference, independent of <c>--verbose</c>.</param>
 public sealed record SettingsDialogResult(AppearanceSettings Appearance, int IdleMinutes, bool PlaySound, bool OpenRoomsAtFirstUnread,
-    MessageFilterSettings? Filters = null);
+    MessageFilterSettings? Filters = null, bool DebugLogging = false);

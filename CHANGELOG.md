@@ -4,6 +4,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+- Desktop app: open the log folder and enable debug logging in App settings.
+
 ### Changed
 - SDK: `MatrixClient.TargetSpecVersion` now reports v1.20, the latest Matrix specification we’ve reviewed.
 - Desktop app: Server info reworked

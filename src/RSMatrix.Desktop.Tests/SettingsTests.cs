@@ -37,6 +37,37 @@ public class SettingsTests
     }
 
     [Test]
+    public async Task Debug_Logging_Defaults_Off_And_Notifies_Only_When_The_Saved_Preference_Changes()
+    {
+        var directory = Directory.CreateTempSubdirectory("rsmatrix-settings-tests").FullName;
+        try
+        {
+            File.WriteAllText(Path.Combine(directory, "settings.json"), """{ "PlaySound": false }""");
+            var localData = new LocalData(directory);
+            var changes = new List<bool>();
+            localData.DebugLoggingChanged += changes.Add;
+            var settings = localData.LoadSettings();
+            await Assert.That(settings.DebugLogging).IsFalse();
+
+            settings.DebugLogging = true;
+            localData.SaveSettings(settings);
+            await Assert.That(new LocalData(directory).LoadSettings().DebugLogging).IsTrue();
+
+            settings = localData.LoadSettings();
+            settings.PlaySound = true;
+            localData.SaveSettings(settings);
+            settings.DebugLogging = false;
+            localData.SaveSettings(settings);
+            await Assert.That(changes).IsEquivalentTo([true, false]);
+            await Assert.That(localData.LoadSettings().DebugLogging).IsFalse();
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Test]
     public async Task Settings_Change_Only_On_Save()
     {
         var results = new List<SettingsDialogResult?>();
@@ -48,6 +79,7 @@ public class SettingsTests
         settings.IsClassicLayout = true;
         settings.IdleTime = settings.IdleTimes.Single(t => t.Label == "Never");
         settings.PlaySound = false;
+        settings.DebugLogging = true;
         settings.OpenRoomsAtFirstUnread = true;
         settings.SaveCommand.Execute(null);
 
@@ -55,7 +87,7 @@ public class SettingsTests
         await Assert.That(results[0]).IsNull();
         await Assert.That(results[1]).IsEqualTo(new SettingsDialogResult(
             new AppearanceSettings { FontFamily = "Hack", ShowRoomPreviews = false, MessageLayout = MessageLayout.Classic }, 0,
-            PlaySound: false, OpenRoomsAtFirstUnread: true, Filters: new MessageFilterSettings()));
+            PlaySound: false, OpenRoomsAtFirstUnread: true, Filters: new MessageFilterSettings(), DebugLogging: true));
         await Assert.That(settings.IsComfortableLayout).IsFalse();
     }
 

@@ -11,6 +11,7 @@ public sealed class LocalData
 {
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
     private readonly string _settingsPath;
+    private bool _debugLogging;
 
     public LocalData(string directory)
     {
@@ -19,6 +20,10 @@ public sealed class LocalData
     }
 
     public string Directory { get; }
+
+    public string LogDirectory => Path.Combine(Directory, "logs");
+
+    public event Action<bool>? DebugLoggingChanged;
 
     public static string DefaultDirectory
         => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "rsmatrix");
@@ -39,6 +44,7 @@ public sealed class LocalData
         {
         }
         settings ??= new();
+        _debugLogging = settings.DebugLogging;
         settings.UserColors ??= [];
         settings.Appearance = settings.Appearance?.Normalized() ?? new();
         settings.Presence = settings.Presence?.Normalized() ?? new();
@@ -64,6 +70,11 @@ public sealed class LocalData
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
             throw;
+        }
+        if (_debugLogging != settings.DebugLogging)
+        {
+            _debugLogging = settings.DebugLogging;
+            DebugLoggingChanged?.Invoke(_debugLogging);
         }
     }
 
@@ -97,6 +108,8 @@ public sealed class AppSettings
 
     /// <summary>Opens rooms at the "New" line instead of the newest message, when it's close enough.</summary>
     public bool OpenRoomsAtFirstUnread { get; set; }
+
+    public bool DebugLogging { get; set; }
 
     public bool IsMemberListOpen { get; set; }
 

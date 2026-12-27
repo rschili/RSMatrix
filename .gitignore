@@ -402,6 +402,9 @@ src/RSMatrix.IntegrationTests/RustPeer/target/
 .env
 temp/
 
+# Private working notes
+/notes/*.local.md
+
 # Local agent settings
 AGENTS.local.md
 CLAUDE.md
