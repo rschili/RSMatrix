@@ -42,29 +42,30 @@ Only begin a new setup when the user is on that account. Keep an already generat
 
 ## Where to resume
 
-The single-account UI is in place. **Start with step 1 below.** The next milestone is to restart an existing installation with the same device, room and presence, using the new account list. Keep one account running until the window can safely start a background chat.
+**Start with step 3 below.** Desktop loads every saved account but runs only the selected one. Gate reads and encryption setup on selection before starting a second chat.
 
 - [x] Account headers, **Chats**, equally sized space buttons and nested branches. **Chats** mixes DMs and rooms outside spaces by activity, favourites first. Its read action covers that list, including threads. The header shows pending invitations separately from connection problems. **Manage rooms…** starts on **Invites** when any are pending.
 - [x] App and account menus, Server info in Account settings, and sign-out from Manage accounts with the full ID in the confirmation. The dialog shows connection status independently of presence.
 - [ ] Finish the visual check on local Synapse: room discovery, invites, DM creation and mark-all-read. `make matrix-up` recreates both local servers and now seeds the sample rooms. If they’re already seeded, just run `make desktop DESKTOP_USER=sam`. That shortcut clears Sam’s local data on every run, so use a persistent test directory for restart checks.
+- [x] Restart check on local Synapse. In a separate test directory, Sam resumed the same device, room, explicit server URL and Away mode from single-account settings and again from the new list. Signing out removed the session and left an empty list. This exercised the window view model without rendering the UI.
 
-**Desktop still runs one account.** `MainWindowViewModel.OpenManageAccounts` supplies `[chat]`. `ManageAccountsViewModel` accepts a list of running chats and forwards actions to a chat after closing the dialog. `AccountAndServerTests` exercises two simulated clients on one server, including reconnecting, invisible presence and signing out the intended identity. We’ve also rendered the two-row dialog in headless Avalonia. Neither check exercises two sessions owned by the window. In particular, forwarding to an inactive chat would open its question or settings in a hidden view.
+`MainWindowViewModel.Start` builds the ordered `AccountEntry` list before connecting. `OpenSession` accepts only the selected entry’s current attempt, then shows its chat. Separate connecting from showing the chat when enabling background sessions. `ManageAccountsViewModel` still lists running chats only. Its actions open dialogs on that chat, which would be hidden for an inactive account.
+
+## Completed steps
+
+### 1. Persist account preferences with one active account
+
+- [x] `AppSettings.Accounts` stores the confirmed full Matrix ID, explicit homeserver hint, last room and presence mode in sidebar order. `LastUserId` selects an account. When the list is empty, `LastUserId` and `LastHomeserver` prefill sign-in. Appearance, layout, user colors, notification sound, filters, idle timeout, opening at the first unread message and logging stay app-wide.
+- [x] `LocalData.LoadOrMigrateAccounts` checks only the last user’s SDK session when the list is absent. An unreadable session leaves migration pending and shows the error. An empty list skips migration. The window saves successful sign-ins, including browser, registration and command-line flows.
+
+### 2. Give the window account ownership
+
+- [x] Each entry holds its login attempt, connection status and optional chat. Subscriptions follow chat lifetime. Room and presence writes go to the owner. Global changes apply to all running chats. Session-end callbacks check the entry and client. A lock keeps the account; signing out removes it and selects the next available account.
+- [x] `WindowAccountTests` covers migration, sign-in hints, two saved accounts with one running, settings changes, sign-out, lock and replacement, and a connection completing after shutdown. `AccountAndServerTests` covers the two-row Manage accounts dialog with simulated clients. Neither starts two chats in the window.
 
 ## Remaining work and estimates
 
-Roughly **8–15 developer-days** including tests and local verification. Each step has a stopping point. Revisit the estimate after the first two-account run, especially focus, scrolling and receipts.
-
-### 1. Persist account preferences with one active account (½–1 day)
-
-- [ ] Start in `Storage/LocalData.cs` (`AppSettings`), `Storage/PresenceSettings.cs` and `MainWindowViewModel`. Store an ordered list of accounts keyed by confirmed full Matrix ID and remember which was selected. Keep the last room, explicit homeserver hint and presence mode per account. Appearance, layout, notification sound, filters, idle timeout, opening at the first unread message and logging stay app-wide. Keep user colors shared for now.
-- [ ] When the list is absent, consider only `LastUserId`. Use `MatrixClient.GetStoredSession` as `LoginViewModel.HasStoredSession` does. If present, carry over `LastRoomId`, `LastHomeserver` and `Presence.Mode`. Otherwise preserve sign-in hints without creating a connected account. Distinguish a missing list from an explicitly empty list after sign-out. Report unreadable stores without discarding them. Leave SDK session and encryption files alone; `SessionStore` already separates and locks them by ID.
-- [ ] Move successful login persistence from `LoginViewModel` to the window. Search for all three `_onConnected` calls and `SaveSettings` sites (including OAuth and registration). Use `client.CurrentUser.UserId.Full`, preserve the explicit URL on resume, and keep command-line sign-in working. Update `LoginTests` assertions at the new ownership boundary.
-- [ ] Check `SettingsTests` and `LoginTests`: old settings with and without a session, explicit empty list, two entries round-tripping independently, and a global settings save preserving both. Stop when normal single-account login, resume and sign-out work on the new format.
-
-### 2. Give the window account ownership (½–1 day)
-
-- [ ] Create one window-owned entry per saved ID before attempting a connection. Keep the attempt, status/error and optional chat with that entry. Each connected account owns one `MatrixClient` and one long-lived `ChatViewModel`. Keep the selected entry separate from the order in which connections finish. No SDK account manager is expected.
-- [ ] Move subscriptions and cleanup from `OnChatChanged` to account lifetime. Route last-room and presence writes by owner. Apply global changes to every chat. Tie session-ended callbacks to the account and attempt so old results cannot remove a replacement. `SetConnection(Locked)` currently returns to login; it must affect only its own entry. Test removal and late completion before enabling concurrent startup.
+Roughly **7–13 developer-days** including tests and local verification. Revisit the estimate after the first two-account run, especially focus, scrolling and receipts.
 
 ### 3. First two-account startup (1–2 days)
 

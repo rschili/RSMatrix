@@ -1739,7 +1739,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     private async Task ReturnToLoginAsync()
     {
         await DisposeAsync();
-        _onSessionEnded(ConnectionDetail);
+        _onSessionEnded(ConnectionDetail ?? ConnectionText);
     }
 
     public async ValueTask DisposeAsync()

@@ -58,10 +58,8 @@ public sealed partial class LoginViewModel : ObservableObject
 {
     public const string DefaultPublicServer = "matrix.org";
 
-    private readonly LocalData _localData;
-    private readonly ILoggerFactory _loggerFactory;
     private readonly ILogger _logger;
-    private readonly Action<MatrixClient, string?> _onConnected;
+    private readonly Action<LoginViewModel, MatrixClient> _onConnected;
     private readonly Action _onSettingsRequested;
     private readonly Action _onAboutRequested;
     private readonly Action<string?>? _onForgotPasswordRequested;
@@ -70,19 +68,16 @@ public sealed partial class LoginViewModel : ObservableObject
     private readonly Func<string, bool, string?, string?, string?, Action<Uri>, CancellationToken, Task<MatrixClient>> _connectOAuth;
     private readonly Func<MatrixLogin, CancellationToken, Task<MatrixClient>> _connectLegacy;
     private readonly Func<MatrixRegistration, CancellationToken, Task<MatrixClient>> _registerLegacy;
-    private string? _explicitServerUrl;
     private string? _serverDomain;
     private PasswordAccountCreationOptions? _legacyRegistration;
 
-    public LoginViewModel(LocalData localData, ILoggerFactory loggerFactory, Action<MatrixClient, string?> onConnected, Action onSettingsRequested,
+    public LoginViewModel(LocalData localData, ILoggerFactory loggerFactory, Action<LoginViewModel, MatrixClient> onConnected, Action onSettingsRequested,
         Action onAboutRequested, Action<string?>? onForgotPasswordRequested = null, Action<Uri>? openBrowser = null,
         Func<string, CancellationToken, Task<ServerAuthOptions>>? getAuthOptions = null,
         Func<string, bool, string?, string?, string?, Action<Uri>, CancellationToken, Task<MatrixClient>>? connectOAuth = null,
         Func<MatrixLogin, CancellationToken, Task<MatrixClient>>? connectLegacy = null,
         Func<MatrixRegistration, CancellationToken, Task<MatrixClient>>? registerLegacy = null)
     {
-        _localData = localData;
-        _loggerFactory = loggerFactory;
         _logger = loggerFactory.CreateLogger<LoginViewModel>();
         _onConnected = onConnected;
         _onSettingsRequested = onSettingsRequested;
@@ -90,22 +85,27 @@ public sealed partial class LoginViewModel : ObservableObject
         _onForgotPasswordRequested = onForgotPasswordRequested;
         _openBrowser = openBrowser;
         _getAuthOptions = getAuthOptions
-            ?? ((server, ct) => MatrixClient.GetAuthOptionsAsync(server, _loggerFactory.CreateLogger<MatrixClient>(), ct));
+            ?? ((server, ct) => MatrixClient.GetAuthOptionsAsync(server, loggerFactory.CreateLogger<MatrixClient>(), ct));
         _connectOAuth = connectOAuth
             ?? ((server, createAccount, loginHint, deviceName, recoveryKeyFile, open, ct) =>
                 MatrixSignIn.ConnectOAuthAsync(server, createAccount, loginHint, deviceName, recoveryKeyFile, open,
-                    _localData, _loggerFactory, ct));
+                    localData, loggerFactory, ct));
         _connectLegacy = connectLegacy
-            ?? ((login, ct) => MatrixSignIn.ConnectAsync(login, _localData, _loggerFactory, ct));
+            ?? ((login, ct) => MatrixSignIn.ConnectAsync(login, localData, loggerFactory, ct));
         _registerLegacy = registerLegacy
-            ?? ((registration, ct) => MatrixSignIn.RegisterAsync(registration, _localData, _loggerFactory, ct));
-
-        var settings = localData.LoadSettings();
-        UserId = settings.LastUserId ?? "";
-        Homeserver = settings.LastHomeserver ?? "";
-        Server = PickInitialSignInInput(settings.LastUserId, settings.LastHomeserver);
-        CreateAccountServer = DefaultPublicServer;
+            ?? ((registration, ct) => MatrixSignIn.RegisterAsync(registration, localData, loggerFactory, ct));
     }
+
+    internal void Prefill(string? userId, string? homeserver)
+    {
+        UserId = userId ?? "";
+        Homeserver = homeserver ?? "";
+        ExplicitServerUrl = homeserver;
+        Server = PickInitialSignInInput(userId, homeserver);
+    }
+
+    /// <summary>The URL entered by the user, if any, before server discovery.</summary>
+    internal string? ExplicitServerUrl { get; private set; }
 
     public string DefaultDeviceName { get; } = Matrix.DefaultDeviceName.Get();
 
@@ -134,12 +134,12 @@ public sealed partial class LoginViewModel : ObservableObject
     /// <summary>Matrix ID, server name, or URL entered on the sign-in step.</summary>
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(ContinueCommand))]
-    public partial string Server { get; set; }
+    public partial string Server { get; set; } = "";
 
     /// <summary>Server name or URL entered on the create-account step.</summary>
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(ContinueCreateAccountCommand))]
-    public partial string CreateAccountServer { get; set; }
+    public partial string CreateAccountServer { get; set; } = DefaultPublicServer;
 
     /// <summary>The friendly server name shown on follow-up steps (e.g. "matrix.org" or an explicit custom URL).</summary>
     [ObservableProperty]
@@ -171,7 +171,7 @@ public sealed partial class LoginViewModel : ObservableObject
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(SignInCommand))]
-    public partial string UserId { get; set; }
+    public partial string UserId { get; set; } = "";
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(SignInCommand), nameof(RegisterCommand))]
@@ -191,7 +191,7 @@ public sealed partial class LoginViewModel : ObservableObject
 
     /// <summary>Resolved homeserver URL used for legacy password login and registration.</summary>
     [ObservableProperty]
-    public partial string Homeserver { get; set; }
+    public partial string Homeserver { get; set; } = "";
 
     /// <summary>For development: the recovery key is read from and written to this file. Set from the command line.</summary>
     public string? RecoveryKeyFile { get; set; }
@@ -219,8 +219,8 @@ public sealed partial class LoginViewModel : ObservableObject
         SetServerDomain(domain);
         if (Homeserver.Trim() is { Length: > 0 } hs)
         {
-            _explicitServerUrl = hs.TrimEnd('/');
-            ResolvedServerDisplay = _explicitServerUrl;
+            ExplicitServerUrl = hs.TrimEnd('/');
+            ResolvedServerDisplay = ExplicitServerUrl;
         }
         else
         {
@@ -271,12 +271,12 @@ public sealed partial class LoginViewModel : ObservableObject
             var options = await _getAuthOptions(parsed.ServerToCheck, cancellationToken);
             var resolved = options.Homeserver.AbsoluteUri.TrimEnd('/');
             ResolvedServerDisplay = parsed.DisplayServer;
-            _explicitServerUrl = parsed.ExplicitServerUrl;
+            ExplicitServerUrl = parsed.ExplicitServerUrl;
 
             if (options.SupportsBrowserLogin)
             {
                 SetLegacyRegistration(null);
-                await RunOAuthAsync(resolved, createAccount: false, parsed.LoginHint, parsed.ExplicitServerUrl,
+                await RunOAuthAsync(resolved, createAccount: false, parsed.LoginHint,
                     returnStep: LoginStep.SignIn, cancellationToken);
             }
             else if (options.SupportsPasswordLogin)
@@ -362,7 +362,7 @@ public sealed partial class LoginViewModel : ObservableObject
             var options = await _getAuthOptions(parsed.ServerToCheck, cancellationToken);
             var resolved = options.Homeserver.AbsoluteUri.TrimEnd('/');
             ResolvedServerDisplay = parsed.DisplayServer;
-            _explicitServerUrl = parsed.ExplicitServerUrl;
+            ExplicitServerUrl = parsed.ExplicitServerUrl;
 
             if (options.SupportsBrowserLogin)
             {
@@ -372,7 +372,7 @@ public sealed partial class LoginViewModel : ObservableObject
                     ErrorText = "This server doesn't allow creating new accounts.";
                     return;
                 }
-                await RunOAuthAsync(resolved, createAccount: true, loginHint: null, parsed.ExplicitServerUrl,
+                await RunOAuthAsync(resolved, createAccount: true, loginHint: null,
                     returnStep: LoginStep.CreateAccount, cancellationToken);
             }
             else if (options.SupportsPasswordLogin)
@@ -415,7 +415,7 @@ public sealed partial class LoginViewModel : ObservableObject
     }
 
     private async Task RunOAuthAsync(string resolvedServer, bool createAccount, string? loginHint,
-        string? explicitServerUrl, LoginStep returnStep, CancellationToken cancellationToken)
+        LoginStep returnStep, CancellationToken cancellationToken)
     {
         if (_openBrowser == null)
         {
@@ -431,11 +431,21 @@ public sealed partial class LoginViewModel : ObservableObject
                 Step = LoginStep.BrowserAuth;
                 _openBrowser(uri);
             }, cancellationToken);
-        var settings = _localData.LoadSettings();
-        settings.LastUserId = client.CurrentUser.UserId.Full;
-        settings.LastHomeserver = explicitServerUrl;
-        _localData.SaveSettings(settings);
-        _onConnected(client, RecoveryKeyFile);
+        await CompleteAsync(client, cancellationToken);
+    }
+
+    private async Task CompleteAsync(MatrixClient client, CancellationToken cancellationToken)
+    {
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            _onConnected(this, client);
+        }
+        catch
+        {
+            await client.DisposeAsync();
+            throw;
+        }
     }
 
     [RelayCommand]
@@ -508,7 +518,7 @@ public sealed partial class LoginViewModel : ObservableObject
         }
 
         await ConnectAsync(new MatrixLogin(userId, Password, homeserver, RecoveryKeyFile, DefaultDeviceName),
-            saveLastHomeserver: true, cancellationToken);
+            cancellationToken);
     }
 
     private bool CanRegister() =>
@@ -547,14 +557,10 @@ public sealed partial class LoginViewModel : ObservableObject
             var client = await _registerLegacy(
                 new MatrixRegistration(server, username, Password, token, acceptTerms, DefaultDeviceName),
                 cancellationToken);
-            var settings = _localData.LoadSettings();
-            settings.LastUserId = client.CurrentUser.UserId.Full;
-            settings.LastHomeserver = _explicitServerUrl;
-            _localData.SaveSettings(settings);
             Password = "";
             ConfirmPassword = "";
             RegistrationToken = "";
-            _onConnected(client, RecoveryKeyFile);
+            await CompleteAsync(client, cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -570,29 +576,10 @@ public sealed partial class LoginViewModel : ObservableObject
         }
     }
 
-    /// <summary>
-    /// Whether the user in the form has a stored session that <see cref="ResumeCommand"/> can continue without the
-    /// password. Shows the error when the store can't be read.
-    /// </summary>
-    public bool HasStoredSession()
-    {
-        try
-        {
-            var userId = NormalizeUserId(UserId);
-            return userId.Length > 0 && MatrixClient.GetStoredSession(_localData.StoreDirectory, userId) != null;
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "Could not read the stored session.");
-            ErrorText = ex.Message;
-            return false;
-        }
-    }
-
     [RelayCommand(IncludeCancelCommand = true)]
     private Task ResumeAsync(CancellationToken cancellationToken)
         => ConnectAsync(new MatrixLogin(NormalizeUserId(UserId), null, null, RecoveryKeyFile),
-            saveLastHomeserver: false, cancellationToken);
+            cancellationToken);
 
     /// <summary>Trims the input and adds the "@" if only that is missing, as in "alice:example.org".</summary>
     internal static string NormalizeUserId(string input)
@@ -792,20 +779,14 @@ public sealed partial class LoginViewModel : ObservableObject
         return true;
     }
 
-    private async Task ConnectAsync(MatrixLogin login, bool saveLastHomeserver, CancellationToken cancellationToken)
+    private async Task ConnectAsync(MatrixLogin login, CancellationToken cancellationToken)
     {
         IsConnecting = true;
         try
         {
             var client = await _connectLegacy(login, cancellationToken);
-            // The server may spell the user ID differently, and the stored session is kept under its spelling.
-            var settings = _localData.LoadSettings();
-            settings.LastUserId = client.CurrentUser.UserId.Full;
-            if (saveLastHomeserver)
-                settings.LastHomeserver = _explicitServerUrl;
-            _localData.SaveSettings(settings);
             Password = "";
-            _onConnected(client, RecoveryKeyFile);
+            await CompleteAsync(client, cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {

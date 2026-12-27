@@ -15,12 +15,12 @@
     <ContentControl x:Name="ChatHost" Content="{Binding Chat}"
                     IsVisible="{Binding Chat.SecurityScreen, Converter={x:Static ObjectConverters.IsNull}, FallbackValue=True}" />
     <ContentControl Content="{Binding Chat.SecurityScreen, FallbackValue={x:Null}}" />
-    <StackPanel IsVisible="{Binding ResumingLogin, Converter={x:Static ObjectConverters.IsNotNull}}" Spacing="14" Width="280"
+    <StackPanel IsVisible="{Binding ConnectingLogin, Converter={x:Static ObjectConverters.IsNotNull}}" Spacing="14" Width="280"
                 HorizontalAlignment="Center" VerticalAlignment="Center">
       <TextBlock Classes="secondary" HorizontalAlignment="Center" TextTrimming="CharacterEllipsis"
-                 Text="{Binding ResumingLogin.UserId, StringFormat='Connecting as {0}…', FallbackValue={x:Null}}" />
+                 Text="{Binding ConnectingLogin.UserId, StringFormat='Connecting as {0}…', FallbackValue={x:Null}}" />
       <ProgressBar Classes="thin" />
-      <Button Classes="link" HorizontalAlignment="Center" Content="Cancel" Command="{Binding ResumingLogin.CancelCommand, FallbackValue={x:Null}}" />
+      <Button Classes="link" HorizontalAlignment="Center" Content="Cancel" Command="{Binding ConnectingLogin.CancelCommand, FallbackValue={x:Null}}" />
     </StackPanel>
     <ContentControl Content="{Binding Login}" />
     <ContentControl Content="{Binding ForgotPassword}" />
