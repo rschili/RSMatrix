@@ -210,6 +210,33 @@ public class LoginTests
     }
 
     [Test]
+    public async Task ClosingAnAccountDialogDisposesALateBrowserResult()
+    {
+        using var session = new DesktopTestContext();
+        var browser = new TaskCompletionSource<MatrixClient>();
+        var dismissed = false;
+        var connected = false;
+        var login = new LoginViewModel(new LocalData("."), NullLoggerFactory.Instance, (_, _) => connected = true,
+            () => { }, () => { }, openBrowser: _ => { },
+            getAuthOptions: (_, _) => Task.FromResult(new ServerAuthOptions(new Uri("https://example.org"),
+                SupportsBrowserLogin: true, SupportsBrowserAccountCreation: false, SupportsDeviceLogin: false,
+                SupportsPasswordLogin: false, PasswordAccountCreation: null)),
+            connectOAuth: (_, _, _, _, _, open, _) =>
+            {
+                open(new Uri("https://auth.example.org/authorize"));
+                return browser.Task;
+            }) { Dismiss = () => dismissed = true, Server = "example.org" };
+        var pending = login.ContinueCommand.ExecuteAsync(null);
+        await Assert.That(login.IsBrowserAuthStep).IsTrue();
+        login.CancelCommand.Execute(null);
+        await Assert.That(dismissed).IsTrue();
+        browser.SetResult(session.Client);
+        await pending;
+        await Assert.That(connected).IsFalse();
+        await Assert.That(session.Client.HttpClientParameters.IsDisposed).IsTrue();
+    }
+
+    [Test]
     public async Task Sign_In_With_A_Server_Url_Remembers_It_And_Cancel_Goes_Back()
     {
         var dir = Path.Combine(Path.GetTempPath(), $"rsmatrix-desktop-login-{Guid.NewGuid():N}");

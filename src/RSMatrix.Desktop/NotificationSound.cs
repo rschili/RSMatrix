@@ -17,6 +17,20 @@ internal static class NotificationSound
     private static string? _filePath;
     private static int _linuxPlayer;
 
+    /// <summary>A burst across accounts after waking up or reconnecting sounds once.</summary>
+    internal static Action OncePerSecond(Action play, Func<DateTimeOffset> getNow)
+    {
+        var last = DateTimeOffset.MinValue;
+        return () =>
+        {
+            var now = getNow();
+            if (now - last < TimeSpan.FromSeconds(1))
+                return;
+            last = now;
+            play();
+        };
+    }
+
     public static void Play() => Task.Run(() =>
     {
         try

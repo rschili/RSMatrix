@@ -1,0 +1,139 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:RSMatrix.Desktop.ViewModels"
+             xmlns:views="using:RSMatrix.Desktop.Views"
+             xmlns:controls="using:RSMatrix.Desktop.Controls"
+             x:Class="RSMatrix.Desktop.Views.AccountBar"
+             x:DataType="vm:MainWindowViewModel">
+  <UserControl.DataTemplates>
+    <DataTemplate DataType="vm:ChatViewModel">
+      <Border Classes="account" BorderBrush="{DynamicResource DividerBrush}" Padding="0,0,0,8"
+              controls:MediaImageView.Loader="{Binding Media}" controls:NameColor.Overrides="{Binding UserColors}">
+        <StackPanel>
+          <Grid ContextRequested="OnContextRequested" ColumnDefinitions="18,*" ColumnSpacing="4" Margin="5,12,4,4"
+                Background="Transparent" ToolTip.Placement="Right">
+            <ToolTip.Tip>
+              <StackPanel MaxWidth="320" Spacing="2">
+                <TextBlock FontWeight="SemiBold" Text="{Binding CurrentUser.DisplayName}" TextWrapping="Wrap" />
+                <TextBlock Text="{Binding CurrentUser.UserId}" TextWrapping="Wrap" />
+                <TextBlock Text="{Binding ConnectionText}" TextWrapping="Wrap" IsVisible="{Binding !IsOnline}" />
+                <TextBlock Text="{Binding SecurityReminder}" TextWrapping="Wrap" IsVisible="{Binding SecurityReminder, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                <TextBlock Text="{Binding PendingInviteCount, StringFormat='Pending invitations: {0}'}" IsVisible="{Binding HasPendingInvites}" />
+              </StackPanel>
+            </ToolTip.Tip>
+            <Grid.ContextMenu>
+              <ContextMenu>
+                <MenuItem Header="Manage rooms…" Command="{Binding OpenManageRoomsCommand}" />
+              </ContextMenu>
+            </Grid.ContextMenu>
+            <Panel VerticalAlignment="Center">
+              <controls:AvatarView Width="18" Height="18" DisplayName="{Binding CurrentUser.DisplayName}"
+                                   ColorSeed="{Binding CurrentUser.UserId}" AvatarUrl="{Binding CurrentUser.AvatarUrl}" />
+              <Ellipse Classes="unreadDot" IsVisible="{Binding HasPendingInvites}" />
+              <Ellipse Classes="presenceDot small" Fill="{DynamicResource WarningBrush}" IsVisible="{Binding ShowAccountWarning}" />
+            </Panel>
+            <TextBlock Grid.Column="1" FontSize="{DynamicResource FontSizeSmall}" FontWeight="SemiBold"
+                       VerticalAlignment="Center" Text="{Binding CurrentUser.DisplayName}" TextTrimming="CharacterEllipsis" MaxLines="1" />
+          </Grid>
+          <ItemsControl ItemsSource="{Binding RoomGroups}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate DataType="vm:RoomGroupViewModel">
+                <Button Classes="roomGroup" Classes.selected="{Binding IsSelected}"
+                        ToolTip.Tip="{Binding Name}" ToolTip.Placement="Right"
+                        Command="{Binding $parent[views:AccountBar].((vm:MainWindowViewModel)DataContext).SelectGroupCommand}"
+                        CommandParameter="{Binding}">
+                  <Panel ContextRequested="OnContextRequested" Width="40" Height="40" Background="Transparent">
+                    <Panel.ContextMenu>
+                      <ContextMenu>
+                        <MenuItem Header="{Binding MarkAsReadLabel}"
+                                  Command="{Binding Chat.MarkGroupAsReadCommand}"
+                                  CommandParameter="{Binding}"
+                                  IsEnabled="{Binding CanMarkAsRead}" />
+                        <Separator />
+                        <MenuItem Header="Manage rooms…" Command="{Binding Chat.OpenManageRoomsCommand}" IsVisible="{Binding !IsSpace}" />
+                        <MenuItem Header="Invite…"
+                                  Command="{Binding Chat.InviteToSpaceCommand}"
+                                  CommandParameter="{Binding}"
+                                  IsVisible="{Binding IsSpace}"
+                                  IsEnabled="{Binding CanInvite}" />
+                        <MenuItem Header="Space settings…"
+                                  Command="{Binding Chat.OpenSpaceSettingsForGroupCommand}"
+                                  CommandParameter="{Binding}"
+                                  IsVisible="{Binding IsSpace}" />
+                        <MenuItem Header="Leave space…"
+                                  Command="{Binding Chat.LeaveSpaceForGroupCommand}"
+                                  CommandParameter="{Binding}"
+                                  IsVisible="{Binding IsSpace}" />
+                      </ContextMenu>
+                    </Panel.ContextMenu>
+                    <Border Classes="groupMarker" />
+                    <controls:AvatarView IsSquare="True" IsVisible="{Binding IsSpace}"
+                                         DisplayName="{Binding Name}" ColorSeed="{Binding Id}" AvatarUrl="{Binding AvatarUrl}" />
+                    <Border IsVisible="{Binding !IsSpace}" Background="{DynamicResource WindowBackgroundBrush}"
+                            BorderBrush="{DynamicResource DividerBrush}" BorderThickness="1" CornerRadius="11">
+                      <Path Classes="icon" Width="24" Height="24" Data="{StaticResource ChatsIcon}" />
+                    </Border>
+                    <Ellipse Classes="unreadDot" IsVisible="{Binding HasUnread}" />
+                  </Panel>
+                </Button>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </StackPanel>
+      </Border>
+    </DataTemplate>
+  </UserControl.DataTemplates>
+  <UserControl.Styles>
+    <Style Selector="Border.account">
+      <Setter Property="BorderThickness" Value="0,0,0,1" />
+    </Style>
+    <Style Selector="ItemsControl.accounts > ContentPresenter:nth-last-child(1) Border.account">
+      <Setter Property="BorderThickness" Value="0" />
+    </Style>
+  </UserControl.Styles>
+  <Border Background="{DynamicResource SidebarBackgroundBrush}" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,1,0">
+    <DockPanel Width="64">
+      <Border DockPanel.Dock="Bottom" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,1,0,0"
+              Margin="12,0" Padding="0,10">
+        <Button Classes="icon" Width="40" Height="40" ToolTip.Tip="App menu">
+          <Path Classes="icon" Width="18" Height="18" Data="{StaticResource MenuIcon}" />
+          <Button.Flyout>
+            <MenuFlyout Placement="TopEdgeAlignedLeft">
+              <MenuItem Header="Manage accounts…" Command="{Binding OpenManageAccountsCommand}" />
+              <MenuItem Header="App settings…" Command="{Binding OpenSettingsCommand}" />
+              <Separator />
+              <MenuItem Header="About RSMatrix…" Command="{Binding OpenAboutCommand}" />
+            </MenuFlyout>
+          </Button.Flyout>
+        </Button>
+      </Border>
+      <ScrollViewer HorizontalScrollBarVisibility="Disabled">
+        <ItemsControl Classes="accounts" ItemsSource="{Binding Accounts}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate DataType="vm:AccountEntry">
+              <Panel>
+                <ContentControl Content="{Binding Chat}" />
+                <Border Classes="account" BorderBrush="{DynamicResource DividerBrush}" IsVisible="{Binding Chat, Converter={x:Static ObjectConverters.IsNull}}">
+                  <Button Classes="icon" HorizontalAlignment="Stretch" Padding="5,12,4,12" ToolTip.Placement="Right"
+                          Command="{Binding $parent[views:AccountBar].((vm:MainWindowViewModel)DataContext).OpenManageAccountsCommand}">
+                    <ToolTip.Tip>
+                      <StackPanel MaxWidth="320" Spacing="2">
+                        <TextBlock Text="{Binding UserId}" TextWrapping="Wrap" />
+                        <TextBlock Text="{Binding ConnectionText}" TextWrapping="Wrap" />
+                        <TextBlock Text="Manage accounts" />
+                      </StackPanel>
+                    </ToolTip.Tip>
+                    <Grid ColumnDefinitions="18,*" ColumnSpacing="4">
+                      <Ellipse Classes="status" Width="8" Height="8" />
+                      <TextBlock Grid.Column="1" Classes="secondary" FontSize="{DynamicResource FontSizeSmall}" Text="{Binding UserId}" TextTrimming="CharacterEllipsis" />
+                    </Grid>
+                  </Button>
+                </Border>
+              </Panel>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </ScrollViewer>
+    </DockPanel>
+  </Border>
+</UserControl>

@@ -50,7 +50,7 @@ public sealed partial class DeviceSecurityViewModel : ObservableObject
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsSettingUp), nameof(IsShowingRecoveryKey), nameof(IsVerifying), nameof(IsResetting),
-        nameof(IsWaitingForOtherDevice), nameof(IsComparingEmojis))]
+        nameof(IsWaitingForOtherDevice), nameof(IsComparingEmojis), nameof(CanSignOut))]
     public partial DeviceSecurityPage Page { get; private set; }
 
     public bool IsSettingUp => Page == DeviceSecurityPage.SettingUp;
@@ -71,6 +71,8 @@ public sealed partial class DeviceSecurityViewModel : ObservableObject
 
     /// <summary>The running verification from another device, or null.</summary>
     private EmojiVerification? _emojiVerification;
+
+    public string UserId => _chat.CurrentUser.UserId;
 
     public string? Notice { get; }
 
@@ -110,12 +112,13 @@ public sealed partial class DeviceSecurityViewModel : ObservableObject
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(VerifyCommand), nameof(ResetCommand), nameof(SetUpCommand), nameof(SignOutCommand),
         nameof(VerifyFromOtherDeviceCommand), nameof(EmojisMatchCommand), nameof(EmojisDoNotMatchCommand))]
+    [NotifyPropertyChangedFor(nameof(CanSignOut))]
     public partial bool IsBusy { get; private set; }
 
     partial void OnIsBusyChanged(bool value)
     {
-        if (!value)
-            _chat.CloseFinishedSecurityScreen();
+        if (!value && !IsShowingRecoveryKey)
+            _chat.ApplyPendingSecurityChange();
     }
 
     /// <summary>Sets up encryption on the first page; runs right away and again when the user retries.</summary>
@@ -343,13 +346,16 @@ public sealed partial class DeviceSecurityViewModel : ObservableObject
 
     private bool IsIdle() => !IsBusy;
 
-    [RelayCommand(CanExecute = nameof(IsIdle))]
-    private Task SignOutAsync() => RunAsync(_chat.SignOutAsync, "Signing out failed");
+    public bool CanSignOut => !IsBusy && !IsShowingRecoveryKey;
+
+    [RelayCommand(CanExecute = nameof(CanSignOut))]
+    private void SignOut() => _chat.AskToSignOutCommand.Execute(null);
 
     internal async Task ShowRecoveryKeyAsync(string recoveryKey)
     {
-        RecoveryKey = await _chat.KeepRecoveryKeyAsync(recoveryKey);
+        RecoveryKey = recoveryKey;
         Page = DeviceSecurityPage.RecoveryKey;
+        await _chat.KeepRecoveryKeyAsync(recoveryKey);
     }
 
     private async Task RunAsync(Func<Task> action, string failure)

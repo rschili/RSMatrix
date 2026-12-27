@@ -4,7 +4,9 @@
              xmlns:controls="using:RSMatrix.Desktop.Controls"
              xmlns:views="using:RSMatrix.Desktop.Views"
              x:Class="RSMatrix.Desktop.Views.AccountSettingsDialog"
-             x:DataType="vm:AccountSettingsViewModel" Focusable="True">
+             x:DataType="vm:AccountSettingsViewModel" Focusable="True"
+             controls:NameColor.Overrides="{Binding Chat.UserColors}"
+             controls:MediaImageView.Loader="{Binding Chat.Media}">
   <Panel Classes="dialogBackdrop">
     <Border Classes="dialog settingsDialog">
       <DockPanel>

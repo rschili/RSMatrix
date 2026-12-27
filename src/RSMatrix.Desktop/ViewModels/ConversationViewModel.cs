@@ -104,6 +104,8 @@ public abstract partial class ConversationViewModel : ObservableObject
             _ = SetTypingAsync(!string.IsNullOrWhiteSpace(newValue));
     }
 
+    internal void StopTyping() => _ = SetTypingAsync(false);
+
     private async Task SetTypingAsync(bool isTyping)
     {
         try

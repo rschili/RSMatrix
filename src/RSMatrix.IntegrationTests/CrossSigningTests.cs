@@ -109,7 +109,7 @@ public class CrossSigningTests
         var bobUser = await server.RegisterUserAsync("bob");
         var carolUser = await server.RegisterUserAsync("carol");
         var storeRoot = server.StoreRoot;
-        var alice = await server.LoginAsync("alice");
+        var alice = await server.LoginAsync(await server.RegisterUserAsync("alice"));
         var bob = await server.LoginClientAsync(bobUser, Path.Combine(storeRoot, "bob"));
         var carol = await server.LoginClientAsync(carolUser, Path.Combine(storeRoot, "carol"));
         // A new device publishes no keys until it is verified. Carol's second one has published its keys, and loses

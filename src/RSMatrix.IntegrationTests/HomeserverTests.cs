@@ -49,18 +49,18 @@ public class HomeserverTests
     public async Task Invite_Accept_Sync_TextReply_Notice_AndHistory()
     {
         await using var server = new LocalHomeserver();
-        var alice = await server.LoginAsync("alice");
-        var bob = await server.LoginClientAsync("bob");
+        var aliceName = await server.RegisterUserAsync("alice");
+        var alice = await server.LoginAsync(aliceName);
+        var bob = await server.LoginClientAsync(await server.RegisterUserAsync("bob"));
 
         var marker = Guid.NewGuid().ToString("N");
-        // Room creation/invites are fixture setup, not yet high-level library APIs.
         // Use Synapse's default room version to catch compatibility regressions.
         var created = await LocalHomeserver.RequestAsync(alice, "/_matrix/client/v3/createRoom",
             HttpMethod.Post, new
             {
                 name = $"RSMatrix integration {marker}",
                 preset = "private_chat",
-                invite = new[] { "@bob:localhost" },
+                invite = new[] { bob.CurrentUser.UserId.Full },
                 initial_state = new[]
                 {
                     new { type = "io.rsmatrix.test", state_key = "", content = new { marker } }
@@ -78,7 +78,7 @@ public class HomeserverTests
         // No fixed startup sleeps: await the exact event through the public channel.
         var received = await ReceiveAsync(bob, seedId, server.CancellationToken);
         await Assert.That(received.Body).IsEqualTo(body);
-        await Assert.That(received.Sender.User.UserId.Full).IsEqualTo("@alice:localhost");
+        await Assert.That(received.Sender.User.UserId.Full).IsEqualTo($"@{aliceName}:localhost");
         await Assert.That(received.Room.RoomId.Full).IsEqualTo(roomId);
         await Assert.That(received.Room.IsEncrypted).IsFalse();
         await Assert.That(received.Room.StateEvents.ContainsKey(("io.rsmatrix.test", ""))).IsTrue();
@@ -87,7 +87,7 @@ public class HomeserverTests
         var replyId = await received.ReplyAsync(replyBody);
         var reply = await LocalHomeserver.RequestAsync(alice,
             $"{roomPath}/event/{Uri.EscapeDataString(replyId)}", HttpMethod.Get);
-        await Assert.That(reply.GetProperty("sender").GetString()).IsEqualTo("@bob:localhost");
+        await Assert.That(reply.GetProperty("sender").GetString()).IsEqualTo(bob.CurrentUser.UserId.Full);
         var replyContent = reply.GetProperty("content");
         await Assert.That(replyContent.GetProperty("body").GetString()).IsEqualTo(replyBody);
         await Assert.That(replyContent.GetProperty("msgtype").GetString()).IsEqualTo("m.text");

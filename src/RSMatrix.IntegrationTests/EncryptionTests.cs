@@ -14,7 +14,7 @@ public class EncryptionTests
         var bobUser = await server.RegisterUserAsync("bob");
         var carolUser = await server.RegisterUserAsync("carol");
         var storeRoot = server.StoreRoot;
-        var alice = await server.LoginAsync("alice");
+        var alice = await server.LoginAsync(await server.RegisterUserAsync("alice"));
         var bob = await server.LoginClientAsync(bobUser, Path.Combine(storeRoot, "bob"));
         var carolStore = Path.Combine(storeRoot, "carol");
         var carol = await server.LoginClientAsync(carolUser, carolStore);
@@ -140,7 +140,7 @@ public class EncryptionTests
         var bobUser = await server.RegisterUserAsync("bob");
         var carolUser = await server.RegisterUserAsync("carol");
         var storeRoot = server.StoreRoot;
-        var alice = await server.LoginAsync("alice");
+        var alice = await server.LoginAsync(await server.RegisterUserAsync("alice"));
         var bob = await server.LoginClientAsync(bobUser, Path.Combine(storeRoot, "bob"));
         var carol = await server.LoginClientAsync(carolUser, Path.Combine(storeRoot, "carol"));
         var (roomPath, bobRoom) = await CreateEncryptedRoomAsync(alice, bob, [carol],
@@ -163,7 +163,7 @@ public class EncryptionTests
         await using var server = new LocalHomeserver();
         var bobUser = await server.RegisterUserAsync("bob");
         var carolUser = await server.RegisterUserAsync("carol");
-        var alice = await server.LoginAsync("alice");
+        var alice = await server.LoginAsync(await server.RegisterUserAsync("alice"));
         var bob = await server.LoginClientAsync(bobUser, Path.Combine(server.StoreRoot, "bob"));
         var carol = await server.LoginClientAsync(carolUser, Path.Combine(server.StoreRoot, "carol"));
         var (_, bobRoom) = await CreateEncryptedRoomAsync(alice, bob, [carol],
@@ -190,7 +190,7 @@ public class EncryptionTests
         var bobUser = await server.RegisterUserAsync("bob");
         var carolUser = await server.RegisterUserAsync("carol");
         var storeRoot = server.StoreRoot;
-        var alice = await server.LoginAsync("alice");
+        var alice = await server.LoginAsync(await server.RegisterUserAsync("alice"));
         var bob = await server.LoginClientAsync(bobUser, Path.Combine(storeRoot, "bob"));
         var carol = await server.LoginClientAsync(carolUser, Path.Combine(storeRoot, "carol"));
         var (roomPath, bobRoom) = await CreateEncryptedRoomAsync(alice, bob, [carol],

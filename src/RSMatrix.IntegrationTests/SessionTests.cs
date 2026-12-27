@@ -11,29 +11,28 @@ public class SessionTests
     {
         await using var server = new LocalHomeserver();
         var store = server.StoreRoot;
-        // Alice is the only test user no other test connects with the client. Each connect sets
-        // presence, which Synapse rate-limits per user.
-        var bob = await server.LoginAsync("bob");
-        // Alice is a shared test user, so the test must not give her a cross-signing identity.
-        // The server creates the device ID, and the store keeps it.
-        var first = await server.LoginClientAsync("alice", store, crossSign: false);
+        var aliceName = await server.RegisterUserAsync("alice");
+        var bobName = await server.RegisterUserAsync("bob");
+        var bob = await server.LoginAsync(bobName);
+        var first = await server.LoginClientAsync(aliceName, store, crossSign: false);
+        var aliceId = first.CurrentUser.UserId.Full;
 
         var created = await LocalHomeserver.RequestAsync(bob, "/_matrix/client/v3/createRoom", HttpMethod.Post,
-            new { preset = "private_chat", invite = new[] { "@alice:localhost" } });
+            new { preset = "private_chat", invite = new[] { aliceId } });
         var roomId = created.GetProperty("room_id").GetString()!;
         var roomPath = $"/_matrix/client/v3/rooms/{Uri.EscapeDataString(roomId)}";
         await AcceptInviteAsync(first, roomId, server.CancellationToken);
         var online = await SendTextAsync(bob, roomPath, "before restart");
         await ReceiveAsync(first, online, server.CancellationToken);
         await first.DisposeAsync();
-        var tokenBefore = ReadSession(store).AccessToken;
+        var tokenBefore = SessionStore.Read(store, aliceId)!.AccessToken;
 
         var offline = await SendTextAsync(bob, roomPath, "while offline");
         // An intact store resumes the session without the password.
-        var restarted = await server.ResumeClientAsync("alice", store, crossSign: false);
+        var restarted = await server.ResumeClientAsync(aliceName, store, crossSign: false);
         var received = await ReceiveAsync(restarted, offline, server.CancellationToken);
         await Assert.That(received.Body).IsEqualTo("while offline");
-        await Assert.That(received.Room.Users.ContainsKey(UserId.Parse("@bob:localhost"))).IsTrue();
+        await Assert.That(received.Room.Users.ContainsKey(UserId.Parse($"@{bobName}:localhost"))).IsTrue();
         await Assert.That(restarted.HttpClientParameters.BearerToken).IsEqualTo(tokenBefore);
     }
 

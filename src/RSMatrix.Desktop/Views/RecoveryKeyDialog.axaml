@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:RSMatrix.Desktop.ViewModels"
+             xmlns:controls="using:RSMatrix.Desktop.Controls"
              xmlns:views="using:RSMatrix.Desktop.Views"
              x:Class="RSMatrix.Desktop.Views.RecoveryKeyDialog"
              x:DataType="vm:RecoveryKeyViewModel" Focusable="True">
@@ -12,7 +13,13 @@
                   Content="Done" Command="{Binding CloseCommand}" />
         </Border>
         <ScrollViewer>
-          <views:RecoveryKeyPanel Classes="dialogContent" RecoveryKey="{Binding RecoveryKey}" />
+          <StackPanel Classes="dialogContent" Spacing="14">
+            <Grid ColumnDefinitions="*,Auto" HorizontalAlignment="Left" ColumnSpacing="2">
+              <SelectableTextBlock Text="{Binding UserId}" TextWrapping="Wrap" VerticalAlignment="Center" />
+              <controls:CopyButton Grid.Column="1" Text="{Binding UserId}" ToolTip.Tip="Copy Matrix ID" />
+            </Grid>
+            <views:RecoveryKeyPanel RecoveryKey="{Binding RecoveryKey}" />
+          </StackPanel>
         </ScrollViewer>
       </DockPanel>
     </Border>

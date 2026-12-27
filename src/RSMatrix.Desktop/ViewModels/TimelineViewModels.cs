@@ -284,9 +284,12 @@ public sealed partial class MessageViewModel : TimelineItemViewModel
 
     public string? ReaderOverflowText => ReadBy.Count > MaxReaderAvatars ? $"+{ReadBy.Count - MaxReaderAvatars}" : null;
 
-    public string ReadersToolTip => ReadBy.Count == 1
-        ? $"Seen by {ReadBy[0].DisplayName}"
-        : $"Seen by {ReadBy.Count} people\n{JoinNames(ReadBy)}";
+    public string? ReadersToolTip => ReadBy.Count switch
+    {
+        0 => null,
+        1 => $"Seen by {ReadBy[0].DisplayName}",
+        _ => $"Seen by {ReadBy.Count} people\n{JoinNames(ReadBy)}",
+    };
 
     public bool HasReacted(string key) => Reactions.Any(r => r.Key == key && r.IncludesMe);
 

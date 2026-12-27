@@ -12,6 +12,9 @@ public sealed partial class RoomGroupViewModel(ChatViewModel chat, string? space
     public string Id { get; } = spaceId ?? chat.CurrentUser.UserId;
     public bool IsSpace { get; } = spaceId != null;
 
+    [ObservableProperty]
+    public partial bool IsSelected { get; internal set; }
+
     public string MarkAsReadLabel => IsSpace ? "Mark as read" : "Mark DMs and rooms outside spaces as read";
 
     [ObservableProperty]

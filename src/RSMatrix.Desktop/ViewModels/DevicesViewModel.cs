@@ -81,7 +81,7 @@ public sealed partial class DevicesViewModel(ChatViewModel chat) : ObservableObj
         question = new QuestionViewModel("Rename device", "The name shows in your list of devices, here and in other apps.",
             [QuestionChoice.Cancel(), new("Rename", () => RenameAsync(row, question!.InputText), IsAccent: true)],
             inputPlaceholder: row.Name) { InputText = row.Device.DisplayName ?? "" };
-        chat.Ask(question);
+        chat.AskAccount(question);
     }
 
     private Task RenameAsync(DeviceRowViewModel row, string name)
@@ -99,7 +99,7 @@ public sealed partial class DevicesViewModel(ChatViewModel chat) : ObservableObj
             "It loses access to your chats until you sign in there again. Enter your password to continue.",
             [QuestionChoice.Cancel(), new("Sign out", () => SignOutAsync(row, question!.InputText), IsAccent: true)],
             inputPlaceholder: "Your account password", isPassword: true);
-        chat.Ask(question);
+        chat.AskAccount(question);
     }
 
     private Task SignOutAsync(DeviceRowViewModel row, string password)
@@ -115,7 +115,7 @@ public sealed partial class DevicesViewModel(ChatViewModel chat) : ObservableObj
     [RelayCommand]
     private void AskForNewRecoveryKey()
     {
-        chat.Ask(new QuestionViewModel("New recovery key?",
+        chat.AskAccount(new QuestionViewModel("New recovery key?",
             "Your previous recovery key will stop working. Your encrypted messages and other verified devices aren't affected.",
             [QuestionChoice.Cancel(), new("Create key", CreateNewRecoveryKeyAsync, IsAccent: true)]));
     }
@@ -129,7 +129,7 @@ public sealed partial class DevicesViewModel(ChatViewModel chat) : ObservableObj
         const string warning = "Only reset if you can't verify from another device and you've lost your recovery key. Your older encrypted messages will be lost, the people you chat with will see a notice that your encryption changed, and devices where you're still signed in need to be verified again.";
         if (chat.Client.ManagesAccountInBrowser)
         {
-            chat.Ask(new QuestionViewModel("Reset encryption?",
+            chat.AskAccount(new QuestionViewModel("Reset encryption?",
                 "Confirm in your browser to replace your encryption keys.",
                 [QuestionChoice.Cancel(), new("Reset encryption", ResetEncryptionInBrowserAsync, IsAccent: true, RequiresClick: true)],
                 warning: warning));
@@ -141,7 +141,7 @@ public sealed partial class DevicesViewModel(ChatViewModel chat) : ObservableObj
             [QuestionChoice.Cancel(), new("Reset encryption", () => ResetEncryptionAsync(question!.InputText), IsAccent: true, RequiresClick: true)],
             inputPlaceholder: "Your account password", isPassword: true,
             warning: warning);
-        chat.Ask(question);
+        chat.AskAccount(question);
     }
 
     [RelayCommand]
@@ -167,7 +167,7 @@ public sealed partial class DevicesViewModel(ChatViewModel chat) : ObservableObj
                 ApprovalUrl = reset.ApprovalUrl.AbsoluteUri;
                 chat.OpenBrowser(reset.ApprovalUrl);
             }
-            recoveryKey = await chat.KeepRecoveryKeyAsync(await reset.CompleteAsync(cts.Token));
+            recoveryKey = await reset.CompleteAsync(cts.Token);
         }
         catch (OperationCanceledException) when (cts.IsCancellationRequested)
         {
@@ -185,8 +185,8 @@ public sealed partial class DevicesViewModel(ChatViewModel chat) : ObservableObj
             ApprovalUrl = null;
             IsLoading = false;
         }
+        await chat.ShowRecoveryKeyAsync(recoveryKey);
         await LoadAsync();
-        chat.ShowRecoveryKey(recoveryKey);
     }
 
     private Task ResetEncryptionAsync(string password)
@@ -206,7 +206,7 @@ public sealed partial class DevicesViewModel(ChatViewModel chat) : ObservableObj
         string recoveryKey;
         try
         {
-            recoveryKey = await chat.KeepRecoveryKeyAsync(await action());
+            recoveryKey = await action();
         }
         catch (OperationCanceledException) when (chat.Lifetime.IsCancellationRequested)
         {
@@ -222,9 +222,9 @@ public sealed partial class DevicesViewModel(ChatViewModel chat) : ObservableObj
             IsLoading = false;
         }
         chat.RefreshKeyBackupState();
+        await chat.ShowRecoveryKeyAsync(recoveryKey);
         if (reloadDevices)
             await LoadAsync();
-        chat.ShowRecoveryKey(recoveryKey);
     }
 
     private async Task RunAsync(Func<Task> action, string what)

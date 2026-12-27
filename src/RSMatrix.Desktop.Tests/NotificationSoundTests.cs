@@ -105,13 +105,15 @@ public class NotificationSoundTests
     [Test]
     public async Task A_Burst_Sounds_Once_A_Second()
     {
-        await using var chat = CreateChat(new DesktopTestContext());
+        var play = NotificationSound.OncePerSecond(() => _sounds++, () => _now);
+        await using var first = CreateChat(new DesktopTestContext(), play);
+        await using var second = CreateChat(new DesktopTestContext(), play);
 
-        chat.Receive(AliceChat, Message(chat, AliceChat, "$1"));
+        first.Receive(AliceChat, Message(first, AliceChat, "$1"));
         _now += TimeSpan.FromMilliseconds(900);
-        chat.Receive(AliceChat, Message(chat, AliceChat, "$2"));
+        second.Receive(AliceChat, Message(second, AliceChat, "$2"));
         _now += TimeSpan.FromMilliseconds(100);
-        chat.Receive(AliceChat, Message(chat, AliceChat, "$3"));
+        second.Receive(AliceChat, Message(second, AliceChat, "$3"));
 
         await Assert.That(_sounds).IsEqualTo(2);
     }
@@ -175,9 +177,9 @@ public class NotificationSoundTests
         await Assert.That(chat.HasMessagesWhileAway).IsTrue();
     }
 
-    private ChatViewModel CreateChat(DesktopTestContext session)
+    private ChatViewModel CreateChat(DesktopTestContext session, Action? play = null)
     {
-        var chat = new ChatViewModel(session.Client, _ => { }, getNow: () => _now, playNotificationSound: () => _sounds++);
+        var chat = new ChatViewModel(session.Client, _ => { }, getNow: () => _now, playNotificationSound: play ?? (() => _sounds++));
         chat.Join(Lounge);
         chat.Join(AliceChat);
         chat.SetConnection(ConnectionState.Online);

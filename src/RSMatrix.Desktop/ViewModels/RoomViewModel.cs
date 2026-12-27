@@ -528,7 +528,7 @@ public sealed partial class RoomViewModel : ConversationViewModel
         ThreadUnreadCounts = counts;
         foreach (var (rootId, thread) in _threadsByRootId)
         {
-            if (Chat.SelectedConversation == thread && Chat.CanSeeChat)
+            if (Chat.SelectedConversation == thread && Chat.CanSeeChat && thread.IsAtNewest)
                 continue;
             thread.ApplyServerUnread(counts.GetValueOrDefault(rootId));
         }

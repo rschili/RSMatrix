@@ -77,16 +77,20 @@ public class AccountAndServerTests
         alice.SetConnection(ConnectionState.Online);
         bob.SetConnection(ConnectionState.Online);
         bob.Presence.IsInvisibleMode = true;
-        var dialog = new ManageAccountsViewModel([alice, bob], () => { });
+        var dialog = new ManageAccountsViewModel([
+            new(new(aliceSession.UserId)) { Chat = alice },
+            new(new(bobSession.UserId)) { Chat = bob, IsSelected = true },
+        ], _ => { }, () => { }, _ => { }, () => { });
 
         alice.Apply(new ConnectionChanged(false, new HttpRequestException("Offline")));
         await Assert.That(dialog.Accounts[0].ConnectionText).IsEqualTo("Reconnecting…");
         await Assert.That(dialog.Accounts[1].ConnectionText).IsEqualTo("Connected");
 
         dialog.SignOutCommand.Execute(dialog.Accounts[1]);
-        await Assert.That(alice.Question).IsNull();
-        await Assert.That(bob.Question?.Title).IsEqualTo("Sign out @bob:example.org?");
-        await bob.AnswerCommand.ExecuteAsync(bob.Question!.Choices.Single(c => c.IsAccent));
+        await Assert.That(alice.AccountQuestion).IsNull();
+        var question = bob.AccountQuestion!;
+        await Assert.That(question.Title).IsEqualTo("Sign out @bob:example.org?");
+        await question.AnswerCommand.ExecuteAsync(question.Choices.Single(c => c.IsAccent));
         await Assert.That(bobSession.Context.Requests.Any(r => r.Path.EndsWith("/logout"))).IsTrue();
         await Assert.That(alice.Lifetime.IsCancellationRequested).IsFalse();
         alice.Apply(new ConnectionChanged(true, null));

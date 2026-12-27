@@ -228,6 +228,7 @@ public sealed partial class ChatViewModel
 
     /// <summary>The open dialog for another device that asks to be verified, if any.</summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SecurityReminder), nameof(ShowAccountWarning))]
     public partial DeviceVerificationRequestViewModel? DeviceVerificationRequest { get; private set; }
 
     /// <summary>Requests that come while one is open are ignored; the other device can ask again.</summary>
@@ -241,6 +242,7 @@ public sealed partial class ChatViewModel
 
     /// <summary>Non-modal top banner for an incoming user verification request, if any.</summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SecurityReminder), nameof(ShowAccountWarning))]
     public partial UserVerificationBannerViewModel? IncomingUserVerification { get; private set; }
 
     private void OfferUserVerification(Models.UserVerificationRequest request)
@@ -277,8 +279,11 @@ public sealed partial class ChatViewModel
     [ObservableProperty]
     public partial RecoveryKeyViewModel? RecoveryKey { get; private set; }
 
-    internal void ShowRecoveryKey(string recoveryKey)
-        => OpenDialog(() => RecoveryKey, value => RecoveryKey = value, close => new RecoveryKeyViewModel(recoveryKey, close));
+    internal Task ShowRecoveryKeyAsync(string recoveryKey)
+    {
+        OpenDialog(() => RecoveryKey, value => RecoveryKey = value, close => new RecoveryKeyViewModel(CurrentUser.UserId, recoveryKey, close));
+        return KeepRecoveryKeyAsync(recoveryKey);
+    }
 
     /// <summary>The open Change password dialog, if any.</summary>
     [ObservableProperty]
@@ -316,6 +321,24 @@ public sealed partial class ChatViewModel
     {
         await DisposeAsync();
         _onSessionEnded(null);
+    }
+
+    // A room invitation can already be waiting in the hidden chat's question queue.
+    [ObservableProperty]
+    public partial QuestionViewModel? AccountQuestion { get; private set; }
+
+    internal void AskAccount(QuestionViewModel question)
+    {
+        if (AccountSettings != null)
+            question.AccountId = CurrentUser.UserId;
+        question.OnAnswer = async choice =>
+        {
+            if (AccountQuestion != question || !question.Choices.Contains(choice))
+                return;
+            AccountQuestion = null;
+            await choice.Pick();
+        };
+        AccountQuestion = question;
     }
 
     /// <summary>The question shown over the chat, if any. Further questions wait until it is answered.</summary>

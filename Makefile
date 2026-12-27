@@ -1,4 +1,4 @@
-.PHONY: default build test ide clean-release publish matrix-up matrix-down matrix-logs matrix-status screenshots test-integration rust-peer desktop desktop-bob desktop-oauth desktop-real test-desktop appimage windows-zip mac-zip release-notes nuget-key-check nuget-push
+.PHONY: default build test ide clean-release publish matrix-up matrix-down matrix-logs matrix-status screenshots test-integration rust-peer desktop desktop-bob desktop-pair desktop-oauth desktop-real test-desktop appimage windows-zip mac-zip release-notes nuget-key-check nuget-push
 
 MATRIX_PORT ?= 8008
 MATRIX_OAUTH_PORT ?= 8009
@@ -73,6 +73,15 @@ desktop:
 
 desktop-bob:
 	$(MAKE) desktop DESKTOP_USER=bob
+
+# A fresh pair of devices, using the same recovery files as the single-user shortcuts.
+desktop-pair:
+	rm -rf temp/desktop-data/pair
+	dotnet run --project $(DESKTOP_PROJECT) -- --data-dir temp/desktop-data/pair \
+		--user @alice:localhost --homeserver http://127.0.0.1:$(MATRIX_PORT) --password rsmatrix-test-password \
+		--recovery-key-file temp/desktop-data/alice.recovery-key \
+		--user @bob:localhost --homeserver http://127.0.0.1:$(MATRIX_PORT) --password rsmatrix-test-password \
+		--recovery-key-file temp/desktop-data/bob.recovery-key
 
 # Opens the sign-in screen pointed at the local OAuth Synapse + MAS server (kept across runs so resume works too; delete temp/desktop-data/oauth to start fresh).
 desktop-oauth:

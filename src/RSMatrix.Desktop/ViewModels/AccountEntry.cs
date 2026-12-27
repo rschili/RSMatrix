@@ -1,16 +1,65 @@
+using System.ComponentModel;
+using CommunityToolkit.Mvvm.ComponentModel;
 using RSMatrix.Desktop.Chat;
 using RSMatrix.Desktop.Storage;
 
 namespace RSMatrix.Desktop.ViewModels;
 
-/// <summary>A saved account stays in sidebar order even while disconnected.</summary>
-internal sealed class AccountEntry(AccountSettings settings)
+/// <summary>An account stays in sidebar order even while disconnected.</summary>
+public sealed partial class AccountEntry(AccountSettings settings) : ObservableObject
 {
-    public AccountSettings Settings { get; } = settings;
+    internal AccountSettings Settings { get; } = settings;
+    internal bool IsSaved { get; set; } = true;
     public string UserId => Settings.UserId;
-    public LoginViewModel? Attempt { get; set; }
-    public ChatViewModel? Chat { get; set; }
-    public ConnectionState DisconnectedState { get; set; } = ConnectionState.Stopped;
-    public ConnectionState State => Chat?.ConnectionState ?? (Attempt?.IsConnecting == true ? ConnectionState.Connecting : DisconnectedState);
-    public string? Error => Chat?.ConnectionDetail ?? Attempt?.ErrorText;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ConnectionText), nameof(ConnectionAction))]
+    internal partial LoginViewModel? Attempt { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ConnectionText), nameof(ConnectionAction), nameof(CanSwitch))]
+    public partial ChatViewModel? Chat { get; internal set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanSwitch))]
+    public partial bool IsSelected { get; internal set; }
+
+    public string? ConnectionAction => Chat != null || Attempt == null ? null
+        : Attempt.IsConnecting ? "Cancel" : Attempt.CanRetryResume ? "Retry" : "Sign in…";
+    public bool CanSwitch => !IsSelected && Chat != null;
+    internal ConnectionState DisconnectedState { get; set; } = ConnectionState.Stopped;
+    internal ConnectionState State => Chat?.ConnectionState ?? (Attempt?.IsConnecting == true ? ConnectionState.Connecting : DisconnectedState);
+    internal string? Error => Chat?.ConnectionDetail ?? Attempt?.ErrorText;
+    public string ConnectionText => Chat?.SecurityReminder ?? Chat?.ConnectionText
+        ?? (State == ConnectionState.Connecting ? "Connecting…" : Error ?? "Disconnected");
+
+    partial void OnAttemptChanged(LoginViewModel? oldValue, LoginViewModel? newValue)
+    {
+        if (oldValue != null)
+            oldValue.PropertyChanged -= OnAttemptPropertyChanged;
+        if (newValue != null)
+            newValue.PropertyChanged += OnAttemptPropertyChanged;
+    }
+
+    private void OnAttemptPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(LoginViewModel.IsConnecting))
+            OnPropertyChanged(nameof(ConnectionAction));
+        if (e.PropertyName is nameof(LoginViewModel.IsConnecting) or nameof(LoginViewModel.ErrorText))
+            OnPropertyChanged(nameof(ConnectionText));
+    }
+
+    partial void OnChatChanged(ChatViewModel? oldValue, ChatViewModel? newValue)
+    {
+        if (oldValue != null)
+            oldValue.PropertyChanged -= OnChatPropertyChanged;
+        if (newValue != null)
+            newValue.PropertyChanged += OnChatPropertyChanged;
+    }
+
+    private void OnChatPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(ChatViewModel.ConnectionText) or nameof(ChatViewModel.SecurityReminder))
+            OnPropertyChanged(nameof(ConnectionText));
+    }
 }

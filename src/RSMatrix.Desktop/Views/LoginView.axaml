@@ -1,9 +1,10 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:RSMatrix.Desktop.ViewModels"
+             xmlns:views="using:RSMatrix.Desktop.Views"
              xmlns:controls="using:RSMatrix.Desktop.Controls"
              x:Class="RSMatrix.Desktop.Views.LoginView"
-             x:DataType="vm:LoginViewModel">
+             x:DataType="vm:LoginViewModel" Focusable="True">
   <ScrollViewer>
     <StackPanel Classes="screen">
       <TextBlock Classes="title" Text="{Binding ScreenTitle}" />
@@ -128,6 +129,10 @@
         </StackPanel>
       </StackPanel>
 
+      <Panel IsVisible="{Binding !CanDismiss}" IsEnabled="{Binding !IsConnecting}">
+        <Button Classes="link" Content="Manage accounts…" DataContext="{Binding $parent[views:MainWindow].DataContext}"
+                x:DataType="vm:MainWindowViewModel" IsVisible="{Binding HasAccounts}" Command="{Binding OpenManageAccountsCommand}" />
+      </Panel>
       <ProgressBar Classes="thin" IsVisible="{Binding IsConnecting}" />
 
       <TextBlock Text="{Binding NoticeMessage}" IsVisible="{Binding NoticeMessage, Converter={x:Static ObjectConverters.IsNotNull}}"
@@ -137,12 +142,12 @@
                  TextWrapping="Wrap" />
 
       <Grid ColumnDefinitions="*,Auto" Margin="0,6,0,0">
-        <StackPanel Orientation="Horizontal" Spacing="16" VerticalAlignment="Center">
+        <StackPanel Orientation="Horizontal" Spacing="16" VerticalAlignment="Center" IsVisible="{Binding !CanDismiss}">
           <Button Classes="link" Content="Settings…" Command="{Binding OpenSettingsCommand}" />
           <Button Classes="link" Content="About…" Command="{Binding OpenAboutCommand}" />
         </StackPanel>
         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
-          <Button Classes="wide" Content="Cancel" Command="{Binding CancelCommand}" IsVisible="{Binding IsConnecting}" />
+          <Button Classes="wide" Content="Cancel" Command="{Binding CancelCommand}" IsVisible="{Binding ShowCancel}" ToolTip.Tip="Esc" />
           <Button Classes="wide accent" Content="Continue" Command="{Binding ContinueCommand}" ToolTip.Tip="Enter"
                   IsVisible="{Binding IsSignInStep}" />
           <Button Classes="wide accent" Content="Continue" Command="{Binding ContinueCreateAccountCommand}" ToolTip.Tip="Enter"

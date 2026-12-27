@@ -131,7 +131,7 @@
   </Style>
 
   <!-- Lists in a sidebar: rooms, settings categories -->
-  <Style Selector="ListBox.sidebar ListBoxItem, ListBox.spaceBar ListBoxItem">
+  <Style Selector="ListBox.sidebar ListBoxItem">
     <Setter Property="MinWidth" Value="0" />
     <Setter Property="MinHeight" Value="0" />
     <Setter Property="HorizontalContentAlignment" Value="Stretch" />
@@ -176,22 +176,15 @@
   </Style>
 
   <!-- Space bar left of the room list: Chats and spaces -->
-  <Style Selector="ListBox.spaceBar">
+  <Style Selector="Button.roomGroup">
     <Setter Property="Background" Value="Transparent" />
-    <Setter Property="Padding" Value="0,0,0,10" />
-  </Style>
-  <!-- Items span the column, so the marker sits at its left edge. -->
-  <Style Selector="ListBox.spaceBar ListBoxItem">
+    <Setter Property="BorderThickness" Value="0" />
     <Setter Property="Padding" Value="12,0" />
     <Setter Property="Margin" Value="0,4" />
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
   </Style>
-  <Style Selector="ListBox.spaceBar ListBoxItem /template/ ContentPresenter#PART_ContentPresenter,
-                   ListBox.spaceBar ListBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter,
-                   ListBox.spaceBar ListBoxItem:pressed /template/ ContentPresenter#PART_ContentPresenter,
-                   ListBox.spaceBar ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter,
-                   ListBox.spaceBar ListBoxItem:selected:not(:focus) /template/ ContentPresenter#PART_ContentPresenter,
-                   ListBox.spaceBar ListBoxItem:selected:pointerover /template/ ContentPresenter#PART_ContentPresenter,
-                   ListBox.spaceBar ListBoxItem:selected:pressed /template/ ContentPresenter#PART_ContentPresenter">
+  <Style Selector="Button.roomGroup:pointerover /template/ ContentPresenter#PART_ContentPresenter,
+                   Button.roomGroup:pressed /template/ ContentPresenter#PART_ContentPresenter">
     <Setter Property="Background" Value="Transparent" />
   </Style>
   <!-- A bar at the left edge: short on hover, tall for the selected group. -->
@@ -204,10 +197,10 @@
     <Setter Property="Background" Value="{DynamicResource TextPrimaryBrush}" />
     <Setter Property="Opacity" Value="0" />
   </Style>
-  <Style Selector="ListBox.spaceBar ListBoxItem:pointerover Border.groupMarker">
+  <Style Selector="Button.roomGroup:pointerover Border.groupMarker">
     <Setter Property="Opacity" Value="1" />
   </Style>
-  <Style Selector="ListBox.spaceBar ListBoxItem:selected Border.groupMarker">
+  <Style Selector="Button.roomGroup.selected Border.groupMarker">
     <Setter Property="Opacity" Value="1" />
     <Setter Property="Height" Value="32" />
   </Style>

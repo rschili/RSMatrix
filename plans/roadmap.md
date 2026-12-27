@@ -17,6 +17,7 @@ These are ideas I’d pick up as the need arises. See the [feature table](../REA
 | Link previews | Add `GET /_matrix/client/v1/media/preview_url` and optional timeline cards. Respect `m.preview_url` (assume available if absent). Decide when it's safe to share URLs with the homeserver, especially in encrypted rooms. |
 | SDK extensions | Read and write global and per-room account data. Send and receive custom room events for bots and apps. |
 | [Multiple accounts in Desktop](desktop-multiple-accounts.md) | Keep several accounts connected in one window and group their chats and spaces by account. |
+| Desktop screenshots | After multiple accounts, refresh the app screenshots. Show an expanded space with nested branches alongside the conversation in the main screenshot. Use the Lighthouse preview as a guide: Development branches into Planning and Quality, with Social alongside Development. |
 | Personalization | Choose an accent color in App settings. Possibly choose notification sounds globally or per room or user. |
 
 ## Design questions

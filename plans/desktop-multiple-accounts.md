@@ -42,14 +42,14 @@ Only begin a new setup when the user is on that account. Keep an already generat
 
 ## Where to resume
 
-**Start with step 3 below.** Desktop loads every saved account but runs only the selected one. Gate reads and encryption setup on selection before starting a second chat.
+**Finish the two manual checks in step 7:** browser registration through local MAS and the native file picker. Keep public registration on hold. `make desktop-pair` starts Alice and Bob on local Synapse. Select either account’s **Chats** or a root space in the left bar. For a restart without clearing either store, run `dotnet run --project src/RSMatrix.Desktop -- --data-dir temp/desktop-data/pair`.
 
 - [x] Account headers, **Chats**, equally sized space buttons and nested branches. **Chats** mixes DMs and rooms outside spaces by activity, favourites first. Its read action covers that list, including threads. The header shows pending invitations separately from connection problems. **Manage rooms…** starts on **Invites** when any are pending.
 - [x] App and account menus, Server info in Account settings, and sign-out from Manage accounts with the full ID in the confirmation. The dialog shows connection status independently of presence.
-- [ ] Finish the visual check on local Synapse: room discovery, invites, DM creation and mark-all-read. `make matrix-up` recreates both local servers and now seeds the sample rooms. If they’re already seeded, just run `make desktop DESKTOP_USER=sam`. That shortcut clears Sam’s local data on every run, so use a persistent test directory for restart checks.
+- [x] Checked room discovery, invites, DM creation and mark-all-read with headless Avalonia and local Synapse. Use a persistent test directory for restart checks. `make desktop DESKTOP_USER=sam` clears Sam’s local data and `make matrix-up` recreates both local servers.
 - [x] Restart check on local Synapse. In a separate test directory, Sam resumed the same device, room, explicit server URL and Away mode from single-account settings and again from the new list. Signing out removed the session and left an empty list. This exercised the window view model without rendering the UI.
 
-`MainWindowViewModel.Start` builds the ordered `AccountEntry` list before connecting. `OpenSession` accepts only the selected entry’s current attempt, then shows its chat. Separate connecting from showing the chat when enabling background sessions. `ManageAccountsViewModel` still lists running chats only. Its actions open dialogs on that chat, which would be hidden for an inactive account.
+`MainWindowViewModel` owns selection and window activation. Use `ShowAccount` to change which chat can mark messages read and start encryption setup. The bar shows connected chats and a shortcut to **Manage accounts** for failed and connecting accounts. `AccountDialogOwner` identifies the chat whose settings and confirmations cover the window. Room questions stay with each conversation.
 
 ## Completed steps
 
@@ -61,42 +61,42 @@ Only begin a new setup when the user is on that account. Keep an already generat
 ### 2. Give the window account ownership
 
 - [x] Each entry holds its login attempt, connection status and optional chat. Subscriptions follow chat lifetime. Room and presence writes go to the owner. Global changes apply to all running chats. Session-end callbacks check the entry and client. A lock keeps the account; signing out removes it and selects the next available account.
-- [x] `WindowAccountTests` covers migration, sign-in hints, two saved accounts with one running, settings changes, sign-out, lock and replacement, and a connection completing after shutdown. `AccountAndServerTests` covers the two-row Manage accounts dialog with simulated clients. Neither starts two chats in the window.
+- [x] `WindowAccountTests` covers migration, sign-in hints, settings changes, sign-out, lock and replacement, and a connection completing after shutdown. `AccountAndServerTests` covers the two-row Manage accounts dialog with simulated clients.
 
-## Remaining work and estimates
+### 3. First two-account startup
 
-Roughly **7–13 developer-days** including tests and local verification. Revisit the estimate after the first two-account run, especially focus, scrolling and receipts.
+- [x] Start all saved accounts independently. Keep the selected account unless it fails or the user switches. **Manage accounts** is available during connection, sign-in and setup. It shows connecting, failed and running entries. Late success leaves the selection alone. Shutdown cancels pending attempts and disposes chats concurrently. Client and chat logs use per-run labels such as `[A1]`.
+- [x] Only the selected account starts encryption setup. Security screens show the full Matrix ID. Hidden rooms and threads keep their unread state. Tests cover switching during resume, failure in either order, a hidden account locking, deferred setup, unread state and closing during reconnect.
+- [x] `make desktop-pair` uses separate recovery files outside the disposable pair directory. Checked with headless Avalonia and local Synapse: Bob waited for selection before setup, the dialog switched accounts, both devices resumed with encryption operational and Bob stayed selected after restart. Fresh devices also verified with the two development recovery files.
 
-### 3. First two-account startup (1–2 days)
+### 4. Switch accounts and spaces
 
-- [ ] Before running a hidden chat, gate reads and setup on selection. `ChatViewModel` defaults to an active window, calls `ShowSecurityScreen` in its constructor and clears a selected thread’s unread state even before checking `CanSeeChat`. Creating a background chat must neither mark messages read nor generate a recovery key.
-- [ ] Resume independently, including when the last selected account is unavailable. Let Manage accounts list entries without a chat. Keep the other account usable; late success cannot change a user’s selection. Cancel attempts and dispose all chats concurrently within `MainWindow`’s three-second close timeout. Label logs with short per-run account labels, never IDs or tokens.
-- [ ] Add a local Alice-and-Bob command alongside the existing shortcuts with separate recovery key files outside disposable data. Verify both stores reopen after shutdown. Test a delayed or failed resume and shutdown during reconnect.
+- [x] The window owns a scrollable `AccountBar` with a fixed app menu. Each group uses its own chat’s commands and media loader. Select the destination group before activating its account so the previous conversation stays unread. A context menu on an inactive group switches to its owner so dialogs are visible.
+- [x] The window combines alerts across accounts and limits sounds to one per second. Switching stops typing and keeps drafts separate. Ignore late file picker, drop and clipboard results when the destination has changed. Tests cover both identities sharing a room, skipping an unread chat, drafts, typing and alerts.
+- [x] Headless Avalonia reused `ChatView` across switches. Checked the same messages at the same scroll position, composer focus, drafts, a long bar, dialog coverage and switching away from a verification screen. On local Synapse, Alice and Bob exchanged DMs, an encrypted message and thread replies. Switching during a send and a thread upload kept the new selection. Both test devices resumed and signed out.
 
-### 4. Switch accounts and spaces (2–4 days)
+### 5. Add accounts and recover failed connections
 
-- [ ] Move the left bar and app menu from `ChatView.axaml` to the window. Keep a single scrollable bar with separators. Each `RoomGroupViewModel` already routes commands to its own `Chat`; keep its avatar loader tied to that chat’s `Media`. Show only the selected chat.
-- [ ] Centralize visibility across `MainWindow`, `ChatView` attachment and activation, security screens and selection changes. Check `TimelineView` scroll position, composer focus, drafts, delayed reads, threads, typing, file pickers and uploads. Aggregate sound and title indicators without clearing a hidden chat’s alerts on activation. Test two identities in the same room with `DesktopTestContext.UserId`.
+- [x] **Manage accounts → Add account…** opens `AccountLogin` over the current chat or as a screen when no chat is visible. The shared sign-in form supports password login, registration, password recovery and browser authorization. Cancel returns to the previous selection. The covered conversation stops sending read receipts. A cancelled attempt discards a late browser result.
+- [x] **Manage accounts** offers **Cancel** during a connection attempt, **Retry** after an interrupted resume and **Sign in…** for an expired session. A retry in the background leaves the visible account selected. Simulated two failed servers in headless Avalonia, retried the second account from startup, then the first from the bar.
+- [x] Checked with headless Avalonia and local Synapse: cancelled browser authorization, opened and cancelled password recovery, tried an exact and a differently capitalized duplicate ID, added Bob, verified his device and resumed both accounts with Alice’s original device intact. Created a new account on legacy Synapse from chat and confirmed its recovery key. Browser registration through MAS still needs the full check in step 7.
 
-### 5. Add accounts and recover failed connections (1–2 days)
+### 6. Security screens, inactive dialogs and sign-out
 
-- [ ] Reuse sign-in, registration, password recovery and browser authorization over chat. Handle duplicates by confirmed ID, cancellation and late browser returns. Verify the original device survives a duplicate attempt. Offer retry for outages and sign-in for expired sessions. Keep all entries reachable if none has connected yet.
+- [x] Each account keeps its own security screen and starts setup on selection. Keep a new key until **Continue**, then apply any identity change received in the meantime. The bar and Manage accounts flag pending setup and verification requests.
+- [x] Manage accounts opens settings and sign-out over the current conversation. Account questions stay separate from room questions. Settings require completed setup. Sign-out waits while setup is busy or a new key needs acknowledgement.
+- [x] Checked two fresh accounts on local Synapse with headless Avalonia. Started setup on the second while the first key was on screen, finished it and returned to the original key. Replaced the inactive account’s recovery key from settings, checked its last-verified-device warning and returned to the same draft with composer focus. Signed out in both orders and returned to sign-in after the last account.
 
-### 6. Security screens, inactive dialogs and sign-out (2–3 days)
+## Remaining work
 
-- [ ] Complete the labelled setup, recovery and verification flows described above. Keep `DeviceSecurityViewModel` with its owner. Test two pending setups and switching away from an unacknowledged recovery key.
-- [ ] Make settings and sign-out confirmations visible for the chosen account without changing the active sender. Preserve the last-verified-device warning. Test sign-out of an inactive account, the active account and the last account.
+### 7. Local verification and fixes
 
-### 7. Local verification and fixes (1–2 days)
-
-- [ ] Run the scenarios below. Use `make test-desktop` for automated Desktop coverage. Keep public registration on hold until the local flows work.
-
-## Checks before trying a public server
-
-1. **Existing installation.** Resume from single-account settings without a new login or device. Add a second account, restart, then sign out of just one. Confirm the other device and encryption still work.
-2. **Alice and Bob.** Offer one development command alongside the existing single-user shortcuts. Use separate recovery key files outside the disposable data directory. On a fresh server check both labelled setups. Send a DM as Alice, switch to Bob, read and reply. Repeat in a shared encrypted room and a thread. Check unread counts, typing, read receipts and drafts from both sides.
-3. **Registration.** Start with a local session. Add an account on the local OAuth Synapse with MAS. Cancel once in the browser, then complete registration and encryption setup. Restart and verify both accounts resume. Repeat with legacy password registration. The SDK’s OAuth registration test currently follows the redirect to the registration form; it doesn’t finish this Desktop journey.
-4. **Failure and timing.** Start with the last selected account’s server down and another available. Send and read on the available account. Bring the other server back and verify that neither the chat nor the composer changes. Repeat the outage during live sync. Check that two users on the same server can have different session states. Add a duplicate identity and switch during an upload. Quit during reconnect and check that both stores can reopen.
+- [x] Resumed a single-account installation on local Synapse, registered a second account through the legacy form, acknowledged its key and resumed both devices. A duplicate sign-in left the selected account alone. After signing out the second account, the first could still send encrypted messages.
+- [x] Joined a room through the public directory and created a DM. Checked the hidden invite badge, **Later**, **Manage rooms → Invites** and **Accept**. Checked typing, drafts, unread counts and receipts in both directions, including encrypted room and thread messages. **Mark DMs and rooms outside spaces as read** sent both the room and thread receipts. Switching during a thread upload kept the destination and selection.
+- [x] Interrupted one local account’s connection at startup and during live sync. Used **Manage accounts → Switch** while the preferred account retried. Read messages and replied on the working account during both outages. Reconnection kept the conversation, draft and composer focus. Quit during reconnect and reopened both stores.
+- [x] Reproduced and accepted a [Synapse cache limitation on quick restarts](../notes/synapse-quick-restarts.md). A recently joined room can be missing or a renamed room can show its previous name.
+- [ ] **Browser registration.** With a legacy account open, use **Manage accounts → Add account… → Create an account** on `http://127.0.0.1:8009`. Cancel once in the browser, then complete registration and encryption setup. Restart with the same data directory and check both devices. The SDK integration test reaches the MAS registration form. The local MAS configuration discards email, so note any required email confirmation.
+- [ ] **Native file picker.** Open the attachment picker from a conversation, cancel once and choose a file on the next attempt. If the platform allows switching accounts with the picker open, check that a late selection never opens an upload for the other account.
 
 ## Design questions to settle as we go
 

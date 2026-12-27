@@ -21,10 +21,16 @@ public partial class LoginView : UserControl
     {
         base.OnDataContextChanged(e);
         if (_viewModel != null)
+        {
             _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
+            _viewModel.InputFocusRequested -= FocusActiveInput;
+        }
         _viewModel = DataContext as LoginViewModel;
         if (_viewModel != null)
+        {
             _viewModel.PropertyChanged += OnViewModelPropertyChanged;
+            _viewModel.InputFocusRequested += FocusActiveInput;
+        }
     }
 
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
@@ -35,7 +41,10 @@ public partial class LoginView : UserControl
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(LoginViewModel.Step))
+        if (e.PropertyName == nameof(LoginViewModel.IsConnecting) && _viewModel?.IsConnecting == true)
+            Focus();
+        if (e.PropertyName == nameof(LoginViewModel.Step) ||
+            (e.PropertyName == nameof(LoginViewModel.IsConnecting) && _viewModel is { IsConnecting: false, ErrorText: not null }))
             FocusActiveInput();
     }
 
@@ -45,7 +54,9 @@ public partial class LoginView : UserControl
         {
             if (_viewModel == null)
                 return;
-            if (_viewModel.IsSignInStep)
+            if (_viewModel.IsBrowserAuthStep)
+                Focus();
+            else if (_viewModel.IsSignInStep)
                 SignInInputBox.Focus();
             else if (_viewModel.IsCreateAccountStep)
                 CreateAccountServerBox.Focus();
@@ -68,7 +79,7 @@ public partial class LoginView : UserControl
         base.OnKeyDown(e);
         if (_viewModel == null)
             return;
-        if (e.Key == Key.Escape && _viewModel.IsBrowserAuthStep)
+        if (e.Key == Key.Escape && _viewModel.ShowCancel)
         {
             _viewModel.CancelCommand.Execute(null);
             e.Handled = true;

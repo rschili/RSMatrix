@@ -28,6 +28,11 @@ public sealed partial class ChatViewModel
             _logger?.LogWarning(ex, "Sync stopped: account locked.");
             SetConnection(ConnectionState.Locked, ex.Message);
         }
+        catch (Exception ex) when (ex is SessionEndedException or PasswordRequiredException)
+        {
+            SetConnection(ConnectionState.Stopped, ex.Message);
+            await ReturnToLoginAsync();
+        }
         catch (Exception ex)
         {
             _logger?.LogError(ex, "Sync stopped.");
@@ -243,6 +248,20 @@ public sealed partial class ChatViewModel
     {
         KeyBackupState = backup;
         AccountSettings?.Devices.RefreshKeyBackupState();
+        if ((_pendingSecurity ?? _security) == state)
+            return;
+
+        // Setup and resets can publish a sync update before returning the new key.
+        if (SecurityScreen is { IsBusy: true } or { IsShowingRecoveryKey: true })
+        {
+            _pendingSecurity = state;
+            return;
+        }
+        UpdateSecurityScreen(state);
+    }
+
+    private void UpdateSecurityScreen(EncryptionState state)
+    {
         if (_security == state)
             return;
         var notice = state == EncryptionState.IdentityChanged ? null

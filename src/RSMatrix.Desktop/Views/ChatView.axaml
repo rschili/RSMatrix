@@ -21,94 +21,11 @@
   <!-- The room list's width comes from the code-behind: the user's choice or the appearance default. -->
   <Grid x:Name="ChatLayout" Container.Name="Chat" Container.Sizing="Width">
     <Grid.ColumnDefinitions>
-      <ColumnDefinition Width="Auto" />
+      <ColumnDefinition Width="Auto" SharedSizeGroup="AccountBar" />
       <ColumnDefinition MinWidth="180" MaxWidth="500" />
       <ColumnDefinition Width="*" />
       <ColumnDefinition Width="Auto" />
     </Grid.ColumnDefinitions>
-
-    <!-- Space bar -->
-    <Border Background="{DynamicResource SidebarBackgroundBrush}" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,1,0">
-      <DockPanel Width="64">
-        <Grid DockPanel.Dock="Top" ColumnDefinitions="18,*" ColumnSpacing="4" Margin="5,12,4,4"
-              Background="Transparent" ToolTip.Placement="Right">
-          <ToolTip.Tip>
-            <StackPanel MaxWidth="320" Spacing="2">
-              <TextBlock FontWeight="SemiBold" Text="{Binding CurrentUser.DisplayName}" TextWrapping="Wrap" />
-              <TextBlock Text="{Binding CurrentUser.UserId}" TextWrapping="Wrap" />
-              <TextBlock Text="{Binding ConnectionText}" TextWrapping="Wrap" IsVisible="{Binding !IsOnline}" />
-              <TextBlock Text="{Binding PendingInviteCount, StringFormat='Pending invitations: {0}'}" IsVisible="{Binding HasPendingInvites}" />
-            </StackPanel>
-          </ToolTip.Tip>
-          <Grid.ContextMenu>
-            <ContextMenu>
-              <MenuItem Header="Manage rooms…" Command="{Binding OpenManageRoomsCommand}" />
-            </ContextMenu>
-          </Grid.ContextMenu>
-          <Panel VerticalAlignment="Center">
-            <controls:AvatarView Width="18" Height="18" DisplayName="{Binding CurrentUser.DisplayName}"
-                                 ColorSeed="{Binding CurrentUser.UserId}" AvatarUrl="{Binding CurrentUser.AvatarUrl}" />
-            <Ellipse Classes="unreadDot" IsVisible="{Binding HasPendingInvites}" />
-            <Ellipse Classes="presenceDot small" Fill="{DynamicResource WarningBrush}" IsVisible="{Binding !IsOnline}" />
-          </Panel>
-          <TextBlock Grid.Column="1" FontSize="{DynamicResource FontSizeSmall}" FontWeight="SemiBold"
-                     VerticalAlignment="Center" Text="{Binding CurrentUser.DisplayName}" TextTrimming="CharacterEllipsis" MaxLines="1" />
-        </Grid>
-        <Border DockPanel.Dock="Bottom" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,1,0,0"
-                Margin="12,0" Padding="0,10" DataContext="{Binding $parent[views:MainWindow].DataContext}">
-          <Button Classes="icon" Width="40" Height="40" ToolTip.Tip="App menu" x:DataType="vm:MainWindowViewModel">
-            <Path Classes="icon" Width="18" Height="18" Data="{StaticResource MenuIcon}" />
-            <Button.Flyout>
-              <MenuFlyout Placement="TopEdgeAlignedLeft">
-                <MenuItem Header="Manage accounts…" Command="{Binding OpenManageAccountsCommand}" />
-                <MenuItem Header="App settings…" Command="{Binding OpenSettingsCommand}" />
-                <Separator />
-                <MenuItem Header="About RSMatrix…" Command="{Binding OpenAboutCommand}" />
-              </MenuFlyout>
-            </Button.Flyout>
-          </Button>
-        </Border>
-        <ListBox Classes="spaceBar" ItemsSource="{Binding RoomGroups}" SelectedItem="{Binding SelectedRoomGroup}">
-          <ListBox.ItemTemplate>
-            <DataTemplate DataType="vm:RoomGroupViewModel">
-              <Panel Width="40" Height="40" Background="Transparent" ToolTip.Tip="{Binding Name}" ToolTip.Placement="Right">
-                <Panel.ContextMenu>
-                  <ContextMenu>
-                    <MenuItem Header="{Binding MarkAsReadLabel}"
-                              Command="{Binding Chat.MarkGroupAsReadCommand}"
-                              CommandParameter="{Binding}"
-                              IsEnabled="{Binding CanMarkAsRead}" />
-                    <Separator />
-                    <MenuItem Header="Manage rooms…" Command="{Binding Chat.OpenManageRoomsCommand}" IsVisible="{Binding !IsSpace}" />
-                    <MenuItem Header="Invite…"
-                              Command="{Binding Chat.InviteToSpaceCommand}"
-                              CommandParameter="{Binding}"
-                              IsVisible="{Binding IsSpace}"
-                              IsEnabled="{Binding CanInvite}" />
-                    <MenuItem Header="Space settings…"
-                              Command="{Binding Chat.OpenSpaceSettingsForGroupCommand}"
-                              CommandParameter="{Binding}"
-                              IsVisible="{Binding IsSpace}" />
-                    <MenuItem Header="Leave space…"
-                              Command="{Binding Chat.LeaveSpaceForGroupCommand}"
-                              CommandParameter="{Binding}"
-                              IsVisible="{Binding IsSpace}" />
-                  </ContextMenu>
-                </Panel.ContextMenu>
-                <Border Classes="groupMarker" />
-                <controls:AvatarView IsSquare="True" IsVisible="{Binding IsSpace}"
-                                     DisplayName="{Binding Name}" ColorSeed="{Binding Id}" AvatarUrl="{Binding AvatarUrl}" />
-                <Border IsVisible="{Binding !IsSpace}" Background="{DynamicResource WindowBackgroundBrush}"
-                        BorderBrush="{DynamicResource DividerBrush}" BorderThickness="1" CornerRadius="11">
-                  <Path Classes="icon" Width="24" Height="24" Data="{StaticResource ChatsIcon}" />
-                </Border>
-                <Ellipse Classes="unreadDot" IsVisible="{Binding HasUnread}" />
-              </Panel>
-            </DataTemplate>
-          </ListBox.ItemTemplate>
-        </ListBox>
-      </DockPanel>
-    </Border>
 
     <!-- Room list -->
     <Border Grid.Column="1" Background="{DynamicResource SidebarBackgroundBrush}"
@@ -851,15 +768,10 @@
       <ContentControl Content="{Binding RoomSettings}" />
       <ContentControl Content="{Binding RoomPreview}" />
       <ContentControl Content="{Binding LeaveSpace}" />
-      <ContentControl Content="{Binding AccountSettings}" />
       <ContentControl Content="{Binding MessageSource}" />
       <ContentControl Content="{Binding DeviceVerificationRequest}" />
       <ContentControl Content="{Binding UserColorDialog}" />
       <ContentControl Content="{Binding UserVerification}" />
-      <ContentControl Content="{Binding RecoveryKey}" />
-      <ContentControl Content="{Binding ChangePassword}" />
-      <ContentControl Content="{Binding AddEmail}" />
-      <ContentControl Content="{Binding DeactivateAccount}" />
       <ContentControl Content="{Binding CreateRoom}" />
       <ContentControl Content="{Binding Question}" />
       <ContentControl Content="{Binding Upload}" />

@@ -197,6 +197,7 @@ public sealed class RoomTimelineTests : IDisposable
         timeline.Messages.ApplyReceipt(Receipt("$1", Me));
 
         await Assert.That(message.HasReaders).IsFalse();
+        await Assert.That(message.ReadersToolTip).IsNull();
     }
 
     [Test]

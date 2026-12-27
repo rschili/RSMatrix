@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
 using RSMatrix.Desktop.ViewModels;
 
@@ -9,15 +10,26 @@ namespace RSMatrix.Desktop.Views;
 public partial class MainWindow : Window
 {
     private static readonly TimeSpan ShutdownTimeout = TimeSpan.FromSeconds(3);
+    private readonly ContentControl[] _overlayHosts;
     private bool _isSessionClosed;
     private IInputElement? _focusedBeforeDeactivate;
 
     public MainWindow()
     {
         InitializeComponent();
+        _overlayHosts = Root.Children.Concat(AccountDialogHosts.Children).OfType<ContentControl>().Reverse().ToArray();
+        foreach (var host in _overlayHosts)
+            host.PropertyChanged += OnOverlayChanged;
         Opened += (_, _) => UpdateWindowActive(IsActive);
         Activated += OnActivated;
         Deactivated += OnDeactivated;
+    }
+
+    private void OnOverlayChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
+    {
+        if (e.Property != ContentControl.ContentProperty || e.NewValue != null)
+            return;
+        Dispatcher.UIThread.Post(() => RestoreFocus(null));
     }
 
     internal bool HasOverlay => FindTopOverlay() != null;
@@ -44,8 +56,13 @@ public partial class MainWindow : Window
         UpdateWindowActive(true);
         var previousFocus = _focusedBeforeDeactivate;
         _focusedBeforeDeactivate = null;
+        RestoreFocus(previousFocus);
+    }
+
+    private void RestoreFocus(IInputElement? previousFocus)
+    {
         // A click into the window may have focused a control before Activated arrived.
-        if (FocusManager?.GetFocusedElement() != null)
+        if (!IsActive || FocusManager?.GetFocusedElement() != null)
             return;
 
         if (FindTopOverlay() is { } overlay)
@@ -65,16 +82,7 @@ public partial class MainWindow : Window
 
     /// <summary>The topmost screen or dialog covering the chat, if any.</summary>
     private Control? FindTopOverlay()
-    {
-        for (var i = Root.Children.Count - 1; i >= 0; i--)
-        {
-            if (ReferenceEquals(Root.Children[i], ChatHost))
-                continue;
-            if (Root.Children[i] is ContentControl { Content: not null, Presenter.Child: { } overlay })
-                return overlay;
-        }
-        return null;
-    }
+        => _overlayHosts.FirstOrDefault(host => host.Content != null)?.Presenter?.Child;
 
     internal static bool CanRestoreFocus(IInputElement? element, Visual? within = null)
         => element is Control control

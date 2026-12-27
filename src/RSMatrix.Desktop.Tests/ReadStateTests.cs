@@ -208,7 +208,7 @@ public class ReadStateTests
     }
 
     [Test]
-    public async Task The_Title_Marks_Alerting_Messages_While_The_Window_Was_In_The_Background()
+    public async Task Only_Alerting_Messages_Flag_The_Background_Account()
     {
         await using var chat = CreateChat();
         chat.PlaySound = false;
@@ -218,19 +218,19 @@ public class ReadStateTests
         chat.Receive(Lounge, Message(chat, Lounge, "$1", "seen"));
         chat.IsWindowActive = false;
         chat.Receive(Lounge, Message(chat, Lounge, "$2", "mine", sender: new ChatUser("@me:example.org", "Me")));
-        await Assert.That(chat.WindowTitle).IsEqualTo("Lounge");
+        await Assert.That(chat.HasMessagesWhileAway).IsFalse();
 
         // A default group room message without a mention stays quiet in the title bar too.
         chat.Receive(Builds, Message(chat, Builds, "$3", "quiet"));
-        await Assert.That(chat.WindowTitle).IsEqualTo("Lounge");
+        await Assert.That(chat.HasMessagesWhileAway).IsFalse();
 
         // A room set to All messages (or a direct chat / mention) marks the title bar even when sound is off.
         chat.UpdateRoom(Builds with { NotificationMode = RoomNotificationMode.AllMessages });
         chat.Receive(Builds, Message(chat, Builds, "$4", "elsewhere"));
-        await Assert.That(chat.WindowTitle).IsEqualTo("* Lounge");
+        await Assert.That(chat.HasMessagesWhileAway).IsTrue();
 
         chat.IsWindowActive = true;
-        await Assert.That(chat.WindowTitle).IsEqualTo("Lounge");
+        await Assert.That(chat.HasMessagesWhileAway).IsFalse();
     }
 
     [Test]

@@ -13,6 +13,15 @@
 
   <ScrollViewer>
     <StackPanel Classes="screen">
+      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="2" HorizontalAlignment="Left">
+          <SelectableTextBlock Text="{Binding UserId}" TextWrapping="Wrap" VerticalAlignment="Center" />
+          <controls:CopyButton Grid.Column="1" Text="{Binding UserId}" ToolTip.Tip="Copy Matrix ID" />
+        </Grid>
+        <Button Grid.Column="1" Classes="link" Content="Manage accounts…"
+                DataContext="{Binding $parent[views:MainWindow].DataContext}" x:DataType="vm:MainWindowViewModel"
+                IsVisible="{Binding HasAccounts}" Command="{Binding OpenManageAccountsCommand}" />
+      </Grid>
       <controls:NoteView Text="{Binding Notice}" IsWarning="{Binding IsWarningNotice}"
                          IsVisible="{Binding Notice, Converter={x:Static ObjectConverters.IsNotNull}}" />
 
@@ -23,7 +32,7 @@
         <ProgressBar Classes="thin" IsVisible="{Binding IsBusy}" />
         <TextBlock Classes="error" Text="{Binding ErrorText}" IsVisible="{Binding ErrorText, Converter={x:Static ObjectConverters.IsNotNull}}" />
         <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
-          <Button Classes="wide" Content="Sign out" Command="{Binding SignOutCommand}" />
+          <Button Classes="wide" Content="Sign out…" Command="{Binding SignOutCommand}" />
           <Button Classes="wide accent" Content="Try again" Command="{Binding SetUpCommand}"
                   IsVisible="{Binding ErrorText, Converter={x:Static ObjectConverters.IsNotNull}}" />
         </StackPanel>
@@ -53,7 +62,7 @@
         <Grid ColumnDefinitions="*,Auto">
           <StackPanel Orientation="Horizontal" Spacing="18" VerticalAlignment="Center">
             <Button Classes="link" Content="Can't verify?" Command="{Binding ShowResetCommand}" />
-            <Button Classes="link" Content="Sign out" Command="{Binding SignOutCommand}" />
+            <Button Classes="link" Content="Sign out…" Command="{Binding SignOutCommand}" />
           </StackPanel>
           <Button Grid.Column="1" Classes="wide" Content="Verify" Command="{Binding VerifyCommand}" IsVisible="{Binding HasRecoveryKey}" />
         </Grid>

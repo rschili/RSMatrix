@@ -68,7 +68,9 @@ public class DeviceSecurityTests
         await using var chat = new ChatViewModel(session.Client, e => { ended = true; error = e; });
 
         chat.Apply(new EncryptionChanged(EncryptionState.DeviceNotVerified));
-        await chat.SecurityScreen!.SignOutCommand.ExecuteAsync(null);
+        chat.SecurityScreen!.SignOutCommand.Execute(null);
+        var question = chat.AccountQuestion!;
+        await question.AnswerCommand.ExecuteAsync(question.Choices.Single(c => c.IsAccent));
 
         await Assert.That(session.Context.Requests.Any(r => r.Path.EndsWith("/logout"))).IsTrue();
         await Assert.That(chat.Lifetime.IsCancellationRequested).IsTrue();
@@ -84,11 +86,13 @@ public class DeviceSecurityTests
         await using var chat = new ChatViewModel(session.Client, _ => ended = true);
 
         chat.AskToSignOutCommand.Execute(null);
-        await chat.AnswerCommand.ExecuteAsync(chat.Question!.Choices[0]);
+        var question = chat.AccountQuestion!;
+        await question.AnswerCommand.ExecuteAsync(question.Choices[0]);
         await Assert.That(session.Context.Requests.Any(r => r.Path.EndsWith("/logout"))).IsFalse();
 
         chat.AskToSignOutCommand.Execute(null);
-        await chat.AnswerCommand.ExecuteAsync(chat.Question!.Choices.Single(c => c.IsAccent));
+        question = chat.AccountQuestion!;
+        await question.AnswerCommand.ExecuteAsync(question.Choices.Single(c => c.IsAccent));
         await Assert.That(session.Context.Requests.Any(r => r.Path.EndsWith("/logout"))).IsTrue();
         await Assert.That(ended).IsTrue();
     }
@@ -103,7 +107,7 @@ public class DeviceSecurityTests
 
         chat.AskToSignOutCommand.Execute(null);
 
-        await Assert.That(chat.Question!.Text.Contains("password")).IsEqualTo(!signsInWithBrowser);
+        await Assert.That(chat.AccountQuestion!.Text.Contains("password")).IsEqualTo(!signsInWithBrowser);
     }
 
     [Test]

@@ -96,6 +96,14 @@ public sealed partial class LoginViewModel : ObservableObject
             ?? ((registration, ct) => MatrixSignIn.RegisterAsync(registration, localData, loggerFactory, ct));
     }
 
+    internal event Action? InputFocusRequested;
+    internal void RequestInputFocus() => InputFocusRequested?.Invoke();
+    internal Action? Dismiss { get; init; }
+    internal Func<string, bool>? IsConnected { get; init; }
+    public bool CanDismiss => Dismiss != null;
+    public bool IsDialog { get; init; }
+    internal bool CanRetryResume { get; private set; }
+
     internal void Prefill(string? userId, string? homeserver)
     {
         UserId = userId ?? "";
@@ -206,10 +214,13 @@ public sealed partial class LoginViewModel : ObservableObject
 
     /// <summary>True while checking the server, waiting for browser auth, signing in, creating an account, or resuming.</summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowCancel))]
     [NotifyCanExecuteChangedFor(nameof(ContinueCommand), nameof(ContinueCreateAccountCommand), nameof(SignInCommand),
         nameof(RegisterCommand), nameof(ShowCreateAccountCommand), nameof(BackToSignInCommand),
         nameof(ShowRegisterCommand), nameof(ShowSignInCommand))]
     public partial bool IsConnecting { get; private set; }
+
+    public bool ShowCancel => CanDismiss || IsConnecting;
 
     internal void ShowPasswordStep()
     {
@@ -269,6 +280,7 @@ public sealed partial class LoginViewModel : ObservableObject
         try
         {
             var options = await _getAuthOptions(parsed.ServerToCheck, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
             var resolved = options.Homeserver.AbsoluteUri.TrimEnd('/');
             ResolvedServerDisplay = parsed.DisplayServer;
             ExplicitServerUrl = parsed.ExplicitServerUrl;
@@ -360,6 +372,7 @@ public sealed partial class LoginViewModel : ObservableObject
         try
         {
             var options = await _getAuthOptions(parsed.ServerToCheck, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
             var resolved = options.Homeserver.AbsoluteUri.TrimEnd('/');
             ResolvedServerDisplay = parsed.DisplayServer;
             ExplicitServerUrl = parsed.ExplicitServerUrl;
@@ -427,6 +440,7 @@ public sealed partial class LoginViewModel : ObservableObject
         var client = await _connectOAuth(resolvedServer, createAccount, loginHint, DefaultDeviceName,
             RecoveryKeyFile, uri =>
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 BrowserUrl = uri.AbsoluteUri;
                 Step = LoginStep.BrowserAuth;
                 _openBrowser(uri);
@@ -451,7 +465,7 @@ public sealed partial class LoginViewModel : ObservableObject
     [RelayCommand]
     private void ChangeServer()
     {
-        Cancel();
+        CancelPending();
         var returnToCreateAccount = Step == LoginStep.Register;
         ErrorText = null;
         NoticeMessage = null;
@@ -508,6 +522,11 @@ public sealed partial class LoginViewModel : ObservableObject
             return;
         }
         UserId = userId;
+        if (IsConnected?.Invoke(userId) == true)
+        {
+            ErrorText = "This account is already connected.";
+            return;
+        }
 
         Uri? homeserver = null;
         if (!string.IsNullOrWhiteSpace(Homeserver) &&
@@ -781,6 +800,7 @@ public sealed partial class LoginViewModel : ObservableObject
 
     private async Task ConnectAsync(MatrixLogin login, CancellationToken cancellationToken)
     {
+        CanRetryResume = false;
         IsConnecting = true;
         try
         {
@@ -790,6 +810,7 @@ public sealed partial class LoginViewModel : ObservableObject
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
+            CanRetryResume = login.Password == null;
         }
         catch (PasswordRequiredException)
         {
@@ -798,6 +819,8 @@ public sealed partial class LoginViewModel : ObservableObject
         }
         catch (Exception ex)
         {
+            CanRetryResume = login.Password == null &&
+                ex is IOException or HttpRequestException or TimeoutException or MatrixResponseException { IsTransient: true };
             _logger.LogWarning(ex, "Could not sign in or resume the session.");
             ErrorText = ex.Message;
         }
@@ -827,20 +850,28 @@ public sealed partial class LoginViewModel : ObservableObject
         NoticeMessage = "Your password was reset. Sign in with your new password.";
     }
 
-    /// <summary>Stops a running server check, browser auth, sign-in, account creation, or resume.</summary>
+    private IAsyncRelayCommand[] ConnectionCommands =>
+        [ContinueCommand, ContinueCreateAccountCommand, SignInCommand, RegisterCommand, ResumeCommand];
+
+    internal Task CancelAndWaitAsync()
+    {
+        var pending = ConnectionCommands.Where(command => command.IsRunning).Select(command => command.ExecutionTask!).ToArray();
+        CancelPending();
+        return Task.WhenAll(pending);
+    }
+
     [RelayCommand]
     private void Cancel()
     {
-        if (ContinueCommand.IsRunning)
-            ContinueCommand.Cancel();
-        if (ContinueCreateAccountCommand.IsRunning)
-            ContinueCreateAccountCommand.Cancel();
-        if (SignInCommand.IsRunning)
-            SignInCommand.Cancel();
-        if (RegisterCommand.IsRunning)
-            RegisterCommand.Cancel();
-        if (ResumeCommand.IsRunning)
-            ResumeCommand.Cancel();
+        CancelPending();
+        Dismiss?.Invoke();
+    }
+
+    private void CancelPending()
+    {
+        foreach (var command in ConnectionCommands)
+            if (command.IsRunning)
+                command.Cancel();
     }
 
     /// <summary>Shows why the previous session ended.</summary>

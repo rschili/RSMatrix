@@ -10,6 +10,8 @@ namespace RSMatrix.Desktop.ViewModels;
 public sealed partial class QuestionViewModel(string title, string text, IReadOnlyList<QuestionChoice> choices, string? quote = null,
     string? inputPlaceholder = null, bool isPassword = false, string? warning = null) : ObservableObject
 {
+    public string? AccountId { get; internal set; }
+
     public string Title { get; } = title;
 
     public string Text { get; } = text;
