@@ -24,6 +24,7 @@
     </StackPanel>
     <ContentControl Content="{Binding Login}" />
     <ContentControl Content="{Binding ForgotPassword}" />
+    <ContentControl Content="{Binding ManageAccounts}" />
     <ContentControl Content="{Binding Settings}" />
     <ContentControl Content="{Binding About}" />
   </Panel>

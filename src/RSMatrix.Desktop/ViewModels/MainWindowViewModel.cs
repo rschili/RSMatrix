@@ -43,6 +43,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public partial LoginViewModel? Login { get; private set; }
 
     [ObservableProperty]
+    public partial ManageAccountsViewModel? ManageAccounts { get; private set; }
+
+    [ObservableProperty]
     public partial SettingsViewModel? Settings { get; private set; }
 
     [ObservableProperty]
@@ -101,7 +104,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     {
         Login = null;
         var settings = _localData.LoadSettings();
-        Chat = new ChatViewModel(client, OnSessionEnded, OpenSettings, OpenAbout, avatarCache: new AvatarCache(_localData.AvatarCacheDirectory),
+        Chat = new ChatViewModel(client, OnSessionEnded, avatarCache: new AvatarCache(_localData.AvatarCacheDirectory),
             playNotificationSound: NotificationSound.Play, openBrowser: _openBrowser,
             recoveryKeyFile: recoveryKeyFile, logger: _loggerFactory.CreateLogger<ChatViewModel>())
         {
@@ -125,6 +128,17 @@ public sealed partial class MainWindowViewModel : ObservableObject
     }
 
     [RelayCommand]
+    private void OpenManageAccounts()
+    {
+        if (Chat is { } chat)
+            ManageAccounts ??= new ManageAccountsViewModel([chat], () =>
+            {
+                ManageAccounts = null;
+                Chat?.RequestComposerFocus();
+            });
+    }
+
+    [RelayCommand]
     private void OpenSettings()
     {
         var settings = _localData.LoadSettings();
@@ -137,6 +151,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         };
     }
 
+    [RelayCommand]
     private void OpenAbout() => About ??= new AboutViewModel(() =>
     {
         About = null;
@@ -258,6 +273,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     /// <param name="error">Why the session ended, or null when the user signed out.</param>
     private void OnSessionEnded(string? error)
     {
+        ManageAccounts = null;
         Chat = null;
         Login = CreateLogin();
         if (error != null)

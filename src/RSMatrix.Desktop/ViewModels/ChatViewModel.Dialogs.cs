@@ -61,26 +61,18 @@ public sealed partial class ChatViewModel
 
     /// <summary>Opens Account settings on the Profile page.</summary>
     [RelayCommand]
-    private void OpenAccountSettings() => OpenAccountSettings(initialPageIndex: 0);
+    private void OpenAccountSettings() => OpenAccountSettings(AccountSettingsPage.Profile);
 
     /// <summary>Opens Account settings directly on the Devices page.</summary>
     [RelayCommand]
-    private void OpenDevicesSettings() => OpenAccountSettings(initialPageIndex: 3);
+    private void OpenDevicesSettings() => OpenAccountSettings(AccountSettingsPage.Devices);
 
-    private void OpenAccountSettings(int initialPageIndex)
+    private void OpenAccountSettings(AccountSettingsPage initialPage)
     {
         var settings = OpenDialog(() => AccountSettings, value => AccountSettings = value,
-            close => new AccountSettingsViewModel(this, close, initialPageIndex));
+            close => new AccountSettingsViewModel(this, close, initialPage));
         _ = settings.Devices.LoadAsync();
     }
-
-    /// <summary>The open Server info dialog, if any.</summary>
-    [ObservableProperty]
-    public partial ServerInfoViewModel? ServerInfo { get; private set; }
-
-    [RelayCommand]
-    private void OpenServerInfo()
-        => OpenDialog(() => ServerInfo, value => ServerInfo = value, close => new ServerInfoViewModel(this, close));
 
     /// <summary>The open message source dialog, if any.</summary>
     [ObservableProperty]

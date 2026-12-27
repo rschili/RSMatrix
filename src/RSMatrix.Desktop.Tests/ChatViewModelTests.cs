@@ -552,7 +552,7 @@ public class ChatViewModelTests
         chat.OpenDevicesSettingsCommand.Execute(null);
         chat.ApplyEncryption(Models.EncryptionState.Operational, Models.KeyBackupState.Mismatched);
         await Assert.That(chat.HasKeyBackupWarning).IsTrue();
-        await Assert.That(chat.AccountSettings!.SelectedPageIndex).IsEqualTo(3);
+        await Assert.That(chat.AccountSettings!.SelectedPageIndex).IsEqualTo((int)AccountSettingsPage.Devices);
         await Assert.That(chat.AccountSettings.Devices.IsKeyBackupMismatched).IsTrue();
 
         chat.ApplyEncryption(Models.EncryptionState.Operational, Models.KeyBackupState.Active);

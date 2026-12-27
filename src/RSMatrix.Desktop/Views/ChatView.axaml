@@ -36,6 +36,7 @@
             <StackPanel MaxWidth="320" Spacing="2">
               <TextBlock FontWeight="SemiBold" Text="{Binding CurrentUser.DisplayName}" TextWrapping="Wrap" />
               <TextBlock Text="{Binding CurrentUser.UserId}" TextWrapping="Wrap" />
+              <TextBlock Text="{Binding ConnectionText}" TextWrapping="Wrap" IsVisible="{Binding !IsOnline}" />
               <TextBlock Text="{Binding PendingInviteCount, StringFormat='Pending invitations: {0}'}" IsVisible="{Binding HasPendingInvites}" />
             </StackPanel>
           </ToolTip.Tip>
@@ -48,10 +49,25 @@
             <controls:AvatarView Width="18" Height="18" DisplayName="{Binding CurrentUser.DisplayName}"
                                  ColorSeed="{Binding CurrentUser.UserId}" AvatarUrl="{Binding CurrentUser.AvatarUrl}" />
             <Ellipse Classes="unreadDot" IsVisible="{Binding HasPendingInvites}" />
+            <Ellipse Classes="presenceDot small" Fill="{DynamicResource WarningBrush}" IsVisible="{Binding !IsOnline}" />
           </Panel>
           <TextBlock Grid.Column="1" FontSize="{DynamicResource FontSizeSmall}" FontWeight="SemiBold"
                      VerticalAlignment="Center" Text="{Binding CurrentUser.DisplayName}" TextTrimming="CharacterEllipsis" MaxLines="1" />
         </Grid>
+        <Border DockPanel.Dock="Bottom" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,1,0,0"
+                Margin="12,0" Padding="0,10" DataContext="{Binding $parent[views:MainWindow].DataContext}">
+          <Button Classes="icon" Width="40" Height="40" ToolTip.Tip="App menu" x:DataType="vm:MainWindowViewModel">
+            <Path Classes="icon" Width="18" Height="18" Data="{StaticResource MenuIcon}" />
+            <Button.Flyout>
+              <MenuFlyout Placement="TopEdgeAlignedLeft">
+                <MenuItem Header="Manage accounts…" Command="{Binding OpenManageAccountsCommand}" />
+                <MenuItem Header="App settings…" Command="{Binding OpenSettingsCommand}" />
+                <Separator />
+                <MenuItem Header="About RSMatrix…" Command="{Binding OpenAboutCommand}" />
+              </MenuFlyout>
+            </Button.Flyout>
+          </Button>
+        </Border>
         <ListBox Classes="spaceBar" ItemsSource="{Binding RoomGroups}" SelectedItem="{Binding SelectedRoomGroup}">
           <ListBox.ItemTemplate>
             <DataTemplate DataType="vm:RoomGroupViewModel">
@@ -169,16 +185,18 @@
                 </Button.Flyout>
               </Button>
             </StackPanel>
-            <Button Grid.Column="2" Classes="icon" ToolTip.Tip="Menu">
+            <Button Grid.Column="2" Classes="icon" ToolTip.Tip="Account menu">
               <Path Classes="icon" Data="{StaticResource MoreIcon}" />
               <Button.Flyout>
                 <MenuFlyout Placement="TopEdgeAlignedRight">
+                  <MenuItem IsEnabled="False">
+                    <MenuItem.Header>
+                      <TextBlock Classes="caption secondary" FontWeight="SemiBold" Text="{Binding CurrentUser.UserId}" TextWrapping="Wrap" MaxWidth="320" />
+                    </MenuItem.Header>
+                  </MenuItem>
+                  <Separator />
                   <MenuItem Header="Manage rooms…" Command="{Binding OpenManageRoomsCommand}" />
                   <MenuItem Header="Account settings…" Command="{Binding OpenAccountSettingsCommand}" />
-                  <MenuItem Header="App settings…" Command="{Binding OpenSettingsCommand}" />
-                  <MenuItem Header="Server info…" Command="{Binding OpenServerInfoCommand}" />
-                  <MenuItem Header="About RSMatrix…" Command="{Binding OpenAboutCommand}" />
-                  <MenuItem Header="Sign out…" Command="{Binding AskToSignOutCommand}" />
                 </MenuFlyout>
               </Button.Flyout>
             </Button>
@@ -834,7 +852,6 @@
       <ContentControl Content="{Binding RoomPreview}" />
       <ContentControl Content="{Binding LeaveSpace}" />
       <ContentControl Content="{Binding AccountSettings}" />
-      <ContentControl Content="{Binding ServerInfo}" />
       <ContentControl Content="{Binding MessageSource}" />
       <ContentControl Content="{Binding DeviceVerificationRequest}" />
       <ContentControl Content="{Binding UserColorDialog}" />

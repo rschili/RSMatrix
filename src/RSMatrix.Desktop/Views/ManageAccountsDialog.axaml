@@ -1,0 +1,55 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:RSMatrix.Desktop.ViewModels"
+             xmlns:controls="using:RSMatrix.Desktop.Controls"
+             xmlns:views="using:RSMatrix.Desktop.Views"
+             x:Class="RSMatrix.Desktop.Views.ManageAccountsDialog"
+             x:DataType="vm:ManageAccountsViewModel" Focusable="True">
+  <Panel Classes="dialogBackdrop">
+    <Border Classes="dialog" Width="640">
+      <DockPanel>
+        <TextBlock DockPanel.Dock="Top" Classes="title" Text="Manage accounts" Margin="20,18" />
+        <Border DockPanel.Dock="Bottom" Classes="dialogButtons">
+          <Button Classes="wide" HorizontalAlignment="Right" Content="Close" Command="{Binding CloseCommand}" ToolTip.Tip="Esc" />
+        </Border>
+        <ScrollViewer MaxHeight="480">
+          <ItemsControl ItemsSource="{Binding Accounts}" Margin="20,0">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate DataType="vm:ChatViewModel">
+                <Border BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,1,0,0" Padding="0,12"
+                        controls:MediaImageView.Loader="{Binding Media}">
+                  <Grid ColumnDefinitions="36,*,Auto,Auto" ColumnSpacing="12">
+                    <controls:AvatarView Width="36" Height="36" DisplayName="{Binding CurrentUser.DisplayName}"
+                                         ColorSeed="{Binding CurrentUser.UserId}" AvatarUrl="{Binding CurrentUser.AvatarUrl}" />
+                    <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                      <TextBlock FontWeight="SemiBold" Text="{Binding CurrentUser.DisplayName}" TextTrimming="CharacterEllipsis" />
+                      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="2" HorizontalAlignment="Left">
+                        <SelectableTextBlock Classes="caption secondary" Text="{Binding CurrentUser.UserId}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                        <controls:CopyButton Grid.Column="1" Text="{Binding CurrentUser.UserId}" ToolTip.Tip="Copy Matrix ID" />
+                      </Grid>
+                    </StackPanel>
+                    <Grid Grid.Column="2" ColumnDefinitions="8,*" ColumnSpacing="6" VerticalAlignment="Center" Width="180">
+                      <Ellipse Classes="status" Classes.online="{Binding IsOnline}" Width="8" Height="8" />
+                      <TextBlock Grid.Column="1" Classes="secondary" Text="{Binding ConnectionText}" TextWrapping="Wrap" />
+                    </Grid>
+                    <Button Grid.Column="3" Classes="icon" VerticalAlignment="Center" ToolTip.Tip="Account menu">
+                      <Path Classes="icon" Data="{StaticResource MoreIcon}" />
+                      <Button.Flyout>
+                        <MenuFlyout Placement="BottomEdgeAlignedRight">
+                          <MenuItem Header="Account settings…" CommandParameter="{Binding}"
+                                    Command="{Binding $parent[views:ManageAccountsDialog].((vm:ManageAccountsViewModel)DataContext).OpenAccountSettingsCommand}" />
+                          <MenuItem Header="Sign out…" CommandParameter="{Binding}"
+                                    Command="{Binding $parent[views:ManageAccountsDialog].((vm:ManageAccountsViewModel)DataContext).SignOutCommand}" />
+                        </MenuFlyout>
+                      </Button.Flyout>
+                    </Button>
+                  </Grid>
+                </Border>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </ScrollViewer>
+      </DockPanel>
+    </Border>
+  </Panel>
+</UserControl>

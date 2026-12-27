@@ -1,3 +1,4 @@
+using RSMatrix.Desktop.Chat;
 using RSMatrix.Desktop.ViewModels;
 using RSMatrix.Models;
 
@@ -67,6 +68,32 @@ public class AccountAndServerTests
     }
 
     [Test]
+    public async Task AccountsOnTheSameServer_KeepTheirConnectionStatusAndSignOutTarget()
+    {
+        using var aliceSession = new DesktopTestContext { UserId = "@alice:example.org" };
+        using var bobSession = new DesktopTestContext { UserId = "@bob:example.org" };
+        await using var alice = new ChatViewModel(aliceSession.Client, _ => { });
+        await using var bob = new ChatViewModel(bobSession.Client, _ => { });
+        alice.SetConnection(ConnectionState.Online);
+        bob.SetConnection(ConnectionState.Online);
+        bob.Presence.IsInvisibleMode = true;
+        var dialog = new ManageAccountsViewModel([alice, bob], () => { });
+
+        alice.Apply(new ConnectionChanged(false, new HttpRequestException("Offline")));
+        await Assert.That(dialog.Accounts[0].ConnectionText).IsEqualTo("Reconnecting…");
+        await Assert.That(dialog.Accounts[1].ConnectionText).IsEqualTo("Connected");
+
+        dialog.SignOutCommand.Execute(dialog.Accounts[1]);
+        await Assert.That(alice.Question).IsNull();
+        await Assert.That(bob.Question?.Title).IsEqualTo("Sign out @bob:example.org?");
+        await bob.AnswerCommand.ExecuteAsync(bob.Question!.Choices.Single(c => c.IsAccent));
+        await Assert.That(bobSession.Context.Requests.Any(r => r.Path.EndsWith("/logout"))).IsTrue();
+        await Assert.That(alice.Lifetime.IsCancellationRequested).IsFalse();
+        alice.Apply(new ConnectionChanged(true, null));
+        await Assert.That(alice.IsOnline).IsTrue();
+    }
+
+    [Test]
     public async Task ServerInfo_LoadsSupportContactsAndPage()
     {
         using var session = new DesktopTestContext();
@@ -81,7 +108,11 @@ public class AccountAndServerTests
             },
         });
         await using var chat = new ChatViewModel(session.Client, _ => { });
-        var info = new ServerInfoViewModel(chat, () => { });
+        chat.OpenAccountSettingsCommand.Execute(null);
+        var settings = chat.AccountSettings!;
+        await Assert.That(settings.ServerInfo).IsNull();
+        settings.SelectedPageIndex = (int)AccountSettingsPage.ServerInfo;
+        var info = settings.ServerInfo!;
         await Wait.UntilAsync(() => info.HasSupportContacts);
         await Assert.That(info.HasSupport).IsTrue();
         await Assert.That(info.SupportPageText).IsEqualTo("https://example.org/help");

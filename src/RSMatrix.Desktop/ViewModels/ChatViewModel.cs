@@ -18,8 +18,6 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     private const int ThreadsShownPerRoom = 3;
     private static readonly TimeSpan VerificationCancelTimeout = TimeSpan.FromSeconds(1);
     private readonly Action<string?> _onSessionEnded;
-    private readonly Action? _onSettingsRequested;
-    private readonly Action? _onAboutRequested;
     private readonly Func<DateTimeOffset> _getNow;
     private readonly Action _playNotificationSound;
     private readonly Action<Uri>? _openBrowser;
@@ -41,9 +39,9 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     private HashSet<string> _roomIdsInSpaces = new(StringComparer.Ordinal);
 
     /// <param name="onSessionEnded">Called with an error message, or null when the user signed out.</param>
-    public ChatViewModel(MatrixClient client, Action<string?> onSessionEnded, Action? onSettingsRequested = null,
-        Action? onAboutRequested = null, Func<DateTimeOffset>? getNow = null, AvatarCache? avatarCache = null,
-        Action? playNotificationSound = null, Action<Uri>? openBrowser = null, string? recoveryKeyFile = null, ILogger? logger = null)
+    public ChatViewModel(MatrixClient client, Action<string?> onSessionEnded, Func<DateTimeOffset>? getNow = null,
+        AvatarCache? avatarCache = null, Action? playNotificationSound = null, Action<Uri>? openBrowser = null,
+        string? recoveryKeyFile = null, ILogger? logger = null)
     {
         _playNotificationSound = playNotificationSound ?? (() => { });
         _openBrowser = openBrowser;
@@ -54,8 +52,6 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         _logger = logger;
         ServerName = Client.CurrentUser.UserId.Domain.ToString();
         _onSessionEnded = onSessionEnded;
-        _onSettingsRequested = onSettingsRequested;
-        _onAboutRequested = onAboutRequested;
         _getNow = getNow ?? (() => DateTimeOffset.Now);
         _lifetimeToken = _lifetime.Token;
         Media = new MediaLoader(Client, avatarCache);
@@ -267,8 +263,9 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     public string ConnectionText => ConnectionState switch
     {
         ConnectionState.Connecting => "Connecting…",
-        ConnectionState.Online => "Online",
+        ConnectionState.Online => "Connected",
         ConnectionState.Reconnecting => "Reconnecting…",
+        ConnectionState.Locked => "Account locked",
         _ => ConnectionDetail == null ? "Disconnected" : $"Disconnected: {ConnectionDetail}",
     };
 
@@ -1120,7 +1117,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         var text = "Signing out removes this device from your account.";
         if (!Client.ManagesAccountInBrowser)
             text += " You'll need your password to sign in again.";
-        var question = new QuestionViewModel("Sign out?", text,
+        var question = new QuestionViewModel($"Sign out {CurrentUser.UserId}?", text,
             [QuestionChoice.Cancel(), new("Sign out", SignOutFromMenuAsync, IsAccent: true)]);
         Ask(question);
         _ = WarnIfLastVerifiedDeviceAsync(question);
@@ -1737,12 +1734,6 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             // The card keeps showing what the message told about the sender.
         }
     }
-
-    [RelayCommand]
-    private void OpenSettings() => _onSettingsRequested?.Invoke();
-
-    [RelayCommand]
-    private void OpenAbout() => _onAboutRequested?.Invoke();
 
     [RelayCommand]
     private async Task ReturnToLoginAsync()

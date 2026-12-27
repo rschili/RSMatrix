@@ -21,8 +21,9 @@ If both accounts join the same room, show it independently under each. The selec
 
 ### Account and room management
 
-- Put **Manage accounts…** at the bottom of the left bar. List accounts with avatar, full ID and connection or setup status. Let the user switch accounts, add one or return to a sign-in that needs attention.
-- Move **Manage rooms…** into the active account menu. Room discovery, invitations and join requests belong to that account. Show pending invites on its avatar even when a different account is selected.
+- The app menu at the bottom of the left bar contains **Manage accounts…**, **App settings…** and **About RSMatrix…**. The menu next to the active profile shows the full Matrix ID, **Manage rooms…** and **Account settings…**. Room discovery, invitations and join requests belong to that account. Show pending invites on its avatar even when a different account is selected.
+- **Manage accounts** lists each account with avatar, full ID and connection or setup status. Let the user switch accounts, add one or return to a sign-in that needs attention. Each row’s menu offers **Account settings…** and **Sign out…**. Allow actions on an inactive account without switching the visible conversation. Its questions and dialogs need to be visible even though its chat is hidden.
+- Keep the account name and full ID visible on every **Account settings** page. Include **Server info** there. Two accounts on one homeserver still have separate connections, devices and settings.
 - **Add account…** reuses sign-in, browser authorization, **Create an account** and password recovery. Keep existing chats connected. Cancel returns to the previous selection. Use the existing screen when no account is connected and an in-window dialog over a chat.
 - Signing out affects only the chosen account. Name it in the confirmation and keep the existing checks for the last verified device. Switch to another account if available. Return to sign-in after the last account leaves.
 
@@ -34,47 +35,69 @@ Only begin a new setup when the user is on that account. Keep an already generat
 
 ### Background activity
 
-- Sync each account independently. Show which account is connecting, offline, locked or needs to sign in again. A slow server must not block the rest of the window or take focus when it finally connects.
+- Keep one entry per saved account even before a chat exists. Resume independently. If the previously selected server is unreachable, let the user work in an available account without waiting. A late connection must not steal focus. Keep the failed account visible with its own status and retry action.
+- During a sync interruption keep the chat, selection and drafts intact while that account reconnects. Distinguish a temporary outage from a locked account or a session that requires a new sign-in. Report connection status independently of presence: an invisible user can still be connected.
 - Only a visible conversation in the active window can mark newly arrived messages read. This includes threads. Switching away can finish marking what was already seen. Opening a room under one identity must leave the other’s unread state alone.
 - Use the existing sound and window title indicator across accounts. An unread message on a hidden account still matters while the window is focused. Switching to a different account must not clear its indicator. Keep explicit actions such as **Mark as read** scoped to the selected group’s owner.
 
-## Implementation outline
+## Where to resume
 
-Keep one `MatrixClient` and one long-lived `ChatViewModel` per connected account. The chat already owns sync processing, conversations, media, search, settings for that Matrix account and encryption screens. `MainWindowViewModel` should own the ordered account list, current selection, connection attempts and app-wide dialogs. Show just the selected chat in `MainWindow`. No new SDK account manager is expected.
+The single-account UI is in place. **Start with step 1 below.** The next milestone is to restart an existing installation with the same device, room and presence, using the new account list. Keep one account running until the window can safely start a background chat.
 
-| Area | Starting point and what to watch |
-| --- | --- |
-| Navigation | The space bar lives inside `ChatView.axaml`. Move it to the window so every group can select its own chat. Each `RoomGroupViewModel` already routes context commands to its own `Chat`. Keep avatar loading tied to that chat’s `Media` when moving the bar. |
-| Persistence | `SessionStore` already separates and locks sessions and encryption by full Matrix ID. Desktop needs an ordered list of IDs to resume. Read existing `settings.json` using `LastUserId` as the first candidate if it has a stored session. Preserve sign-in hints when it doesn’t. Don’t import every old store or change SDK files. |
-| Connection | `LoginViewModel` writes global login defaults on several success paths. Move selection and persistence decisions to the window so the last resume to finish cannot win. Detect duplicates by confirmed Matrix ID, including after OAuth. Verify the original device survives a duplicate sign-in attempt. |
-| Focus | `ChatViewModel.CanSeeChat` currently checks window focus and the security screen. Give one place responsibility for telling each chat whether it’s visible. Review `ChatView` attachment, focus callbacks, thread selection, delayed reads and `TimelineView` scroll state when changing the displayed chat. |
-| Encryption | `ChatViewModel.ShowSecurityScreen` can start setup from the constructor. Separate creating an account’s chat from starting setup. Keep `DeviceSecurityViewModel` with its owner. |
-| Cleanup | Identify the owner of session-ended callbacks, file pickers, uploads and delayed browser returns. Cancel pending sign-ins and dispose all chats concurrently within the window’s existing close timeout. Ignore late results for accounts that have gone away. |
-| Diagnostics | Use short per-run account labels in the Desktop log from connection through shutdown. Correlate retries and errors without writing Matrix IDs or tokens. |
+- [x] Account headers, **Chats**, equally sized space buttons and nested branches. **Chats** mixes DMs and rooms outside spaces by activity, favourites first. Its read action covers that list, including threads. The header shows pending invitations separately from connection problems. **Manage rooms…** starts on **Invites** when any are pending.
+- [x] App and account menus, Server info in Account settings, and sign-out from Manage accounts with the full ID in the confirmation. The dialog shows connection status independently of presence.
+- [ ] Finish the visual check on local Synapse: room discovery, invites, DM creation and mark-all-read. `make matrix-up` recreates both local servers and now seeds the sample rooms. If they’re already seeded, just run `make desktop DESKTOP_USER=sam`. That shortcut clears Sam’s local data on every run, so use a persistent test directory for restart checks.
 
-Proposed settings split: keep appearance, layout, notification sound, filters, idle timeout and opening at the first unread message app-wide. Remember the last room, sign-in hints and presence mode per account. Preserve existing single-account preferences and remember the last selected account across restarts.
+**Desktop still runs one account.** `MainWindowViewModel.OpenManageAccounts` supplies `[chat]`. `ManageAccountsViewModel` accepts a list of running chats and forwards actions to a chat after closing the dialog. `AccountAndServerTests` exercises two simulated clients on one server, including reconnecting, invisible presence and signing out the intended identity. We’ve also rendered the two-row dialog in headless Avalonia. Neither check exercises two sessions owned by the window. In particular, forwarding to an inactive chat would open its question or settings in a hidden view.
 
-## Work and estimate
+## Remaining work and estimates
 
-Roughly **9–16 developer-days** including focused tests and local verification. The biggest uncertainty is how much view state survives switching, especially focus, scrolling and read receipts. Review the estimate after the first two-account run.
+Roughly **8–15 developer-days** including tests and local verification. Each step has a stopping point. Revisit the estimate after the first two-account run, especially focus, scrolling and receipts.
 
-- [x] Implement the account header, **Chats** and subspace branches for one account. **Chats** mixes DMs and rooms outside spaces by activity, with favourites first. Its read action covers that list, including threads. The header shows a dot for invitations and their count in the tooltip. **Manage rooms…** opens from the account menu or the header and Chats context menus and starts on **Invites** when any are pending.
-- [ ] Check the layout with a busy account on local Synapse. Try room discovery, invites, DM creation and mark-all-read before moving on.
-- [ ] **2–3 days:** Introduce account ownership, migrate settings, resume and close accounts independently, label logs and start Alice and Bob together locally.
-- [ ] **2–4 days:** Switch accounts and spaces. Cover read state, scroll position, drafts, focus, background alerts and delayed actions.
-- [ ] **3–5 days:** Finish account management, registration, cancellation, security screens, sign-out and independent error recovery.
-- [ ] **1–2 days:** Run through the local scenarios below and fix regressions.
+### 1. Persist account preferences with one active account (½–1 day)
+
+- [ ] Start in `Storage/LocalData.cs` (`AppSettings`), `Storage/PresenceSettings.cs` and `MainWindowViewModel`. Store an ordered list of accounts keyed by confirmed full Matrix ID and remember which was selected. Keep the last room, explicit homeserver hint and presence mode per account. Appearance, layout, notification sound, filters, idle timeout, opening at the first unread message and logging stay app-wide. Keep user colors shared for now.
+- [ ] When the list is absent, consider only `LastUserId`. Use `MatrixClient.GetStoredSession` as `LoginViewModel.HasStoredSession` does. If present, carry over `LastRoomId`, `LastHomeserver` and `Presence.Mode`. Otherwise preserve sign-in hints without creating a connected account. Distinguish a missing list from an explicitly empty list after sign-out. Report unreadable stores without discarding them. Leave SDK session and encryption files alone; `SessionStore` already separates and locks them by ID.
+- [ ] Move successful login persistence from `LoginViewModel` to the window. Search for all three `_onConnected` calls and `SaveSettings` sites (including OAuth and registration). Use `client.CurrentUser.UserId.Full`, preserve the explicit URL on resume, and keep command-line sign-in working. Update `LoginTests` assertions at the new ownership boundary.
+- [ ] Check `SettingsTests` and `LoginTests`: old settings with and without a session, explicit empty list, two entries round-tripping independently, and a global settings save preserving both. Stop when normal single-account login, resume and sign-out work on the new format.
+
+### 2. Give the window account ownership (½–1 day)
+
+- [ ] Create one window-owned entry per saved ID before attempting a connection. Keep the attempt, status/error and optional chat with that entry. Each connected account owns one `MatrixClient` and one long-lived `ChatViewModel`. Keep the selected entry separate from the order in which connections finish. No SDK account manager is expected.
+- [ ] Move subscriptions and cleanup from `OnChatChanged` to account lifetime. Route last-room and presence writes by owner. Apply global changes to every chat. Tie session-ended callbacks to the account and attempt so old results cannot remove a replacement. `SetConnection(Locked)` currently returns to login; it must affect only its own entry. Test removal and late completion before enabling concurrent startup.
+
+### 3. First two-account startup (1–2 days)
+
+- [ ] Before running a hidden chat, gate reads and setup on selection. `ChatViewModel` defaults to an active window, calls `ShowSecurityScreen` in its constructor and clears a selected thread’s unread state even before checking `CanSeeChat`. Creating a background chat must neither mark messages read nor generate a recovery key.
+- [ ] Resume independently, including when the last selected account is unavailable. Let Manage accounts list entries without a chat. Keep the other account usable; late success cannot change a user’s selection. Cancel attempts and dispose all chats concurrently within `MainWindow`’s three-second close timeout. Label logs with short per-run account labels, never IDs or tokens.
+- [ ] Add a local Alice-and-Bob command alongside the existing shortcuts with separate recovery key files outside disposable data. Verify both stores reopen after shutdown. Test a delayed or failed resume and shutdown during reconnect.
+
+### 4. Switch accounts and spaces (2–4 days)
+
+- [ ] Move the left bar and app menu from `ChatView.axaml` to the window. Keep a single scrollable bar with separators. Each `RoomGroupViewModel` already routes commands to its own `Chat`; keep its avatar loader tied to that chat’s `Media`. Show only the selected chat.
+- [ ] Centralize visibility across `MainWindow`, `ChatView` attachment and activation, security screens and selection changes. Check `TimelineView` scroll position, composer focus, drafts, delayed reads, threads, typing, file pickers and uploads. Aggregate sound and title indicators without clearing a hidden chat’s alerts on activation. Test two identities in the same room with `DesktopTestContext.UserId`.
+
+### 5. Add accounts and recover failed connections (1–2 days)
+
+- [ ] Reuse sign-in, registration, password recovery and browser authorization over chat. Handle duplicates by confirmed ID, cancellation and late browser returns. Verify the original device survives a duplicate attempt. Offer retry for outages and sign-in for expired sessions. Keep all entries reachable if none has connected yet.
+
+### 6. Security screens, inactive dialogs and sign-out (2–3 days)
+
+- [ ] Complete the labelled setup, recovery and verification flows described above. Keep `DeviceSecurityViewModel` with its owner. Test two pending setups and switching away from an unacknowledged recovery key.
+- [ ] Make settings and sign-out confirmations visible for the chosen account without changing the active sender. Preserve the last-verified-device warning. Test sign-out of an inactive account, the active account and the last account.
+
+### 7. Local verification and fixes (1–2 days)
+
+- [ ] Run the scenarios below. Use `make test-desktop` for automated Desktop coverage. Keep public registration on hold until the local flows work.
 
 ## Checks before trying a public server
 
 1. **Existing installation.** Resume from single-account settings without a new login or device. Add a second account, restart, then sign out of just one. Confirm the other device and encryption still work.
 2. **Alice and Bob.** Offer one development command alongside the existing single-user shortcuts. Use separate recovery key files outside the disposable data directory. On a fresh server check both labelled setups. Send a DM as Alice, switch to Bob, read and reply. Repeat in a shared encrypted room and a thread. Check unread counts, typing, read receipts and drafts from both sides.
 3. **Registration.** Start with a local session. Add an account on the local OAuth Synapse with MAS. Cancel once in the browser, then complete registration and encryption setup. Restart and verify both accounts resume. Repeat with legacy password registration. The SDK’s OAuth registration test currently follows the redirect to the registration form; it doesn’t finish this Desktop journey.
-4. **Failure and timing.** Let a background resume finish late, interrupt one server, add a duplicate identity and switch during an upload. Check that the visible account stays usable and no action changes sender. Quit during reconnect and check that both stores can reopen.
-
-For automated coverage, let `DesktopTestContext` take a user ID. Exercise two clients sharing a room in the existing read-state and notification tests. Cover late connection results, independent recovery prompts and sign-out at the window level. Use local Synapse for protocol checks.
+4. **Failure and timing.** Start with the last selected account’s server down and another available. Send and read on the available account. Bring the other server back and verify that neither the chat nor the composer changes. Repeat the outage during live sync. Check that two users on the same server can have different session states. Add a duplicate identity and switch during an upload. Quit during reconnect and check that both stores can reopen.
 
 ## Design questions to settle as we go
 
 - Does activity in one account keep the other online? How should app-wide idle detection interact with a manually invisible account?
-- Should user colors and message filters be shared? Check what users would expect when the same person appears on both accounts.
+- Should user colors stay shared when the same person appears on both accounts? Message filters follow App settings and are global.

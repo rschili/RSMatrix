@@ -61,7 +61,7 @@ Reuse the existing controls and styles:
 - **IDs and addresses get a `CopyButton`** right after the text (`Controls/CopyButton`, small copy icon that turns into a check mark for a moment).
 - **Notes use `NoteView`** (`Controls/NoteView`): a tinted box with an icon, grey with an info icon, or amber with a warning icon (`IsWarning`) for consequences the user should notice before acting. Errors stay plain red text; descriptions of a page stay plain secondary text.
 - **Colors and icons come from resources**: brushes in `Styles/Colors.axaml` (with light and dark values), line icons in `Styles/Icons.axaml` drawn with `Path.icon`. No hard-coded colors in views, except white text on an accent fill.
-- Dialogs about one thing (Server info) may have a header with an icon in a tinted circle; settings dialogs with a page list and short questions don't.
+- Dialogs about one thing (About RSMatrix) may have a header with an icon in a tinted circle; settings dialogs with a page list and short questions don't.
 - When you design new UI look for existing similar design patterns - we don't want patchwork.
 
 ## Matrix specification and interoperability

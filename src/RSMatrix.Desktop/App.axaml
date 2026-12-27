@@ -38,8 +38,8 @@
     <DataTemplate DataType="vm:AboutViewModel">
       <views:AboutDialog />
     </DataTemplate>
-    <DataTemplate DataType="vm:ServerInfoViewModel">
-      <views:ServerInfoDialog />
+    <DataTemplate DataType="vm:ManageAccountsViewModel">
+      <views:ManageAccountsDialog />
     </DataTemplate>
     <DataTemplate DataType="vm:MessageSourceViewModel">
       <views:MessageSourceDialog />
