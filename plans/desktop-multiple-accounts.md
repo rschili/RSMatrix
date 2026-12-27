@@ -1,6 +1,6 @@
 ---
 description: Keep several Matrix accounts connected in one Desktop window and group their chats and spaces by account.
-status: proposed
+status: in progress
 ---
 
 # Multiple accounts in Desktop
@@ -9,11 +9,13 @@ I want to keep personal and project conversations open in one window, notice act
 
 ## Using two accounts
 
-Group the left bar by account. Start each group with the account avatar, followed by its spaces. Separate groups visually. Show the full Matrix ID in the avatar tooltip so similar names and pictures are distinguishable. Keep the account profile and menu below the room list, where they identify the active sender.
+Group the left bar by account, with a separator between groups. Each header shows a small avatar and the display name, trimmed to one line. Hovering shows the full name and Matrix ID so similar names and pictures are distinguishable. Keep the account profile and menu below the room list, where they identify the active sender.
 
-Selecting an avatar opens that account’s DMs and rooms outside spaces. Selecting any space goes straight to the space and its account. Use the same layout with one account. Preserve space hierarchies, favourites, unread indicators, room context menus and the ability to start a DM. Keep all groups reachable when the bar scrolls.
+Under each header, show **Chats** and the account’s root spaces as equally sized buttons. Spaces are often the main destination. Selecting **Chats** opens that account’s DMs and rooms outside spaces. Keeping this list per account gives starting a DM, room discovery and joining a room a clear owner. Selecting a space goes straight to the space and its account. Use the same layout with one account. Keep all groups reachable when the bar scrolls.
 
-For example, Alice is reading a project room when a friend messages her personal account. She clicks her personal avatar, opens the DM and starts a reply. She can jump straight to a project space and back without losing her draft or place in the DM. Completing a send, upload or sync for the other account never switches her back.
+Inside a space, use branch lines below collapsible subspace headings. A room can appear under several parents. Keep its conversation and unread state shared within the account, but apply **Remove from space…** to the parent of the clicked row.
+
+For example, Alice is reading a project room when a friend messages her personal account. She selects **Chats** under her personal account, opens the DM and starts a reply. She can jump straight to a project space and back without losing her draft or place in the DM. Completing a send, upload or sync for the other account never switches her back.
 
 If both accounts join the same room, show it independently under each. The selected account determines permissions, read position, drafts, encryption history and who sends. A merged timeline with a “send as” menu would make it hard to tell which account is reading and acting. Keep the composer tied to the conversation where the user started writing.
 
@@ -42,7 +44,7 @@ Keep one `MatrixClient` and one long-lived `ChatViewModel` per connected account
 
 | Area | Starting point and what to watch |
 | --- | --- |
-| Navigation | The space bar lives inside `ChatView.axaml`. Move it to the window so every group can select its own chat. Route context commands to the group’s owner. Check `RoomsOf`, `GroupOf`, `RefreshSidebar` and remembered selections when combining DMs and loose rooms. Manage rooms still needs the separate list of rooms outside spaces. |
+| Navigation | The space bar lives inside `ChatView.axaml`. Move it to the window so every group can select its own chat. Each `RoomGroupViewModel` already routes context commands to its own `Chat`. Keep avatar loading tied to that chat’s `Media` when moving the bar. |
 | Persistence | `SessionStore` already separates and locks sessions and encryption by full Matrix ID. Desktop needs an ordered list of IDs to resume. Read existing `settings.json` using `LastUserId` as the first candidate if it has a stored session. Preserve sign-in hints when it doesn’t. Don’t import every old store or change SDK files. |
 | Connection | `LoginViewModel` writes global login defaults on several success paths. Move selection and persistence decisions to the window so the last resume to finish cannot win. Detect duplicates by confirmed Matrix ID, including after OAuth. Verify the original device survives a duplicate sign-in attempt. |
 | Focus | `ChatViewModel.CanSeeChat` currently checks window focus and the security screen. Give one place responsibility for telling each chat whether it’s visible. Review `ChatView` attachment, focus callbacks, thread selection, delayed reads and `TimelineView` scroll state when changing the displayed chat. |
@@ -56,7 +58,8 @@ Proposed settings split: keep appearance, layout, notification sound, filters, i
 
 Roughly **9–16 developer-days** including focused tests and local verification. The biggest uncertainty is how much view state survives switching, especially focus, scrolling and read receipts. Review the estimate after the first two-account run.
 
-- [ ] **1–2 days:** Try the avatar and combined room list with one account. Check room discovery, invites, DM creation and mark-all-read before moving on.
+- [x] Implement the account header, **Chats** and subspace branches for one account. **Chats** mixes DMs and rooms outside spaces by activity, with favourites first. Its read action covers that list, including threads. The header shows a dot for invitations and their count in the tooltip. **Manage rooms…** opens from the account menu or the header and Chats context menus and starts on **Invites** when any are pending.
+- [ ] Check the layout with a busy account on local Synapse. Try room discovery, invites, DM creation and mark-all-read before moving on.
 - [ ] **2–3 days:** Introduce account ownership, migrate settings, resume and close accounts independently, label logs and start Alice and Bob together locally.
 - [ ] **2–4 days:** Switch accounts and spaces. Cover read state, scroll position, drafts, focus, background alerts and delayed actions.
 - [ ] **3–5 days:** Finish account management, registration, cancellation, security screens, sign-out and independent error recovery.
@@ -73,6 +76,5 @@ For automated coverage, let `DesktopTestContext` take a user ID. Exercise two cl
 
 ## Design questions to settle as we go
 
-- On the avatar page, mix DMs and loose rooms by activity or give each a section? Try both with a busy account. Make the scope of **Mark as read** clear.
 - Does activity in one account keep the other online? How should app-wide idle detection interact with a manually invisible account?
 - Should user colors and message filters be shared? Check what users would expect when the same person appears on both accounts.

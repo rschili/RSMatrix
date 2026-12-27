@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fills a fresh local test server with rooms and messages for trying out clients.
 
-Run after `make matrix-up`. Uses the provisioned users alice, bob and carol. Only talks to
+Run by `make matrix-up`. Uses the provisioned users alice, bob and carol. Only talks to
 loopback servers, and does nothing if it seeded the server before. Integration tests may have
 added rooms already; they don't get in the way.
 """

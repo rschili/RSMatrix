@@ -54,6 +54,13 @@ public partial class ChatView : UserControl
         AddHandler(DoubleTappedEvent, OnUserDoubleTapped);
     }
 
+    private void OnSidebarEntryPressed(object? sender, PointerPressedEventArgs e)
+    {
+        // Opening a subspace context menu should leave the conversation selected.
+        if (sender is Grid { DataContext: SidebarEntry { Item: SubspaceHeaderViewModel } })
+            e.Handled = true;
+    }
+
     /// <summary>Double-clicking a member or a sender's name or avatar opens the direct chat with them.</summary>
     private void OnUserDoubleTapped(object? sender, TappedEventArgs e)
     {

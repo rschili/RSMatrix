@@ -378,19 +378,26 @@ public sealed partial class RoomViewModel : ConversationViewModel
     [RelayCommand]
     private void AskToEnableEncryption() => Chat.AskToEnableEncryption(this);
 
-    public bool CanMarkAsRead => HasUnread || _threadsByRootId.Values.Any(thread => thread.HasUnread);
+    public bool CanMarkAsRead => HasUnread || HasUnreadThreads || _threadsByRootId.Values.Any(thread => thread.HasUnread);
 
     internal void RefreshCanMarkAsRead() => OnPropertyChanged(nameof(CanMarkAsRead));
 
-    internal void ClearThreadsUnread()
+    /// <summary>Collects both server-counted threads and live replies that didn't trigger a notification.</summary>
+    internal HashSet<string> ClearThreadsUnread()
     {
-        foreach (var thread in _threadsByRootId.Values)
+        var unread = ThreadUnreadCounts.Keys.ToHashSet(StringComparer.Ordinal);
+        foreach (var (rootId, thread) in _threadsByRootId)
+        {
+            if (thread.HasUnread)
+                unread.Add(rootId);
             thread.ClearUnread();
+        }
         OnPropertyChanged(nameof(CanMarkAsRead));
+        return unread;
     }
 
     [RelayCommand]
-    private Task MarkAsRead() => Chat.MarkRoomAsReadAsync(this);
+    private Task MarkAsRead() => Chat.MarkRoomsAsReadAsync([this]);
 
     [RelayCommand]
     private Task ToggleFavourite() => Chat.SetFavouriteAsync(this, !IsFavourite);

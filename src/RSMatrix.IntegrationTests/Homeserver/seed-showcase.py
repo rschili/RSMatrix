@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fills the local test server with a small, lively team chat, for screenshots and for looking at the desktop app.
 
-Run after `make matrix-up`. Registers its own users (sam, maya, jonas, lena, theo and a build bot), so it doesn't
+Run by `make matrix-up`. Registers its own users (sam, maya, jonas, lena, theo and a build bot), so it doesn't
 mix with the rooms of seed-rooms.py. Sign in as sam to see it. Does nothing if it ran before.
 """
 import hashlib

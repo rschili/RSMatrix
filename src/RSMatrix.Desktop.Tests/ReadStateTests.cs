@@ -247,21 +247,34 @@ public class ReadStateTests
         chat.Join(Builds with { NotificationCount = 1, HasUnread = true });
         chat.Join(muted);
         chat.Join(dm);
+        var loose = new TestRoom("!loose:example.org", "Loose", HasUnread: true);
+        chat.Join(loose);
+        chat.ApplySpaces([chat.Space("!space:example.org", "Space", [Builds.RoomId, muted.RoomId])]);
         chat.SetConnection(ConnectionState.Online);
         chat.SelectedConversation = chat.Rooms.Single(r => r.RoomId == Lounge.RoomId);
 
-        var dmGroup = chat.RoomGroups.Single(g => g.IsDirectMessages);
-        var roomsGroup = chat.RoomGroups.Single(g => g.IsRoomsWithoutSpace);
+        var chats = chat.RoomGroups.Single(g => !g.IsSpace);
+        var space = chat.RoomGroups.Single(g => g.IsSpace);
         var buildsRoom = chat.Rooms.Single(r => r.RoomId == Builds.RoomId);
         var mutedRoom = chat.Rooms.Single(r => r.RoomId == muted.RoomId);
 
-        await Assert.That(dmGroup.HasUnread).IsTrue();
-        await Assert.That(dmGroup.CanMarkAsRead).IsTrue();
-        await Assert.That(roomsGroup.HasUnread).IsTrue();
+        await Assert.That(chats.HasUnread).IsTrue();
+        await Assert.That(chats.CanMarkAsRead).IsTrue();
+        await Assert.That(space.HasUnread).IsTrue();
         await Assert.That(buildsRoom.CanMarkAsRead).IsTrue();
         await Assert.That(mutedRoom.CanMarkAsRead).IsTrue();
 
-        // Marking Builds as read leaves only the muted room unread in Rooms -> dot goes away, CanMarkAsRead stays true.
+        await chat.MarkGroupAsReadCommand.ExecuteAsync(chats);
+        await chat.ApplyPendingUpdatesAsync();
+        await Assert.That(session.Context.Room(dm.RoomId).HasUnread).IsFalse();
+        await Assert.That(session.Context.Room(loose.RoomId).HasUnread).IsFalse();
+        await Assert.That(chats.HasUnread).IsFalse();
+        await Assert.That(chats.CanMarkAsRead).IsFalse();
+        await Assert.That(space.HasUnread).IsTrue();
+        await Assert.That(buildsRoom.Model.HasUnread).IsTrue();
+        await Assert.That(mutedRoom.Model.HasUnread).IsTrue();
+
+        // Marking Builds as read leaves only the muted room unread in the space.
         chat.Receive(Builds, Message(chat, Builds, "$t1", "root"));
         chat.Receive(Builds, Message(chat, Builds, "$t2", "reply", threadRootId: "$t1"));
         await buildsRoom.MarkAsReadCommand.ExecuteAsync(null);
@@ -269,12 +282,34 @@ public class ReadStateTests
         await Assert.That(buildsRoom.ActiveThreads.Single().HasUnread).IsFalse();
 
         chat.UpdateRoom(Builds with { NotificationCount = 0, HasUnread = false });
-        await Assert.That(roomsGroup.HasUnread).IsFalse();
-        await Assert.That(roomsGroup.CanMarkAsRead).IsTrue();
+        await Assert.That(space.HasUnread).IsFalse();
+        await Assert.That(space.CanMarkAsRead).IsTrue();
 
-        // Marking the Direct Messages space as read marks its unread DM room.
-        await chat.MarkGroupAsReadCommand.ExecuteAsync(dmGroup);
-        await Assert.That(session.Context.Room(dm.RoomId).HasUnread).IsFalse();
+        await chat.MarkGroupAsReadCommand.ExecuteAsync(space);
+        await Assert.That(mutedRoom.Model.HasUnread).IsFalse();
+    }
+
+    [Test]
+    public async Task Marking_Chats_Read_Sends_A_Receipt_For_An_Unopened_Thread_In_The_Current_Room()
+    {
+        using var session = new DesktopTestContext();
+        await using var chat = new ChatViewModel(session.Client, _ => { });
+        chat.Join(Lounge with
+        {
+            ThreadUnreadCounts = new Dictionary<string, Models.UnreadCount> { ["$root"] = new(1, 0) },
+        });
+        chat.SetConnection(ConnectionState.Online);
+        var chats = chat.RoomGroups.Single();
+        await Assert.That(chats.HasUnread).IsTrue();
+        await Assert.That(chats.CanMarkAsRead).IsTrue();
+
+        session.RespondOnce("/m.thread", new { chunk = new[] { TextEvent("$reply", "Hi", "$root") } });
+        await chat.MarkGroupAsReadCommand.ExecuteAsync(chats);
+        await chat.ApplyPendingUpdatesAsync();
+
+        await Assert.That(session.Context.Room(Lounge.RoomId).ReadState.GetThreadReceipt("$root")).IsEqualTo("$reply");
+        await Assert.That(chats.HasUnread).IsFalse();
+        await Assert.That(chats.CanMarkAsRead).IsFalse();
     }
 
     [Test]

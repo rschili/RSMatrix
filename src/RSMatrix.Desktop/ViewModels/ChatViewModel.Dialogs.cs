@@ -144,15 +144,12 @@ public sealed partial class ChatViewModel
 
     /// <summary>The open Manage rooms dialog, if any.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsManageRoomsOpen))]
     public partial ManageRoomsViewModel? ManageRooms { get; private set; }
-
-    public bool IsManageRoomsOpen => ManageRooms != null;
 
     partial void OnManageRoomsChanged(ManageRoomsViewModel? oldValue, ManageRoomsViewModel? newValue) => oldValue?.Dispose();
 
     [RelayCommand]
-    private void OpenManageRooms() => OpenManageRooms(ManageRoomsPage.MyRooms);
+    private void OpenManageRooms() => OpenManageRooms(HasPendingInvites ? ManageRoomsPage.Invites : ManageRoomsPage.MyRooms);
 
     internal void OpenManageRooms(ManageRoomsPage initialPage)
     {

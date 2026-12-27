@@ -263,7 +263,7 @@ public class RoomManagementTests
         await chat.AnswerCommand.ExecuteAsync(chat.Question.Choices.Single(c => c.Text == "Cancel"));
 
         // Once encrypted, the option hides and active search on the selected room closes.
-        chat.SelectedSidebarEntry = dm;
+        chat.SelectedConversation = dm;
         chat.Search.Query = "hello";
         await chat.Search.SearchCommand.ExecuteAsync(null);
         await Assert.That(chat.Search.IsOpen).IsTrue();

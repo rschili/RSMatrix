@@ -1,4 +1,3 @@
-using Avalonia;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using RSMatrix.Desktop.Chat;
@@ -6,36 +5,17 @@ using RSMatrix.Models;
 
 namespace RSMatrix.Desktop.ViewModels;
 
-public enum RoomGroupKind
+/// <summary>The Chats button or a root space in the space bar.</summary>
+public sealed partial class RoomGroupViewModel(ChatViewModel chat, string? spaceId = null) : ObservableObject
 {
-    DirectMessages,
-    Space,
-    RoomsWithoutSpace,
-}
+    public ChatViewModel Chat { get; } = chat;
+    public string Id { get; } = spaceId ?? chat.CurrentUser.UserId;
+    public bool IsSpace { get; } = spaceId != null;
 
-/// <summary>An entry in the space bar. Selecting it shows its rooms and subspaces in the room list.</summary>
-public sealed partial class RoomGroupViewModel : ObservableObject
-{
-    public RoomGroupViewModel(RoomGroupKind kind, string id, string name)
-    {
-        Kind = kind;
-        Id = id;
-        Name = name;
-    }
-
-    public RoomGroupKind Kind { get; }
-
-    /// <summary>The space ID, or a fixed key for the other groups.</summary>
-    public string Id { get; }
-
-    public bool IsSpace => Kind == RoomGroupKind.Space;
-
-    public bool IsDirectMessages => Kind == RoomGroupKind.DirectMessages;
-
-    public bool IsRoomsWithoutSpace => Kind == RoomGroupKind.RoomsWithoutSpace;
+    public string MarkAsReadLabel => IsSpace ? "Mark as read" : "Mark DMs and rooms outside spaces as read";
 
     [ObservableProperty]
-    public partial string Name { get; private set; }
+    public partial string Name { get; private set; } = "Chats";
 
     /// <summary>The space's picture as an mxc:// URI, or null for the letter badge.</summary>
     [ObservableProperty]
@@ -50,27 +30,17 @@ public sealed partial class RoomGroupViewModel : ObservableObject
     public partial bool CanMarkAsRead { get; internal set; }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(CanManageChildren), nameof(CanInvite))]
+    [NotifyPropertyChangedFor(nameof(CanInvite))]
     public partial RoomPermissions? Permissions { get; private set; }
 
-    public bool CanManageChildren => Permissions?.ManageSpaceChildren == true;
     public bool CanInvite => Permissions?.Invite == true;
 
-    public string EmptyText => Kind switch
-    {
-        RoomGroupKind.DirectMessages => "Direct messages show up here.",
-        RoomGroupKind.Space => "You haven't joined any rooms of this space yet.",
-        _ => "Rooms show up here once they have messages.",
-    };
+    public string EmptyText => IsSpace
+        ? "You haven't joined any rooms of this space yet."
+        : "Direct messages and rooms outside spaces show up here.";
 
     /// <summary>For a space, its full latest metadata.</summary>
     internal ChatSpaceInfo? SpaceInfo { get; private set; }
-
-    /// <summary>For a space, its directly joined chat rooms in the space's order.</summary>
-    internal IReadOnlyList<string> RoomIds { get; private set; } = [];
-
-    /// <summary>For a space, its directly joined subspaces in the space's order.</summary>
-    internal IReadOnlyList<string> SubspaceIds { get; private set; } = [];
 
     /// <summary>The conversation to show again when the user comes back to this group.</summary>
     internal ConversationViewModel? LastSelected { get; set; }
@@ -80,30 +50,27 @@ public sealed partial class RoomGroupViewModel : ObservableObject
         SpaceInfo = space;
         Name = space.Name;
         AvatarUrl = space.AvatarUrl;
-        RoomIds = space.RoomIds;
-        SubspaceIds = space.Subspaces;
         Permissions = space.Permissions;
     }
 }
+
+/// <summary>A room can appear in several branches, each with its own indentation and parent permissions.</summary>
+public sealed record SidebarEntry(object Item, string? ParentSpaceId, string Branches, bool CanRemoveFromParent);
 
 /// <summary>A collapsible subspace header inside a space's room list, grouping its child rooms like a category.</summary>
 public sealed partial class SubspaceHeaderViewModel : ObservableObject
 {
     private readonly ChatViewModel _chat;
 
-    public SubspaceHeaderViewModel(ChatViewModel chat, string spaceId, string parentSpaceId, int depth)
+    public SubspaceHeaderViewModel(ChatViewModel chat, string spaceId, string parentSpaceId)
     {
         _chat = chat;
         SpaceId = spaceId;
         ParentSpaceId = parentSpaceId;
-        Depth = depth;
     }
 
     public string SpaceId { get; }
     public string ParentSpaceId { get; }
-    public int Depth { get; }
-
-    public Thickness IndentMargin => new(Depth * 14, 0, 0, 0);
 
     [ObservableProperty]
     public partial string Name { get; internal set; } = "";
@@ -119,13 +86,12 @@ public sealed partial class SubspaceHeaderViewModel : ObservableObject
     public bool ShowCollapsedUnreadDot => IsCollapsed && HasUnread;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(CanManageChildren), nameof(CanInvite))]
+    [NotifyPropertyChangedFor(nameof(CanInvite))]
     public partial RoomPermissions? Permissions { get; internal set; }
 
     [ObservableProperty]
     public partial bool CanRemoveFromParent { get; internal set; }
 
-    public bool CanManageChildren => Permissions?.ManageSpaceChildren == true;
     public bool CanInvite => Permissions?.Invite == true;
 
     [RelayCommand]

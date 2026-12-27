@@ -159,6 +159,11 @@
     <Setter Property="Margin" Value="0,1" />
     <Setter Property="CornerRadius" Value="8" />
   </Style>
+  <!-- Adjacent room rows share a continuous subspace branch. -->
+  <Style Selector="ListBox.sidebar.rooms ListBoxItem">
+    <Setter Property="Padding" Value="8" />
+    <Setter Property="Margin" Value="0" />
+  </Style>
   <Style Selector="ListBox.sidebar ListBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter,
                    ListBox.sidebar ListBoxItem:pressed /template/ ContentPresenter#PART_ContentPresenter">
     <Setter Property="Background" Value="{DynamicResource SidebarItemHoverBrush}" />
@@ -170,10 +175,10 @@
     <Setter Property="Background" Value="{DynamicResource SidebarItemSelectedBrush}" />
   </Style>
 
-  <!-- Space bar left of the room list: direct messages, spaces, rooms in no space -->
+  <!-- Space bar left of the room list: Chats and spaces -->
   <Style Selector="ListBox.spaceBar">
     <Setter Property="Background" Value="Transparent" />
-    <Setter Property="Padding" Value="0,10" />
+    <Setter Property="Padding" Value="0,0,0,10" />
   </Style>
   <!-- Items span the column, so the marker sits at its left edge. -->
   <Style Selector="ListBox.spaceBar ListBoxItem">
@@ -205,40 +210,6 @@
   <Style Selector="ListBox.spaceBar ListBoxItem:selected Border.groupMarker">
     <Setter Property="Opacity" Value="1" />
     <Setter Property="Height" Value="32" />
-  </Style>
-  <Style Selector="Border.roomGroupIcon">
-    <Setter Property="Background" Value="{DynamicResource WindowBackgroundBrush}" />
-    <Setter Property="BorderBrush" Value="{DynamicResource DividerBrush}" />
-    <Setter Property="BorderThickness" Value="1" />
-    <Setter Property="CornerRadius" Value="11" />
-  </Style>
-  <Style Selector="Border.roomGroupIcon Path.icon">
-    <Setter Property="Width" Value="20" />
-    <Setter Property="Height" Value="20" />
-  </Style>
-  <!-- Bottom action button in the space bar, styled like the virtual room-group icons -->
-  <Style Selector="Button.spaceBarAction">
-    <Setter Property="Background" Value="Transparent" />
-    <Setter Property="BorderThickness" Value="0" />
-    <Setter Property="Padding" Value="12,10" />
-    <Setter Property="HorizontalAlignment" Value="Stretch" />
-    <Setter Property="HorizontalContentAlignment" Value="Center" />
-    <Setter Property="Cursor" Value="Hand" />
-  </Style>
-  <Style Selector="Button.spaceBarAction /template/ ContentPresenter#PART_ContentPresenter,
-                   Button.spaceBarAction:pointerover /template/ ContentPresenter#PART_ContentPresenter,
-                   Button.spaceBarAction:pressed /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Background" Value="Transparent" />
-  </Style>
-  <Style Selector="Button.spaceBarAction:pointerover Border.roomGroupIcon">
-    <Setter Property="Background" Value="{DynamicResource SidebarItemHoverBrush}" />
-  </Style>
-  <Style Selector="Button.spaceBarAction:pointerover Path.icon,
-                   Button.spaceBarAction.active Path.icon">
-    <Setter Property="Stroke" Value="{DynamicResource TextPrimaryBrush}" />
-  </Style>
-  <Style Selector="Button.spaceBarAction.active Border.roomGroupIcon">
-    <Setter Property="Background" Value="{DynamicResource SidebarItemSelectedBrush}" />
   </Style>
   <Style Selector="Ellipse.unreadDot">
     <Setter Property="Width" Value="12" />

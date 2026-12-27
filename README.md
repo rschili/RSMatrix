@@ -78,7 +78,7 @@ The [Matrix v1.20 feature profiles](https://spec.matrix.org/v1.20/client-server-
 
 `make test` runs the server-free SDK unit tests and `make test-desktop` runs the desktop unit tests.
 
-Integration tests run against a disposable Synapse homeserver (requires Podman or Docker):
+Integration tests run against a disposable Synapse homeserver (requires Python 3 and either Podman or Docker):
 
 ```sh
 make matrix-up

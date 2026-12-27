@@ -95,7 +95,7 @@ public class RoomDiscoveryTests
 
         await session.Context.Process(ClubKnock);
         chat.Apply(new Models.KnockedRoomsChanged());
-        await Assert.That(chat.SidebarEntries.Single()).IsEqualTo(chat.Rooms.Single());
+        await Assert.That(chat.SidebarEntries.Single().Item).IsEqualTo(chat.Rooms.Single());
         var sent = manage.SentRequests.Single();
         await Assert.That(sent.Name).IsEqualTo("Club");
         await Assert.That(sent.Address).IsEqualTo("#club:example.org");
