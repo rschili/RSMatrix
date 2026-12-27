@@ -275,7 +275,7 @@ internal static class SessionLogin
 
     /// <summary>Checks a stored session with the server, logs in again after a soft logout, and starts the client.</summary>
     internal static async Task<MatrixClient> ResumeAsync(HttpClientParameters http, CancellationTokenSource lifetime,
-        StoredSession session, string? password, string? recoveryKey, OptionalUpdates optionalUpdates, bool loadRoomPreviews)
+        StoredSession session, string? password, string? recoveryKey, OptionalUpdates optionalUpdates)
     {
         ArgumentNullException.ThrowIfNull(session);
         if (string.IsNullOrEmpty(password))
@@ -318,7 +318,7 @@ internal static class SessionLogin
             store.Save(CreateSessionData(http, userId, deviceId, stored.SyncToken, stored.Presence));
             var encryptionStore = EncryptionStore.Open(store.Directory, userId.Full, deviceId);
             return await MatrixClient.CreateClientAsync(http, lifetime, userId, deviceId, password, recoveryKey, store, encryptionStore,
-                stored.SyncToken, optionalUpdates, loadRoomPreviews).ConfigureAwait(false);
+                stored.SyncToken, optionalUpdates).ConfigureAwait(false);
         }
         catch
         {

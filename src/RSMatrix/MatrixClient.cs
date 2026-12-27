@@ -633,7 +633,7 @@ public sealed class MatrixClient : IAsyncDisposable
     /// <summary>
     /// The rooms the current user is in, without spaces and without upgraded rooms whose new room the user joined (see
     /// <see cref="Room.IsReplaced"/>). Filled by the first sync before <see cref="LoginAsync"/> and
-    /// <c>ResumeAsync</c> return; it loads no further data per room. Changes come as <see cref="RoomChanged"/>.
+    /// <see cref="ResumeAsync"/> return; it loads no further data per room. Changes come as <see cref="RoomChanged"/>.
     /// </summary>
     public IReadOnlyList<Room> Rooms => KnownRooms.Values.Where(IsListed).ToList();
 
@@ -925,7 +925,7 @@ public sealed class MatrixClient : IAsyncDisposable
     private string? _deviceId;
     private SessionStore? _sessionStore;
     private string? _resumeSyncToken;
-    // The filter for the room snapshot when resuming a session.
+    // Our filter without messages, for the sync that loads the current state of a resumed session.
     private string? _currentStateFilter;
 
     private MatrixClient(HttpClientParameters parameters,
@@ -1024,7 +1024,7 @@ public sealed class MatrixClient : IAsyncDisposable
     /// <param name="deviceDisplayName">The name other clients show for a new device. Defaults to "RSMatrix".</param>
     /// <param name="storeDirectory">
     /// Keeps the session (access token and sync position) and this device's encryption keys, so a restarted client
-    /// can continue with <see cref="GetStoredSession"/> and <c>ResumeAsync</c>. The files are plain JSON and
+    /// can continue with <see cref="GetStoredSession"/> and <see cref="ResumeAsync"/>. The files are plain JSON and
     /// contain the access token and private keys; protect the directory like a password file. It holds one session per
     /// user, and only one client at a time can use it. A session the directory held for this user before is replaced;
     /// its device is logged out if the server still knows it. The device publishes no encryption keys until encryption is
@@ -1093,14 +1093,6 @@ public sealed class MatrixClient : IAsyncDisposable
         => StartAsync(httpClient, retryDelayAsync, logger, cancellationToken, (http, lifetime) => SessionLogin.CreateAccountAsync(http, lifetime,
             server, username, password, registrationToken, acceptTerms, deviceId, deviceDisplayName, storeDirectory, optionalUpdates));
 
-    /// <inheritdoc cref="ResumeAsync(StoredSession, string, ILogger, string, OptionalUpdates, CancellationToken)"/>
-    /// <param name="loadRoomPreviews">Request one event per room for <see cref="Room.LatestMessage"/>. It may not be a message.</param>
-    public static Task<MatrixClient> ResumeAsync(StoredSession session, bool loadRoomPreviews,
-        string? password = null, ILogger? logger = null, string? recoveryKey = null, OptionalUpdates optionalUpdates = OptionalUpdates.All,
-        CancellationToken cancellationToken = default)
-        => ResumeWithHttpClientAsync(session, cancellationToken, password, logger, recoveryKey, CreateHttpClient(),
-            (delay, token) => Task.Delay(delay, token), optionalUpdates, loadRoomPreviews);
-
     /// <summary>
     /// Continues a stored session without logging in, at the stored sync position: messages sent while the client was
     /// offline are delivered after resuming, as many per room as the server includes in one sync. The rest are in the
@@ -1139,15 +1131,15 @@ public sealed class MatrixClient : IAsyncDisposable
     public static Task<MatrixClient> ResumeAsync(StoredSession session,
         string? password = null, ILogger? logger = null, string? recoveryKey = null, OptionalUpdates optionalUpdates = OptionalUpdates.All,
         CancellationToken cancellationToken = default)
-        => ResumeAsync(session, loadRoomPreviews: false, password, logger, recoveryKey, optionalUpdates, cancellationToken);
+        => ResumeWithHttpClientAsync(session, cancellationToken, password, logger, recoveryKey, CreateHttpClient(),
+            (delay, token) => Task.Delay(delay, token), optionalUpdates);
 
     /// <summary>Takes ownership of <paramref name="httpClient"/>, also when resuming fails.</summary>
     internal static Task<MatrixClient> ResumeWithHttpClientAsync(StoredSession session, CancellationToken cancellationToken,
         string? password, ILogger? logger, string? recoveryKey, HttpClient httpClient,
-        Func<TimeSpan, CancellationToken, Task> retryDelayAsync, OptionalUpdates optionalUpdates = OptionalUpdates.All,
-        bool loadRoomPreviews = false)
+        Func<TimeSpan, CancellationToken, Task> retryDelayAsync, OptionalUpdates optionalUpdates = OptionalUpdates.All)
         => StartAsync(httpClient, retryDelayAsync, logger, cancellationToken, (http, lifetime) => SessionLogin.ResumeAsync(http, lifetime,
-            session, password, recoveryKey, optionalUpdates, loadRoomPreviews));
+            session, password, recoveryKey, optionalUpdates));
 
     private static HttpClient CreateHttpClient()
         => new(new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(2) })
@@ -1188,7 +1180,7 @@ public sealed class MatrixClient : IAsyncDisposable
 
     internal static async Task<MatrixClient> CreateClientAsync(HttpClientParameters http, CancellationTokenSource lifetime,
         MatrixId userId, string deviceId, string? password, string? recoveryKey, SessionStore? sessionStore,
-        EncryptionStore? encryptionStore, string? syncToken, OptionalUpdates optionalUpdates, bool loadRoomPreviews = false)
+        EncryptionStore? encryptionStore, string? syncToken, OptionalUpdates optionalUpdates)
     {
         var logger = http.Logger;
         var versions = await MatrixRetry.ExecuteAsync(http, "Fetching spec versions",
@@ -1231,7 +1223,7 @@ public sealed class MatrixClient : IAsyncDisposable
 
         if (encryptionStore != null)
             client.Encryption = await EncryptionEngine.StartAsync(encryptionStore, client, recoveryKey, syncToken).ConfigureAwait(false);
-        await MatrixRetry.ExecuteAsync(http, "Initializing Matrix", () => client.InitAsync(loadRoomPreviews)).ConfigureAwait(false);
+        await MatrixRetry.ExecuteAsync(http, "Initializing Matrix", client.InitAsync).ConfigureAwait(false);
         client._syncTask = client.SyncAsync();
         if (await client._firstSyncHandled.Task.ConfigureAwait(false) is { } failure)
         {
@@ -1273,7 +1265,7 @@ public sealed class MatrixClient : IAsyncDisposable
     /// <summary>
     /// Stops syncing and waits until the client has stopped: running requests are cancelled, the session and keys
     /// are saved, <see cref="Updates"/> completes, and the store directory is released.
-    /// Doesn't log out; <c>ResumeAsync</c> continues the stored session.
+    /// Doesn't log out; <see cref="ResumeAsync"/> continues the stored session.
     /// </summary>
     public async ValueTask DisposeAsync()
     {
@@ -1398,7 +1390,7 @@ public sealed class MatrixClient : IAsyncDisposable
         _requestedStatusMessage = statusMessage;
     }
 
-    private async Task InitAsync(bool loadRoomPreviews)
+    private async Task InitAsync()
     {
         await FetchOwnProfileAsync().ConfigureAwait(false);
         await FetchOwnPresenceAsync().ConfigureAwait(false);
@@ -1428,7 +1420,9 @@ public sealed class MatrixClient : IAsyncDisposable
         };
 
         var currentStateFilter = JsonSerializer.SerializeToNode(filter, HttpClientHelper.IgnoreNullsJsonOptions)!;
-        currentStateFilter["room"]!["timeline"] = new JsonObject { ["limit"] = loadRoomPreviews ? 1 : 0, ["unread_thread_notifications"] = true };
+        // One event per room is unreliable for previews: it may be a reaction, or a missed message
+        // that the next sync needs to deliver in order.
+        currentStateFilter["room"]!["timeline"] = new JsonObject { ["limit"] = 0, ["unread_thread_notifications"] = true };
         _currentStateFilter = currentStateFilter.ToJsonString();
 
         FilterId = await UploadFilterAsync(filter).ConfigureAwait(false);
@@ -1445,9 +1439,10 @@ public sealed class MatrixClient : IAsyncDisposable
     /// offline. A sync from a position only brings what changed since then: changed state, changed summary fields,
     /// new receipts, and no entry at all for rooms where nothing happened. Clients that keep a cache add that to what
     /// they stored. We keep no cache, so that alone would leave us with an incomplete room list: quiet rooms missing,
-    /// rooms without names, no receipts from before. A resumed session first syncs without a position to load the
-    /// current state of every room, optionally including one event per room for previews. The second sync continues
-    /// at the stored position and brings the missed messages, events sent to this device and changes in between.
+    /// rooms without names, no receipts from before. So a resumed session first syncs without a position and without
+    /// messages, which loads the current state of every room, and then continues at the stored position. That second
+    /// sync brings the missed messages, the events sent to this device and the changes in between, which end at the
+    /// same current state.
     /// </para>
     /// </remarks>
     internal async Task SyncAsync()
@@ -1462,7 +1457,8 @@ public sealed class MatrixClient : IAsyncDisposable
         // Set until the current state of a resumed session is loaded. A request of its own, so a soft logout or a
         // shutdown in the meantime keeps the stored position.
         SyncParameters? currentStateRequest = _resumeSyncToken == null ? null : new() { Filter = _currentStateFilter };
-        SyncResponse? snapshot = null;
+        // Where the current state ended, to continue from there if the server rejects the stored position.
+        string? currentStatePosition = null;
 
         Exception? failure = null;
         var loggedInSinceLastSync = false;
@@ -1490,11 +1486,11 @@ public sealed class MatrixClient : IAsyncDisposable
                     continue;
                 }
                 // Synapse answers a sync token it can't parse with 400 M_UNKNOWN; the spec defines no specific error.
-                catch (MatrixResponseException ex) when (snapshot != null && request.Since != snapshot.NextBatch &&
-                                                        ex.StatusCode == HttpStatusCode.BadRequest)
+                catch (MatrixResponseException ex) when (currentStatePosition != null && ex.StatusCode == HttpStatusCode.BadRequest)
                 {
                     Logger.LogWarning(ex, "The server rejected the stored sync position. Continuing without the messages sent while offline.");
-                    request.Since = snapshot.NextBatch;
+                    request.Since = currentStatePosition;
+                    currentStatePosition = null;
                     continue;
                 }
                 loggedInSinceLastSync = false;
@@ -1504,20 +1500,17 @@ public sealed class MatrixClient : IAsyncDisposable
                     // so the sync from the stored position brings them again. They are handled there, once.
                     response.ToDevice = null;
                     response.DeviceLists = null;
-                    snapshot = response;
-                    currentStateRequest = null;
-                    continue;
-                }
-                if (snapshot != null)
-                {
-                    RemoveOverlappingPreviews(snapshot, response);
-                    ReportsMessages = false;
-                    await SyncHandler.HandleAsync(snapshot).ConfigureAwait(false);
-                    snapshot = null;
                 }
                 ReportsMessages = current.Since != null;
                 await SyncHandler.HandleAsync(response).ConfigureAwait(false);
                 ReportsMessages = true;
+                if (currentStateRequest != null)
+                {
+                    currentStateRequest = null;
+                    currentStatePosition = response.NextBatch;
+                    continue;
+                }
+                currentStatePosition = null;
                 request.Since = response.NextBatch;
                 request.Timeout = 60000;
                 SaveSession(request.Since);
@@ -1548,21 +1541,6 @@ public sealed class MatrixClient : IAsyncDisposable
             _firstSyncHandled.TrySetResult(failure ?? new OperationCanceledException(HttpClientParameters.CancellationToken));
             if (!_updates.Writer.TryComplete(failure))
                 Logger.LogError("Sync ended, but failed to complete the update channel.");
-        }
-    }
-
-    // A preview can also be the last missed message. Let the incremental sync deliver it in order,
-    // with the room keys sent while offline. State events belong to the snapshot even in active rooms.
-    private static void RemoveOverlappingPreviews(SyncResponse snapshot, SyncResponse incremental)
-    {
-        if (snapshot.Rooms?.Joined is not { } rooms || incremental.Rooms?.Joined is not { } changes)
-            return;
-        foreach (var (id, change) in changes)
-        {
-            if (change?.Timeline?.Events is not { Count: > 0 } events || !rooms.TryGetValue(id, out var room))
-                continue;
-            room?.Timeline?.Events?.RemoveAll(preview => preview is { StateKey: null } &&
-                events.Any(e => e?.EventId == preview.EventId));
         }
     }
 

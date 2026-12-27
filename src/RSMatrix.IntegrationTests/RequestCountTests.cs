@@ -10,9 +10,7 @@ namespace RSMatrix.IntegrationTests;
 public class RequestCountTests
 {
     [Test]
-    [Arguments(false)]
-    [Arguments(true)]
-    public async Task LoginAndResume_SendTheExpectedRequests(bool loadRoomPreviews)
+    public async Task LoginAndResume_SendTheExpectedRequests()
     {
         await using var server = new LocalHomeserver();
         var user = await server.RegisterUserAsync("requests");
@@ -55,11 +53,9 @@ public class RequestCountTests
         var resumeRequests = new RequestLog(userId);
         var session = MatrixClient.GetStoredSession(store, userId)!;
         await using (var client = await MatrixClient.ResumeWithHttpClientAsync(session, server.CancellationToken, null, null, null,
-            resumeRequests.CreateHttpClient(), (delay, token) => Task.Delay(delay, token), loadRoomPreviews: loadRoomPreviews))
+            resumeRequests.CreateHttpClient(), (delay, token) => Task.Delay(delay, token)))
         {
             resumeRequests.Stop();
-            var plain = client.Rooms.Single(r => r.DisplayName == "Plain");
-            await Assert.That(plain.LatestMessage?.Body).IsEqualTo(loadRoomPreviews ? "hello" : null);
         }
         await Assert.That(resumeRequests.Summary).IsEqualTo("""
             GET /_matrix/client/v1/auth_metadata

@@ -4,7 +4,7 @@ namespace RSMatrix;
 
 /// <summary>
 /// A session kept in a store directory. Get it with <see cref="MatrixClient.GetStoredSession"/> and continue it with
-/// <c>MatrixClient.ResumeAsync</c>.
+/// <see cref="MatrixClient.ResumeAsync"/>.
 /// </summary>
 public sealed class StoredSession
 {
