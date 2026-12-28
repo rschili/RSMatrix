@@ -113,9 +113,12 @@ public sealed record MessageDocument(IReadOnlyList<MessageBlock> Blocks)
         });
 
     internal MessageDocument WithPrefix(TextInline prefix)
-        => Blocks.FirstOrDefault() is ParagraphBlock first
-            ? new([new ParagraphBlock([prefix, .. first.Inlines]), .. Blocks.Skip(1)])
-            : new([new ParagraphBlock([prefix]), .. Blocks]);
+        => this with
+        {
+            Blocks = Blocks.FirstOrDefault() is ParagraphBlock first
+                ? [new ParagraphBlock([prefix, .. first.Inlines]), .. Blocks.Skip(1)]
+                : [new ParagraphBlock([prefix]), .. Blocks],
+        };
 }
 
 public abstract record MessageBlock;

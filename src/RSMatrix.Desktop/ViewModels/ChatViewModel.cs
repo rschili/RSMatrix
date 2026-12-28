@@ -55,14 +55,16 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         PinnedMessages = new PinnedMessagesViewModel(this);
         Threads = new ThreadsPopupViewModel(this);
         KnockedRooms = Client.KnockedRooms;
-        _isSelected = isSelected;
+        IsSelected = isSelected;
         IsWindowActive = isSelected;
         _security = client.EncryptionState;
         KeyBackupState = client.KeyBackupState;
         ShowSecurityScreen(null);
     }
 
-    private bool _isSelected;
+    [ObservableProperty]
+    internal partial bool IsSelected { get; private set; }
+
     private EncryptionState _security;
     private EncryptionState? _pendingSecurity;
     private readonly string? _recoveryKeyFile;
@@ -137,13 +139,13 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
 
     private void StartSetupIfSelected()
     {
-        if (_isSelected && SecurityScreen is { IsSettingUp: true, IsBusy: false, ErrorText: null } screen)
+        if (IsSelected && SecurityScreen is { IsSettingUp: true, IsBusy: false, ErrorText: null } screen)
             screen.SetUpCommand.Execute(null);
     }
 
     internal void SetSelected(bool selected, bool windowActive)
     {
-        _isSelected = selected;
+        IsSelected = selected;
         _selectedEntry?.IsSelected = selected;
         if (!selected)
             SelectedConversation?.StopTyping();
@@ -327,7 +329,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
 
     private void OnChatVisibilityChanged()
     {
-        var visible = _isSelected && IsWindowActive && SecurityScreen == null && !HasChatDialog;
+        var visible = IsSelected && IsWindowActive && SecurityScreen == null && !HasChatDialog;
         if (CanSeeChat == visible)
             return;
         CanSeeChat = visible;

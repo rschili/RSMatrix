@@ -103,6 +103,7 @@ public sealed partial class LoginViewModel : ObservableObject
     public bool CanDismiss => Dismiss != null;
     public bool IsDialog { get; init; }
     internal bool CanRetryResume { get; private set; }
+    internal bool IsAutomatic { get; set; }
 
     internal void Prefill(string? userId, string? homeserver)
     {

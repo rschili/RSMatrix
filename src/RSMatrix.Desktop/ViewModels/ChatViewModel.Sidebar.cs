@@ -1,5 +1,4 @@
 using CommunityToolkit.Mvvm.ComponentModel;
-using RSMatrix.Desktop.Chat;
 
 namespace RSMatrix.Desktop.ViewModels;
 
@@ -65,7 +64,7 @@ public sealed partial class ChatViewModel
         {
             _selectedEntry?.IsSelected = false;
             _selectedEntry = selected;
-            _selectedEntry?.IsSelected = _isSelected;
+            _selectedEntry?.IsSelected = IsSelected;
         }
     }
 
@@ -83,37 +82,16 @@ public sealed partial class ChatViewModel
     {
         var previous = _spaceGroups;
         _spaceGroups = [];
-        var path = new HashSet<string>(StringComparer.Ordinal);
-        var visited = new Dictionary<string, RoomGroupViewModel>(StringComparer.Ordinal);
-        RoomGroupViewModel Visit(ChatSpaceInfo space, RoomGroupViewModel? parent)
+        RoomGroupViewModel Visit(SpaceBranch branch)
         {
-            // Room IDs have no spaces. Keep independent expansion state for each path.
-            var key = parent == null ? space.SpaceId : $"{parent.Key} {space.SpaceId}";
-            // A space can have several parents. Open the first path per root by default;
-            // otherwise a chain of shared subspaces would generate exponentially many rows.
-            var repeated = visited.TryGetValue(space.SpaceId, out var first);
-            var group = previous.GetValueOrDefault(key) ?? new RoomGroupViewModel(this, key, space.Name, space.SpaceId, repeated);
-            _spaceGroups.Add(key, group);
-            if (repeated && group.IsCollapsed && group.Children.Count == 0)
-            {
-                group.UpdateSpace(space, [], first!.SubtreeRoomIds);
-                return group;
-            }
-            visited.TryAdd(space.SpaceId, group);
-            path.Add(space.SpaceId);
-            var children = space.Subspaces.Where(id => !path.Contains(id)).Select(FindSpace).OfType<ChatSpaceInfo>()
-                .Select(child => Visit(child, group)).ToList();
-            path.Remove(space.SpaceId);
-            group.UpdateSpace(space, children);
+            var group = previous.GetValueOrDefault(branch.Key)
+                ?? new RoomGroupViewModel(this, branch.Key, branch.Space.Name, branch.Space.SpaceId);
+            _spaceGroups.Add(branch.Key, group);
+            group.UpdateSpace(branch, branch.Children.Select(Visit).ToList());
             return group;
         }
-        var roots = new List<RoomGroupViewModel>();
-        foreach (var root in RootSpaces)
-        {
-            visited.Clear();
-            roots.Add(Visit(root, null));
-        }
-        _rootGroups = roots;
+        var selectedPath = _selectedOccurrence?.Parent?.Key;
+        _rootGroups = RootSpaces.Select(root => Visit(SpaceBranch.Build(this, root, CollapsedGroups, selectedPath))).ToList();
     }
 
     private void RefreshSidebarUnread()

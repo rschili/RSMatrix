@@ -125,14 +125,19 @@ public sealed class WindowAccountTests : IDisposable
     }
 
     [Test]
-    public async Task CommandLineLoginUsesTheConfirmedIdAndSignOutKeepsOnlyHints()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task CommandLineLoginUsesTheConfirmedIdAndSignOutKeepsOnlyHints(bool alsoRequestConfirmedId)
     {
         using var session = new DesktopTestContext { UserId = Alice };
         var window = new MainWindowViewModel(_data, NullLoggerFactory.Instance)
         {
             ConnectLegacy = (_, _) => Task.FromResult(session.Client),
         };
-        window.Start(_startup with { Accounts = [new("@Alice:example.org", "test", Server)] });
+        var alias = new StartupAccount("@Alice:example.org", "test", Server);
+        window.Start(_startup with { Accounts = alsoRequestConfirmedId ? [new(Alice, "test", Server), alias] : [alias] });
+        await Assert.That(window.Login).IsNull();
+        await Assert.That(window.Accounts.Single().ConnectionAction).IsNull();
         var saved = _data.LoadSettings();
         await Assert.That(saved.Accounts!.Single().UserId).IsEqualTo(Alice);
         await Assert.That(saved.LastUserId).IsEqualTo(Alice);
@@ -159,8 +164,8 @@ public sealed class WindowAccountTests : IDisposable
         };
         window.Start(_startup);
         await Assert.That(window.Accounts.Select(a => a.UserId)).IsEquivalentTo([Alice, Bob]);
-        await Assert.That(window.Accounts[0].Error).IsEqualTo("Offline");
-        await Assert.That(window.SelectedAccount!.State).IsEqualTo(ConnectionState.Connecting);
+        await Assert.That(window.Accounts[0].ConnectionText).IsEqualTo("Offline");
+        await Assert.That(window.ConnectingLogin!.UserId).IsEqualTo(Bob);
         connecting.SetResult(bob.Client);
         await Wait.UntilAsync(() => window.Chat?.IsOnline == true);
         var chat = window.Chat!;
@@ -178,7 +183,7 @@ public sealed class WindowAccountTests : IDisposable
 
         await chat.SignOutAsync();
         await Assert.That(window.SelectedAccount!.UserId).IsEqualTo(Alice);
-        await Assert.That(window.SelectedAccount.Error).IsEqualTo("Offline");
+        await Assert.That(window.Login!.ErrorText).IsEqualTo("Offline");
         await Assert.That(_data.LoadSettings().Accounts!.Single()).IsEqualTo(alice);
         await Assert.That(_data.LoadSettings().LastUserId).IsEqualTo(Alice);
     }
@@ -199,7 +204,7 @@ public sealed class WindowAccountTests : IDisposable
         await Wait.UntilAsync(() => original.IsOnline);
         original.SetConnection(ConnectionState.Locked, "Locked by administrator");
         await Wait.UntilAsync(() => window.Login != null);
-        await Assert.That(window.SelectedAccount!.State).IsEqualTo(ConnectionState.Locked);
+        await Assert.That(window.SelectedAccount!.ConnectionAction).IsEqualTo("Sign in…");
         await Assert.That(window.Login!.ErrorText).IsEqualTo("Locked by administrator");
         await Assert.That(window.Accounts.Count).IsEqualTo(2);
         window.Login.Password = "test";
@@ -262,7 +267,7 @@ public sealed class WindowAccountTests : IDisposable
         await Assert.That(_data.LoadSettings().Accounts![0].PresenceMode).IsEqualTo(PresenceMode.Invisible);
         await Assert.That(visible.Presence.Mode).IsEqualTo(PresenceMode.Online);
         hidden.SetConnection(ConnectionState.Locked, "Locked");
-        await Wait.UntilAsync(() => window.Accounts[0].Error == "Locked");
+        await Wait.UntilAsync(() => window.Accounts[0].ConnectionText == "Locked");
         await Assert.That(window.Chat).IsSameReferenceAs(visible);
         await Assert.That(window.Login).IsNull();
         await window.CloseAsync();
@@ -372,6 +377,73 @@ public sealed class WindowAccountTests : IDisposable
     }
 
     [Test]
+    public async Task CancellingAddAccountLeavesResumeAloneAndShutdownWaitsForTheLateClient()
+    {
+        _data.SaveSettings(new AppSettings { Accounts = [new(Alice)] });
+        using var alice = new DesktopTestContext { UserId = Alice };
+        using var bob = new DesktopTestContext { UserId = Bob };
+        var resume = new TaskCompletionSource<MatrixClient>();
+        var signIn = new TaskCompletionSource<MatrixClient>();
+        var window = new MainWindowViewModel(_data, NullLoggerFactory.Instance)
+        {
+            ConnectLegacy = (login, _) => login.UserId == Alice ? resume.Task : signIn.Task,
+        };
+        window.Start(_startup);
+        var original = window.ConnectingLogin!;
+        window.OpenManageAccountsCommand.Execute(null);
+        window.ManageAccounts!.AddAccountCommand.Execute(null);
+        var login = window.AccountLogin!;
+        login.Prefill(Bob, Server);
+        login.ShowPasswordStep();
+        login.Password = "test";
+        var signingIn = login.SignInCommand.ExecuteAsync(null);
+        login.CancelCommand.Execute(null);
+        await Assert.That(window.AccountLogin).IsNull();
+        await Assert.That(window.ConnectingLogin).IsSameReferenceAs(original);
+        resume.SetResult(alice.Client);
+        await original.ResumeCommand.ExecutionTask!;
+        await Assert.That(window.Chat?.Client).IsSameReferenceAs(alice.Client);
+
+        var closing = window.CloseAsync();
+        await Assert.That(closing.IsCompleted).IsFalse();
+        signIn.SetResult(bob.Client);
+        await closing;
+        await Assert.That(signingIn.IsCompletedSuccessfully).IsTrue();
+        await Assert.That(bob.Client.HttpClientParameters.IsDisposed).IsTrue();
+        await Assert.That(window.Accounts.Single().UserId).IsEqualTo(Alice);
+    }
+
+    [Test]
+    public async Task ConfirmedSignInSupersedesTheSameAccountsPendingResume()
+    {
+        _data.SaveSettings(new AppSettings { Accounts = [new(Alice)] });
+        using var original = new DesktopTestContext { UserId = Alice };
+        using var replacement = new DesktopTestContext { UserId = Alice };
+        var resume = new TaskCompletionSource<MatrixClient>();
+        var window = new MainWindowViewModel(_data, NullLoggerFactory.Instance)
+        {
+            ConnectLegacy = (login, _) => login.Password == null ? resume.Task : Task.FromResult(replacement.Client),
+        };
+        window.Start(_startup);
+        var attempt = window.ConnectingLogin!.ResumeCommand;
+        window.AddAccountCommand.Execute(null);
+        var login = window.AccountLogin!;
+        login.Prefill("@Alice:example.org", Server);
+        login.ShowPasswordStep();
+        login.Password = "test";
+        await login.SignInCommand.ExecuteAsync(null);
+        await Assert.That(attempt.IsCancellationRequested).IsTrue();
+        resume.SetResult(original.Client);
+        await attempt.ExecutionTask!;
+        await Assert.That(original.Client.HttpClientParameters.IsDisposed).IsTrue();
+        await Assert.That(window.Chat?.Client).IsSameReferenceAs(replacement.Client);
+        await Assert.That(window.Accounts.Single().CanSwitch).IsFalse();
+        await Assert.That(window.ConnectingLogin).IsNull();
+        await Assert.That(window.Login).IsNull();
+        await window.CloseAsync();
+    }
+
+    [Test]
     public async Task DisconnectKeepsTheDeviceAndOnlyResumesTheOtherAccountOnRestart()
     {
         using var alice = new DesktopTestContext { UserId = Alice };
@@ -452,7 +524,7 @@ public sealed class WindowAccountTests : IDisposable
         await Assert.That(window.Login).IsNull();
         await Assert.That(window.AllAccountsDisconnected).IsTrue();
         await Assert.That(entry.ConnectionAction).IsEqualTo("Connect");
-        await Assert.That(entry.Error).IsNull();
+        await Assert.That(entry.ConnectionText).IsEqualTo("Disconnected");
         await window.CloseAsync();
 
         using var alice = new DesktopTestContext { UserId = Alice };
@@ -488,7 +560,7 @@ public sealed class WindowAccountTests : IDisposable
         var entry = window.Accounts[1];
         await Assert.That(entry.ConnectionAction).IsEqualTo("Retry");
         window.ManageAccounts!.RecoverCommand.Execute(entry);
-        await Assert.That(entry.State).IsEqualTo(ConnectionState.Connecting);
+        await Assert.That(entry.ConnectionText).IsEqualTo("Connecting…");
         await Assert.That(entry.ConnectionAction).IsEqualTo("Cancel");
         await Assert.That(entry.HasAccountMenu).IsFalse();
         retry.SetResult(bob.Client);
@@ -514,7 +586,7 @@ public sealed class WindowAccountTests : IDisposable
         var entry = window.Accounts[1];
         await Wait.UntilAsync(() => entry.Chat?.IsOnline == true);
         bob.Client.UpdateWriter.Complete(new SessionEndedException("Device removed"));
-        await Wait.UntilAsync(() => entry.Chat == null && entry.Error == "Device removed");
+        await Wait.UntilAsync(() => entry.Chat == null && entry.ConnectionText == "Device removed");
         window.OpenManageAccountsCommand.Execute(null);
         await Assert.That(entry.ConnectionAction).IsEqualTo("Sign in…");
         window.ManageAccounts!.RecoverCommand.Execute(entry);
@@ -524,7 +596,7 @@ public sealed class WindowAccountTests : IDisposable
         login.CancelCommand.Execute(null);
         await Assert.That(window.AccountLogin).IsNull();
         await Assert.That(window.Chat!.CanSeeChat).IsTrue();
-        await Assert.That(entry.Error).IsEqualTo("Device removed");
+        await Assert.That(entry.ConnectionText).IsEqualTo("Device removed");
         window.OpenManageAccountsCommand.Execute(null);
         window.ManageAccounts!.RecoverCommand.Execute(entry);
         login = window.AccountLogin!;

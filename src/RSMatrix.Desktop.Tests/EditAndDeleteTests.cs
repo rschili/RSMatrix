@@ -74,6 +74,30 @@ public class EditAndDeleteTests
     }
 
     [Test]
+    public async Task EditingASyncedReplyKeepsItsQuotedMarkdownLink()
+    {
+        using var session = new DesktopTestContext();
+        await using var chat = new ChatViewModel(session.Client, _ => { });
+        const string text = "> <https://example.org>\n\n**Look here**";
+        var original = MessageFormatter.Format(text, []);
+        await session.SyncOwnMessageAsync(Room.RoomId, new()
+        {
+            MsgType = "m.text", Body = original.Body, Format = "org.matrix.custom.html", FormattedBody = original.Html,
+            RelatesTo = new() { InReplyTo = new() { EventId = "$original" } },
+        });
+        await chat.ApplyPendingUpdatesAsync();
+        var room = chat.Rooms.Single();
+        room.EditLastMessage();
+        await Assert.That(room.Draft).IsEqualTo(text);
+        room.Draft += "!";
+        await room.SendCommand.ExecuteAsync(null);
+        var body = session.Context.Requests.Single(r => r.Path.Contains("/send/")).Body;
+        var edit = System.Text.Json.JsonSerializer.Deserialize<Models.RoomMessageContent>(body)!.NewContent!;
+        await Assert.That(edit.Body).IsEqualTo(text + "!");
+        await Assert.That(edit.FormattedBody).Contains("<blockquote>");
+    }
+
+    [Test]
     public async Task Only_Own_Text_Messages_Can_Be_Edited_And_Up_Picks_The_Newest()
     {
         await using var chat = Chat();

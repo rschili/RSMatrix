@@ -1,6 +1,5 @@
 using System.ComponentModel;
 using CommunityToolkit.Mvvm.ComponentModel;
-using RSMatrix.Desktop.Chat;
 using RSMatrix.Desktop.Storage;
 
 namespace RSMatrix.Desktop.ViewModels;
@@ -32,10 +31,6 @@ public sealed partial class AccountEntry(AccountSettings settings, Action? saveS
     public partial ChatViewModel? Chat { get; internal set; }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(CanSwitch))]
-    public partial bool IsSelected { get; internal set; }
-
-    [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ConnectionText), nameof(ConnectionAction))]
     internal partial Task? Disconnecting { get; set; }
 
@@ -47,14 +42,17 @@ public sealed partial class AccountEntry(AccountSettings settings, Action? saveS
         null when Settings.StayDisconnected && Disconnecting == null => "Connect",
         _ => null,
     };
-    public bool CanSwitch => !IsSelected && Chat != null;
+    public bool CanSwitch => Chat is { IsSelected: false };
     internal bool HasFailedLogin => IsSaved && Attempt is { IsConnecting: false };
     public bool HasAccountMenu => Chat != null || HasFailedLogin;
-    internal ConnectionState DisconnectedState { get; set; } = ConnectionState.Stopped;
-    internal ConnectionState State => Chat?.ConnectionState ?? (Attempt?.IsConnecting == true ? ConnectionState.Connecting : DisconnectedState);
-    internal string? Error => Chat?.ConnectionDetail ?? Attempt?.ErrorText;
-    public string ConnectionText => Chat?.SecurityReminder ?? Chat?.ConnectionText
-        ?? (Disconnecting != null ? "Disconnecting…" : State == ConnectionState.Connecting ? "Connecting…" : Error ?? "Disconnected");
+
+    public string ConnectionText => Chat?.SecurityReminder ?? Chat?.ConnectionText ?? Attempt switch
+    {
+        { IsConnecting: true } => "Connecting…",
+        { ErrorText: { } error } => error,
+        _ when Disconnecting != null => "Disconnecting…",
+        _ => "Disconnected",
+    };
 
     partial void OnAttemptChanged(LoginViewModel? oldValue, LoginViewModel? newValue)
     {
@@ -95,6 +93,9 @@ public sealed partial class AccountEntry(AccountSettings settings, Action? saveS
             return;
         switch (e.PropertyName)
         {
+            case nameof(ChatViewModel.IsSelected):
+                OnPropertyChanged(nameof(CanSwitch));
+                return;
             case nameof(ChatViewModel.ConnectionText):
             case nameof(ChatViewModel.SecurityReminder):
                 OnPropertyChanged(nameof(ConnectionText));

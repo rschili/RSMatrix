@@ -79,7 +79,7 @@ public class AccountAndServerTests
         bob.Presence.IsInvisibleMode = true;
         var dialog = new ManageAccountsViewModel([
             new(new(aliceSession.UserId)) { Chat = alice },
-            new(new(bobSession.UserId)) { Chat = bob, IsSelected = true },
+            new(new(bobSession.UserId)) { Chat = bob },
         ], _ => { }, () => { }, _ => { }, _ => Task.CompletedTask, () => { });
 
         alice.Apply(new ConnectionChanged(false, new HttpRequestException("Offline")));

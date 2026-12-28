@@ -137,15 +137,21 @@ public class MentionTests
     }
 
     [Test]
-    public async Task Editing_A_Synced_Message_Keeps_Selected_Names_And_The_Markdown_Source()
+    [Arguments("m.text")]
+    [Arguments("m.emote")]
+    public async Task Editing_A_Synced_Message_Keeps_Selected_Names_And_The_Markdown_Source(string msgType)
     {
         using var session = new DesktopTestContext();
-        await using var chat = Chat(session);
-        var room = chat.Rooms.Single();
+        await using var chat = new ChatViewModel(session.Client, _ => { });
         const string text = "**Hi** sikk";
         var original = MessageFormatter.Format(text, [new(7, 4, Sikk.UserId)]);
-        chat.Receive(Room, session.Client.BuildMessage(Room.RoomId, "$mine", Me, text, Noon.AddMinutes(1),
-            html: original.Html, mentions: [Sikk]));
+        await session.SyncOwnMessageAsync(Room.RoomId, new()
+        {
+            MsgType = msgType, Body = original.Body, Format = "org.matrix.custom.html", FormattedBody = original.Html,
+            Mentions = new() { UserIds = [Sikk.UserId] },
+        });
+        await chat.ApplyPendingUpdatesAsync();
+        var room = chat.Rooms.Single();
 
         room.EditLastMessage();
         await Assert.That(room.Draft).IsEqualTo(text);
@@ -154,7 +160,10 @@ public class MentionTests
         await room.SendCommand.ExecuteAsync(null);
 
         var body = session.Context.Requests.Single(r => r.Path.Contains("/send/")).Body;
-        var edit = System.Text.Json.JsonSerializer.Deserialize<Models.RoomMessageContent>(body)!.NewContent!;
+        var replacement = System.Text.Json.JsonSerializer.Deserialize<Models.RoomMessageContent>(body)!;
+        await Assert.That(replacement.Mentions!.UserIds).IsNull();
+        var edit = replacement.NewContent!;
+        await Assert.That(edit.MsgType).IsEqualTo(msgType);
         await Assert.That(edit.Mentions!.UserIds).IsEquivalentTo([Sikk.UserId]);
         await Assert.That(edit.FormattedBody).Contains("<strong>Hi</strong>");
         await Assert.That(edit.FormattedBody).Contains(MentionText.ToLink(Sikk.UserId));

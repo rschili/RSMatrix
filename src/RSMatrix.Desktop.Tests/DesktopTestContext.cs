@@ -84,6 +84,13 @@ internal class DesktopTestContext : IDisposable
         return Json(new { event_id = id });
     }
 
+    internal Task SyncOwnMessageAsync(string roomId, RoomMessageContent content)
+    {
+        var message = new { type = "m.room.message", event_id = "$mine", sender = UserId, origin_server_ts = 1, content };
+        var joined = new Dictionary<string, object> { [roomId] = new { timeline = new { events = new[] { message } } } };
+        return Context.Process(JsonSerializer.Serialize(new { next_batch = "one", rooms = new { join = joined } }));
+    }
+
     internal static RoomEvent TextEvent(string id, string body, string? threadRootId = null) => new()
     {
         EventId = id, Type = "m.room.message", Sender = "@alice:example.org", OriginServerTs = 1,

@@ -7,13 +7,13 @@ namespace RSMatrix.Desktop.ViewModels;
 /// <summary>A collapsible heading for all rooms, DMs and ungrouped rooms, or one occurrence of a space.</summary>
 public sealed partial class RoomGroupViewModel : ObservableObject
 {
-    internal RoomGroupViewModel(ChatViewModel chat, string key, string name, string? spaceId = null, bool collapsed = false)
+    internal RoomGroupViewModel(ChatViewModel chat, string key, string name, string? spaceId = null)
     {
         Chat = chat;
         Key = key;
         Name = name;
         SpaceId = spaceId;
-        IsCollapsed = chat.CollapsedGroups?.GetValueOrDefault(key, collapsed) ?? collapsed;
+        IsCollapsed = chat.CollapsedGroups?.GetValueOrDefault(key) == true;
     }
 
     public ChatViewModel Chat { get; }
@@ -54,16 +54,38 @@ public sealed partial class RoomGroupViewModel : ObservableObject
     internal IReadOnlyList<RoomGroupViewModel> Children { get; private set; } = [];
     internal HashSet<string> SubtreeRoomIds { get; } = new(StringComparer.Ordinal);
 
-    internal void UpdateSpace(ChatSpaceInfo space, IReadOnlyList<RoomGroupViewModel> children, HashSet<string>? sharedRooms = null)
+    internal void UpdateSpace(SpaceBranch branch, IReadOnlyList<RoomGroupViewModel> children)
     {
-        Space = space;
-        Name = space.Name;
-        CanInvite = space.Permissions.Invite;
+        Space = branch.Space;
+        Name = Space.Name;
+        CanInvite = Space.Permissions.Invite;
+        IsCollapsed = branch.IsCollapsed;
         Children = children;
         SubtreeRoomIds.Clear();
-        SubtreeRoomIds.UnionWith(sharedRooms is null ? space.RoomIds : sharedRooms);
+        SubtreeRoomIds.UnionWith(Space.RoomIds);
         foreach (var child in children)
             SubtreeRoomIds.UnionWith(child.SubtreeRoomIds);
+        if (branch.HasSubspaces && children.Count == 0)
+            CollectFoldedRooms(branch);
+    }
+
+    private void CollectFoldedRooms(SpaceBranch branch)
+    {
+        // A repeated branch may have different ancestors from its first occurrence.
+        var visited = new HashSet<string>();
+        for (var current = branch; current != null; current = current.Parent)
+            visited.Add(current.Space.SpaceId);
+        void Visit(ChatSpaceInfo space)
+        {
+            foreach (var id in space.Subspaces)
+            {
+                if (!visited.Add(id) || Chat.FindSpace(id) is not { } child)
+                    continue;
+                SubtreeRoomIds.UnionWith(child.RoomIds);
+                Visit(child);
+            }
+        }
+        Visit(branch.Space);
     }
 
     internal void RefreshUnread()
