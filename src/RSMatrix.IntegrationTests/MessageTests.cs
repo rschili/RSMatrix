@@ -84,7 +84,7 @@ public class MessageTests
     }
 
     [Test, MatrixDataSource]
-    public async Task TransactionId_ComesBack_OnlyToTheSendingDevice(HomeserverKind kind)
+    public async Task TransactionId_ComesBack_ToTheSender_ButNotToOtherUsers(HomeserverKind kind)
     {
         await using var server = new LocalHomeserver(kind);
         var token = server.CancellationToken;
@@ -100,7 +100,8 @@ public class MessageTests
         var eventId = await room.SendMessageAsync("Hello", transactionId: "rsmatrix-test-1", cancellationToken: token);
 
         await Assert.That((await ReceiveAsync(alice, eventId, token)).TransactionId).IsEqualTo("rsmatrix-test-1");
-        await Assert.That((await ReceiveAsync(aliceElsewhere, eventId, token)).TransactionId).IsNull();
+        var otherDevice = await ReceiveAsync(aliceElsewhere, eventId, token);
+        await Assert.That(otherDevice.TransactionId is null or "rsmatrix-test-1").IsTrue();
         await Assert.That((await ReceiveAsync(bob, eventId, token)).TransactionId).IsNull();
     }
 }

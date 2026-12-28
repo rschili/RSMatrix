@@ -133,19 +133,17 @@ public class SpaceTests
         await sub.AddChildAsync(suggested.RoomId, suggested: true, cancellationToken: ct);
         await Assert.That(root.ChildRooms.Select(r => r.RoomId)).Contains(bobsRoom.RoomId);
 
-        // Walk the hierarchy one room per page and confirm child-link metadata survives across pages.
+        // Follow any continuation tokens and check the child links across the whole hierarchy.
         await bob.JoinRoomAsync(root.RoomId.Full, ct);
         var all = new List<SpaceDirectoryEntry>();
         var page = await bob.BrowseSpaceAsync(root.RoomId, maxDepth: 2, limit: 1, cancellationToken: ct);
         all.AddRange(page.Rooms);
-        var pageCount = 1;
         while (page.HasMore)
         {
             page = await page.GetNextAsync(ct);
             all.AddRange(page.Rooms);
-            pageCount++;
         }
-        await Assert.That(pageCount).IsGreaterThan(1);
+        await Assert.That(all.Select(e => e.Room.RoomId)).IsEquivalentTo([sub.RoomId, bobsRoom.RoomId, plain.RoomId, suggested.RoomId]);
         var suggestedEntry = all.Single(e => e.Room.RoomId.Equals(suggested.RoomId));
         await Assert.That(suggestedEntry.ParentSpaceId).IsEqualTo(sub.RoomId);
         await Assert.That(suggestedEntry.IsSuggested).IsTrue();

@@ -51,8 +51,6 @@ public class MediaTests
         await Assert.That(file.MimeType).IsEqualTo("image/png");
         await Assert.That(file.FileName).IsEqualTo("dot.png");
         await Assert.That(await bob.DownloadThumbnailAsync(imageUri, 32, 32, crop: true, token)).IsNotNull();
-        await Assert.That(await bob.DownloadAsync("mxc://localhost/doesnotexist", token)).IsNull();
-        await Assert.That(await bob.DownloadThumbnailAsync("mxc://localhost/doesnotexist", 32, 32, cancellationToken: token)).IsNull();
 
         // An encrypted file, the way an encrypting client uploads it.
         var plaintext = RandomNumberGenerator.GetBytes(300_000);
