@@ -236,6 +236,22 @@ public class ReadStateTests
     }
 
     [Test]
+    public async Task Activating_The_Window_Clears_The_Alert_While_The_Security_Screen_Covers_The_Chat()
+    {
+        await using var chat = CreateChat();
+        chat.SetConnection(ConnectionState.Online);
+        chat.UpdateRoom(Builds with { NotificationMode = RoomNotificationMode.AllMessages });
+        chat.ApplyEncryption(Models.EncryptionState.DeviceNotVerified, Models.KeyBackupState.None);
+        chat.IsWindowActive = false;
+        chat.Receive(Builds, Message(chat, Builds, "$1", "elsewhere"));
+        await Assert.That(chat.HasMessagesWhileAway).IsTrue();
+
+        chat.IsWindowActive = true;
+        await Assert.That(chat.SecurityScreen).IsNotNull();
+        await Assert.That(chat.HasMessagesWhileAway).IsFalse();
+    }
+
+    [Test]
     public async Task MarkAsRead_Menu_Clears_Rooms_Threads_And_Spaces_And_Muted_Rooms_Do_Not_Light_Up_Space_Dot()
     {
         using var session = new DesktopTestContext();

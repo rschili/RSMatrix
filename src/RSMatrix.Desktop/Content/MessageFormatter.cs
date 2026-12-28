@@ -69,7 +69,8 @@ internal static class MessageFormatter
 
     private static bool IsFormatting(MarkdownObject node) => node is
         EmphasisInline or CodeInline or LinkInline { IsAutoLink: false } or AutolinkInline or Markdig.Syntax.CodeBlock or
-        Markdig.Syntax.HeadingBlock or Markdig.Syntax.QuoteBlock or Markdig.Syntax.ListBlock or ThematicBreakBlock;
+        Markdig.Syntax.HeadingBlock or Markdig.Syntax.QuoteBlock or Markdig.Syntax.ListBlock or ThematicBreakBlock or
+        LiteralInline { IsFirstCharacterEscaped: true };
 
     private static void LimitToMatrixHtml(IElement body)
     {

@@ -1,35 +1,35 @@
-AngleSharp/1.11.1 MIT
-Avalonia.Angle.Windows.Natives/2.1.27548.20260419 LICENSE LICENSE
-Avalonia.Controls.ColorPicker/12.2.1 MIT
-Avalonia.Desktop/12.2.1 MIT
-Avalonia.Fonts.Inter/12.2.1 MIT
-Avalonia.FreeDesktop.AtSpi/12.2.1 MIT
-Avalonia.FreeDesktop/12.2.1 MIT
-Avalonia.HarfBuzz/12.2.1 MIT
-Avalonia.Native/12.2.1 MIT
-Avalonia.Remote.Protocol/12.2.1 MIT
-Avalonia.Skia/12.2.1 MIT
-Avalonia.Themes.Fluent2/12.2.1 MIT
-Avalonia.Win32/12.2.1 MIT
-Avalonia.X11/12.2.1 MIT
-Avalonia/12.2.1 MIT
-BouncyCastle.Cryptography/2.7.0 MIT LICENSE.md
-CommunityToolkit.Mvvm/8.4.2 MIT License.md ThirdPartyNotices.txt
-HarfBuzzSharp.NativeAssets.Linux/8.3.1.3 MIT LICENSE.txt THIRD-PARTY-NOTICES.txt
-HarfBuzzSharp.NativeAssets.Win32/8.3.1.3 MIT LICENSE.txt THIRD-PARTY-NOTICES.txt
-HarfBuzzSharp.NativeAssets.macOS/8.3.1.3 MIT LICENSE.txt THIRD-PARTY-NOTICES.txt
-HarfBuzzSharp/8.3.1.3 MIT LICENSE.txt
-Markdig/1.8.0 BSD-2-Clause
-MicroCom.Runtime/0.11.7 MIT
-Microsoft.Extensions.Configuration.Binder/11.0.1 MIT THIRD-PARTY-NOTICES.TXT
-Microsoft.Extensions.Configuration/11.0.1 MIT THIRD-PARTY-NOTICES.TXT
-Microsoft.Extensions.DependencyInjection/11.0.1 MIT THIRD-PARTY-NOTICES.TXT
-Microsoft.Extensions.Logging.Configuration/11.0.1 MIT THIRD-PARTY-NOTICES.TXT
-Microsoft.Extensions.Logging.Console/11.0.1 MIT THIRD-PARTY-NOTICES.TXT
-Microsoft.Extensions.Logging/11.0.1 MIT THIRD-PARTY-NOTICES.TXT
-Microsoft.Extensions.Options.ConfigurationExtensions/11.0.1 MIT THIRD-PARTY-NOTICES.TXT
-SkiaSharp.NativeAssets.Linux/3.119.4 MIT LICENSE.txt THIRD-PARTY-NOTICES.txt
-SkiaSharp.NativeAssets.Win32/3.119.4 MIT LICENSE.txt THIRD-PARTY-NOTICES.txt
-SkiaSharp.NativeAssets.macOS/3.119.4 MIT LICENSE.txt THIRD-PARTY-NOTICES.txt
-SkiaSharp/3.119.4 MIT LICENSE.txt
-Tmds.DBus.Protocol/0.94.1 MIT
+AngleSharp MIT
+Avalonia.Angle.Windows.Natives LICENSE LICENSE
+Avalonia.Controls.ColorPicker MIT
+Avalonia.Desktop MIT
+Avalonia.Fonts.Inter MIT
+Avalonia.FreeDesktop.AtSpi MIT
+Avalonia.FreeDesktop MIT
+Avalonia.HarfBuzz MIT
+Avalonia.Native MIT
+Avalonia.Remote.Protocol MIT
+Avalonia.Skia MIT
+Avalonia.Themes.Fluent2 MIT
+Avalonia.Win32 MIT
+Avalonia.X11 MIT
+Avalonia MIT
+BouncyCastle.Cryptography MIT LICENSE.md
+CommunityToolkit.Mvvm MIT License.md ThirdPartyNotices.txt
+HarfBuzzSharp.NativeAssets.Linux MIT LICENSE.txt THIRD-PARTY-NOTICES.txt
+HarfBuzzSharp.NativeAssets.Win32 MIT LICENSE.txt THIRD-PARTY-NOTICES.txt
+HarfBuzzSharp.NativeAssets.macOS MIT LICENSE.txt THIRD-PARTY-NOTICES.txt
+HarfBuzzSharp MIT LICENSE.txt
+Markdig BSD-2-Clause
+MicroCom.Runtime MIT
+Microsoft.Extensions.Configuration.Binder MIT THIRD-PARTY-NOTICES.TXT
+Microsoft.Extensions.Configuration MIT THIRD-PARTY-NOTICES.TXT
+Microsoft.Extensions.DependencyInjection MIT THIRD-PARTY-NOTICES.TXT
+Microsoft.Extensions.Logging.Configuration MIT THIRD-PARTY-NOTICES.TXT
+Microsoft.Extensions.Logging.Console MIT THIRD-PARTY-NOTICES.TXT
+Microsoft.Extensions.Logging MIT THIRD-PARTY-NOTICES.TXT
+Microsoft.Extensions.Options.ConfigurationExtensions MIT THIRD-PARTY-NOTICES.TXT
+SkiaSharp.NativeAssets.Linux MIT LICENSE.txt THIRD-PARTY-NOTICES.txt
+SkiaSharp.NativeAssets.Win32 MIT LICENSE.txt THIRD-PARTY-NOTICES.txt
+SkiaSharp.NativeAssets.macOS MIT LICENSE.txt THIRD-PARTY-NOTICES.txt
+SkiaSharp MIT LICENSE.txt
+Tmds.DBus.Protocol MIT

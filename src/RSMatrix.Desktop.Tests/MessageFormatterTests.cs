@@ -13,11 +13,23 @@ public class MessageFormatterTests
     [Arguments("1.")]
     [Arguments(">")]
     [Arguments("#")]
+    [Arguments("C:\\Users\\me")]
     public async Task Plain_Chat_Stays_Plain(string text)
     {
         var message = MessageFormatter.Format(text, []);
         await Assert.That(message.Html).IsNull();
         await Assert.That(message.Body).IsEqualTo(text);
+    }
+
+    [Test]
+    [Arguments("\\*literal\\*", "*literal*")]
+    [Arguments("1\\. not a list", "1. not a list")]
+    public async Task Escaped_Markdown_Shows_Without_Backslashes(string text, string shown)
+    {
+        var message = MessageFormatter.Format(text, []);
+        await Assert.That(message.Body).IsEqualTo(text);
+        await Assert.That(message.Html).IsEqualTo($"<p>{shown}</p>");
+        await Assert.That(message.Document.ToPreview()).IsEqualTo(shown);
     }
 
     [Test]

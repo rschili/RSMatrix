@@ -326,7 +326,13 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     [ObservableProperty]
     public partial bool IsWindowActive { get; set; } = true;
 
-    partial void OnIsWindowActiveChanged(bool value) => OnChatVisibilityChanged();
+    partial void OnIsWindowActiveChanged(bool value)
+    {
+        // The security screen or a room dialog may still cover the chat.
+        if (value)
+            HasMessagesWhileAway = false;
+        OnChatVisibilityChanged();
+    }
 
     private void OnChatVisibilityChanged()
     {

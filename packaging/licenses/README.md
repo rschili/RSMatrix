@@ -1,12 +1,12 @@
 # Release notices
 
-Run `dotnet restore src` and `python3 packaging/notices.py` from the repository root. CI compares the resolved runtime packages, versions, license declarations and notice filenames with `packages.list`. The list covers the three Desktop platforms together, excluding build tools and WebAssembly. A package can contain several components with different licenses.
+Run `dotnet restore src` and `python3 packaging/notices.py` from the repository root. CI compares the resolved runtime package names, license declarations and notice filenames with `packages.list`. Version updates pass as long as these stay the same. The list covers the three Desktop platforms together, excluding build tools and WebAssembly. A package can contain several components with different licenses.
 
 When the check reports a change:
 
 1. Compare the old and new packages’ license and notice files. For missing texts, use the repository revision in the `.nuspec`. Check for changes to bundled components such as fonts and native libraries. Review new SDK dependencies separately so their notices also reach bot authors.
 2. Update the texts below if necessary. The release script reads available license and notice files directly from restored packages, includes the matching .NET runtime notices and combines identical texts. If a package uses another filename, update `package_notices` in `packaging/notices.py`.
-3. Run `python3 packaging/notices.py --inventory > packaging/licenses/packages.list`, review the diff and rerun the check. A version bump with unchanged notices only needs an inventory update.
+3. Run `python3 packaging/notices.py --inventory > packaging/licenses/packages.list`, review the diff and rerun the check.
 
 `make appimage`, `make windows-zip` and `make mac-zip` produce `Notices.txt` beside the executable or in the Mac bundle’s `Contents/Resources`. Open **About RSMatrix → Licenses and notices…** in a packaged app. A plain `dotnet publish` skips this packaging step.
 

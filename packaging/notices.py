@@ -45,7 +45,7 @@ def inventory():
         spec = ET.parse(next(directory.glob('*.nuspec')))
         license = spec.findtext('.//{*}license') or 'UNKNOWN'
         files = [path.name for path in package_notices(directory)]
-        yield ' '.join([key, license, *files]) + '\n'
+        yield ' '.join([key.split('/')[0], license, *files]) + '\n'
 
 
 def write_notices(rid, output):
@@ -77,9 +77,9 @@ def write_notices(rid, output):
     include(f'.NET {version} and Microsoft.Extensions', runtime / 'LICENSE.TXT')
     include(f'.NET {version}', runtime / 'THIRD-PARTY-NOTICES.TXT')
 
-    reviewed_keys = {line.split()[0] for line in reviewed}
+    reviewed_names = {line.split()[0] for line in reviewed}
     for key, directory in sorted(runtime_packages(target)):
-        if key not in reviewed_keys:
+        if key.split('/')[0] not in reviewed_names:
             sys.exit(f'Unreviewed package for {rid}: {key}')
         if key.startswith('BouncyCastle.Cryptography/'):
             continue  # Included with the SDK, along with its embedded components.
