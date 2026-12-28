@@ -10,9 +10,28 @@ namespace RSMatrix.Desktop.Views;
 /// <summary>Esc closes. Links open in the browser.</summary>
 public partial class AboutDialog : UserControl
 {
+    private static readonly string NoticesPath = Path.Combine(AppContext.BaseDirectory,
+        OperatingSystem.IsMacOS() ? "../Resources/Notices.txt" : "Notices.txt");
+
     public AboutDialog()
     {
         InitializeComponent();
+        ShowLicenses.IsVisible = File.Exists(NoticesPath);
+    }
+
+    private void OnShowLicenses(object? sender, RoutedEventArgs e)
+    {
+        try
+        {
+            LicenseText.ItemsSource = File.ReadAllText(NoticesPath).ReplaceLineEndings("\n")
+                .Split("\n\n", StringSplitOptions.RemoveEmptyEntries);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            LicenseText.ItemsSource = new[] { ex.Message };
+        }
+        Licenses.IsVisible = true;
+        LicenseText.Focus();
     }
 
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)

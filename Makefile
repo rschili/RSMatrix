@@ -101,6 +101,7 @@ test-desktop:
 appimage:
 	rm -rf $(APPDIR) $(APPIMAGE)
 	dotnet publish $(DESKTOP_PROJECT) --configuration Release --runtime linux-x64 --self-contained --output $(APPDIR)/usr/lib/rsmatrix
+	python3 packaging/notices.py --publish linux-x64 $(APPDIR)/usr/lib/rsmatrix/Notices.txt
 	mkdir -p $(APPDIR)/usr/share/applications $(APPDIR)/usr/share/metainfo
 	cp packaging/linux/AppRun packaging/linux/io.github.rschili.RSMatrix.desktop packaging/linux/rsmatrix.png $(APPDIR)/
 	cp packaging/linux/io.github.rschili.RSMatrix.desktop $(APPDIR)/usr/share/applications/
@@ -113,6 +114,7 @@ appimage:
 windows-zip:
 	rm -rf $(WINDOWS_DIR)
 	dotnet publish $(DESKTOP_PROJECT) --configuration Release --runtime win-x64 --self-contained --output $(WINDOWS_DIR)/RSMatrix-$(VERSION)
+	python3 packaging/notices.py --publish win-x64 $(WINDOWS_DIR)/RSMatrix-$(VERSION)/Notices.txt
 	cd $(WINDOWS_DIR) && zip -qr $(notdir $(WINDOWS_ZIP)) RSMatrix-$(VERSION) -x '*.pdb' '*.xml'
 
 # The desktop app as a zipped app bundle for Apple Silicon Macs. Apple Silicon only runs signed code, so rcodesign
@@ -123,6 +125,7 @@ mac-zip:
 	dotnet publish $(DESKTOP_PROJECT) --configuration Release --runtime osx-arm64 --self-contained --output $(MAC_APP)/Contents/MacOS
 	rm $(MAC_APP)/Contents/MacOS/*.pdb $(MAC_APP)/Contents/MacOS/*.xml
 	mkdir -p $(MAC_APP)/Contents/Resources
+	python3 packaging/notices.py --publish osx-arm64 $(MAC_APP)/Contents/Resources/Notices.txt
 	cp packaging/macos/rsmatrix.icns $(MAC_APP)/Contents/Resources/
 	sed 's/{version}/$(VERSION)/g' packaging/macos/Info.plist > $(MAC_APP)/Contents/Info.plist
 	@test -x $(RCODESIGN) || { curl -fL https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign%2F$(RCODESIGN_VERSION)/apple-codesign-$(RCODESIGN_VERSION)-x86_64-unknown-linux-musl.tar.gz \

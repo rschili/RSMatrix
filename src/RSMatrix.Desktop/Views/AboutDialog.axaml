@@ -19,7 +19,7 @@
                   Command="{Binding CloseCommand}" ToolTip.Tip="Esc" />
         </Border>
 
-        <StackPanel Classes="dialogContent" Spacing="22">
+        <StackPanel Classes="dialogContent" Spacing="22" IsVisible="{Binding !#Licenses.IsVisible}">
           <Grid ColumnDefinitions="Auto,*">
             <Border Width="48" Height="48" CornerRadius="24" Background="{DynamicResource MentionBackgroundBrush}">
               <Path Classes="icon" Width="24" Height="24" Data="{StaticResource InfoIcon}" Stroke="{DynamicResource MentionForegroundBrush}" />
@@ -44,8 +44,21 @@
                     Tag="{x:Static vm:AboutViewModel.IssuesUrl}" Click="OnLinkClick" />
           </Grid>
 
-          <TextBlock Classes="caption secondary" Text="MIT License · © Robert Schili" />
+          <StackPanel Spacing="4">
+            <TextBlock Classes="caption secondary" Text="MIT License · © Robert Schili" />
+            <Button x:Name="ShowLicenses" Classes="link" HorizontalAlignment="Left" Content="Licenses and notices…" Click="OnShowLicenses" />
+          </StackPanel>
         </StackPanel>
+        <DockPanel x:Name="Licenses" IsVisible="False" Margin="20,16" MaxHeight="500">
+          <TextBlock DockPanel.Dock="Top" Classes="title" Text="Licenses and notices" Margin="0,0,0,12" />
+          <ListBox x:Name="LicenseText" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+            <ListBox.ItemTemplate>
+              <DataTemplate x:DataType="x:String">
+                <SelectableTextBlock Classes="caption" Text="{Binding}" TextWrapping="Wrap" />
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+        </DockPanel>
       </DockPanel>
     </Border>
   </Panel>

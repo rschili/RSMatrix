@@ -14,6 +14,7 @@ These are ideas I’d pick up as the need arises. See the [feature table](../REA
 
 | Area | What I’d like to improve |
 | --- | --- |
+| [Markdown in Desktop](desktop-markdown.md) | Format messages and edits, including code blocks, while keeping the source editable. |
 | [Encryption responsiveness](#encryption-responsiveness) | Keep sync and sends moving when one server or a large backup is slow. |
 | Encryption | Rotate the outbound Megolm session before the next send when history visibility changes between `joined`/`invited` and `shared`/`world_readable`. This applies even without invite-time history sharing. |
 | People | Search the user directory when starting a DM or inviting people. Fetch profiles on demand. |
@@ -37,6 +38,7 @@ A slow homeserver or a large key backup can hold up sync and sending. Reduce the
 
 ## Checks for upcoming releases
 
+- **[Redistribution notices](../packaging/licenses/README.md):** review dependency changes. Before publishing Linux, check `--appimage-version` and decide how to offer the corresponding runtime sources and relinking materials for libfuse. See [AppImage source distribution](archive/redistribution-notices.md#appimage-source-distribution).
 - **Matrix spec:** review breaking changes, clarifications and new features against the SDK and Desktop. Update `CurrentSpecVersion` and README coverage together. Revisit the minimum separately if core features need a newer server.
 - **On a Mac:** check `RSMatrix.app` with `codesign --verify --deep --strict`, Terminal logs, Apple Color Emoji, the default menu bar and Cmd vs Ctrl shortcuts.
 - **On GNOME Wayland:** check XWayland scaling at 125% and 150%.

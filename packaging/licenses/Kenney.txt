@@ -1,0 +1,5 @@
+Notification sound: drop_003.ogg, converted to WAV
+Interface Sounds 1.0 by Kenney
+https://kenney.nl/assets/interface-sounds
+Creative Commons Zero (CC0 1.0)
+https://creativecommons.org/publicdomain/zero/1.0/
