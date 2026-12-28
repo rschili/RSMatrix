@@ -78,9 +78,11 @@ public class ReadStateTests
         chat.SelectedConversation = lounge;
         chat.Receive(Lounge, Message(chat, Lounge, "$r2", "another reply", threadRootId: "$root"));
         await Assert.That((thread.UnreadCount, thread.HasUnread)).IsEqualTo((1, true));
+        await Assert.That(chat.AllRoomsGroup.HasUnread).IsTrue();
 
         chat.SelectedConversation = thread;
         await Assert.That((thread.UnreadCount, thread.HasUnread)).IsEqualTo((0, false));
+        await Assert.That(chat.AllRoomsGroup.HasUnread).IsFalse();
     }
 
     [Test]
@@ -253,8 +255,8 @@ public class ReadStateTests
         chat.SetConnection(ConnectionState.Online);
         chat.SelectedConversation = chat.Rooms.Single(r => r.RoomId == Lounge.RoomId);
 
-        var chats = chat.RoomGroups.Single(g => !g.IsSpace);
-        var space = chat.RoomGroups.Single(g => g.IsSpace);
+        var chats = chat.RoomsGroup;
+        var space = chat.SidebarEntries.Select(e => e.Item).OfType<RoomGroupViewModel>().Single(g => g.IsSpace);
         var buildsRoom = chat.Rooms.Single(r => r.RoomId == Builds.RoomId);
         var mutedRoom = chat.Rooms.Single(r => r.RoomId == muted.RoomId);
 
@@ -264,7 +266,7 @@ public class ReadStateTests
         await Assert.That(buildsRoom.CanMarkAsRead).IsTrue();
         await Assert.That(mutedRoom.CanMarkAsRead).IsTrue();
 
-        await chat.MarkGroupAsReadCommand.ExecuteAsync(chats);
+        await chats.MarkAsReadCommand.ExecuteAsync(null);
         await chat.ApplyPendingUpdatesAsync();
         await Assert.That(session.Context.Room(dm.RoomId).HasUnread).IsFalse();
         await Assert.That(session.Context.Room(loose.RoomId).HasUnread).IsFalse();
@@ -285,12 +287,46 @@ public class ReadStateTests
         await Assert.That(space.HasUnread).IsFalse();
         await Assert.That(space.CanMarkAsRead).IsTrue();
 
-        await chat.MarkGroupAsReadCommand.ExecuteAsync(space);
+        await space.MarkAsReadCommand.ExecuteAsync(null);
         await Assert.That(mutedRoom.Model.HasUnread).IsFalse();
     }
 
     [Test]
-    public async Task Marking_Chats_Read_Sends_A_Receipt_For_An_Unopened_Thread_In_The_Current_Room()
+    public async Task Collapsed_Groups_Count_A_Favourite_Room_And_Its_Threads_Once_Across_Branches()
+    {
+        using var session = new DesktopTestContext();
+        await using var chat = new ChatViewModel(session.Client, _ => { });
+        var shared = Builds with { IsFavourite = true, IsDirect = true };
+        chat.Join(shared);
+        const string root = "!root:example.org", child = "!child:example.org";
+        chat.ApplySpaces([
+            chat.Space(root, "Root", [shared.RoomId], subspaces: [child]),
+            chat.Space(child, "Child", [shared.RoomId], parentSpaces: [root]),
+        ]);
+        var space = chat.SidebarEntries.Select(e => e.Item).OfType<RoomGroupViewModel>().Single(g => g.SpaceId == root);
+        space.ToggleCollapseCommand.Execute(null);
+        chat.AllRoomsGroup.ToggleCollapseCommand.Execute(null);
+        chat.UpdateRoom(shared with
+        {
+            HasUnread = true, NotificationCount = 3,
+            ThreadUnreadCounts = new Dictionary<string, Models.UnreadCount> { ["$root"] = new(2, 0) },
+        });
+        await Assert.That(chat.AllRoomsGroup.UnreadRoomCount).IsEqualTo(1);
+        await Assert.That(chat.AllRoomsGroup.ShowCollapsedUnreadDot).IsFalse();
+        await Assert.That(chat.RoomsGroup.UnreadRoomCount).IsEqualTo(1);
+        await Assert.That(space.UnreadRoomCount).IsEqualTo(1);
+        await Assert.That(space.ShowCollapsedUnreadDot).IsFalse();
+
+        chat.UpdateRoom(shared with { IsFavourite = false, HasUnread = true, MentionCount = 1 });
+        await Assert.That(space.ShowCollapsedUnreadDot).IsTrue();
+        await Assert.That(space.HasHiddenMention).IsTrue();
+        chat.UpdateRoom(shared);
+        await Assert.That(chat.AllRoomsGroup.ShowCollapsedUnreadDot).IsFalse();
+        await Assert.That(space.CanMarkAsRead).IsFalse();
+    }
+
+    [Test]
+    public async Task Marking_Rooms_Read_Sends_A_Receipt_For_An_Unopened_Thread_In_The_Current_Room()
     {
         using var session = new DesktopTestContext();
         await using var chat = new ChatViewModel(session.Client, _ => { });
@@ -299,12 +335,12 @@ public class ReadStateTests
             ThreadUnreadCounts = new Dictionary<string, Models.UnreadCount> { ["$root"] = new(1, 0) },
         });
         chat.SetConnection(ConnectionState.Online);
-        var chats = chat.RoomGroups.Single();
+        var chats = chat.RoomsGroup;
         await Assert.That(chats.HasUnread).IsTrue();
         await Assert.That(chats.CanMarkAsRead).IsTrue();
 
         session.RespondOnce("/m.thread", new { chunk = new[] { TextEvent("$reply", "Hi", "$root") } });
-        await chat.MarkGroupAsReadCommand.ExecuteAsync(chats);
+        await chats.MarkAsReadCommand.ExecuteAsync(null);
         await chat.ApplyPendingUpdatesAsync();
 
         await Assert.That(session.Context.Room(Lounge.RoomId).ReadState.GetThreadReceipt("$root")).IsEqualTo("$reply");

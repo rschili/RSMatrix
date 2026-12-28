@@ -118,6 +118,9 @@ public sealed record AccountSettings(string UserId)
     public string? Homeserver { get; set; }
     public string? LastRoomId { get; set; }
     public PresenceMode PresenceMode { get; set; }
+    public bool ShowSpacesAtTopLevel { get; set; }
+    public bool IsCollapsed { get; set; }
+    public IReadOnlyDictionary<string, bool>? CollapsedGroups { get; set; }
 }
 
 public sealed class AppSettings

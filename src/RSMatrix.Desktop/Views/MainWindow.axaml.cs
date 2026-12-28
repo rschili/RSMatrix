@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using RSMatrix.Desktop.ViewModels;
@@ -17,12 +18,36 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        // Input in the conversation and navigation counts as activity even when a control handled it.
+        Workspace.AddHandler(PointerMovedEvent, OnActivity, RoutingStrategies.Tunnel, handledEventsToo: true);
+        Workspace.AddHandler(PointerPressedEvent, OnActivity, RoutingStrategies.Tunnel, handledEventsToo: true);
+        Workspace.AddHandler(PointerWheelChangedEvent, OnActivity, RoutingStrategies.Tunnel, handledEventsToo: true);
+        Workspace.AddHandler(KeyDownEvent, OnActivity, RoutingStrategies.Tunnel, handledEventsToo: true);
         _overlayHosts = Root.Children.Concat(AccountDialogHosts.Children).OfType<ContentControl>().Reverse().ToArray();
         foreach (var host in _overlayHosts)
             host.PropertyChanged += OnOverlayChanged;
         Opened += (_, _) => UpdateWindowActive(IsActive);
         Activated += OnActivated;
         Deactivated += OnDeactivated;
+    }
+
+    protected override void OnDataContextChanged(EventArgs e)
+    {
+        base.OnDataContextChanged(e);
+        if (DataContext is MainWindowViewModel { RoomListWidth: { } width })
+            Workspace.ColumnDefinitions[0].Width = new GridLength(width);
+    }
+
+    private void OnNavigationResized(object? sender, VectorEventArgs e)
+    {
+        if (DataContext is MainWindowViewModel window)
+            window.RoomListWidth = Math.Round(Workspace.ColumnDefinitions[0].ActualWidth);
+    }
+
+    private void OnActivity(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is MainWindowViewModel window)
+            window.Chat?.Presence.ReportActivity();
     }
 
     private void OnOverlayChanged(object? sender, AvaloniaPropertyChangedEventArgs e)

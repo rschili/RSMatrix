@@ -130,7 +130,7 @@
     <Setter Property="Opacity" Value="0.8" />
   </Style>
 
-  <!-- Lists in a sidebar: rooms, settings categories -->
+  <!-- Sidebar lists in dialogs -->
   <Style Selector="ListBox.sidebar ListBoxItem">
     <Setter Property="MinWidth" Value="0" />
     <Setter Property="MinHeight" Value="0" />
@@ -159,11 +159,6 @@
     <Setter Property="Margin" Value="0,1" />
     <Setter Property="CornerRadius" Value="8" />
   </Style>
-  <!-- Adjacent room rows share a continuous subspace branch. -->
-  <Style Selector="ListBox.sidebar.rooms ListBoxItem">
-    <Setter Property="Padding" Value="8" />
-    <Setter Property="Margin" Value="0" />
-  </Style>
   <Style Selector="ListBox.sidebar ListBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter,
                    ListBox.sidebar ListBoxItem:pressed /template/ ContentPresenter#PART_ContentPresenter">
     <Setter Property="Background" Value="{DynamicResource SidebarItemHoverBrush}" />
@@ -175,35 +170,6 @@
     <Setter Property="Background" Value="{DynamicResource SidebarItemSelectedBrush}" />
   </Style>
 
-  <!-- Space bar left of the room list: Chats and spaces -->
-  <Style Selector="Button.roomGroup">
-    <Setter Property="Background" Value="Transparent" />
-    <Setter Property="BorderThickness" Value="0" />
-    <Setter Property="Padding" Value="12,0" />
-    <Setter Property="Margin" Value="0,4" />
-    <Setter Property="HorizontalAlignment" Value="Stretch" />
-  </Style>
-  <Style Selector="Button.roomGroup:pointerover /template/ ContentPresenter#PART_ContentPresenter,
-                   Button.roomGroup:pressed /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Background" Value="Transparent" />
-  </Style>
-  <!-- A bar at the left edge: short on hover, tall for the selected group. -->
-  <Style Selector="Border.groupMarker">
-    <Setter Property="Width" Value="4" />
-    <Setter Property="Height" Value="16" />
-    <Setter Property="Margin" Value="-12,0,0,0" />
-    <Setter Property="HorizontalAlignment" Value="Left" />
-    <Setter Property="CornerRadius" Value="0,2,2,0" />
-    <Setter Property="Background" Value="{DynamicResource TextPrimaryBrush}" />
-    <Setter Property="Opacity" Value="0" />
-  </Style>
-  <Style Selector="Button.roomGroup:pointerover Border.groupMarker">
-    <Setter Property="Opacity" Value="1" />
-  </Style>
-  <Style Selector="Button.roomGroup.selected Border.groupMarker">
-    <Setter Property="Opacity" Value="1" />
-    <Setter Property="Height" Value="32" />
-  </Style>
   <Style Selector="Ellipse.unreadDot">
     <Setter Property="Width" Value="12" />
     <Setter Property="Height" Value="12" />
@@ -403,15 +369,6 @@
   <Style Selector="Border.badge.mention">
     <Setter Property="Background" Value="{DynamicResource MentionBadgeBrush}" />
   </Style>
-  <Style Selector="Border.badge.overlay">
-    <Setter Property="MinWidth" Value="18" />
-    <Setter Property="Padding" Value="4,0" />
-    <Setter Property="BorderThickness" Value="2" />
-    <Setter Property="BorderBrush" Value="{DynamicResource SidebarBackgroundBrush}" />
-    <Setter Property="HorizontalAlignment" Value="Right" />
-    <Setter Property="VerticalAlignment" Value="Top" />
-    <Setter Property="Margin" Value="0,-7,-8,0" />
-  </Style>
   <Style Selector="Path.favouriteStar">
     <Setter Property="Fill" Value="{DynamicResource FavouriteBrush}" />
     <Setter Property="Stretch" Value="Uniform" />
@@ -419,17 +376,6 @@
     <Setter Property="Height" Value="12" />
     <Setter Property="Margin" Value="5,0,0,0" />
     <Setter Property="VerticalAlignment" Value="Center" />
-  </Style>
-  <!-- On the room icon's lower right corner, cut out from it like the unread badge. -->
-  <Style Selector="Path.favouriteStar.overlay">
-    <Setter Property="Width" Value="14" />
-    <Setter Property="Height" Value="14" />
-    <Setter Property="Stroke" Value="{DynamicResource SidebarBackgroundBrush}" />
-    <Setter Property="StrokeThickness" Value="1.5" />
-    <Setter Property="StrokeJoin" Value="Round" />
-    <Setter Property="HorizontalAlignment" Value="Right" />
-    <Setter Property="VerticalAlignment" Value="Bottom" />
-    <Setter Property="Margin" Value="0,0,-6,-5" />
   </Style>
   <Style Selector="Border.badge TextBlock">
     <Setter Property="FontSize" Value="{DynamicResource FontSizeSmall}" />

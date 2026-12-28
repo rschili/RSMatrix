@@ -51,9 +51,8 @@ internal static class Appearance
         resources["MessageLayout"] = appearance.MessageLayout;
 
         resources["ShowRoomIcons"] = appearance.ShowRoomIcons;
-        resources["ShowRoomBadgeBesideName"] = !appearance.ShowRoomIcons;
         resources["ShowRoomPreviews"] = appearance.ShowRoomPreviews;
-        resources["SidebarWidth"] = appearance.ShowRoomPreviews ? 250.0 : 210.0;
+        resources["SidebarWidth"] = new Avalonia.Controls.GridLength(appearance.ShowRoomPreviews ? 296 : 256);
     }
 
     public static FontFamily ToFontFamily(string name) => new(ToFontSource(name));

@@ -12,6 +12,16 @@ public sealed partial class AccountEntry(AccountSettings settings) : ObservableO
     internal bool IsSaved { get; set; } = true;
     public string UserId => Settings.UserId;
 
+    public bool IsExpanded
+    {
+        get => !Settings.IsCollapsed;
+        internal set
+        {
+            Settings.IsCollapsed = !value;
+            OnPropertyChanged();
+        }
+    }
+
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ConnectionText), nameof(ConnectionAction))]
     internal partial LoginViewModel? Attempt { get; set; }

@@ -7,7 +7,6 @@ using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
-using Avalonia.Reactive;
 using Avalonia.VisualTree;
 using RSMatrix.Desktop.Chat;
 using RSMatrix.Desktop.Controls;
@@ -17,6 +16,14 @@ namespace RSMatrix.Desktop.Views;
 
 public partial class ChatView : UserControl
 {
+    public static readonly StyledProperty<bool> ShowSenderProperty = AvaloniaProperty.Register<ChatView, bool>(nameof(ShowSender));
+
+    public bool ShowSender
+    {
+        get => GetValue(ShowSenderProperty);
+        set => SetValue(ShowSenderProperty, value);
+    }
+
     private ChatViewModel? _viewModel;
 
     public ChatView()
@@ -24,14 +31,8 @@ public partial class ChatView : UserControl
         InitializeComponent();
         // Tunnel, so Enter sends before the text box turns it into a line break.
         Composer.AddHandler(KeyDownEvent, OnComposerKeyDown, RoutingStrategies.Tunnel);
-        StatusBox.KeyDown += OnStatusBoxKeyDown;
         SearchBox.AddHandler(KeyDownEvent, OnSearchBoxKeyDown, RoutingStrategies.Tunnel);
         AddHandler(KeyDownEvent, OnSearchKeyDown);
-        // Any input in the app counts as activity for the presence, also when a control handled it.
-        AddHandler(PointerMovedEvent, OnActivity, RoutingStrategies.Tunnel, handledEventsToo: true);
-        AddHandler(PointerPressedEvent, OnActivity, RoutingStrategies.Tunnel, handledEventsToo: true);
-        AddHandler(PointerWheelChangedEvent, OnActivity, RoutingStrategies.Tunnel, handledEventsToo: true);
-        AddHandler(KeyDownEvent, OnActivity, RoutingStrategies.Tunnel, handledEventsToo: true);
         AddHandler(MediaImageView.ViewRequestedEvent, OnImageViewRequested);
         AddHandler(RichTextBlock.LinkClickedEvent, OnLinkClicked);
         PinnedPopupBorder.AddHandler(MediaImageView.ViewRequestedEvent, OnPinnedImageViewRequested);
@@ -52,13 +53,6 @@ public partial class ChatView : UserControl
             _ => null,
         };
         AddHandler(DoubleTappedEvent, OnUserDoubleTapped);
-    }
-
-    private void OnSidebarEntryPressed(object? sender, PointerPressedEventArgs e)
-    {
-        // Opening a subspace context menu should leave the conversation selected.
-        if (sender is Grid { DataContext: SidebarEntry { Item: SubspaceHeaderViewModel } })
-            e.Handled = true;
     }
 
     /// <summary>Double-clicking a member or a sender's name or avatar opens the direct chat with them.</summary>
@@ -308,51 +302,6 @@ public partial class ChatView : UserControl
         OnImageViewRequested(sender, e);
     }
 
-    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
-    {
-        base.OnAttachedToVisualTree(e);
-        _defaultRoomListWidthSubscription = this.GetResourceObservable("SidebarWidth").Subscribe(new AnonymousObserver<object?>(value =>
-        {
-            if (value is double width)
-                _defaultRoomListWidth = width;
-            ApplyRoomListWidth();
-        }));
-    }
-
-    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
-    {
-        base.OnDetachedFromVisualTree(e);
-        _defaultRoomListWidthSubscription?.Dispose();
-        _defaultRoomListWidthSubscription = null;
-    }
-
-    private double _defaultRoomListWidth = 250;
-    private IDisposable? _defaultRoomListWidthSubscription;
-
-    private ColumnDefinition RoomListColumn => ChatLayout.ColumnDefinitions[1];
-
-    private void ApplyRoomListWidth()
-        => RoomListColumn.Width = new GridLength(_viewModel?.RoomListWidth ?? _defaultRoomListWidth);
-
-    private void OnRoomListResized(object? sender, VectorEventArgs e)
-    {
-        if (_viewModel != null)
-            _viewModel.RoomListWidth = Math.Round(RoomListColumn.ActualWidth);
-    }
-
-    private void OnActivity(object? sender, RoutedEventArgs e) => _viewModel?.Presence.ReportActivity();
-
-    private void OnPresenceMenuOpening(object? sender, EventArgs e) => _viewModel?.Presence.BeginStatusEdit();
-
-    private void OnStatusBoxKeyDown(object? sender, KeyEventArgs e)
-    {
-        if (e.Key != Key.Enter || _viewModel is not { } chat)
-            return;
-        e.Handled = true;
-        chat.Presence.SaveStatusCommand.Execute(null);
-        PresenceButton.Flyout?.Hide();
-    }
-
     private void OnSearchBoxKeyDown(object? sender, KeyEventArgs e)
     {
         if (e.Key != Key.Enter || _viewModel is not { } chat)
@@ -387,7 +336,6 @@ public partial class ChatView : UserControl
         _viewModel = DataContext as ChatViewModel;
         if (_viewModel != null)
             _viewModel.ComposerFocusRequested += OnComposerFocusRequested;
-        ApplyRoomListWidth();
     }
 
     internal void FocusOnWindowActivated(IInputElement? previousFocus)
@@ -408,7 +356,7 @@ public partial class ChatView : UserControl
                 Viewer.Focus();
             return;
         }
-        if (_viewModel?.Threads.IsOpen == true || _viewModel?.PinnedMessages.IsOpen == true || PresenceButton.Flyout?.IsOpen == true)
+        if (_viewModel?.Threads.IsOpen == true || _viewModel?.PinnedMessages.IsOpen == true)
         {
             if (MainWindow.CanRestoreFocus(previousFocus))
                 previousFocus!.Focus();
@@ -518,19 +466,5 @@ public partial class ChatView : UserControl
         e.Handled = true;
         if (conversation?.SendCommand.CanExecute(null) == true)
             conversation.SendCommand.Execute(null);
-    }
-
-    private void OnMoreThreadsClick(object? sender, RoutedEventArgs e)
-    {
-        if (sender is not Button { DataContext: MoreThreadsViewModel more } button || _viewModel is not { } chat)
-            return;
-        var menu = new MenuFlyout { Placement = PlacementMode.RightEdgeAlignedTop };
-        foreach (var thread in more.Threads)
-        {
-            var item = new MenuItem { Header = thread.Title };
-            item.Click += (_, _) => chat.SelectedConversation = thread;
-            menu.Items.Add(item);
-        }
-        menu.ShowAt(button);
     }
 }

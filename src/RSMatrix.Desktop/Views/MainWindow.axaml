@@ -13,15 +13,23 @@
   <!-- No chat yet: a screen fills the window. Over the chat or a screen: a dialog inside the window. -->
   <Panel x:Name="Root" Grid.IsSharedSizeScope="True">
     <!-- Until this device is verified, the security screen covers the chats. -->
-    <Grid IsEnabled="{Binding AccountDialogOwner, Converter={x:Static ObjectConverters.IsNull}}"
-          IsVisible="{Binding Chat.SecurityScreen, Converter={x:Static ObjectConverters.IsNull}, FallbackValue=True}">
+    <Grid x:Name="Workspace" IsEnabled="{Binding AccountDialogOwner, Converter={x:Static ObjectConverters.IsNull}}"
+          IsVisible="{Binding Chat.SecurityScreen, Converter={x:Static ObjectConverters.IsNull}, FallbackValue=False}">
       <Grid.ColumnDefinitions>
-        <ColumnDefinition Width="Auto" SharedSizeGroup="AccountBar" />
+        <ColumnDefinition Width="{DynamicResource SidebarWidth}" MinWidth="180" MaxWidth="500" SharedSizeGroup="Navigation" />
         <ColumnDefinition Width="*" />
       </Grid.ColumnDefinitions>
-      <views:AccountBar IsVisible="{Binding Chat, Converter={x:Static ObjectConverters.IsNotNull}}" />
-      <!-- Chat dialogs span the bar as well as the conversation. -->
-      <ContentControl x:Name="ChatHost" Grid.ColumnSpan="2" Content="{Binding Chat}" />
+      <views:NavigationView x:Name="Navigation" />
+      <GridSplitter Width="5" HorizontalAlignment="Right" ResizeDirection="Columns" ResizeBehavior="CurrentAndNext"
+                    Background="Transparent" DragCompleted="OnNavigationResized" />
+      <!-- Chat dialogs cover the navigation as well as the conversation. -->
+      <ContentControl x:Name="ChatHost" Grid.ColumnSpan="2" Content="{Binding Chat}">
+        <ContentControl.ContentTemplate>
+          <DataTemplate DataType="vm:ChatViewModel">
+            <views:ChatView ShowSender="{Binding #Navigation.ShowSender}" />
+          </DataTemplate>
+        </ContentControl.ContentTemplate>
+      </ContentControl>
     </Grid>
     <ContentControl Content="{Binding Chat.SecurityScreen, FallbackValue={x:Null}}" />
     <StackPanel IsVisible="{Binding ConnectingLogin, Converter={x:Static ObjectConverters.IsNotNull}}" Spacing="14" Width="280"

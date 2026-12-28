@@ -7,25 +7,25 @@ namespace RSMatrix.Desktop.Controls;
 /// <summary>Draws the part of the subspace tree alongside one room list row.</summary>
 public sealed class SidebarBranches : Control
 {
-    private const double Indent = 14;
+    private const double Indent = 16;
     // Keep room names visible even in deeply nested spaces on a narrow sidebar.
     private const int MaxColumns = 4;
 
-    public static readonly StyledProperty<string> BranchesProperty =
-        AvaloniaProperty.Register<SidebarBranches, string>(nameof(Branches), "");
+    public static readonly StyledProperty<int> DepthProperty =
+        AvaloniaProperty.Register<SidebarBranches, int>(nameof(Depth));
     public static readonly StyledProperty<IBrush?> StrokeProperty =
         AvaloniaProperty.Register<SidebarBranches, IBrush?>(nameof(Stroke));
 
     static SidebarBranches()
     {
-        AffectsMeasure<SidebarBranches>(BranchesProperty);
-        AffectsRender<SidebarBranches>(BranchesProperty, StrokeProperty);
+        AffectsMeasure<SidebarBranches>(DepthProperty);
+        AffectsRender<SidebarBranches>(DepthProperty, StrokeProperty);
     }
 
-    public string Branches
+    public int Depth
     {
-        get => GetValue(BranchesProperty);
-        set => SetValue(BranchesProperty, value);
+        get => GetValue(DepthProperty);
+        set => SetValue(DepthProperty, value);
     }
 
     public IBrush? Stroke
@@ -34,24 +34,17 @@ public sealed class SidebarBranches : Control
         set => SetValue(StrokeProperty, value);
     }
 
-    protected override Size MeasureOverride(Size availableSize) => new(Math.Min(Branches.Length, MaxColumns) * Indent, 0);
+    protected override Size MeasureOverride(Size availableSize) => new(Math.Min(Depth, MaxColumns) * Indent, 0);
 
     public override void Render(DrawingContext context)
     {
-        if (Branches.Length == 0 || Stroke == null)
+        if (Depth == 0 || Stroke == null)
             return;
-        var pen = new Pen(Stroke, 1.5);
-        var middle = Bounds.Height / 2;
-        var columns = Branches.AsSpan(Math.Max(0, Branches.Length - MaxColumns));
-        for (var i = 0; i < columns.Length; i++)
+        var pen = new Pen(Stroke, 1);
+        for (var i = 0; i < Math.Min(Depth, MaxColumns); i++)
         {
-            var branch = columns[i];
-            if (branch == ' ')
-                continue;
-            var x = i * Indent + 6;
-            context.DrawLine(pen, new Point(x, 0), new Point(x, branch == '└' ? middle : Bounds.Height));
-            if (branch != '│')
-                context.DrawLine(pen, new Point(x, middle), new Point(x + 7, middle));
+            var x = i * Indent + 13.5;
+            context.DrawLine(pen, new Point(x, 0), new Point(x, Bounds.Height));
         }
     }
 }

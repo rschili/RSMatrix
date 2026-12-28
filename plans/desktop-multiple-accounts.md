@@ -9,19 +9,19 @@ I want to keep personal and project conversations open in one window, notice act
 
 ## Using two accounts
 
-Group the left bar by account, with a separator between groups. Each header shows a small avatar and the display name, trimmed to one line. Hovering shows the full name and Matrix ID so similar names and pictures are distinguishable. Keep the account profile and menu below the room list, where they identify the active sender.
+Each account has a straight header with an avatar, display name, status and menu. The account and space headers expand independently in a single tree. Opening a branch does not switch accounts or mark messages read. Select a room or thread to switch. If the account header scrolls out of view or a branch hides the current selection, the conversation header shows who will send the next message.
 
-Under each header, show **Chats** and the account’s root spaces as equally sized buttons. Spaces are often the main destination. Selecting **Chats** opens that account’s DMs and rooms outside spaces. Keeping this list per account gives starting a DM, room discovery and joining a room a clear owner. Selecting a space goes straight to the space and its account. Use the same layout with one account. Keep all groups reachable when the bar scrolls.
+Favourite shortcuts appear directly below the account. A star beside the name marks a favourite in its regular listings. Each listing shares the conversation and unread state; only the row you opened connects visually to the conversation. The scrollbar is on the left, leaving the right edge for room avatars and the resize handle. Spaces use text and chevrons. Favourites, DMs and rooms outside spaces can show the latest message with its sender’s avatar. A DM already shows the other person’s avatar.
 
-Inside a space, use branch lines below collapsible subspace headings. A room can appear under several parents. Keep its conversation and unread state shared within the account, but apply **Remove from space…** to the parent of the clicked row.
+With favourites, **All rooms** folds away the complete hierarchy. Without favourites, spaces and individual rooms appear directly under the account. The account menu’s **Show spaces at top level** puts root spaces alongside **Rooms**, which contains DMs and rooms outside spaces. Desktop remembers this choice and folded branches separately per account. Shared subspaces can be folded independently under different parents.
 
-For example, Alice is reading a project room when a friend messages her personal account. She selects **Chats** under her personal account, opens the DM and starts a reply. She can jump straight to a project space and back without losing her draft or place in the DM. Completing a send, upload or sync for the other account never switches her back.
+A collapsed account counts unread rooms once each. Dots on collapsed branches flag activity outside the visible favourites. **Manage rooms…** keeps the complete hierarchy, invitations, discovery and space management separate from daily navigation. **Remove from space…** applies to the parent of the clicked row. An account with no rooms offers actions for joining, creating and starting a DM, plus invitations when available.
 
 If both accounts join the same room, show it independently under each. The selected account determines permissions, read position, drafts, encryption history and who sends. A merged timeline with a “send as” menu would make it hard to tell which account is reading and acting. Keep the composer tied to the conversation where the user started writing.
 
 ### Account and room management
 
-- The app menu at the bottom of the left bar contains **Manage accounts…**, **App settings…** and **About RSMatrix…**. The menu next to the active profile shows the full Matrix ID, **Manage rooms…** and **Account settings…**. Room discovery, invitations and join requests belong to that account. Show pending invites on its avatar even when a different account is selected.
+- The app menu beside **Add account…** contains **Manage accounts…**, **App settings…** and **About RSMatrix…**. Each account menu shows the full Matrix ID, **Manage rooms…** and **Account settings…**. Room discovery, invitations and join requests belong to that account. Show pending invites on its avatar even when a different account is selected.
 - **Manage accounts** lists each account with avatar, full ID and connection or setup status. Let the user switch accounts, add one or return to a sign-in that needs attention. Each row’s menu offers **Account settings…** and **Sign out…**. Allow actions on an inactive account without switching the visible conversation. Its questions and dialogs need to be visible even though its chat is hidden.
 - Keep the account name and full ID visible on every **Account settings** page. Include **Server info** there. Two accounts on one homeserver still have separate connections, devices and settings.
 - **Add account…** reuses sign-in, browser authorization, **Create an account** and password recovery. Keep existing chats connected. Cancel returns to the previous selection. Use the existing screen when no account is connected and an in-window dialog over a chat.
@@ -42,9 +42,9 @@ Only begin a new setup when the user is on that account. Keep an already generat
 
 ## Where to resume
 
-**Finish the two manual checks in step 7:** browser registration through local MAS and the native file picker. Keep public registration on hold. `make desktop-pair` starts Alice and Bob on local Synapse. Select either account’s **Chats** or a root space in the left bar. For a restart without clearing either store, run `dotnet run --project src/RSMatrix.Desktop -- --data-dir temp/desktop-data/pair`.
+**Finish the two manual checks in step 7:** browser registration through local MAS and the native file picker. Keep public registration on hold. `make desktop-pair` starts Alice and Bob on local Synapse. Expand either account and select a room. For a restart without clearing either store, run `dotnet run --project src/RSMatrix.Desktop -- --data-dir temp/desktop-data/pair`.
 
-- [x] Account headers, **Chats**, equally sized space buttons and nested branches. **Chats** mixes DMs and rooms outside spaces by activity, favourites first. Its read action covers that list, including threads. The header shows pending invitations separately from connection problems. **Manage rooms…** starts on **Invites** when any are pending.
+- [x] Single account and room tree, both space layouts, favourites, nested branches and the empty account screen. **Manage rooms…** starts on **Invites** when any are pending.
 - [x] App and account menus, Server info in Account settings, and sign-out from Manage accounts with the full ID in the confirmation. The dialog shows connection status independently of presence.
 - [x] Checked room discovery, invites, DM creation and mark-all-read with headless Avalonia and local Synapse. Use a persistent test directory for restart checks. `make desktop DESKTOP_USER=sam` clears Sam’s local data and `make matrix-up` recreates both local servers.
 - [x] Restart check on local Synapse. In a separate test directory, Sam resumed the same device, room, explicit server URL and Away mode from single-account settings and again from the new list. Signing out removed the session and left an empty list. This exercised the window view model without rendering the UI.
@@ -55,7 +55,7 @@ Only begin a new setup when the user is on that account. Keep an already generat
 
 ### 1. Persist account preferences with one active account
 
-- [x] `AppSettings.Accounts` stores the confirmed full Matrix ID, explicit homeserver hint, last room and presence mode in sidebar order. `LastUserId` selects an account. When the list is empty, `LastUserId` and `LastHomeserver` prefill sign-in. Appearance, layout, user colors, notification sound, filters, idle timeout, opening at the first unread message and logging stay app-wide.
+- [x] `AppSettings.Accounts` stores the full Matrix ID, explicit homeserver hint, last room, presence mode and navigation preferences in sidebar order. `LastUserId` selects an account. When the list is empty, `LastUserId` and `LastHomeserver` prefill sign-in. Appearance, layout, user colors, notification sound, filters, idle timeout, opening at the first unread message and logging stay app-wide.
 - [x] `LocalData.LoadOrMigrateAccounts` checks only the last user’s SDK session when the list is absent. An unreadable session leaves migration pending and shows the error. An empty list skips migration. The window saves successful sign-ins, including browser, registration and command-line flows.
 
 ### 2. Give the window account ownership
@@ -71,7 +71,8 @@ Only begin a new setup when the user is on that account. Keep an already generat
 
 ### 4. Switch accounts and spaces
 
-- [x] The window owns a scrollable `AccountBar` with a fixed app menu. Each group uses its own chat’s commands and media loader. Select the destination group before activating its account so the previous conversation stays unread. A context menu on an inactive group switches to its owner so dialogs are visible.
+- [x] The window combines each chat’s rows and account headers in one virtualized list. Each account supplies its own commands and media loader. Choose the destination row before activating its account so the previous conversation stays unread. Opening a context menu leaves the conversation alone. A room action that opens a dialog activates its owner.
+- [x] Checked the tree with headless Avalonia: folding accounts, scrolling a long list, switching the sender label, changing one account’s space layout, empty accounts, resizing, menus and dialog coverage. On local Synapse, resumed Alice and Bob, changed rooms and switched accounts in both directions.
 - [x] The window combines alerts across accounts and limits sounds to one per second. Switching stops typing and keeps drafts separate. Ignore late file picker, drop and clipboard results when the destination has changed. Tests cover both identities sharing a room, skipping an unread chat, drafts, typing and alerts.
 - [x] Headless Avalonia reused `ChatView` across switches. Checked the same messages at the same scroll position, composer focus, drafts, a long bar, dialog coverage and switching away from a verification screen. On local Synapse, Alice and Bob exchanged DMs, an encrypted message and thread replies. Switching during a send and a thread upload kept the new selection. Both test devices resumed and signed out.
 

@@ -192,7 +192,7 @@
               <TextBlock Classes="title" Text="Rooms" />
               <StackPanel Spacing="2">
                 <CheckBox IsChecked="{Binding ShowRoomIcons}" Content="Show room icons" />
-                <CheckBox IsChecked="{Binding ShowRoomPreviews}" Content="Show the latest message below room names" />
+                <CheckBox IsChecked="{Binding ShowRoomPreviews}" Content="Show message previews in favourites and rooms outside spaces" />
                 <TextBlock Classes="caption secondary" TextWrapping="Wrap" MaxWidth="460" HorizontalAlignment="Left"
                            Text="After a restart, previews may be blank until you open the room or a new message arrives." />
                 <CheckBox IsChecked="{Binding OpenRoomsAtFirstUnread}" Margin="0,8,0,0" Content="Open rooms at the first unread message" />

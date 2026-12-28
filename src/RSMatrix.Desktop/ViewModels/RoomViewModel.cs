@@ -408,15 +408,20 @@ public sealed partial class RoomViewModel : ConversationViewModel
     /// <summary>The latest problem with this room, shown while it is open, until dismissed.</summary>
     public string? Issue { get; internal set; }
 
-    /// <summary>Who else is typing, like "Alice is typing…", or null.</summary>
+    /// <summary>Who else is typing, like "Alice is typing", or null.</summary>
     [ObservableProperty]
     public partial string? TypingText { get; internal set; }
+
+    [ObservableProperty]
+    public partial ChatUser? PreviewSender { get; private set; }
 
     [ObservableProperty]
     public partial string LastMessagePreview { get; private set; } = "";
 
     [ObservableProperty]
     public partial DateTimeOffset LastActivity { get; private set; }
+
+    internal bool HasThreads => _threadsByRootId.Count > 0;
 
     /// <summary>Threads with at least one reply, most recently active first.</summary>
     public IEnumerable<ThreadViewModel> ActiveThreads
@@ -961,9 +966,11 @@ public sealed partial class RoomViewModel : ConversationViewModel
         var filtered = !isMine && !message.IsDeleted && Chat.MessageFilters.Matches(message.Body, message.Sender.UserId);
         if (filtered && Chat.MessageFilters.Mode == MessageFilterMode.Hide)
         {
+            PreviewSender = null;
             LastMessagePreview = "";
             return;
         }
+        PreviewSender = IsDirect && !isMine ? null : message.Sender;
         var preview = MessageViewModel.FormatPreview(message.Kind, message.Body, message.IsDeleted, filtered);
         LastMessagePreview = IsDirect && !isMine ? preview : $"{(isMine ? "You" : message.Sender.DisplayName)}: {preview}";
     }

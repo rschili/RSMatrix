@@ -15,7 +15,6 @@ namespace RSMatrix.Desktop.ViewModels;
 
 public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
 {
-    private const int ThreadsShownPerRoom = 3;
     private static readonly TimeSpan VerificationCancelTimeout = TimeSpan.FromSeconds(1);
     private readonly Action<string?> _onSessionEnded;
     private readonly Func<DateTimeOffset> _getNow;
@@ -25,28 +24,25 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     private readonly CancellationTokenSource _lifetime = new();
     private readonly CancellationToken _lifetimeToken;
     private bool _disposed;
-    private bool _isInitialSyncDone;
     private RoomViewModel? _membersRoom;
     private int _membersLoadGeneration;
     // A room selected while the window wasn't active or was behind the security screen, opened once visible.
     private RoomViewModel? _roomToOpen;
-    private readonly RoomGroupViewModel _accountGroup;
-    private List<RoomGroupViewModel> _spaces = [];
     private Dictionary<string, ChatSpaceInfo> _spacesById = new(StringComparer.Ordinal);
-    private readonly HashSet<string> _collapsedSubspaces = new(StringComparer.Ordinal);
-    private readonly Dictionary<(string ParentId, string SpaceId), SubspaceHeaderViewModel> _subspaceHeaders = new();
     private HashSet<string> _roomIdsInSpaces = new(StringComparer.Ordinal);
 
     /// <param name="onSessionEnded">Called with an error message, or null when the user signed out.</param>
     public ChatViewModel(MatrixClient client, Action<string?> onSessionEnded, Func<DateTimeOffset>? getNow = null,
         AvatarCache? avatarCache = null, Action? playNotificationSound = null, Action<Uri>? openBrowser = null,
-        string? recoveryKeyFile = null, ILogger? logger = null, bool isSelected = true)
+        string? recoveryKeyFile = null, ILogger? logger = null, bool isSelected = true,
+        IReadOnlyDictionary<string, bool>? collapsedGroups = null)
     {
         _playNotificationSound = playNotificationSound ?? (() => { });
         _openBrowser = openBrowser;
         Client = client;
-        _accountGroup = new RoomGroupViewModel(this);
-        RoomGroups.Add(_accountGroup);
+        CollapsedGroups = collapsedGroups;
+        AllRoomsGroup = new RoomGroupViewModel(this, "all", "All rooms");
+        RoomsGroup = new RoomGroupViewModel(this, "rooms", "Rooms");
         _recoveryKeyFile = recoveryKeyFile;
         _logger = logger;
         ServerName = Client.CurrentUser.UserId.Domain.ToString();
@@ -148,7 +144,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     internal void SetSelected(bool selected, bool windowActive)
     {
         _isSelected = selected;
-        SelectedRoomGroup?.IsSelected = selected;
+        _selectedEntry?.IsSelected = selected;
         if (!selected)
             SelectedConversation?.StopTyping();
         IsWindowActive = selected && windowActive;
@@ -215,18 +211,8 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     /// <summary>Most recent activity first.</summary>
     public ObservableCollection<RoomViewModel> Rooms { get; } = [];
 
-    /// <summary>The Chats button followed by the account’s root spaces.</summary>
-    public ObservableCollection<RoomGroupViewModel> RoomGroups { get; } = [];
-
-    /// <summary>The group whose rooms the room list shows. Follows the selected conversation.</summary>
     [ObservableProperty]
-    public partial RoomGroupViewModel? SelectedRoomGroup { get; set; }
-
-    /// <summary>
-    /// The rooms of the selected group, each followed by its most recently active threads and, when there are more,
-    /// a <see cref="MoreThreadsViewModel"/>. The selected thread is always listed.
-    /// </summary>
-    public ObservableCollection<SidebarEntry> SidebarEntries { get; } = [];
+    public partial bool IsInitialSyncDone { get; private set; }
 
     /// <summary>Opened once the first sync is done, if the user is still in it. Otherwise the room with the newest message is.</summary>
     public string? RoomIdToOpenAtStart { get; init; }
@@ -235,27 +221,6 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(WindowTitle), nameof(Issue), nameof(ServerNotices))]
     public partial ConversationViewModel? SelectedConversation { get; set; }
-
-    private SidebarEntry? _selectedSidebarEntry;
-
-    /// <summary>
-    /// The room list's selection. Ignores the null the list sets when the selected entry leaves it, which happens while
-    /// the list switches to another group.
-    /// </summary>
-    public SidebarEntry? SelectedSidebarEntry
-    {
-        get => _selectedSidebarEntry;
-        set
-        {
-            if (value?.Item is ConversationViewModel conversation)
-            {
-                SetProperty(ref _selectedSidebarEntry, value);
-                SelectedConversation = conversation;
-            }
-            else if (value != null)
-                OnPropertyChanged(nameof(SelectedSidebarEntry));
-        }
-    }
 
     public string WindowTitle => SelectedConversation?.Room.Name is { Length: > 0 } roomName ? roomName
         : string.IsNullOrEmpty(ServerName) ? MainWindowViewModel.DefaultWindowTitle : ServerName;
@@ -399,7 +364,11 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             _ = MarkAsReadAsync(room);
         else if (SelectedConversation is ThreadViewModel { IsAtNewest: true } thread)
         {
-            thread.ClearUnread();
+            if (thread.HasUnread)
+            {
+                thread.ClearUnread();
+                RefreshSidebar();
+            }
             _ = MarkAsReadAsync(thread.Room, thread.RootEventId);
         }
     }
@@ -419,11 +388,6 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         }
     }
 
-    [RelayCommand]
-    private Task MarkGroupAsReadAsync(RoomGroupViewModel? group) => group == null
-        ? Task.CompletedTask
-        : MarkRoomsAsReadAsync(RoomsOf(group).Where(room => room.CanMarkAsRead));
-
     internal async Task MarkRoomsAsReadAsync(IEnumerable<RoomViewModel> rooms)
     {
         var targets = rooms.Select(room => (Room: room, Threads: room.ClearThreadsUnread())).ToList();
@@ -439,10 +403,10 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     internal static string? FormatTyping(IReadOnlyList<ChatUser> users) => users.Count switch
     {
         0 => null,
-        1 => $"{users[0].DisplayName} is typing…",
-        2 => $"{users[0].DisplayName} and {users[1].DisplayName} are typing…",
-        3 => $"{users[0].DisplayName}, {users[1].DisplayName} and {users[2].DisplayName} are typing…",
-        _ => "Several people are typing…",
+        1 => $"{users[0].DisplayName} is typing",
+        2 => $"{users[0].DisplayName} and {users[1].DisplayName} are typing",
+        3 => $"{users[0].DisplayName}, {users[1].DisplayName} and {users[2].DisplayName} are typing",
+        _ => "Several people are typing",
     };
 
     private void UpdateSeenRoom()
@@ -456,10 +420,6 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     [ObservableProperty]
     public partial bool IsMemberListOpen { get; set; }
 
-    /// <summary>The room list's width after the user dragged its edge. Null uses the default of the appearance settings.</summary>
-    [ObservableProperty]
-    public partial double? RoomListWidth { get; set; }
-
     /// <summary>Members of the selected room while the member list is open: joined by name, then invited.</summary>
     [ObservableProperty]
     public partial IReadOnlyList<MemberViewModel> Members { get; private set; } = [];
@@ -469,17 +429,17 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     internal RoomViewModel? FindRoom(string roomId) => _roomsById.GetValueOrDefault(roomId);
     internal ChatSpaceInfo? FindSpace(string spaceId) => _spacesById.GetValueOrDefault(spaceId);
     internal IReadOnlyList<ChatSpaceInfo> AllSpaces { get; private set; } = [];
-    internal IEnumerable<ChatSpaceInfo> RootSpaces => _spaces.Select(g => g.SpaceInfo).OfType<ChatSpaceInfo>();
+    internal IReadOnlyList<ChatSpaceInfo> RootSpaces { get; private set; } = [];
     internal IEnumerable<RoomViewModel> StandaloneRooms => Rooms.Where(room => !room.IsDirect && !_roomIdsInSpaces.Contains(room.RoomId));
 
     internal IReadOnlyList<string> GetRestrictionSpaceIdsForRoom(string roomId)
     {
         // Prefer root spaces containing this room (directly or through a subspace) so all space members can join.
         var roots = new List<string>();
-        foreach (var root in _spaces)
+        foreach (var root in _rootGroups)
         {
-            if (ContainsRoomInSubtree(root.Id, roomId) && !roots.Contains(root.Id, StringComparer.Ordinal))
-                roots.Add(root.Id);
+            if (root.SubtreeRoomIds.Contains(roomId))
+                roots.Add(root.SpaceId!);
         }
         if (roots.Count > 0)
             return roots;
@@ -498,34 +458,6 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             current = next;
         }
         return current;
-    }
-
-    internal void ToggleSubspaceCollapsed(string spaceId)
-    {
-        if (!_collapsedSubspaces.Add(spaceId))
-            _collapsedSubspaces.Remove(spaceId);
-        RefreshSidebar();
-    }
-
-    [RelayCommand]
-    private void InviteToSpace(RoomGroupViewModel? group)
-    {
-        if (group is { IsSpace: true })
-            AskToInviteToSpace(group.Id);
-    }
-
-    [RelayCommand]
-    private void OpenSpaceSettingsForGroup(RoomGroupViewModel? group)
-    {
-        if (group is { IsSpace: true })
-            OpenSpaceSettings(group.Id);
-    }
-
-    [RelayCommand]
-    private void LeaveSpaceForGroup(RoomGroupViewModel? group)
-    {
-        if (group is { IsSpace: true })
-            OpenLeaveSpace(group.Id);
     }
 
     internal void AskToInviteToSpace(string spaceId)
@@ -554,13 +486,6 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         {
             ReportIssue($"Removing {childName} failed: {ex.Message}");
         }
-    }
-
-    [RelayCommand]
-    private void RemoveRoomFromSelectedSpace(SidebarEntry? entry)
-    {
-        if (entry is { Item: RoomViewModel room, ParentSpaceId: { } parentId, CanRemoveFromParent: true })
-            AskToRemoveFromSpace(parentId, room.RoomId, room.Name, isSubspace: false);
     }
 
     // Pending invites kept even when the user clicks "Later" on the popup, shown in Manage rooms → Invites.
@@ -631,7 +556,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
 
     private void NotifyRequest(Models.RoomUser from)
     {
-        if (_isInitialSyncDone && Client.NotificationSettings.Enabled && !Client.NotificationSettings.MutedUsers.Contains(from.User.UserId))
+        if (IsInitialSyncDone && Client.NotificationSettings.Enabled && !Client.NotificationSettings.MutedUsers.Contains(from.User.UserId))
         {
             if (!CanSeeChat)
                 HasMessagesWhileAway = true;
@@ -804,24 +729,16 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         bool Joined(Models.MatrixId id) => _roomsById.ContainsKey(id.Full) || _spacesById.ContainsKey(id.Full);
     }
 
-    /// <summary>Opens the room now if it is here already, else once it is joined. For a space, selects it and opens its room browser.</summary>
+    /// <summary>Opens the room once joined. For a space, opens the room browser.</summary>
     internal void OpenWhenJoined(string roomId)
     {
         _roomToOpenOnJoin = null;
         if (_roomsById.TryGetValue(roomId, out var room))
             SelectedConversation = room;
         else if (_spacesById.ContainsKey(roomId))
-            SelectSpaceAndBrowse(roomId);
+            OpenJoinRooms();
         else
             _roomToOpenOnJoin = roomId;
-    }
-
-    private void SelectSpaceAndBrowse(string spaceId)
-    {
-        var rootId = FindRootSpaceId(spaceId);
-        if (_spaces.FirstOrDefault(s => s.Id == rootId) is { } group)
-            SelectedRoomGroup = group;
-        OpenManageRooms(ManageRoomsPage.JoinRooms);
     }
 
     internal bool TryOpenJoinedRoom(Models.MatrixId target)
@@ -1308,32 +1225,10 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             _ = LoadMembersAsync();
         if (value == null)
             return;
-        SelectedRoomGroup?.LastSelected = value;
         // Fill the view with some history if the sync delivered only a few messages.
         if (value.Timeline.MessageCount < 20 && value.HasMoreHistory && value.LoadOlderMessagesCommand.CanExecute(null))
             value.LoadOlderMessagesCommand.Execute(null);
         RequestComposerFocus();
-    }
-
-    /// <summary>Shows the conversation the user had open in the group, else its first room.</summary>
-    partial void OnSelectedRoomGroupChanged(RoomGroupViewModel? oldValue, RoomGroupViewModel? newValue)
-    {
-        oldValue?.IsSelected = false;
-        if (newValue == null)
-            return;
-        newValue.IsSelected = _isSelected;
-        var rooms = RoomsOf(newValue).ToList();
-        // Before the initial sync, nothing is selected yet; a room is selected after it.
-        if ((SelectedConversation == null && !_isInitialSyncDone) || (SelectedConversation != null && rooms.Contains(SelectedConversation.Room)))
-        {
-            RefreshSidebar();
-            return;
-        }
-        var target = newValue.LastSelected is { } last && rooms.Contains(last.Room) ? last : rooms.FirstOrDefault();
-        if (target != SelectedConversation)
-            SelectedConversation = target;
-        else
-            RefreshSidebar();
     }
 
     internal void ApplySpaces(IReadOnlyList<ChatSpaceInfo> spaces)
@@ -1362,13 +1257,8 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             }
         }
 
-        var known = _spaces.ToDictionary(space => space.Id, StringComparer.Ordinal);
-        _spaces = roots.Select(info =>
-        {
-            var space = known.GetValueOrDefault(info.SpaceId) ?? new RoomGroupViewModel(this, info.SpaceId);
-            space.Update(info);
-            return space;
-        }).ToList();
+        RootSpaces = roots;
+        UpdateSpaceGroups();
         _roomIdsInSpaces = new HashSet<string>(spaces.SelectMany(space => space.RoomIds), StringComparer.Ordinal);
 
         if (RoomSettings is { IsSpace: true } openSpaceSettings)
@@ -1381,64 +1271,12 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         foreach (var info in spaces)
             RemovePendingInvite(info.SpaceId);
 
-        CollectionSync.Apply(RoomGroups, [_accountGroup, .. _spaces], pinned: SelectedRoomGroup);
         RefreshSidebar();
         ManageRooms?.OnSpacesChanged();
         RoomPreview?.RefreshAccess();
 
         if (_roomToOpenOnJoin is { } id && _spacesById.ContainsKey(id))
             OpenWhenJoined(id);
-    }
-
-    private bool ContainsRoomInSubtree(string spaceId, string roomId)
-    {
-        var visited = new HashSet<string>(StringComparer.Ordinal);
-        bool Walk(string currentId)
-        {
-            if (!visited.Add(currentId) || !_spacesById.TryGetValue(currentId, out var info))
-                return false;
-            if (info.RoomIds.Contains(roomId))
-                return true;
-            return info.Subspaces.Any(Walk);
-        }
-        return Walk(spaceId);
-    }
-
-    private List<RoomViewModel> RoomsInSpaceSubtree(string spaceId)
-    {
-        var result = new List<RoomViewModel>();
-        var visitedSpaces = new HashSet<string>(StringComparer.Ordinal);
-        var seenRooms = new HashSet<string>(StringComparer.Ordinal);
-        void Walk(string currentId)
-        {
-            if (!visitedSpaces.Add(currentId) || !_spacesById.TryGetValue(currentId, out var info))
-                return;
-            foreach (var roomId in info.RoomIds)
-            {
-                if (seenRooms.Add(roomId) && _roomsById.TryGetValue(roomId, out var room))
-                    result.Add(room);
-            }
-            foreach (var subId in info.Subspaces)
-                Walk(subId);
-        }
-        Walk(spaceId);
-        return result;
-    }
-
-    private bool IsInChats(RoomViewModel room) => room.IsDirect || !_roomIdsInSpaces.Contains(room.RoomId);
-
-    /// <summary>Favourites first, then by activity in Chats or by space order in a space.</summary>
-    private IEnumerable<RoomViewModel> RoomsOf(RoomGroupViewModel group) => (group.IsSpace
-        ? RoomsInSpaceSubtree(group.Id)
-        : Rooms.Where(IsInChats))
-        .OrderByDescending(room => room.IsFavourite);
-
-    /// <summary>Where a room is shown when the user opens it from outside its group. A room can be in several spaces.</summary>
-    private RoomGroupViewModel GroupOf(RoomViewModel room)
-    {
-        if (IsInChats(room))
-            return _accountGroup;
-        return _spaces.FirstOrDefault(space => ContainsRoomInSubtree(space.Id, room.RoomId)) ?? _accountGroup;
     }
 
     internal async Task WithdrawKnockAsync(Models.MatrixId roomId, CancellationToken cancellationToken)
@@ -1453,97 +1291,6 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         KnockedRooms = Client.KnockedRooms;
         ManageRooms?.RefreshSentRequests();
         RoomPreview?.RefreshAccess(knocksChanged: true);
-    }
-
-    internal void RefreshSidebar()
-    {
-        foreach (var room in Rooms)
-            room.RefreshCanMarkAsRead();
-        foreach (var group in RoomGroups)
-        {
-            var groupRooms = RoomsOf(group).ToList();
-            group.HasUnread = groupRooms.Any(room => !room.IsMuted && room.CanMarkAsRead);
-            group.CanMarkAsRead = groupRooms.Any(room => room.CanMarkAsRead);
-        }
-
-        var selectedRoom = SelectedConversation?.Room;
-        if (SelectedRoomGroup is not { } selectedGroup || !RoomGroups.Contains(selectedGroup) ||
-            (selectedRoom != null && !RoomsOf(selectedGroup).Contains(selectedRoom)))
-        {
-            var wanted = selectedRoom != null ? GroupOf(selectedRoom)
-                : RoomGroups.FirstOrDefault(g => RoomsOf(g).Any()) ?? _accountGroup;
-            if (wanted != SelectedRoomGroup)
-            {
-                // Refreshes the room list through OnSelectedRoomGroupChanged.
-                SelectedRoomGroup = wanted;
-                return;
-            }
-            selectedGroup = wanted;
-        }
-
-        var entries = new List<SidebarEntry>();
-        if (selectedGroup.SpaceInfo is { } root)
-            AppendSpace(root, prefix: null, [root.SpaceId], entries);
-        else
-            foreach (var room in RoomsOf(selectedGroup))
-                AppendRoomAndThreads(room, null, "", entries);
-
-        // Reuse unchanged rows so the list keeps its containers and the selected occurrence of a shared room.
-        var previous = SidebarEntries.ToHashSet();
-        for (var i = 0; i < entries.Count; i++)
-            if (previous.TryGetValue(entries[i], out var existing))
-                entries[i] = existing;
-        var selected = entries.FirstOrDefault(e => e.Item == SelectedConversation && e.ParentSpaceId == _selectedSidebarEntry?.ParentSpaceId)
-            ?? entries.FirstOrDefault(e => e.Item == SelectedConversation);
-        CollectionSync.Apply(SidebarEntries, entries, pinned: selected);
-        SetProperty(ref _selectedSidebarEntry, selected, nameof(SelectedSidebarEntry));
-    }
-
-    private void AppendSpace(ChatSpaceInfo space, string? prefix, HashSet<string> visited, List<SidebarEntry> entries)
-    {
-        // Root rooms and first-level headings sit flush left. Each expanded heading adds one branch column.
-        string Branch(bool last) => prefix == null ? "" : prefix + (last ? '└' : '├');
-
-        var rooms = space.RoomIds.Select(FindRoom).OfType<RoomViewModel>().OrderByDescending(r => r.IsFavourite).ToList();
-        // Reserve siblings before descending: a shared subspace may also be reachable through one of them.
-        var children = space.Subspaces.Select(FindSpace).OfType<ChatSpaceInfo>().Where(s => visited.Add(s.SpaceId)).ToList();
-        for (var i = 0; i < rooms.Count; i++)
-            AppendRoomAndThreads(rooms[i], space, Branch(i == rooms.Count - 1 && children.Count == 0), entries);
-
-        foreach (var sub in children)
-        {
-            var key = (space.SpaceId, sub.SpaceId);
-            if (!_subspaceHeaders.TryGetValue(key, out var header))
-                _subspaceHeaders[key] = header = new SubspaceHeaderViewModel(this, sub.SpaceId, space.SpaceId);
-            header.Name = sub.Name;
-            header.Permissions = sub.Permissions;
-            header.CanRemoveFromParent = space.Permissions.ManageSpaceChildren;
-            header.IsCollapsed = _collapsedSubspaces.Contains(sub.SpaceId);
-            header.HasUnread = RoomsInSpaceSubtree(sub.SpaceId).Any(r => !r.IsMuted && r.CanMarkAsRead);
-            var branch = Branch(ReferenceEquals(sub, children[^1]));
-            entries.Add(new SidebarEntry(header, space.SpaceId, branch, header.CanRemoveFromParent));
-            if (!header.IsCollapsed)
-                AppendSpace(sub, ContinueBranch(branch), visited, entries);
-        }
-    }
-
-    private static string ContinueBranch(string branch) => branch.Length == 0 ? "" : branch[..^1] + (branch[^1] == '├' ? '│' : ' ');
-
-    private void AppendRoomAndThreads(RoomViewModel room, ChatSpaceInfo? parent, string branch, List<SidebarEntry> entries)
-    {
-        entries.Add(new SidebarEntry(room, parent?.SpaceId, branch, parent?.Permissions.ManageSpaceChildren == true));
-        var active = room.ActiveThreads.ToList();
-        var shown = active.Take(ThreadsShownPerRoom).ToList();
-        if (SelectedConversation is ThreadViewModel selected && selected.Room == room && !shown.Contains(selected))
-            shown.Add(selected);
-        if (shown.Count == 0 && room.MoreThreads.Threads.Count == 0)
-            return;
-        var continuation = ContinueBranch(branch);
-        foreach (var thread in shown)
-            entries.Add(new SidebarEntry(thread, parent?.SpaceId, continuation, false));
-        room.MoreThreads.Threads = active.Except(shown).ToList();
-        if (room.MoreThreads.Threads.Count > 0)
-            entries.Add(new SidebarEntry(room.MoreThreads, parent?.SpaceId, continuation, false));
     }
 
     [RelayCommand]
@@ -1570,7 +1317,6 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     {
         if (notice == null || !_roomsById.TryGetValue(notice.RoomId, out var room))
             return;
-        SelectedRoomGroup = GroupOf(room);
         SelectedConversation = room;
     }
 
@@ -1851,7 +1597,11 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         Rooms.Remove(room);
         SyncRoomJoinRequestCountFromServer(room, 0);
         if (SelectedConversation?.Room == room)
-            SelectedConversation = (SelectedRoomGroup is { } group ? RoomsOf(group).FirstOrDefault() : null) ?? Rooms.FirstOrDefault();
+        {
+            var neighbour = _selectedOccurrence is { } occurrence
+                ? Rooms.FirstOrDefault(candidate => StillListed(candidate, occurrence.Parent)) : null;
+            SelectedConversation = neighbour ?? Rooms.FirstOrDefault();
+        }
         RefreshSidebar();
         ManageRooms?.OnMembershipChanged();
         RoomPreview?.RefreshAccess();
@@ -1862,7 +1612,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         if (!room.AddReceivedMessage(message))
             return;
         if (message.ThreadRoot?.Id is { } rootId && room.GetOrCreateThread(rootId) is var thread &&
-            _isInitialSyncDone && !message.IsOwn)
+            IsInitialSyncDone && !message.IsOwn)
         {
             if (thread == SelectedConversation && CanSeeChat && thread.IsAtNewest)
                 MarkSelectedRoomAsReadIfSeen();
@@ -1871,7 +1621,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         }
         if (room == SelectedConversation)
             MarkSelectedRoomAsReadIfSeen();
-        if (_isInitialSyncDone && !message.IsOwn)
+        if (IsInitialSyncDone && !message.IsOwn)
         {
             if (!CanSeeChat && ShouldAlert(room, message))
                 HasMessagesWhileAway = true;

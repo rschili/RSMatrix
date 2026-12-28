@@ -143,6 +143,9 @@ public sealed partial class ChatViewModel
     [RelayCommand]
     private void OpenManageRooms() => OpenManageRooms(HasPendingInvites ? ManageRoomsPage.Invites : ManageRoomsPage.MyRooms);
 
+    [RelayCommand]
+    private void OpenJoinRooms() => OpenManageRooms(ManageRoomsPage.JoinRooms);
+
     internal void OpenManageRooms(ManageRoomsPage initialPage)
     {
         if (ManageRooms is { } existing)
@@ -194,6 +197,7 @@ public sealed partial class ChatViewModel
     [ObservableProperty]
     public partial CreateRoomViewModel? CreateRoom { get; private set; }
 
+    [RelayCommand]
     internal void OpenCreateRoomDialog() => OpenCreateDialog(isSpace: false, parentSpaceId: null);
 
     internal void AskToCreateRoomInSpace(string spaceId)
@@ -212,8 +216,6 @@ public sealed partial class ChatViewModel
         {
             if (!isSpace)
                 OpenWhenJoined(createdId);
-            else if (_spaces.FirstOrDefault(s => s.Id == (root?.RoomId.Full ?? createdId)) is { } group)
-                SelectedRoomGroup = group;
         }, close, isSpace, parent, root));
     }
 

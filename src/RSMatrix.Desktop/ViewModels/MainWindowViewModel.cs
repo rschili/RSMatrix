@@ -49,6 +49,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     {
         _localData = localData;
         _settings = localData.LoadSettings();
+        _accounts.CollectionChanged += (_, _) => RefreshNavigation();
         _loggerFactory = loggerFactory;
         _openBrowser = openBrowser;
     }
@@ -268,6 +269,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             CreateLogin(owner);
         account.Attempt = null;
         account.Chat = chat;
+        RefreshNavigation();
         if (additional)
             AccountLogin = null;
         if (select)
@@ -285,20 +287,70 @@ public sealed partial class MainWindowViewModel : ObservableObject
         return true;
     }
 
-    [RelayCommand]
-    private void SelectGroup(RoomGroupViewModel group)
-    {
-        var account = _accounts.FirstOrDefault(entry => entry.Chat == group.Chat);
-        if (account == null || !group.Chat.RoomGroups.Contains(group))
-            return;
+    // A single list lets the view virtualize rows across account boundaries.
+    public ObservableCollection<object> Navigation { get; } = [];
 
-        // Choose the destination before activating the account so its previous room stays unread.
-        group.Chat.SelectedRoomGroup = group;
-        group.Chat.Presence.ReportActivity();
-        if (account != SelectedAccount)
-            SelectAccount(account);
+    private void RefreshNavigation()
+    {
+        if (_closing)
+            return;
+        var rows = new List<object>();
+        foreach (var account in _accounts)
+        {
+            rows.Add(account);
+            if (account.IsExpanded && account.Chat is { SecurityScreen: null } chat)
+                rows.AddRange(chat.SidebarEntries);
+        }
+        CollectionSync.Apply(Navigation, rows);
+    }
+
+    public double? RoomListWidth
+    {
+        get => _settings.RoomListWidth;
+        set
+        {
+            if (_settings.RoomListWidth == value)
+                return;
+            _settings.RoomListWidth = value;
+            _localData.SaveSettings(_settings);
+        }
+    }
+
+    [RelayCommand]
+    private void AddAccount() => OpenAccountLogin(null);
+
+    [RelayCommand]
+    private void ToggleAccount(AccountEntry account)
+    {
+        if (account.Chat == null)
+            OpenManageAccounts();
+        else if (account.Chat.SecurityScreen != null)
+            ActivateChat(account.Chat);
         else
-            group.Chat.RequestComposerFocus();
+        {
+            account.IsExpanded = !account.IsExpanded;
+            RefreshNavigation();
+            _localData.SaveSettings(_settings);
+        }
+    }
+
+    internal void OpenEntry(SidebarEntry entry, ThreadViewModel? thread = null)
+    {
+        if (!Navigation.Contains(entry))
+            return;
+        // Choose the destination before activating the account so its previous room stays unread.
+        entry.Chat.SelectEntry(entry, thread);
+        if (entry.Chat == Chat)
+            entry.Chat.RequestComposerFocus();
+        else
+            ActivateChat(entry.Chat);
+    }
+
+    internal void ActivateChat(ChatViewModel chat)
+    {
+        if (chat != Chat && _accounts.FirstOrDefault(a => a.Chat == chat) is { } account)
+            SelectAccount(account);
+        chat.Presence.ReportActivity();
     }
 
     private void SelectAccount(AccountEntry account)
@@ -323,13 +375,14 @@ public sealed partial class MainWindowViewModel : ObservableObject
         var chat = new ChatViewModel(client, error => OnSessionEnded(account, client, error),
             avatarCache: new AvatarCache(_localData.AvatarCacheDirectory),
             playNotificationSound: _playNotificationSound, openBrowser: _openBrowser,
-            recoveryKeyFile: recoveryKeyFile, logger: logs.CreateLogger<ChatViewModel>(), isSelected: false)
+            recoveryKeyFile: recoveryKeyFile, logger: logs.CreateLogger<ChatViewModel>(), isSelected: false,
+            collapsedGroups: account.Settings.CollapsedGroups)
         {
             PlaySound = _settings.PlaySound,
             OpenRoomsAtFirstUnread = _settings.OpenRoomsAtFirstUnread,
             IsMemberListOpen = _settings.IsMemberListOpen,
             UserColors = _settings.UserColors,
-            RoomListWidth = _settings.RoomListWidth,
+            ShowSpacesAtTopLevel = account.Settings.ShowSpacesAtTopLevel,
             RoomIdToOpenAtStart = account.Settings.LastRoomId,
         };
         chat.ApplyMessageFilters(_settings.Filters);
@@ -356,6 +409,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         chat.PropertyChanged -= OnChatPropertyChanged;
         chat.Presence.PropertyChanged -= OnPresencePropertyChanged;
         account.Chat = null;
+        RefreshNavigation();
         if (Chat == chat)
             Chat = null;
         else if (chat.HasMessagesWhileAway)
@@ -426,6 +480,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
         AccountLogin = login;
         ManageAccounts = null;
+        Chat?.IsWindowActive = false;
     }
 
     private void CloseAccountLogin()
@@ -534,10 +589,15 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 foreach (var other in Chats)
                     other.IsMemberListOpen = chat.IsMemberListOpen;
                 break;
-            case nameof(ChatViewModel.RoomListWidth) when _settings.RoomListWidth != chat.RoomListWidth:
-                _settings.RoomListWidth = chat.RoomListWidth;
-                foreach (var other in Chats)
-                    other.RoomListWidth = chat.RoomListWidth;
+            case nameof(ChatViewModel.SidebarEntries):
+            case nameof(ChatViewModel.SecurityScreen):
+                RefreshNavigation();
+                return;
+            case nameof(ChatViewModel.CollapsedGroups):
+                _accounts.Single(account => account.Chat == chat).Settings.CollapsedGroups = chat.CollapsedGroups;
+                break;
+            case nameof(ChatViewModel.ShowSpacesAtTopLevel):
+                _accounts.Single(account => account.Chat == chat).Settings.ShowSpacesAtTopLevel = chat.ShowSpacesAtTopLevel;
                 break;
             default:
                 return;
@@ -577,7 +637,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
         if (SelectedAccount != account)
         {
-            SaveAccounts();
+            if (error == null)
+                SaveAccounts();
             return;
         }
 
