@@ -12,10 +12,18 @@ internal static class ReplyFallback
     /// </summary>
     public static string StripFromBody(string body)
     {
-        if (!(body.StartsWith("> <", StringComparison.Ordinal) || body.StartsWith("> * <", StringComparison.Ordinal)) || !body.Contains('\n'))
+        var prefix = body.StartsWith("> * ", StringComparison.Ordinal) ? "> * <" : "> <";
+        if (!body.StartsWith(prefix, StringComparison.Ordinal))
             return body;
 
-        var rest = body.AsSpan();
+        var firstLineEnd = body.IndexOf('\n');
+        if (firstLineEnd < 0)
+            return body;
+        var senderEnd = body.IndexOf('>', prefix.Length, firstLineEnd - prefix.Length);
+        if (senderEnd < 0 || !UserId.TryParse(body[prefix.Length..senderEnd], out _))
+            return body;
+
+        var rest = body.AsSpan(firstLineEnd + 1);
         while (rest.StartsWith("> ", StringComparison.Ordinal))
         {
             var lineEnd = rest.IndexOf('\n');

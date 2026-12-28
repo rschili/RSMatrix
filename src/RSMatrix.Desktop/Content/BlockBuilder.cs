@@ -68,7 +68,7 @@ internal sealed partial class BlockBuilder
 
     private void TrimTrailingWhitespace()
     {
-        while (_inlines.Count > 0 && _inlines[^1] is TextInline last)
+        while (_inlines.Count > 0 && _inlines[^1] is TextInline last && !last.Style.HasFlag(InlineStyle.Code))
         {
             var trimmed = last.Text.TrimEnd(' ', '\n');
             if (trimmed.Length > 0)

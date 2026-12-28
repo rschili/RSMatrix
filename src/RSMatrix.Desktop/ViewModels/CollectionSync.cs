@@ -8,12 +8,14 @@ internal static class CollectionSync
     /// Makes the collection equal to the desired items with moves, inserts and removals, so items that stay keep
     /// their containers.
     /// </summary>
-    /// <param name="pinned">
-    /// An item that never moves itself; the others move around it. A list box loses its selection when the selected
-    /// item moves.
-    /// </param>
-    public static void Apply<T>(ObservableCollection<T> target, IReadOnlyList<T> desired, T? pinned = null) where T : class
+    public static void Apply<T>(ObservableCollection<T> target, IReadOnlyList<T> desired) where T : class
     {
+        // Remove a folded branch without moving every row in the following accounts.
+        var keep = new HashSet<T>(desired, ReferenceEqualityComparer.Instance);
+        for (var i = target.Count - 1; i >= 0; i--)
+            if (!keep.Contains(target[i]))
+                target.RemoveAt(i);
+
         for (var i = 0; i < desired.Count; i++)
         {
             if (i < target.Count && ReferenceEquals(target[i], desired[i]))
@@ -21,17 +23,9 @@ internal static class CollectionSync
             var existing = IndexOf(target, desired[i], i + 1);
             if (existing < 0)
                 target.Insert(i, desired[i]);
-            else if (!ReferenceEquals(desired[i], pinned))
-                target.Move(existing, i);
             else
-            {
-                // Move the items in front of the pinned one behind it, until it is in place.
-                for (; existing > i; existing--)
-                    target.Move(i, existing);
-            }
+                target.Move(existing, i);
         }
-        while (target.Count > desired.Count)
-            target.RemoveAt(target.Count - 1);
     }
 
     private static int IndexOf<T>(ObservableCollection<T> items, T item, int start) where T : class

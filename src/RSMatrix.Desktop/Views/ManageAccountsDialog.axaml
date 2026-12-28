@@ -1,0 +1,77 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:RSMatrix.Desktop.ViewModels"
+             xmlns:controls="using:RSMatrix.Desktop.Controls"
+             xmlns:views="using:RSMatrix.Desktop.Views"
+             x:Class="RSMatrix.Desktop.Views.ManageAccountsDialog"
+             x:DataType="vm:ManageAccountsViewModel" Focusable="True">
+  <Panel Classes="dialogBackdrop">
+    <Border Classes="dialog" Width="640">
+      <DockPanel>
+        <TextBlock DockPanel.Dock="Top" Classes="title" Text="Manage accounts" Margin="20,18" />
+        <Border DockPanel.Dock="Bottom" Classes="dialogButtons">
+          <Grid ColumnDefinitions="Auto,*,Auto">
+            <Button Classes="wide accent" Content="Add account…" Command="{Binding AddAccountCommand}" />
+            <Button Grid.Column="2" Classes="wide" Content="Close" Command="{Binding CloseCommand}" ToolTip.Tip="Esc" />
+          </Grid>
+        </Border>
+        <ScrollViewer MaxHeight="480">
+          <ItemsControl ItemsSource="{Binding Accounts}" Margin="20,0" Grid.IsSharedSizeScope="True">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate DataType="vm:AccountEntry">
+                <Border BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,1,0,0" Padding="0,12"
+                        controls:MediaImageView.Loader="{Binding Chat.Media, FallbackValue={x:Null}}">
+                  <Grid ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="36" />
+                      <ColumnDefinition Width="*" />
+                      <ColumnDefinition Width="180" />
+                      <ColumnDefinition Width="Auto" SharedSizeGroup="AccountAction" />
+                      <ColumnDefinition Width="Auto" SharedSizeGroup="AccountMenu" />
+                    </Grid.ColumnDefinitions>
+                    <controls:AvatarView Width="36" Height="36" DisplayName="{Binding DisplayName}"
+                                         ColorSeed="{Binding UserId}" AvatarUrl="{Binding Chat.CurrentUser.AvatarUrl, FallbackValue={x:Null}}" />
+                    <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                      <TextBlock FontWeight="SemiBold" Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis" />
+                      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="2" HorizontalAlignment="Left">
+                        <SelectableTextBlock Classes="caption secondary" Text="{Binding UserId}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                        <controls:CopyButton Grid.Column="1" Text="{Binding UserId}" ToolTip.Tip="Copy Matrix ID" />
+                      </Grid>
+                    </StackPanel>
+                    <Grid Grid.Column="2" ColumnDefinitions="8,*" ColumnSpacing="6" VerticalAlignment="Center">
+                      <Ellipse Classes="status" Classes.online="{Binding Chat.IsOnline, FallbackValue=False}" Width="8" Height="8" />
+                      <TextBlock Grid.Column="1" Classes="secondary" Text="{Binding ConnectionText}" TextWrapping="Wrap" />
+                    </Grid>
+                    <Button Grid.Column="3" HorizontalAlignment="Right" Classes="link" VerticalAlignment="Center" Content="{Binding ConnectionAction}"
+                            IsVisible="{Binding ConnectionAction, Converter={x:Static ObjectConverters.IsNotNull}}"
+                            CommandParameter="{Binding}" Command="{Binding $parent[views:ManageAccountsDialog].((vm:ManageAccountsViewModel)DataContext).RecoverCommand}" />
+                    <Button Grid.Column="3" HorizontalAlignment="Right" Classes="link" VerticalAlignment="Center" Content="Switch" IsVisible="{Binding CanSwitch}"
+                            CommandParameter="{Binding}" Command="{Binding $parent[views:ManageAccountsDialog].((vm:ManageAccountsViewModel)DataContext).SwitchCommand}" />
+                    <Button Grid.Column="4" HorizontalAlignment="Right" Classes="icon" VerticalAlignment="Center" ToolTip.Tip="Account menu"
+                            IsVisible="{Binding HasAccountMenu}"
+                            IsEnabled="{Binding Chat?.SecurityScreen?.CanSignOut, TargetNullValue=True}">
+                      <Path Classes="icon" Data="{StaticResource MoreIcon}" />
+                      <Button.Flyout>
+                        <MenuFlyout Placement="BottomEdgeAlignedRight">
+                          <MenuItem Header="Account settings…" CommandParameter="{Binding}"
+                                    IsVisible="{Binding Chat, Converter={x:Static ObjectConverters.IsNotNull}}"
+                                    IsEnabled="{Binding Chat?.SecurityScreen, Converter={x:Static ObjectConverters.IsNull}}"
+                                    Command="{Binding $parent[views:ManageAccountsDialog].((vm:ManageAccountsViewModel)DataContext).OpenAccountSettingsCommand}" />
+                          <MenuItem Header="Disconnect" CommandParameter="{Binding}"
+                                    Command="{Binding $parent[views:ManageAccountsDialog].((vm:ManageAccountsViewModel)DataContext).DisconnectCommand}" />
+                          <MenuItem Header="Sign out…" CommandParameter="{Binding}"
+                                    IsVisible="{Binding Chat, Converter={x:Static ObjectConverters.IsNotNull}}"
+                                    Command="{Binding $parent[views:ManageAccountsDialog].((vm:ManageAccountsViewModel)DataContext).SignOutCommand}" />
+                        </MenuFlyout>
+                      </Button.Flyout>
+                    </Button>
+                  </Grid>
+                </Border>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </ScrollViewer>
+      </DockPanel>
+    </Border>
+  </Panel>
+</UserControl>

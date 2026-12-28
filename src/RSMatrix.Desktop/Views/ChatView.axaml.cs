@@ -7,7 +7,6 @@ using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
-using Avalonia.Reactive;
 using Avalonia.VisualTree;
 using RSMatrix.Desktop.Chat;
 using RSMatrix.Desktop.Controls;
@@ -17,6 +16,14 @@ namespace RSMatrix.Desktop.Views;
 
 public partial class ChatView : UserControl
 {
+    public static readonly StyledProperty<bool> ShowSenderProperty = AvaloniaProperty.Register<ChatView, bool>(nameof(ShowSender));
+
+    public bool ShowSender
+    {
+        get => GetValue(ShowSenderProperty);
+        set => SetValue(ShowSenderProperty, value);
+    }
+
     private ChatViewModel? _viewModel;
 
     public ChatView()
@@ -24,14 +31,8 @@ public partial class ChatView : UserControl
         InitializeComponent();
         // Tunnel, so Enter sends before the text box turns it into a line break.
         Composer.AddHandler(KeyDownEvent, OnComposerKeyDown, RoutingStrategies.Tunnel);
-        StatusBox.KeyDown += OnStatusBoxKeyDown;
         SearchBox.AddHandler(KeyDownEvent, OnSearchBoxKeyDown, RoutingStrategies.Tunnel);
         AddHandler(KeyDownEvent, OnSearchKeyDown);
-        // Any input in the app counts as activity for the presence, also when a control handled it.
-        AddHandler(PointerMovedEvent, OnActivity, RoutingStrategies.Tunnel, handledEventsToo: true);
-        AddHandler(PointerPressedEvent, OnActivity, RoutingStrategies.Tunnel, handledEventsToo: true);
-        AddHandler(PointerWheelChangedEvent, OnActivity, RoutingStrategies.Tunnel, handledEventsToo: true);
-        AddHandler(KeyDownEvent, OnActivity, RoutingStrategies.Tunnel, handledEventsToo: true);
         AddHandler(MediaImageView.ViewRequestedEvent, OnImageViewRequested);
         AddHandler(RichTextBlock.LinkClickedEvent, OnLinkClicked);
         PinnedPopupBorder.AddHandler(MediaImageView.ViewRequestedEvent, OnPinnedImageViewRequested);
@@ -71,7 +72,7 @@ public partial class ChatView : UserControl
     /// <summary>Files and pictures on the clipboard open the upload dialog; text is pasted as usual.</summary>
     private async void OnComposerPasting(object? sender, RoutedEventArgs e)
     {
-        if (_isPastingText || _viewModel is not { } chat || TopLevel.GetTopLevel(this)?.Clipboard is not { } clipboard)
+        if (_isPastingText || _viewModel is not { SelectedConversation: { } conversation } chat || TopLevel.GetTopLevel(this)?.Clipboard is not { } clipboard)
             return;
         // Reading the clipboard takes a moment; the text is pasted afterwards if there's no file.
         e.Handled = true;
@@ -85,6 +86,8 @@ public partial class ChatView : UserControl
             chat.ReportIssue($"Couldn't read the clipboard: {ex.Message}");
             return;
         }
+        if (_viewModel?.SelectedConversation != conversation)
+            return;
         if (uploads != null)
         {
             chat.OpenUploads(uploads);
@@ -221,10 +224,10 @@ public partial class ChatView : UserControl
 
     private async void OnAttachClick(object? sender, RoutedEventArgs e)
     {
-        if (_viewModel is not { } chat || TopLevel.GetTopLevel(this) is not { } topLevel)
+        if (_viewModel?.SelectedConversation is not { } conversation || TopLevel.GetTopLevel(this) is not { } topLevel)
             return;
         var files = await topLevel.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions { Title = "Send files", AllowMultiple = true });
-        await OpenUploadsAsync(chat, files);
+        await OpenUploadsAsync(conversation, files);
     }
 
     private void OnDragOver(object? sender, DragEventArgs e)
@@ -233,12 +236,12 @@ public partial class ChatView : UserControl
 
     private async void OnDrop(object? sender, DragEventArgs e)
     {
-        if (_viewModel is { } chat && e.DataTransfer.TryGetFiles() is { } items)
-            await OpenUploadsAsync(chat, items.OfType<IStorageFile>().ToList());
+        if (_viewModel?.SelectedConversation is { } conversation && e.DataTransfer.TryGetFiles() is { } items)
+            await OpenUploadsAsync(conversation, items.OfType<IStorageFile>().ToList());
     }
 
     /// <summary>Files that can't be read are reported; the others still open.</summary>
-    private static async Task OpenUploadsAsync(ChatViewModel chat, IReadOnlyList<IStorageFile> files)
+    private async Task OpenUploadsAsync(ConversationViewModel conversation, IReadOnlyList<IStorageFile> files)
     {
         var uploads = new List<UploadSource>();
         foreach (var file in files)
@@ -249,10 +252,11 @@ public partial class ChatView : UserControl
             }
             catch (Exception ex)
             {
-                chat.ReportIssue($"Couldn't read {file.Name}: {ex.Message}");
+                conversation.Chat.ReportIssue($"Couldn't read {file.Name}: {ex.Message}");
             }
         }
-        chat.OpenUploads(uploads);
+        if (_viewModel?.SelectedConversation == conversation)
+            _viewModel.OpenUploads(uploads);
     }
 
     private void OnLinkClicked(object? sender, LinkClickedEventArgs e)
@@ -298,70 +302,6 @@ public partial class ChatView : UserControl
         OnImageViewRequested(sender, e);
     }
 
-    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
-    {
-        base.OnAttachedToVisualTree(e);
-        if (TopLevel.GetTopLevel(this) is Window window)
-        {
-            window.Activated += OnWindowActivated;
-            window.Deactivated += OnWindowDeactivated;
-            _viewModel?.IsWindowActive = window.IsActive;
-        }
-        _defaultRoomListWidthSubscription = this.GetResourceObservable("SidebarWidth").Subscribe(new AnonymousObserver<object?>(value =>
-        {
-            if (value is double width)
-                _defaultRoomListWidth = width;
-            ApplyRoomListWidth();
-        }));
-    }
-
-    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
-    {
-        base.OnDetachedFromVisualTree(e);
-        if (TopLevel.GetTopLevel(this) is Window window)
-        {
-            window.Activated -= OnWindowActivated;
-            window.Deactivated -= OnWindowDeactivated;
-        }
-        _defaultRoomListWidthSubscription?.Dispose();
-        _defaultRoomListWidthSubscription = null;
-    }
-
-    private double _defaultRoomListWidth = 250;
-    private IDisposable? _defaultRoomListWidthSubscription;
-
-    private ColumnDefinition RoomListColumn => ChatLayout.ColumnDefinitions[1];
-
-    private void ApplyRoomListWidth()
-        => RoomListColumn.Width = new GridLength(_viewModel?.RoomListWidth ?? _defaultRoomListWidth);
-
-    private void OnRoomListResized(object? sender, VectorEventArgs e)
-    {
-        if (_viewModel != null)
-            _viewModel.RoomListWidth = Math.Round(RoomListColumn.ActualWidth);
-    }
-
-    private void OnWindowActivated(object? sender, EventArgs e)
-    {
-        _viewModel?.Presence.ReportActivity();
-        _viewModel?.IsWindowActive = true;
-    }
-
-    private void OnWindowDeactivated(object? sender, EventArgs e) => _viewModel?.IsWindowActive = false;
-
-    private void OnActivity(object? sender, RoutedEventArgs e) => _viewModel?.Presence.ReportActivity();
-
-    private void OnPresenceMenuOpening(object? sender, EventArgs e) => _viewModel?.Presence.BeginStatusEdit();
-
-    private void OnStatusBoxKeyDown(object? sender, KeyEventArgs e)
-    {
-        if (e.Key != Key.Enter || _viewModel is not { } chat)
-            return;
-        e.Handled = true;
-        chat.Presence.SaveStatusCommand.Execute(null);
-        PresenceButton.Flyout?.Hide();
-    }
-
     private void OnSearchBoxKeyDown(object? sender, KeyEventArgs e)
     {
         if (e.Key != Key.Enter || _viewModel is not { } chat)
@@ -392,13 +332,14 @@ public partial class ChatView : UserControl
     {
         base.OnDataContextChanged(e);
         if (_viewModel != null)
+        {
             _viewModel.ComposerFocusRequested -= OnComposerFocusRequested;
+            Card.CloseCard();
+            Viewer.Close();
+        }
         _viewModel = DataContext as ChatViewModel;
         if (_viewModel != null)
             _viewModel.ComposerFocusRequested += OnComposerFocusRequested;
-        if (TopLevel.GetTopLevel(this) is Window window)
-            _viewModel?.IsWindowActive = window.IsActive;
-        ApplyRoomListWidth();
     }
 
     internal void FocusOnWindowActivated(IInputElement? previousFocus)
@@ -419,7 +360,7 @@ public partial class ChatView : UserControl
                 Viewer.Focus();
             return;
         }
-        if (_viewModel?.Threads.IsOpen == true || _viewModel?.PinnedMessages.IsOpen == true || PresenceButton.Flyout?.IsOpen == true)
+        if (_viewModel?.Threads.IsOpen == true || _viewModel?.PinnedMessages.IsOpen == true)
         {
             if (MainWindow.CanRestoreFocus(previousFocus))
                 previousFocus!.Focus();
@@ -529,19 +470,5 @@ public partial class ChatView : UserControl
         e.Handled = true;
         if (conversation?.SendCommand.CanExecute(null) == true)
             conversation.SendCommand.Execute(null);
-    }
-
-    private void OnMoreThreadsClick(object? sender, RoutedEventArgs e)
-    {
-        if (sender is not Button { DataContext: MoreThreadsViewModel more } button || _viewModel is not { } chat)
-            return;
-        var menu = new MenuFlyout { Placement = PlacementMode.RightEdgeAlignedTop };
-        foreach (var thread in more.Threads)
-        {
-            var item = new MenuItem { Header = thread.Title };
-            item.Click += (_, _) => chat.SelectedConversation = thread;
-            menu.Items.Add(item);
-        }
-        menu.ShowAt(button);
     }
 }

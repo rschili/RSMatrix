@@ -1,5 +1,6 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:views="using:RSMatrix.Desktop.Views"
         xmlns:vm="using:RSMatrix.Desktop.ViewModels"
         x:Class="RSMatrix.Desktop.Views.MainWindow"
         x:DataType="vm:MainWindowViewModel"
@@ -10,21 +11,68 @@
         MinWidth="720" MinHeight="460"
         WindowStartupLocation="CenterScreen">
   <!-- No chat yet: a screen fills the window. Over the chat or a screen: a dialog inside the window. -->
-  <Panel x:Name="Root">
+  <Panel x:Name="Root" Grid.IsSharedSizeScope="True">
     <!-- Until this device is verified, the security screen covers the chats. -->
-    <ContentControl x:Name="ChatHost" Content="{Binding Chat}"
-                    IsVisible="{Binding Chat.SecurityScreen, Converter={x:Static ObjectConverters.IsNull}, FallbackValue=True}" />
-    <ContentControl Content="{Binding Chat.SecurityScreen, FallbackValue={x:Null}}" />
-    <StackPanel IsVisible="{Binding ResumingLogin, Converter={x:Static ObjectConverters.IsNotNull}}" Spacing="14" Width="280"
-                HorizontalAlignment="Center" VerticalAlignment="Center">
+    <Grid x:Name="Workspace" IsEnabled="{Binding IsWorkspaceEnabled}"
+          IsVisible="{Binding Chat.SecurityScreen, Converter={x:Static ObjectConverters.IsNull}, FallbackValue=False}">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="{DynamicResource SidebarWidth}" MinWidth="180" MaxWidth="500" SharedSizeGroup="Navigation" />
+        <ColumnDefinition Width="*" />
+      </Grid.ColumnDefinitions>
+      <views:NavigationView x:Name="Navigation" />
+      <GridSplitter Width="5" HorizontalAlignment="Right" ResizeDirection="Columns" ResizeBehavior="CurrentAndNext"
+                    Background="Transparent" DragCompleted="OnNavigationResized" />
+      <!-- Chat dialogs cover the navigation as well as the conversation. -->
+      <ContentControl x:Name="ChatHost" Grid.ColumnSpan="2" Content="{Binding Chat}">
+        <ContentControl.ContentTemplate>
+          <DataTemplate DataType="vm:ChatViewModel">
+            <views:ChatView ShowSender="{Binding #Navigation.ShowSender}" />
+          </DataTemplate>
+        </ContentControl.ContentTemplate>
+      </ContentControl>
+    </Grid>
+    <ContentControl IsEnabled="{Binding IsWorkspaceEnabled}" Content="{Binding Chat.SecurityScreen, FallbackValue={x:Null}}" />
+    <StackPanel IsEnabled="{Binding IsWorkspaceEnabled}" IsVisible="{Binding ConnectingLogin, Converter={x:Static ObjectConverters.IsNotNull}}"
+                Spacing="14" Width="280" HorizontalAlignment="Center" VerticalAlignment="Center">
       <TextBlock Classes="secondary" HorizontalAlignment="Center" TextTrimming="CharacterEllipsis"
-                 Text="{Binding ResumingLogin.UserId, StringFormat='Connecting as {0}…', FallbackValue={x:Null}}" />
+                 Text="{Binding ConnectingLogin.UserId, StringFormat='Connecting as {0}…', FallbackValue={x:Null}}" />
       <ProgressBar Classes="thin" />
-      <Button Classes="link" HorizontalAlignment="Center" Content="Cancel" Command="{Binding ResumingLogin.CancelCommand, FallbackValue={x:Null}}" />
+      <Button Classes="link" HorizontalAlignment="Center" Content="Manage accounts…" IsVisible="{Binding HasAccounts}" Command="{Binding OpenManageAccountsCommand}" />
+      <Button Classes="link" HorizontalAlignment="Center" Content="Cancel" Command="{Binding ConnectingLogin.CancelCommand, FallbackValue={x:Null}}" />
     </StackPanel>
-    <ContentControl Content="{Binding Login}" />
+    <StackPanel Classes="screen" IsEnabled="{Binding IsWorkspaceEnabled}" IsVisible="{Binding AllAccountsDisconnected}">
+      <TextBlock Classes="title" Text="All accounts are disconnected" HorizontalAlignment="Center" />
+      <Button Classes="wide accent" HorizontalAlignment="Center" Content="Manage accounts…" Command="{Binding OpenManageAccountsCommand}" />
+    </StackPanel>
+    <ContentControl IsEnabled="{Binding IsWorkspaceEnabled}" Content="{Binding Login}" />
+    <ContentControl Content="{Binding AccountLogin}">
+      <ContentControl.DataTemplates>
+        <DataTemplate DataType="vm:LoginViewModel">
+          <Panel Classes.dialogBackdrop="{Binding IsDialog}">
+            <Panel.Styles>
+              <Style Selector="Border.accountLogin.dialog">
+                <Setter Property="Width" Value="508" />
+              </Style>
+            </Panel.Styles>
+            <Border Background="{DynamicResource WindowBackgroundBrush}" IsVisible="{Binding !IsDialog}" />
+            <Border Classes="accountLogin" Classes.dialog="{Binding IsDialog}">
+              <views:LoginView />
+            </Border>
+          </Panel>
+        </DataTemplate>
+      </ContentControl.DataTemplates>
+    </ContentControl>
     <ContentControl Content="{Binding ForgotPassword}" />
+    <ContentControl Content="{Binding ManageAccounts}" />
     <ContentControl Content="{Binding Settings}" />
     <ContentControl Content="{Binding About}" />
+    <Panel x:Name="AccountDialogHosts" DataContext="{Binding AccountDialogOwner}" x:DataType="vm:ChatViewModel">
+      <ContentControl Content="{Binding AccountSettings}" />
+      <ContentControl Content="{Binding RecoveryKey}" />
+      <ContentControl Content="{Binding ChangePassword}" />
+      <ContentControl Content="{Binding AddEmail}" />
+      <ContentControl Content="{Binding DeactivateAccount}" />
+      <ContentControl Content="{Binding AccountQuestion}" />
+    </Panel>
   </Panel>
 </Window>

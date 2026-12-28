@@ -7,6 +7,8 @@ namespace RSMatrix.Desktop.ViewModels;
 public sealed partial class DeactivateAccountViewModel(MatrixClient client, CancellationToken cancellationToken,
     Action onDeactivated, Action close) : ObservableObject
 {
+    public string UserId => client.CurrentUser.UserId.Full;
+
     public string WarningText =>
         "This permanently deletes your account on this server. You won't be able to sign in again or recover this username.";
 

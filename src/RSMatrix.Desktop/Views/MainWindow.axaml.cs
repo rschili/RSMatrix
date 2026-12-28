@@ -1,6 +1,8 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
 using RSMatrix.Desktop.ViewModels;
 
@@ -9,15 +11,49 @@ namespace RSMatrix.Desktop.Views;
 public partial class MainWindow : Window
 {
     private static readonly TimeSpan ShutdownTimeout = TimeSpan.FromSeconds(3);
+    private readonly ContentControl[] _overlayHosts;
     private bool _isSessionClosed;
     private IInputElement? _focusedBeforeDeactivate;
 
     public MainWindow()
     {
         InitializeComponent();
+        AddHandler(PointerMovedEvent, OnActivity, RoutingStrategies.Tunnel, handledEventsToo: true);
+        AddHandler(PointerPressedEvent, OnActivity, RoutingStrategies.Tunnel, handledEventsToo: true);
+        AddHandler(PointerWheelChangedEvent, OnActivity, RoutingStrategies.Tunnel, handledEventsToo: true);
+        AddHandler(KeyDownEvent, OnActivity, RoutingStrategies.Tunnel, handledEventsToo: true);
+        _overlayHosts = Root.Children.Concat(AccountDialogHosts.Children).OfType<ContentControl>().Reverse().ToArray();
+        foreach (var host in _overlayHosts)
+            host.PropertyChanged += OnOverlayChanged;
         Opened += (_, _) => UpdateWindowActive(IsActive);
         Activated += OnActivated;
         Deactivated += OnDeactivated;
+    }
+
+    protected override void OnDataContextChanged(EventArgs e)
+    {
+        base.OnDataContextChanged(e);
+        if (DataContext is MainWindowViewModel { RoomListWidth: { } width })
+            Workspace.ColumnDefinitions[0].Width = new GridLength(width);
+    }
+
+    private void OnNavigationResized(object? sender, VectorEventArgs e)
+    {
+        if (DataContext is MainWindowViewModel window)
+            window.RoomListWidth = Math.Round(Workspace.ColumnDefinitions[0].ActualWidth);
+    }
+
+    private void OnActivity(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is MainWindowViewModel window)
+            window.ReportActivity();
+    }
+
+    private void OnOverlayChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
+    {
+        if (e.Property != ContentControl.ContentProperty || e.NewValue != null)
+            return;
+        Dispatcher.UIThread.Post(() => RestoreFocus(null));
     }
 
     internal bool HasOverlay => FindTopOverlay() != null;
@@ -44,8 +80,13 @@ public partial class MainWindow : Window
         UpdateWindowActive(true);
         var previousFocus = _focusedBeforeDeactivate;
         _focusedBeforeDeactivate = null;
+        RestoreFocus(previousFocus);
+    }
+
+    private void RestoreFocus(IInputElement? previousFocus)
+    {
         // A click into the window may have focused a control before Activated arrived.
-        if (FocusManager?.GetFocusedElement() != null)
+        if (!IsActive || FocusManager?.GetFocusedElement() != null)
             return;
 
         if (FindTopOverlay() is { } overlay)
@@ -54,6 +95,12 @@ public partial class MainWindow : Window
                 previousFocus!.Focus();
             else
                 overlay.Focus();
+            return;
+        }
+
+        if (previousFocus is Visual visual && TopLevel.GetTopLevel(visual) != this && CanRestoreFocus(previousFocus))
+        {
+            previousFocus.Focus();
             return;
         }
 
@@ -66,14 +113,8 @@ public partial class MainWindow : Window
     /// <summary>The topmost screen or dialog covering the chat, if any.</summary>
     private Control? FindTopOverlay()
     {
-        for (var i = Root.Children.Count - 1; i >= 0; i--)
-        {
-            if (ReferenceEquals(Root.Children[i], ChatHost))
-                continue;
-            if (Root.Children[i] is ContentControl { Content: not null, Presenter.Child: { } overlay })
-                return overlay;
-        }
-        return null;
+        var child = _overlayHosts.FirstOrDefault(host => host.Content != null)?.Presenter?.Child;
+        return child == null || child.Focusable ? child : child.FindDescendantOfType<LoginView>() ?? child;
     }
 
     internal static bool CanRestoreFocus(IInputElement? element, Visual? within = null)

@@ -378,19 +378,26 @@ public sealed partial class RoomViewModel : ConversationViewModel
     [RelayCommand]
     private void AskToEnableEncryption() => Chat.AskToEnableEncryption(this);
 
-    public bool CanMarkAsRead => HasUnread || _threadsByRootId.Values.Any(thread => thread.HasUnread);
+    public bool CanMarkAsRead => HasUnread || HasUnreadThreads || _threadsByRootId.Values.Any(thread => thread.HasUnread);
 
     internal void RefreshCanMarkAsRead() => OnPropertyChanged(nameof(CanMarkAsRead));
 
-    internal void ClearThreadsUnread()
+    /// <summary>Collects both server-counted threads and live replies that didn't trigger a notification.</summary>
+    internal HashSet<string> ClearThreadsUnread()
     {
-        foreach (var thread in _threadsByRootId.Values)
+        var unread = ThreadUnreadCounts.Keys.ToHashSet(StringComparer.Ordinal);
+        foreach (var (rootId, thread) in _threadsByRootId)
+        {
+            if (thread.HasUnread)
+                unread.Add(rootId);
             thread.ClearUnread();
+        }
         OnPropertyChanged(nameof(CanMarkAsRead));
+        return unread;
     }
 
     [RelayCommand]
-    private Task MarkAsRead() => Chat.MarkRoomAsReadAsync(this);
+    private Task MarkAsRead() => Chat.MarkRoomsAsReadAsync([this]);
 
     [RelayCommand]
     private Task ToggleFavourite() => Chat.SetFavouriteAsync(this, !IsFavourite);
@@ -401,15 +408,20 @@ public sealed partial class RoomViewModel : ConversationViewModel
     /// <summary>The latest problem with this room, shown while it is open, until dismissed.</summary>
     public string? Issue { get; internal set; }
 
-    /// <summary>Who else is typing, like "Alice is typing…", or null.</summary>
+    /// <summary>Who else is typing, like "Alice is typing", or null.</summary>
     [ObservableProperty]
     public partial string? TypingText { get; internal set; }
+
+    [ObservableProperty]
+    public partial ChatUser? PreviewSender { get; private set; }
 
     [ObservableProperty]
     public partial string LastMessagePreview { get; private set; } = "";
 
     [ObservableProperty]
     public partial DateTimeOffset LastActivity { get; private set; }
+
+    internal bool HasThreads => _threadsByRootId.Count > 0;
 
     /// <summary>Threads with at least one reply, most recently active first.</summary>
     public IEnumerable<ThreadViewModel> ActiveThreads
@@ -521,7 +533,7 @@ public sealed partial class RoomViewModel : ConversationViewModel
         ThreadUnreadCounts = counts;
         foreach (var (rootId, thread) in _threadsByRootId)
         {
-            if (Chat.SelectedConversation == thread && Chat.CanSeeChat)
+            if (Chat.SelectedConversation == thread && Chat.CanSeeChat && thread.IsAtNewest)
                 continue;
             thread.ApplyServerUnread(counts.GetValueOrDefault(rootId));
         }
@@ -679,7 +691,7 @@ public sealed partial class RoomViewModel : ConversationViewModel
             thread.RefreshTitle();
         }
         if (eventId == _preview?.EventId)
-            SetPreview(_preview.Value with { Kind = content.Kind, Body = content.Body, IsDeleted = content.IsDeleted });
+            SetPreview(_preview.Value with { Content = content });
     }
 
     /// <summary>Re-evaluates loaded messages, threads and the room preview against updated message filters.</summary>
@@ -931,7 +943,7 @@ public sealed partial class RoomViewModel : ConversationViewModel
         if (message.Timestamp < LastActivity)
             return;
         LastActivity = message.Timestamp;
-        SetPreview(new Preview(message.EventId, message.Sender, message.Kind, message.Body, message.IsDeleted));
+        SetPreview(new Preview(message.EventId, message.Sender, message.Displayed));
     }
 
     /// <summary>Refreshes the sidebar without inserting a cached message ahead of queued sync updates.</summary>
@@ -941,23 +953,24 @@ public sealed partial class RoomViewModel : ConversationViewModel
             return;
         if (_preview == null)
             LastActivity = latest.Timestamp;
-        SetPreview(new Preview(latest.Id, ChatUser.From(latest.Sender), MessageDocument.DisplayKind(latest),
-            MessageDocument.DisplayBody(latest), IsDeleted: false));
+        SetPreview(new Preview(latest.Id, ChatUser.From(latest.Sender), DisplayedMessageContent.From(latest)));
     }
 
-    private readonly record struct Preview(string EventId, ChatUser Sender, MessageKind Kind, string Body, bool IsDeleted);
+    private readonly record struct Preview(string EventId, ChatUser Sender, DisplayedMessageContent Content);
 
     private void SetPreview(Preview message)
     {
         _preview = message;
         var isMine = message.Sender.UserId == Chat.CurrentUser.UserId;
-        var filtered = !isMine && !message.IsDeleted && Chat.MessageFilters.Matches(message.Body, message.Sender.UserId);
+        var filtered = !isMine && !message.Content.IsDeleted && Chat.MessageFilters.Matches(message.Content.Body, message.Sender.UserId);
         if (filtered && Chat.MessageFilters.Mode == MessageFilterMode.Hide)
         {
+            PreviewSender = null;
             LastMessagePreview = "";
             return;
         }
-        var preview = MessageViewModel.FormatPreview(message.Kind, message.Body, message.IsDeleted, filtered);
+        PreviewSender = IsDirect && !isMine ? null : message.Sender;
+        var preview = MessageViewModel.FormatPreview(message.Content, filtered);
         LastMessagePreview = IsDirect && !isMine ? preview : $"{(isMine ? "You" : message.Sender.DisplayName)}: {preview}";
     }
 

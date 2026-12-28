@@ -14,10 +14,10 @@ public class TypingTests
     [Test]
     public async Task The_Typing_Line_Names_Up_To_Three_People()
     {
-        await Assert.That(ChatViewModel.FormatTyping([Alice])).IsEqualTo("Alice is typing…");
-        await Assert.That(ChatViewModel.FormatTyping([Alice, Bob])).IsEqualTo("Alice and Bob are typing…");
-        await Assert.That(ChatViewModel.FormatTyping([Alice, Bob, Carol])).IsEqualTo("Alice, Bob and Carol are typing…");
-        await Assert.That(ChatViewModel.FormatTyping([Alice, Bob, Carol, Dave])).IsEqualTo("Several people are typing…");
+        await Assert.That(ChatViewModel.FormatTyping([Alice])).IsEqualTo("Alice is typing");
+        await Assert.That(ChatViewModel.FormatTyping([Alice, Bob])).IsEqualTo("Alice and Bob are typing");
+        await Assert.That(ChatViewModel.FormatTyping([Alice, Bob, Carol])).IsEqualTo("Alice, Bob and Carol are typing");
+        await Assert.That(ChatViewModel.FormatTyping([Alice, Bob, Carol, Dave])).IsEqualTo("Several people are typing");
         await Assert.That(ChatViewModel.FormatTyping([])).IsNull();
     }
 

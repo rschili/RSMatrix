@@ -28,11 +28,17 @@ public static partial class MatrixHtmlParser
     /// <summary>Custom emoji are sent as img tags; those at most this high are rendered inline with the text.</summary>
     internal const int InlineImageMaxHeight = 48;
 
-    public static MessageDocument Parse(string html)
+    public static MessageDocument Parse(string html) => Parse(ParseFragment(html));
+
+    internal static INodeList ParseFragment(string html)
     {
         var parser = new HtmlParser();
         var document = parser.ParseDocument("");
-        var nodes = parser.ParseFragment(html, document.Body!);
+        return parser.ParseFragment(html, document.Body!);
+    }
+
+    internal static MessageDocument Parse(INodeList nodes)
+    {
         var builder = new BlockBuilder();
         foreach (var node in nodes)
             Walk(node, builder, default, 0);
@@ -85,7 +91,7 @@ public static partial class MatrixHtmlParser
                 WalkChildren(element, builder, format.With(InlineStyle.Subscript), depth);
                 break;
             case "code":
-                builder.AddText(element.TextContent, format.With(InlineStyle.Code));
+                builder.AddText(element.TextContent, format.With(InlineStyle.Code), preserveWhitespace: true);
                 break;
             case "a":
                 WalkChildren(element, builder, WithLink(format, element.GetAttribute("href")), depth);
@@ -233,9 +239,12 @@ public static partial class MatrixHtmlParser
             ? Math.Min(result, 4096)
             : null;
 
+    internal static Uri? AllowedLink(string? href)
+        => Uri.TryCreate(href, UriKind.Absolute, out var uri) && AllowedLinkSchemes.Contains(uri.Scheme) ? uri : null;
+
     private static InlineFormat WithLink(InlineFormat format, string? href)
     {
-        if (href == null || !Uri.TryCreate(href, UriKind.Absolute, out var uri) || !AllowedLinkSchemes.Contains(uri.Scheme))
+        if (AllowedLink(href) is not { } uri)
             return format;
 
         var result = format with { Link = uri.AbsoluteUri };

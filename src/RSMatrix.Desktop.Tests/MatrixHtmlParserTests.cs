@@ -5,6 +5,30 @@ namespace RSMatrix.Desktop.Tests;
 public class MatrixHtmlParserTests
 {
     [Test]
+    public async Task Preview_Joins_Blocks_And_Preserves_Inline_Word_Boundaries()
+    {
+        var document = MatrixHtmlParser.Parse("""
+            <h2>News</h2><p>Re<strong>ad</strong> <a href="https://example.org">this</a>!</p>
+            <blockquote><ul><li>One</li><li>Two<br>lines</li></ul></blockquote>
+            <pre><code>  a &lt; b
+                next</code></pre>
+            <table><tr><td>First</td><td>Second</td></tr></table>
+            <p>Answer: <span data-mx-spoiler>secret</span></p>
+            """);
+
+        await Assert.That(document.ToPreview()).IsEqualTo("News Read this! One Two lines a < b next First Second Answer: [spoiler]");
+    }
+
+    [Test]
+    public async Task Preview_Truncates_Visible_Text_Without_Splitting_An_Emoji()
+    {
+        var code = new string('x', 135);
+        var document = MatrixHtmlParser.Parse($"<p><b>Try</b></p><pre><code>{code}😀more</code></pre>");
+
+        await Assert.That(document.ToPreview()).IsEqualTo("Try " + code);
+    }
+
+    [Test]
     public async Task Scripts_And_Event_Handlers_Are_Dropped()
     {
         var document = MatrixHtmlParser.Parse("<script>alert('x')</script><p onclick=\"steal()\">Hi <style>p{}</style>there</p>");
@@ -121,6 +145,24 @@ public class MatrixHtmlParserTests
         var inlines = ((ParagraphBlock)document.Blocks[0]).Inlines.Cast<TextInline>().ToList();
         await Assert.That(inlines[1]).IsEqualTo(new TextInline("https://example.org/docs", Link: "https://example.org/docs"));
         await Assert.That(inlines.Last().Link).IsNull();
+    }
+
+    [Test]
+    public async Task Inline_Code_Keeps_Trailing_Spaces()
+    {
+        var blank = MatrixHtmlParser.Parse("<p>Type <code> </code></p>");
+        var blankInlines = ((ParagraphBlock)blank.Blocks[0]).Inlines.Cast<TextInline>().ToList();
+        await Assert.That(blankInlines).IsEquivalentTo([new TextInline("Type "), new TextInline(" ", InlineStyle.Code)]);
+
+        var padded = MatrixHtmlParser.Parse("<p><code> spaced </code></p>");
+        await Assert.That(((ParagraphBlock)padded.Blocks[0]).Inlines.Single()).IsEqualTo(new TextInline(" spaced ", InlineStyle.Code));
+    }
+
+    [Test]
+    public async Task Formatted_Spoiler_Previews_Once()
+    {
+        var document = MatrixHtmlParser.Parse("<p>Here is <span data-mx-spoiler>the <b>secret</b> word</span>!</p>");
+        await Assert.That(document.ToPreview()).IsEqualTo("Here is [spoiler]!");
     }
 
     internal static string TextOf(MessageBlock block)

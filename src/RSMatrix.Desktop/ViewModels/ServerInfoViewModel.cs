@@ -1,5 +1,4 @@
 using CommunityToolkit.Mvvm.ComponentModel;
-using CommunityToolkit.Mvvm.Input;
 using RSMatrix.Desktop.Controls;
 using RSMatrix.Models;
 
@@ -8,12 +7,9 @@ namespace RSMatrix.Desktop.ViewModels;
 /// <summary>The homeserver the app is connected to, its Matrix versions, and optional support contacts.</summary>
 public sealed partial class ServerInfoViewModel : ObservableObject
 {
-    private readonly Action _close;
-
-    public ServerInfoViewModel(ChatViewModel chat, Action close)
+    public ServerInfoViewModel(ChatViewModel chat)
     {
         Chat = chat;
-        _close = close;
         var server = chat.Client.Homeserver;
         Address = server.AbsoluteUri.TrimEnd('/');
         HostName = server.Host;
@@ -72,9 +68,6 @@ public sealed partial class ServerInfoViewModel : ObservableObject
             // Support discovery is optional and may live on a separate host; leave the section hidden when unavailable.
         }
     }
-
-    [RelayCommand]
-    private void Close() => _close();
 }
 
 public sealed class ServerSupportContactViewModel(ServerContact contact)

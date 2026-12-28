@@ -136,6 +136,23 @@ public class ChatViewModelTests
     }
 
     [Test]
+    public async Task Opening_An_Overflow_Thread_Keeps_The_Chosen_Listing()
+    {
+        await using var chat = CreateChat();
+        var favourite = Room with { IsFavourite = true };
+        for (var i = 0; i < 4; i++)
+        {
+            chat.Receive(favourite, Message(chat, favourite, $"$r{i}", Noon.AddMinutes(i), $"Root {i}"));
+            chat.Receive(favourite, Message(chat, favourite, $"$t{i}", Noon.AddMinutes(10 + i), "Reply", threadRootId: $"$r{i}"));
+        }
+        var more = chat.SidebarEntries.Last(e => e.Item is MoreThreadsViewModel);
+        var thread = ((MoreThreadsViewModel)more.Item).Threads.Single();
+        chat.SelectEntry(more, thread);
+        await Assert.That(SelectedRow(chat).Item).IsSameReferenceAs(thread);
+        await Assert.That(SelectedRow(chat).IsFavouriteShortcut).IsFalse();
+    }
+
+    [Test]
     public async Task The_Window_Title_Shows_The_Selected_Room_Or_The_Server()
     {
         await using var chat = CreateChat();
@@ -242,6 +259,7 @@ public class ChatViewModelTests
 
         await Assert.That(string.Join(",", chat.Rooms.Select(r => r.Name))).IsEqualTo("Room,Older,Quiet");
         await Assert.That(chat.Rooms[0].LastMessagePreview).IsEqualTo("Alice: Fresh");
+        await Assert.That(chat.Rooms[0].PreviewSender?.UserId).IsEqualTo(Alice.UserId);
         await Assert.That(chat.Rooms.All(r => r.UnreadCount == 0)).IsTrue();
 
         chat.SelectedConversation = chat.Rooms[0];
@@ -270,52 +288,127 @@ public class ChatViewModelTests
         return chat;
     }
 
-    private static RoomGroupViewModel Group(ChatViewModel chat, string name) => chat.RoomGroups.Single(g => g.Name == name);
+    private static SidebarEntry SelectedRow(ChatViewModel chat) => chat.SidebarEntries.Single(e => e.IsSelected);
 
     [Test]
-    public async Task The_Space_Bar_Groups_Direct_Messages_Spaces_And_Rooms_Without_Space()
+    public async Task Empty_Account_Reports_First_Sync_Without_Placeholder_Rows()
     {
-        await using var chat = CreateChatWithSpace();
-
-        await Assert.That(string.Join(",", chat.RoomGroups.Select(g => g.Name))).IsEqualTo("Direct messages,Space,Rooms");
-        chat.SelectedRoomGroup = Group(chat, "Space");
-        await Assert.That(SidebarTitles(chat)).IsEqualTo("A | B");
-        chat.SelectedRoomGroup = Group(chat, "Direct messages");
-        await Assert.That(SidebarTitles(chat)).IsEqualTo("Alice");
-        chat.SelectedRoomGroup = Group(chat, "Rooms");
-        await Assert.That(SidebarTitles(chat)).IsEqualTo("Lounge");
+        await using var chat = CreateChat();
+        chat.ShowSpacesAtTopLevel = true;
+        var completed = false;
+        chat.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(ChatViewModel.IsInitialSyncDone))
+                completed = chat.IsInitialSyncDone;
+        };
+        chat.SetConnection(ConnectionState.Online);
+        await Assert.That(completed).IsTrue();
+        await Assert.That(chat.SidebarEntries).IsEmpty();
+        await Assert.That(chat.SelectedConversation).IsNull();
     }
 
     [Test]
-    public async Task Favourites_Come_First_In_Their_Group()
+    public async Task Selecting_An_Inactive_Accounts_Entry_Highlights_It_Only_While_That_Account_Is_Selected()
     {
         await using var chat = CreateChatWithSpace();
-        chat.SelectedRoomGroup = Group(chat, "Space");
-
-        chat.UpdateRoom(SpaceRoomB with { IsFavourite = true });
-        await Assert.That(SidebarTitles(chat)).IsEqualTo("B | A");
-
-        chat.UpdateRoom(SpaceRoomB);
-        await Assert.That(SidebarTitles(chat)).IsEqualTo("A | B");
+        chat.SetSelected(false, windowActive: false);
+        var row = chat.SidebarEntries.Last();
+        var highlights = new List<bool>();
+        row.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(SidebarEntry.IsSelected))
+                highlights.Add(row.IsSelected);
+        };
+        chat.SelectEntry(row);
+        await Assert.That(chat.SidebarEntries.Any(e => e.IsSelected)).IsFalse();
+        await Assert.That(row.Item).IsSameReferenceAs(chat.SelectedConversation);
+        chat.SetSelected(true, windowActive: false);
+        await Assert.That(SelectedRow(chat)).IsSameReferenceAs(row);
+        chat.SetSelected(false, windowActive: false);
+        await Assert.That(highlights).IsEquivalentTo([true, false], TUnit.Assertions.Enums.CollectionOrdering.Matching);
     }
 
     [Test]
-    public async Task A_Group_Remembers_Its_Conversation_And_Opening_A_Room_Shows_Its_Group()
+    public async Task Spaces_Precede_Direct_Messages_And_Ungrouped_Rooms_In_Activity_Order()
+    {
+        await using var chat = CreateChatWithSpace();
+        await Assert.That(SidebarTitles(chat)).IsEqualTo("Space | A | B | Alice | Lounge");
+        chat.Receive(Lounge, Message(chat, Lounge, "$later", Noon.AddMinutes(5), "News"));
+        await Assert.That(SidebarTitles(chat)).IsEqualTo("Space | A | B | Lounge | Alice");
+
+        chat.UpdateRoom(AliceDirect with { IsFavourite = true });
+        await Assert.That(SidebarTitles(chat)).IsEqualTo("Alice | All rooms | Space | A | B | Lounge | Alice");
+        await Assert.That(chat.SidebarEntries.Select(e => e.Depth))
+            .IsEquivalentTo([0, 0, 1, 2, 2, 1, 1], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        await Assert.That(chat.SidebarEntries.Last().ShowPreview).IsTrue();
+        await Assert.That(chat.SidebarEntries.Last().ShowFavouriteStar).IsTrue();
+        chat.SelectEntry(chat.SidebarEntries.Last());
+        chat.Receive(AliceDirect, Message(chat, AliceDirect, "$new", Noon.AddMinutes(6), "Hello"));
+        await Assert.That(SidebarTitles(chat)).IsEqualTo("Alice | All rooms | Space | A | B | Alice | Lounge");
+        await Assert.That(SelectedRow(chat).IsFavouriteShortcut).IsFalse();
+    }
+
+    [Test]
+    public async Task First_And_Last_Favourite_Keep_The_Room_Open_And_Highlight_Only_The_Chosen_Row()
     {
         await using var chat = CreateChatWithSpace();
         chat.SetConnection(ConnectionState.Online);
+        var regular = SelectedRow(chat);
         await Assert.That(chat.SelectedConversation!.Title).IsEqualTo("B");
-        await Assert.That(chat.SelectedRoomGroup!.Name).IsEqualTo("Space");
+        var projections = 0;
+        chat.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(ChatViewModel.SidebarEntries))
+                projections++;
+        };
 
-        chat.SelectedConversation = chat.Rooms.Single(r => r.Name == "A");
-        chat.SelectedRoomGroup = Group(chat, "Rooms");
-        await Assert.That(chat.SelectedConversation!.Title).IsEqualTo("Lounge");
+        chat.ApplyRoomChange((SpaceRoomB with { IsFavourite = true }).Apply(chat), Models.RoomChange.Priority);
+        await Assert.That(projections).IsEqualTo(1);
+        await Assert.That(SidebarTitles(chat)).IsEqualTo("B | All rooms | Space | A | B | Alice | Lounge");
+        await Assert.That(SelectedRow(chat)).IsSameReferenceAs(regular);
+        await Assert.That(regular.ShowFavouriteStar).IsTrue();
+        await Assert.That(regular.ShowPreview).IsFalse();
+        var shortcut = chat.SidebarEntries.First();
+        await Assert.That(shortcut.Item).IsSameReferenceAs(regular.Item);
+        await Assert.That(shortcut.IsFavouriteShortcut).IsTrue();
+        await Assert.That(shortcut.ShowFavouriteStar).IsFalse();
+        await Assert.That(shortcut.ShowPreview).IsTrue();
+        await Assert.That(shortcut.CanRemoveFromParent).IsFalse();
 
-        chat.SelectedRoomGroup = Group(chat, "Space");
-        await Assert.That(chat.SelectedConversation!.Title).IsEqualTo("A");
+        chat.SelectEntry(shortcut);
+        await Assert.That(SelectedRow(chat)).IsSameReferenceAs(shortcut);
+        await Assert.That(projections).IsEqualTo(1);
+        chat.ApplyRoomChange(SpaceRoomB.Apply(chat), Models.RoomChange.Priority);
+        await Assert.That(projections).IsEqualTo(2);
+        await Assert.That(SidebarTitles(chat)).IsEqualTo("Space | A | B | Alice | Lounge");
+        await Assert.That(regular.Item).IsSameReferenceAs(chat.SelectedConversation);
+        await Assert.That(SelectedRow(chat)).IsSameReferenceAs(regular);
+        await Assert.That(regular.ShowFavouriteStar).IsFalse();
+    }
 
-        chat.SelectedConversation = chat.Rooms.Single(r => r.Name == "Alice");
-        await Assert.That(chat.SelectedRoomGroup!.Name).IsEqualTo("Direct messages");
+    [Test]
+    public async Task Collapsing_And_Changing_Layout_Preserve_The_Selected_Branch_Even_With_A_Shortcut()
+    {
+        await using var chat = CreateChatWithSpace(Lounge.RoomId);
+        chat.SetConnection(ConnectionState.Online);
+        var lounge = chat.SelectedConversation!;
+        chat.UpdateRoom(Lounge with { IsFavourite = true });
+        chat.AllRoomsGroup.ToggleCollapseCommand.Execute(null);
+        await Assert.That(SidebarTitles(chat)).IsEqualTo("Lounge | All rooms");
+        await Assert.That(chat.SidebarEntries.Any(e => e.IsSelected)).IsFalse();
+        await Assert.That(chat.SelectedConversation).IsSameReferenceAs(lounge);
+
+        chat.ShowSpacesAtTopLevel = true;
+        await Assert.That(SidebarTitles(chat)).IsEqualTo("Lounge | Rooms | Alice | Lounge | Space | A | B");
+        await Assert.That(SelectedRow(chat)).IsSameReferenceAs(chat.SidebarEntries[3]);
+        chat.RoomsGroup.ToggleCollapseCommand.Execute(null);
+        await Assert.That(SidebarTitles(chat)).IsEqualTo("Lounge | Rooms | Space | A | B");
+        await Assert.That(chat.SelectedConversation).IsSameReferenceAs(lounge);
+        chat.UpdateRoom(Lounge);
+        await Assert.That(SidebarTitles(chat)).IsEqualTo("Rooms | Space | A | B");
+        chat.ShowSpacesAtTopLevel = false;
+        await Assert.That(SidebarTitles(chat)).IsEqualTo("Space | A | B | Alice | Lounge");
+        await Assert.That(SelectedRow(chat).Item).IsSameReferenceAs(lounge);
     }
 
     [Test]
@@ -324,7 +417,8 @@ public class ChatViewModelTests
         await using var chat = CreateChatWithSpace(Lounge.RoomId);
         chat.SetConnection(ConnectionState.Online);
         await Assert.That(chat.SelectedConversation!.Title).IsEqualTo("Lounge");
-        await Assert.That(chat.SelectedRoomGroup!.Name).IsEqualTo("Rooms");
+        await Assert.That(SelectedRow(chat).Item).IsEqualTo(chat.SelectedConversation);
+        await Assert.That(SelectedRow(chat).ParentSpaceId).IsNull();
 
         await using var left = CreateChatWithSpace("!gone:example.org");
         left.SetConnection(ConnectionState.Online);
@@ -332,7 +426,7 @@ public class ChatViewModelTests
     }
 
     [Test]
-    public async Task Groups_Show_Unread_And_Rooms_Without_Space_Go_Away_When_Empty()
+    public async Task Groups_Show_Unread_And_Selection_Follows_A_Room_Into_A_Space()
     {
         await using var chat = CreateChatWithSpace();
         chat.SetConnection(ConnectionState.Online);
@@ -340,29 +434,47 @@ public class ChatViewModelTests
         chat.UpdateRoom(SpaceRoomA with { NotificationCount = 1, HasUnread = true });
         chat.Receive(SpaceRoomA, Message(chat, SpaceRoomA, "$new", Noon.AddMinutes(5), "New"));
 
-        await Assert.That(Group(chat, "Space").HasUnread).IsTrue();
-        await Assert.That(Group(chat, "Rooms").HasUnread).IsFalse();
+        var space = (RoomGroupViewModel)chat.SidebarEntries.First().Item;
+        await Assert.That(space.HasUnread).IsTrue();
+        await Assert.That(chat.RoomsGroup.HasUnread).IsFalse();
 
         chat.ApplySpaces([chat.Space("!space:example.org", "Space", [SpaceRoomA.RoomId, SpaceRoomB.RoomId, Lounge.RoomId])]);
-        await Assert.That(string.Join(",", chat.RoomGroups.Select(g => g.Name))).IsEqualTo("Direct messages,Space");
+        await Assert.That(SidebarTitles(chat)).IsEqualTo("Space | A | B | Lounge | Alice");
         await Assert.That(chat.SelectedConversation!.Title).IsEqualTo("Lounge");
-        await Assert.That(chat.SelectedRoomGroup!.Name).IsEqualTo("Space");
+        await Assert.That(SelectedRow(chat).ParentSpaceId).IsEqualTo(space.SpaceId);
+
+        chat.ApplySpaces([]);
+        await Assert.That(SelectedRow(chat).ParentSpaceId).IsNull();
+        await Assert.That(SelectedRow(chat).Item).IsEqualTo(chat.SelectedConversation);
+        await Assert.That(chat.RoomsGroup.HasUnread).IsTrue();
     }
 
     [Test]
-    public async Task A_Room_Marked_As_Direct_Moves_To_Direct_Messages()
+    public async Task A_Direct_Chat_In_A_Space_Also_Appears_Under_The_Account()
     {
         await using var chat = CreateChatWithSpace();
-        chat.SelectedRoomGroup = Group(chat, "Direct messages");
-
-        chat.UpdateRoom(Lounge with { IsDirect = true });
-
-        await Assert.That(SidebarTitles(chat)).IsEqualTo("Alice | Lounge");
-        await Assert.That(string.Join(",", chat.RoomGroups.Select(g => g.Name))).IsEqualTo("Direct messages,Space");
+        chat.UpdateRoom(SpaceRoomB with { IsDirect = true });
+        await Assert.That(SidebarTitles(chat)).IsEqualTo("Space | A | B | B | Alice | Lounge");
+        var rows = chat.SidebarEntries.Where(e => e.Item is RoomViewModel { Name: "B" }).ToList();
+        await Assert.That(rows[0].Item).IsSameReferenceAs(rows[1].Item);
+        await Assert.That(rows[0].ShowPreview).IsFalse();
+        await Assert.That(rows[1].ShowPreview).IsTrue();
+        chat.SelectEntry(rows[1]);
+        chat.UpdateRoom(SpaceRoomB);
+        await Assert.That(SelectedRow(chat)).IsSameReferenceAs(rows[0]);
     }
 
     [Test]
-    public async Task A_New_Direct_Chat_Opened_Before_It_Is_Marked_As_Direct_Ends_Up_In_Direct_Messages()
+    public async Task Leaving_A_Space_Room_Prefers_A_Neighbour_Over_An_Unrelated_Direct_Message()
+    {
+        await using var chat = CreateChatWithSpace();
+        chat.SetConnection(ConnectionState.Online);
+        chat.Leave(SpaceRoomB.RoomId);
+        await Assert.That(chat.SelectedConversation?.Room.RoomId).IsEqualTo(SpaceRoomA.RoomId);
+    }
+
+    [Test]
+    public async Task A_New_Chat_Stays_Selected_When_It_Is_Marked_As_Direct()
     {
         await using var chat = CreateChatWithSpace();
         chat.SetConnection(ConnectionState.Online);
@@ -372,9 +484,8 @@ public class ChatViewModelTests
         chat.SelectedConversation = chat.Rooms.Single(r => r.Name == "Bob");
         chat.UpdateRoom(bobDirect with { IsDirect = true });
 
-        await Assert.That(chat.SelectedRoomGroup!.Name).IsEqualTo("Direct messages");
-        await Assert.That(SidebarTitles(chat)).IsEqualTo("Alice | Bob");
-        await Assert.That(chat.SelectedSidebarEntry).IsEqualTo(chat.SelectedConversation);
+        await Assert.That(SidebarTitles(chat)).IsEqualTo("Space | A | B | Alice | Lounge | Bob");
+        await Assert.That(SelectedRow(chat).Item).IsEqualTo(chat.SelectedConversation);
     }
 
     [Test]
@@ -408,7 +519,7 @@ public class ChatViewModelTests
     }
 
     [Test]
-    public async Task Collection_Sync_Moves_Other_Items_Around_A_Pinned_One()
+    public async Task Collapsing_A_Branch_Does_Not_Move_Following_Rows()
     {
         string a = "a", b = "b", c = "c", d = "d";
         var items = new ObservableCollection<string>([a, b, c, d]);
@@ -419,10 +530,10 @@ public class ChatViewModelTests
                 moved.Add((string)e.NewItems![0]!);
         };
 
-        CollectionSync.Apply(items, [c, a, d, b], pinned: c);
+        CollectionSync.Apply(items, [a, d]);
 
-        await Assert.That(string.Join(",", items)).IsEqualTo("c,a,d,b");
-        await Assert.That(moved).DoesNotContain(c);
+        await Assert.That(string.Join(",", items)).IsEqualTo("a,d");
+        await Assert.That(moved).IsEmpty();
     }
 
     [Test]
@@ -551,7 +662,7 @@ public class ChatViewModelTests
         chat.OpenDevicesSettingsCommand.Execute(null);
         chat.ApplyEncryption(Models.EncryptionState.Operational, Models.KeyBackupState.Mismatched);
         await Assert.That(chat.HasKeyBackupWarning).IsTrue();
-        await Assert.That(chat.AccountSettings!.SelectedPageIndex).IsEqualTo(3);
+        await Assert.That(chat.AccountSettings!.SelectedPageIndex).IsEqualTo((int)AccountSettingsPage.Devices);
         await Assert.That(chat.AccountSettings.Devices.IsKeyBackupMismatched).IsTrue();
 
         chat.ApplyEncryption(Models.EncryptionState.Operational, Models.KeyBackupState.Active);
@@ -664,8 +775,9 @@ public class ChatViewModelTests
             threadRootId: threadRootId, isEdited: isEdited, isDeleted: isDeleted);
 
     private static string SidebarTitles(ChatViewModel chat)
-        => string.Join(" | ", chat.SidebarEntries.Select(entry => entry switch
+        => string.Join(" | ", chat.SidebarEntries.Select(entry => entry.Item switch
         {
+            RoomGroupViewModel group => group.Name,
             ConversationViewModel conversation => conversation.Title,
             MoreThreadsViewModel more => more.Text,
             _ => "?",

@@ -16,6 +16,7 @@ internal class DesktopTestContext : IDisposable
     private MatrixTestContext? _context;
     public MatrixClient Client => Context.Client;
     public ChatUser CurrentUser => ChatUser.From(Client.CurrentUser);
+    public string UserId { get; init; } = "@me:example.org";
     public bool IsOAuth { get; init; }
     public Capabilities? Capabilities { get; init; }
     internal MatrixTestContext Context => _context ??= CreateContext();
@@ -27,7 +28,7 @@ internal class DesktopTestContext : IDisposable
             AccountManagementUri = "https://auth.example.org/account/",
             AccountManagementActionsSupported = ["org.matrix.profile", "org.matrix.account_deactivate", "org.matrix.device_delete"],
         } : null;
-        var context = new MatrixTestContext(userId: "@me:example.org", capabilities: Capabilities, authMetadata: auth) { Send = DefaultSendAsync };
+        var context = new MatrixTestContext(userId: UserId, capabilities: Capabilities, authMetadata: auth) { Send = DefaultSendAsync };
         context.Client.CurrentUser.ProfileName = "Me";
         return context;
     }
@@ -81,6 +82,13 @@ internal class DesktopTestContext : IDisposable
         var joined = new Dictionary<string, object> { [Uri.UnescapeDataString(room)] = new { state = new { events = new[] { state } } } };
         await Context.Process(JsonSerializer.Serialize(new { next_batch = id, rooms = new { join = joined } }));
         return Json(new { event_id = id });
+    }
+
+    internal Task SyncOwnMessageAsync(string roomId, RoomMessageContent content)
+    {
+        var message = new { type = "m.room.message", event_id = "$mine", sender = UserId, origin_server_ts = 1, content };
+        var joined = new Dictionary<string, object> { [roomId] = new { timeline = new { events = new[] { message } } } };
+        return Context.Process(JsonSerializer.Serialize(new { next_batch = "one", rooms = new { join = joined } }));
     }
 
     internal static RoomEvent TextEvent(string id, string body, string? threadRootId = null) => new()

@@ -292,7 +292,7 @@ public sealed class Message
     /// <returns>The event ID of the edit event</returns>
     public Task<string> EditAsync(string newBody, string? newHtml = null, IReadOnlyList<MatrixId>? mentions = null,
         CancellationToken cancellationToken = default)
-        => Room.EditMessageInternalAsync(Id, Kind, newBody, newHtml, mentions, Mentions, cancellationToken);
+        => Room.EditMessageAsync(Id, Kind, newBody, newHtml, mentions, Mentions.Select(m => m.User.UserId).ToList(), cancellationToken);
 
     /// <summary>
     /// Deletes this message. Others still see that a message was there.

@@ -187,7 +187,11 @@ public sealed class HoverCard : Popup
             return;
         }
         if (Child != null)
+        {
+            // The navigation can show rooms from a different account than the open conversation.
+            MediaImageView.SetLoader(Child, MediaImageView.GetLoader(target));
             Child.DataContext = dataContext;
+        }
         (PlacementTarget as Control)?.Classes.Set("hoverCardOpen", false);
         target.Classes.Set("hoverCardOpen", true);
         PlacementTarget = target;

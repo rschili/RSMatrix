@@ -104,6 +104,8 @@ public abstract partial class ConversationViewModel : ObservableObject
             _ = SetTypingAsync(!string.IsNullOrWhiteSpace(newValue));
     }
 
+    internal void StopTyping() => _ = SetTypingAsync(false);
+
     private async Task SetTypingAsync(bool isTyping)
     {
         try
@@ -306,13 +308,13 @@ public abstract partial class ConversationViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(CanSend))]
     private async Task SendAsync()
     {
-        var (text, mentions) = MentionText.Normalize(Draft, DraftMentions);
-        if (text.Length == 0)
+        var message = MessageFormatter.Format(Draft, DraftMentions);
+        if (message.Body.Length == 0)
             return;
         if (Editing is { } edited)
         {
             CancelEdit();
-            await SaveEditAsync(edited, text, mentions);
+            await SaveEditAsync(edited, message);
             return;
         }
         Draft = "";
@@ -322,13 +324,13 @@ public abstract partial class ConversationViewModel : ObservableObject
         var replyTo = ReplyingTo?.EventId;
         ReplyingTo = null;
         var transactionId = NewTransactionId();
-        var pending = CreateLocalMessageViewModel(DateTimeOffset.Now, MessageKind.Text, text,
-            MentionText.ToDocument(text, mentions), replyTo, transactionId);
+        var pending = CreateLocalMessageViewModel(DateTimeOffset.Now, MessageKind.Text, message.Body,
+            message.Document, replyTo, transactionId);
         pending.IsPending = true;
         Timeline.Append(pending);
         OnMessageAdded(pending);
-        await DeliverAsync(pending, () => Room.Model.SendMessageAsync(text, MentionText.ToHtml(text, mentions),
-            replyToId: replyTo, threadRootId: ThreadRootId, mentions: MentionText.UserIds(mentions),
+        await DeliverAsync(pending, () => Room.Model.SendMessageAsync(message.Body, message.Html,
+            replyToId: replyTo, threadRootId: ThreadRootId, mentions: message.UserIds,
             transactionId: transactionId, cancellationToken: Chat.Lifetime), Chat.Lifetime);
     }
 
@@ -440,7 +442,7 @@ public abstract partial class ConversationViewModel : ObservableObject
         ReplyingTo = null;
         Editing = message;
         Draft = message.Body;
-        DraftMentions = [];
+        DraftMentions = message.Content.SourceMentions;
         Chat.RequestComposerFocus();
     }
 
@@ -462,14 +464,18 @@ public abstract partial class ConversationViewModel : ObservableObject
     }
 
     /// <summary>Shows the new text right away and puts the old one back when the server refuses it.</summary>
-    private Task SaveEditAsync(MessageViewModel message, string text, IReadOnlyList<TextMention> mentions)
-        => text == message.Body && mentions.Count == 0 || !message.CanEdit
-            ? Task.CompletedTask
-            : ApplyOptimisticAsync(message,
-                message.Displayed with { Body = text, Content = MentionText.ToDocument(text, mentions), IsEdited = true },
-                () => Room.Model.EditMessageAsync(message.EventId, text, MentionText.ToHtml(text, mentions),
-                    MentionText.UserIds(mentions), Chat.Lifetime),
-                "Couldn't edit the message");
+    private Task SaveEditAsync(MessageViewModel message, FormattedMessage edit)
+    {
+        if (!message.CanEdit || edit.Body == message.Body && edit.Document.SourceMentions.SequenceEqual(message.Content.SourceMentions))
+            return Task.CompletedTask;
+
+        var previous = message.Displayed;
+        return ApplyOptimisticAsync(message,
+            previous with { Body = edit.Body, Content = edit.Document, IsEdited = true },
+            () => Room.Model.EditMessageAsync(message.EventId, previous.Kind, edit.Body, edit.Html, edit.UserIds,
+                previous.Content.MentionedUserIds, Chat.Lifetime),
+            "Couldn't edit the message");
+    }
 
     /// <summary>Own messages, and those of others when the user may delete them.</summary>
     internal bool CanDelete(MessageViewModel message)

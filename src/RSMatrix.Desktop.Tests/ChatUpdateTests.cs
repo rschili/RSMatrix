@@ -38,6 +38,23 @@ public class ChatUpdateTests
     }
 
     [Test]
+    public async Task Previews_Use_Formatted_Text_Only_When_The_Sender_Provides_Html()
+    {
+        using var context = new MatrixTestContext();
+        await using var chat = new ChatViewModel(context.Client, _ => { });
+        var room = new TestRoom("!room:example.org", "Room");
+        var alice = new Chat.ChatUser("@alice:example.org", "Alice");
+        chat.Receive(room, chat.Message(room, "$one", alice, "**literal**"));
+        var shown = chat.Rooms.Single();
+        await Assert.That(shown.LastMessagePreview).IsEqualTo("Alice: **literal**");
+
+        chat.ChangeMessage(chat.Message(room, "$one", alice, "**literal**", html: "<strong>literal</strong>", isEdited: true));
+        await Assert.That(shown.LastMessagePreview).IsEqualTo("Alice: literal");
+        chat.Receive(room, chat.Message(room, "$two", alice, "Reply", replyToEventId: "$one"));
+        await Assert.That(shown.Timeline.LastMessage!.ReplyToPreview).IsEqualTo("literal");
+    }
+
+    [Test]
     public async Task Startup_Uses_Cached_Preview_And_Preserves_A_Buffered_Disconnect()
     {
         using var context = new MatrixTestContext();
@@ -287,6 +304,7 @@ public class ChatUpdateTests
         await chat.ApplyPendingUpdatesAsync();
         var room = chat.Rooms.Single();
         await Assert.That(room.LastMessagePreview).Contains("Latest from Alice");
+        await Assert.That(room.PreviewSender?.UserId).IsEqualTo("@alice:example.org");
 
         await context.Process("""
             {"next_batch":"s2","account_data":{"events":[
@@ -296,6 +314,7 @@ public class ChatUpdateTests
         await chat.ApplyPendingUpdatesAsync();
 
         await Assert.That(room.LastMessagePreview).Contains("Earlier from Bob");
+        await Assert.That(room.PreviewSender?.UserId).IsEqualTo("@bob:example.org");
     }
 
     private static async Task<(Message Original, Message Edited)> ReceiveAndEditAsync(MatrixTestContext context,

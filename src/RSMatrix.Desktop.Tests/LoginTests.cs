@@ -166,7 +166,7 @@ public class LoginTests
             List<Uri> opened = [];
             (string Server, bool Register, string? LoginHint)? oauthCall = null;
 
-            var vm = new LoginViewModel(localData, NullLoggerFactory.Instance, (client, _) => connected = client, () => { }, () => { },
+            var vm = new LoginViewModel(localData, NullLoggerFactory.Instance, (_, client) => connected = client, () => { }, () => { },
                 openBrowser: uri => opened.Add(uri),
                 getAuthOptions: (server, _) => Task.FromResult(new ServerAuthOptions(
                     new Uri("https://matrix-client.example.org"),
@@ -191,9 +191,8 @@ public class LoginTests
             await Assert.That(vm.ResolvedServerDisplay).IsEqualTo("example.org");
             await Assert.That(opened).IsEquivalentTo([new Uri("https://auth.example.org/authorize?state=1")]);
             await Assert.That(oauthCall).IsEqualTo(("https://matrix-client.example.org", false, "mxid:@alice:example.org"));
-            var saved = localData.LoadSettings();
-            await Assert.That(saved.LastUserId).IsEqualTo("@me:example.org");
-            await Assert.That(saved.LastHomeserver).IsNull();
+            await Assert.That(connected!.CurrentUser.UserId.Full).IsEqualTo("@me:example.org");
+            await Assert.That(vm.ExplicitServerUrl).IsNull();
 
             // Create account defaults to the domain from SignIn and sends createAccount: true without loginHint.
             vm.ShowCreateAccountCommand.Execute(null);
@@ -208,6 +207,33 @@ public class LoginTests
             if (Directory.Exists(dir))
                 Directory.Delete(dir, recursive: true);
         }
+    }
+
+    [Test]
+    public async Task ClosingAnAccountDialogDisposesALateBrowserResult()
+    {
+        using var session = new DesktopTestContext();
+        var browser = new TaskCompletionSource<MatrixClient>();
+        var dismissed = false;
+        var connected = false;
+        var login = new LoginViewModel(new LocalData("."), NullLoggerFactory.Instance, (_, _) => connected = true,
+            () => { }, () => { }, openBrowser: _ => { },
+            getAuthOptions: (_, _) => Task.FromResult(new ServerAuthOptions(new Uri("https://example.org"),
+                SupportsBrowserLogin: true, SupportsBrowserAccountCreation: false, SupportsDeviceLogin: false,
+                SupportsPasswordLogin: false, PasswordAccountCreation: null)),
+            connectOAuth: (_, _, _, _, _, open, _) =>
+            {
+                open(new Uri("https://auth.example.org/authorize"));
+                return browser.Task;
+            }) { Dismiss = () => dismissed = true, Server = "example.org" };
+        var pending = login.ContinueCommand.ExecuteAsync(null);
+        await Assert.That(login.IsBrowserAuthStep).IsTrue();
+        login.CancelCommand.Execute(null);
+        await Assert.That(dismissed).IsTrue();
+        browser.SetResult(session.Client);
+        await pending;
+        await Assert.That(connected).IsFalse();
+        await Assert.That(session.Client.HttpClientParameters.IsDisposed).IsTrue();
     }
 
     [Test]
@@ -253,11 +279,11 @@ public class LoginTests
             await Assert.That(vm.IsSignInStep).IsTrue();
             await Assert.That(vm.ErrorText).IsNull();
 
-            // Completing OAuth with an explicit URL persists LastHomeserver for next startup.
+            // Completing OAuth passes the explicit URL to the window.
             browserGate = new TaskCompletionSource<MatrixClient>();
             browserGate.SetResult(new DesktopTestContext().Client);
             await vm.ContinueCommand.ExecuteAsync(null);
-            await Assert.That(localData.LoadSettings().LastHomeserver).IsEqualTo("http://127.0.0.1:8009");
+            await Assert.That(vm.ExplicitServerUrl).IsEqualTo("http://127.0.0.1:8009");
 
             // Closed registration on OAuth server stays on CreateAccount with a clear error.
             vm.ShowCreateAccountCommand.Execute(null);
@@ -307,7 +333,7 @@ public class LoginTests
             await legacyVm.SignInCommand.ExecuteAsync(null);
             await Assert.That(submittedLogin).IsNotNull();
             await Assert.That(submittedLogin!.UserId).IsEqualTo("@alice:legacy.example.org");
-            await Assert.That(localData.LoadSettings().LastHomeserver).IsNull();
+            await Assert.That(legacyVm.ExplicitServerUrl).IsNull();
 
             var unsupportedVm = new LoginViewModel(localData, NullLoggerFactory.Instance, (_, _) => { }, () => { }, () => { },
                 getAuthOptions: (_, _) => Task.FromResult(new ServerAuthOptions(
@@ -381,7 +407,7 @@ public class LoginTests
             MatrixRegistration? submitted = null;
 
             var policyUrl = new Uri("https://legacy.example.org/terms");
-            var vm = new LoginViewModel(localData, NullLoggerFactory.Instance, (client, _) => connected = client, () => { }, () => { },
+            var vm = new LoginViewModel(localData, NullLoggerFactory.Instance, (_, client) => connected = client, () => { }, () => { },
                 openBrowser: uri => opened.Add(uri),
                 getAuthOptions: (_, _) => Task.FromResult(new ServerAuthOptions(
                     new Uri("https://legacy.example.org"),
@@ -448,8 +474,8 @@ public class LoginTests
             await Assert.That(vm.Password).IsEqualTo("");
             await Assert.That(vm.ConfirmPassword).IsEqualTo("");
             await Assert.That(vm.RegistrationToken).IsEqualTo("");
-            await Assert.That(localData.LoadSettings().LastUserId).IsEqualTo("@me:example.org");
-            await Assert.That(localData.LoadSettings().LastHomeserver).IsNull();
+            await Assert.That(connected!.CurrentUser.UserId.Full).IsEqualTo("@me:example.org");
+            await Assert.That(vm.ExplicitServerUrl).IsNull();
 
             // Switching back to sign-in clears error and returns to Password step.
             vm.ShowSignInCommand.Execute(null);

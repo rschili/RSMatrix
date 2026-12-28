@@ -90,14 +90,15 @@ public class MembershipTests
         await Assert.That(chat.HasPendingInvites).IsTrue();
         await Assert.That(chat.PendingInviteCount).IsEqualTo(2);
 
-        // Skipping both popups keeps them pending and keeps the space-bar dot active.
+        // Skipping both popups keeps them pending and keeps the invitation badge on the avatar.
         await chat.AnswerCommand.ExecuteAsync(Choice(chat, "Later"));
         await chat.AnswerCommand.ExecuteAsync(Choice(chat, "Later"));
         await Assert.That(chat.Question).IsNull();
         await Assert.That(chat.HasPendingInvites).IsTrue();
 
-        chat.OpenManageRooms(ManageRoomsPage.Invites);
+        chat.OpenManageRoomsCommand.Execute(null);
         var manage = chat.ManageRooms!;
+        await Assert.That(manage.SelectedPageIndex).IsEqualTo((int)ManageRoomsPage.Invites);
         await Assert.That(manage.PendingInvites.Count).IsEqualTo(2);
 
         // Declining the room invite removes it from the list.

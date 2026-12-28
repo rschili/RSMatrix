@@ -17,10 +17,10 @@ public class MediaTests
     public async Task Attachments_Download_Plain_Encrypted_AndAsThumbnails()
     {
         await using var server = new LocalHomeserver();
-        var alice = await server.LoginAsync("alice");
-        var bob = await server.LoginClientAsync("bob");
+        var alice = await server.LoginAsync(await server.RegisterUserAsync("alice"));
+        var bob = await server.LoginClientAsync(await server.RegisterUserAsync("bob"));
         var created = await LocalHomeserver.RequestAsync(alice, "/_matrix/client/v3/createRoom", HttpMethod.Post,
-            new { name = $"RSMatrix media {Guid.NewGuid():N}", preset = "private_chat", invite = new[] { "@bob:localhost" } });
+            new { name = $"RSMatrix media {Guid.NewGuid():N}", preset = "private_chat", invite = new[] { bob.CurrentUser.UserId.Full } });
         var roomId = created.GetProperty("room_id").GetString()!;
         await AcceptInviteAsync(bob, roomId, server.CancellationToken);
         var token = server.CancellationToken;
@@ -85,7 +85,7 @@ public class MediaTests
         var carolUser = await server.RegisterUserAsync("carol");
         var storeRoot = server.StoreRoot;
         var token = server.CancellationToken;
-        var alice = await server.LoginAsync("alice");
+        var alice = await server.LoginAsync(await server.RegisterUserAsync("alice"));
         var bob = await server.LoginClientAsync(bobUser, Path.Combine(storeRoot, "bob"));
         var carol = await server.LoginClientAsync(carolUser, Path.Combine(storeRoot, "carol"));
         await Assert.That(bob.MaxUploadSize).IsNotNull();

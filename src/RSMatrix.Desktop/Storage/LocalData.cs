@@ -45,6 +45,8 @@ public sealed class LocalData
         }
         settings ??= new();
         _debugLogging = settings.DebugLogging;
+        settings.Accounts = settings.Accounts?.Where(account => Models.UserId.TryParse(account?.UserId, out _))
+            .DistinctBy(account => account.UserId).ToList();
         settings.UserColors ??= [];
         settings.Appearance = settings.Appearance?.Normalized() ?? new();
         settings.Presence = settings.Presence?.Normalized() ?? new();
@@ -52,6 +54,32 @@ public sealed class LocalData
         if (settings.RoomListWidth is not (> 0 and < 10000))
             settings.RoomListWidth = null;
         return settings;
+    }
+
+    /// <summary>On the first start with older settings, resume only the last user if their session still exists.</summary>
+    internal IReadOnlyList<AccountSettings> LoadOrMigrateAccounts(AppSettings settings)
+    {
+        if (settings.Accounts != null)
+            return settings.Accounts;
+
+        var session = string.IsNullOrWhiteSpace(settings.LastUserId) ? null
+            : MatrixClient.GetStoredSession(StoreDirectory, settings.LastUserId);
+        settings.Accounts = [];
+        if (session != null)
+        {
+            settings.Accounts.Add(new AccountSettings(session.UserId.Full)
+            {
+                Homeserver = settings.LastHomeserver,
+                LastRoomId = settings.LastRoomId,
+                PresenceMode = settings.Presence.Mode,
+            });
+            settings.LastHomeserver = null;
+        }
+        settings.LastRoomId = null;
+        settings.Presence = settings.Presence with { Mode = PresenceMode.Online };
+        if (settings.LastUserId != null)
+            SaveSettings(settings);
+        return settings.Accounts;
     }
 
     public void SaveSettings(AppSettings settings)
@@ -85,13 +113,31 @@ public sealed class LocalData
     public string AvatarCacheDirectory => Path.Combine(Directory, "avatars");
 }
 
+public sealed record AccountSettings(string UserId)
+{
+    public bool StayDisconnected { get; set; }
+    public string? Homeserver { get; set; }
+    public string? LastRoomId { get; set; }
+    public PresenceMode PresenceMode { get; set; }
+    public bool ShowSpacesAtTopLevel { get; set; }
+    public bool IsCollapsed { get; set; }
+    public IReadOnlyDictionary<string, bool>? CollapsedGroups { get; set; }
+}
+
 public sealed class AppSettings
 {
+    /// <summary>In sidebar order. Null means the single-account settings still need migration.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<AccountSettings>? Accounts { get; set; }
+
+    /// <summary>Selected account, or a sign-in hint when the list is empty.</summary>
     public string? LastUserId { get; set; }
 
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? LastHomeserver { get; set; }
 
-    /// <summary>The room the user had open last, opened again at the next start.</summary>
+    /// <summary>Read from older single-account settings.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? LastRoomId { get; set; }
 
     public AppearanceSettings Appearance { get; set; } = new();

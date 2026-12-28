@@ -1420,6 +1420,8 @@ public sealed class MatrixClient : IAsyncDisposable
         };
 
         var currentStateFilter = JsonSerializer.SerializeToNode(filter, HttpClientHelper.IgnoreNullsJsonOptions)!;
+        // One event per room is unreliable for previews: it may be a reaction, or a missed message
+        // that the next sync needs to deliver in order.
         currentStateFilter["room"]!["timeline"] = new JsonObject { ["limit"] = 0, ["unread_thread_notifications"] = true };
         _currentStateFilter = currentStateFilter.ToJsonString();
 

@@ -4,12 +4,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [4.3.0] - 2026-12-28
+
 ### Added
+- Desktop app: write messages, replies and edits in Markdown, including inline code and fenced code blocks.
+- Desktop app: keep multiple accounts connected in one window.
 - Desktop app: open the log folder and enable debug logging in App settings.
 
 ### Changed
 - SDK: `MatrixClient.TargetSpecVersion` now reports v1.20, the latest Matrix specification we’ve reviewed.
-- Desktop app: Server info reworked
+- Desktop app: redesigned the sidebar into a single account, space and room tree, and moved Server info into Account settings.
 
 ### Fixed
 - Desktop app: moving the pointer onto a message’s hover menu no longer switches to the message above.

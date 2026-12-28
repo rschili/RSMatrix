@@ -4,6 +4,12 @@ I use RSMatrix for chatbots and as my everyday desktop client. I want the SDK to
 
 These are ideas I’d pick up as the need arises. See the [feature table](../README.md#features) for what works today and the [changelog](../CHANGELOG.md) for shipped changes.
 
+## Next release
+
+1. Finish [multiple accounts in Desktop](desktop-multiple-accounts.md) by checking browser registration through local MAS.
+2. Review room discovery while testing Desktop against real homeservers.
+3. Take the new screenshots: recreate the local servers with `make matrix-down matrix-up`, then run `make screenshots`.
+
 ## Open work
 
 | Area | What I’d like to improve |
@@ -16,7 +22,6 @@ These are ideas I’d pick up as the need arises. See the [feature table](../REA
 | Media previews | Respect global and per-room [`m.media_preview_config`](https://spec.matrix.org/v1.20/client-server-api/#media-preview-configuration) preferences for automatic previews and invite avatars. For `private`, treat missing or unknown join rules as public. |
 | Link previews | Add `GET /_matrix/client/v1/media/preview_url` and optional timeline cards. Respect `m.preview_url` (assume available if absent). Decide when it's safe to share URLs with the homeserver, especially in encrypted rooms. |
 | SDK extensions | Read and write global and per-room account data. Send and receive custom room events for bots and apps. |
-| [Multiple accounts in Desktop](desktop-multiple-accounts.md) | Keep several accounts connected in one window and group their chats and spaces by account. |
 | Personalization | Choose an accent color in App settings. Possibly choose notification sounds globally or per room or user. |
 
 ## Design questions
@@ -32,6 +37,7 @@ A slow homeserver or a large key backup can hold up sync and sending. Reduce the
 
 ## Checks for upcoming releases
 
+- **[Redistribution notices](../packaging/licenses/README.md):** review dependency changes. Before publishing Linux, check `--appimage-version` and decide how to offer the corresponding runtime sources and relinking materials for libfuse. See [AppImage source distribution](archive/redistribution-notices.md#appimage-source-distribution).
 - **Matrix spec:** review breaking changes, clarifications and new features against the SDK and Desktop. Update `CurrentSpecVersion` and README coverage together. Revisit the minimum separately if core features need a newer server.
 - **On a Mac:** check `RSMatrix.app` with `codesign --verify --deep --strict`, Terminal logs, Apple Color Emoji, the default menu bar and Cmd vs Ctrl shortcuts.
 - **On GNOME Wayland:** check XWayland scaling at 125% and 150%.

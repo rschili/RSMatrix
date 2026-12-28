@@ -648,32 +648,33 @@ public sealed class Room
         Message? original;
         lock (TimelineLock)
             original = Cache.FindMessage(originalEventId) is { } entry ? Cache.Build(entry) : null;
-        return EditMessageInternalAsync(originalEventId, original?.Kind ?? MessageKind.Text, newBody, newHtml, mentions, original?.Mentions,
-            cancellationToken);
+        return original?.EditAsync(newBody, newHtml, mentions, cancellationToken)
+            ?? EditMessageAsync(originalEventId, MessageKind.Text, newBody, newHtml, mentions, cancellationToken: cancellationToken);
     }
 
-    /// <param name="previousMentions">
-    /// The mentions of the current version, or null when unknown. Only users mentioned for the first time are notified again.
-    /// </param>
-    internal async Task<string> EditMessageInternalAsync(string originalEventId, MessageKind kind, string newBody, string? newHtml,
-        IReadOnlyList<MatrixId>? mentions, IReadOnlyList<RoomUser>? previousMentions, CancellationToken cancellationToken)
+    /// <summary>Edits a message whose kind and mentions the caller knows, even before sync delivers it.</summary>
+    /// <param name="mentions">All users mentioned in the new version.</param>
+    /// <param name="previousMentions">Users mentioned in the previous version. Only newly mentioned users are notified. Null notifies everyone mentioned.</param>
+    /// <returns>The event ID of the edit event</returns>
+    public async Task<string> EditMessageAsync(string originalEventId, MessageKind kind, string newBody, string? newHtml = null,
+        IReadOnlyList<MatrixId>? mentions = null, IReadOnlyList<MatrixId>? previousMentions = null, CancellationToken cancellationToken = default)
     {
         EnsureNotSpace();
         ArgumentException.ThrowIfNullOrEmpty(originalEventId);
         ArgumentException.ThrowIfNullOrEmpty(newBody);
         MatrixId.RequireKind(mentions, IdKind.User);
+        MatrixId.RequireKind(previousMentions, IdKind.User);
         if (kind == MessageKind.Sticker)
             throw new NotSupportedException("Stickers can't be edited.");
         if (kind is MessageKind.Image or MessageKind.File or MessageKind.Audio or MessageKind.Video)
             throw new NotSupportedException("Editing the caption of an attachment isn't supported yet.");
         var msgType = kind switch { MessageKind.Notice => "m.notice", MessageKind.Emote => "m.emote", _ => "m.text" };
         var newContent = new NewMessageContent { MsgType = msgType, Body = newBody, Mentions = ToMentions(mentions) };
-        var previous = previousMentions?.Select(user => user.User.UserId.Full).ToHashSet(StringComparer.Ordinal);
         var content = new RoomMessageContent
         {
             MsgType = msgType,
             Body = $"* {newBody}",
-            Mentions = ToMentions(previous == null ? mentions : mentions?.Where(id => !previous.Contains(id.Full)).ToList()),
+            Mentions = ToMentions(previousMentions == null ? mentions : mentions?.Except(previousMentions).ToList()),
             NewContent = newContent,
             RelatesTo = new RelatesTo { RelType = "m.replace", EventId = originalEventId }
         };

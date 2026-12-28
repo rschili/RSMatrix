@@ -9,6 +9,8 @@ public sealed record PresenceSettings
     /// <summary>The choices in the settings dialog; 0 means never.</summary>
     public static IReadOnlyList<int> IdleMinuteChoices { get; } = [1, 5, 10, 15, 30, 60, 0];
 
+    /// <summary>Only stored here in older single-account settings.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public PresenceMode Mode { get; init; } = PresenceMode.Online;
 
     /// <summary>Minutes without activity in the app before it shows the user as idle; 0 never does.</summary>

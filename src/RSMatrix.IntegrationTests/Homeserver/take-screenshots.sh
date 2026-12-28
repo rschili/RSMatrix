@@ -13,14 +13,19 @@ APP_PID=
 
 fail() { printf '%s\n' "$*" >&2; exit 1; }
 
-cleanup() {
-    local result=$?
-    trap - EXIT
+stop_app() {
     if [[ -n "$APP_PID" ]] && kill -0 "$APP_PID" 2>/dev/null; then
         pkill -TERM -P "$APP_PID" 2>/dev/null || true
         kill "$APP_PID" 2>/dev/null || true
         wait "$APP_PID" 2>/dev/null || true
     fi
+    APP_PID=
+}
+
+cleanup() {
+    local result=$?
+    trap - EXIT
+    stop_app
     exit "$result"
 }
 
@@ -39,33 +44,26 @@ ensure_server() {
     python3 "$HERE/seed-showcase.py"
 }
 
+# Each shot signs in again: after a resume, quiet rooms have no message preview.
 launch_app() {
-    dotnet build "$DESKTOP_PROJECT" --nologo -v quiet
+    local theme=$1
+    local user
+    local accounts=()
+    stop_app
     rm -rf "$DATA_DIR"
     mkdir -p "$DATA_DIR" "$OUT_DIR"
-    # Start in Warm Grey regardless of system theme, with default layout and font.
-    cat >"$DATA_DIR/settings.json" <<'EOF'
-{
-  "Appearance": {
-    "WhenSystemIsLight": "WarmGrey",
-    "WhenSystemIsDark": "WarmGrey"
-  }
-}
-EOF
-    dotnet run --no-build --project "$DESKTOP_PROJECT" -- \
-        --data-dir "$DATA_DIR" \
-        --homeserver "$URL" \
-        --user "@sam:localhost" \
-        --password rsmatrix-test-password \
-        >"$DATA_DIR/app.log" 2>&1 &
+    printf '{ "Appearance": { "WhenSystemIsLight": "%s", "WhenSystemIsDark": "%s" } }\n' "$theme" "$theme" >"$DATA_DIR/settings.json"
+    for user in sam sammy; do
+        accounts+=(--user "@$user:localhost" --homeserver "$URL" --password rsmatrix-test-password
+            --recovery-key-file "$ROOT/temp/desktop-data/$user.recovery-key")
+    done
+    dotnet run --no-build --project "$DESKTOP_PROJECT" -- --data-dir "$DATA_DIR" "${accounts[@]}" >"$DATA_DIR/app.log" 2>&1 &
     APP_PID=$!
     sleep 1
     if ! kill -0 "$APP_PID" 2>/dev/null; then
         cat "$DATA_DIR/app.log" >&2 || true
         fail 'RSMatrix Desktop exited right after launch.'
     fi
-    printf '\nRSMatrix Desktop is starting as @sam:localhost in Warm Grey.\n'
-    printf 'Keep its default window size.\n'
 }
 
 capture_shot() {
@@ -109,13 +107,33 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 ensure_server
-launch_app
+dotnet build "$DESKTOP_PROJECT" --nologo -v quiet
 
+DRAFT="I'll bring the **stove**. Also on my list:
+
+- coffee ☕ and *real* milk
+- first aid kit
+- \`ridge-trail.gpx\` for offline maps"
+
+printf '\nRSMatrix starts once per screenshot. Keep its default window size.\n'
+printf 'On a new server, select Sam and Sammy once each and continue past their new recovery keys.\n'
+
+launch_app WarmGrey
 capture_shot 1 3 'desktop-chat.png' \
-    'Open Lighthouse -> General (Warm Grey, scrolled to the bottom) and open the member list (optionally click Maya in the member list to pin her contact card).'
-capture_shot 2 3 'desktop-media.png' \
-    'Open App settings -> Appearance, switch the active theme to Light Grey (leave Warm Grey on the other row), save, and open Hardware.'
+    'Open General in Lighthouse, scrolled to the bottom. Close the member list and move the pointer off the window.'
+
+launch_app LightGrey
+if command -v wl-copy >/dev/null; then
+    printf '%s' "$DRAFT" | wl-copy
+    printf '\nThe draft for the next screenshot is on the clipboard.\n'
+else
+    printf '\nDraft for the next screenshot:\n\n%s\n' "$DRAFT"
+fi
+capture_shot 2 3 'desktop-accounts.png' \
+    'Fold Lighthouse, open Hiking Club and paste the draft into the composer without sending it.'
+
+launch_app Dark
 capture_shot 3 3 'desktop-settings.png' \
-    'Open App settings (Appearance page, showing themes and message layouts).'
+    'Open General, then App settings on the Appearance page.'
 
 printf '\nDone. Updated screenshots are in %s.\n' "$OUT_DIR"

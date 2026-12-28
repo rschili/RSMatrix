@@ -1,4 +1,4 @@
-.PHONY: default build test ide clean-release publish matrix-up matrix-down matrix-logs matrix-status matrix-seed screenshots test-integration rust-peer desktop desktop-bob desktop-oauth desktop-real test-desktop appimage windows-zip mac-zip release-notes nuget-key-check nuget-push
+.PHONY: default build test ide clean-release publish matrix-up matrix-down matrix-logs matrix-status screenshots test-integration rust-peer desktop desktop-bob desktop-pair desktop-oauth desktop-real test-desktop appimage windows-zip mac-zip release-notes nuget-key-check nuget-push
 
 MATRIX_PORT ?= 8008
 MATRIX_OAUTH_PORT ?= 8009
@@ -43,9 +43,12 @@ build:
 test:
 	dotnet run --configuration Release --project src/RSMatrix.Tests/RSMatrix.Tests.csproj --coverage --report-trx
 
-# Building the solution compiles these tests; live execution remains opt-in.
+# Start fresh test servers and populate the legacy server for Desktop.
 matrix-up:
+	@command -v python3 >/dev/null || { echo "Python 3 is required to seed the local rooms." >&2; exit 1; }
 	bash $(HOMESERVER_DIR)/matrix-test-server.sh up
+	python3 $(HOMESERVER_DIR)/seed-rooms.py
+	python3 $(HOMESERVER_DIR)/seed-showcase.py
 
 matrix-down:
 	bash $(HOMESERVER_DIR)/matrix-test-server.sh down
@@ -55,11 +58,6 @@ matrix-logs:
 
 matrix-status:
 	bash $(HOMESERVER_DIR)/matrix-test-server.sh status
-
-# Rooms and messages for alice, bob and carol, and a showcase team chat for sam, on a fresh server.
-matrix-seed:
-	python3 $(HOMESERVER_DIR)/seed-rooms.py
-	python3 $(HOMESERVER_DIR)/seed-showcase.py
 
 # Interactive capture of the docs/images screenshots on KDE Wayland via Spectacle.
 screenshots:
@@ -75,6 +73,15 @@ desktop:
 
 desktop-bob:
 	$(MAKE) desktop DESKTOP_USER=bob
+
+# A fresh pair of devices, using the same recovery files as the single-user shortcuts.
+desktop-pair:
+	rm -rf temp/desktop-data/pair
+	dotnet run --project $(DESKTOP_PROJECT) -- --data-dir temp/desktop-data/pair \
+		--user @alice:localhost --homeserver http://127.0.0.1:$(MATRIX_PORT) --password rsmatrix-test-password \
+		--recovery-key-file temp/desktop-data/alice.recovery-key \
+		--user @bob:localhost --homeserver http://127.0.0.1:$(MATRIX_PORT) --password rsmatrix-test-password \
+		--recovery-key-file temp/desktop-data/bob.recovery-key
 
 # Opens the sign-in screen pointed at the local OAuth Synapse + MAS server (kept across runs so resume works too; delete temp/desktop-data/oauth to start fresh).
 desktop-oauth:
@@ -94,6 +101,7 @@ test-desktop:
 appimage:
 	rm -rf $(APPDIR) $(APPIMAGE)
 	dotnet publish $(DESKTOP_PROJECT) --configuration Release --runtime linux-x64 --self-contained --output $(APPDIR)/usr/lib/rsmatrix
+	python3 packaging/notices.py --publish linux-x64 $(APPDIR)/usr/lib/rsmatrix/Notices.txt
 	mkdir -p $(APPDIR)/usr/share/applications $(APPDIR)/usr/share/metainfo
 	cp packaging/linux/AppRun packaging/linux/io.github.rschili.RSMatrix.desktop packaging/linux/rsmatrix.png $(APPDIR)/
 	cp packaging/linux/io.github.rschili.RSMatrix.desktop $(APPDIR)/usr/share/applications/
@@ -106,6 +114,7 @@ appimage:
 windows-zip:
 	rm -rf $(WINDOWS_DIR)
 	dotnet publish $(DESKTOP_PROJECT) --configuration Release --runtime win-x64 --self-contained --output $(WINDOWS_DIR)/RSMatrix-$(VERSION)
+	python3 packaging/notices.py --publish win-x64 $(WINDOWS_DIR)/RSMatrix-$(VERSION)/Notices.txt
 	cd $(WINDOWS_DIR) && zip -qr $(notdir $(WINDOWS_ZIP)) RSMatrix-$(VERSION) -x '*.pdb' '*.xml'
 
 # The desktop app as a zipped app bundle for Apple Silicon Macs. Apple Silicon only runs signed code, so rcodesign
@@ -116,6 +125,7 @@ mac-zip:
 	dotnet publish $(DESKTOP_PROJECT) --configuration Release --runtime osx-arm64 --self-contained --output $(MAC_APP)/Contents/MacOS
 	rm $(MAC_APP)/Contents/MacOS/*.pdb $(MAC_APP)/Contents/MacOS/*.xml
 	mkdir -p $(MAC_APP)/Contents/Resources
+	python3 packaging/notices.py --publish osx-arm64 $(MAC_APP)/Contents/Resources/Notices.txt
 	cp packaging/macos/rsmatrix.icns $(MAC_APP)/Contents/Resources/
 	sed 's/{version}/$(VERSION)/g' packaging/macos/Info.plist > $(MAC_APP)/Contents/Info.plist
 	@test -x $(RCODESIGN) || { curl -fL https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign%2F$(RCODESIGN_VERSION)/apple-codesign-$(RCODESIGN_VERSION)-x86_64-unknown-linux-musl.tar.gz \

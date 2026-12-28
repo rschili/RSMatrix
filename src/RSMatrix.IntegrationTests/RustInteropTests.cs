@@ -24,7 +24,7 @@ public class RustInteropTests
         var bobUser = await server.RegisterUserAsync("bob");
         var peerUser = await server.RegisterUserAsync("rust");
         var storeRoot = server.StoreRoot;
-        var alice = await server.LoginAsync("alice");
+        var alice = await server.LoginAsync(await server.RegisterUserAsync("alice"));
         var bob = await server.LoginClientAsync(bobUser, Path.Combine(storeRoot, "bob"));
 
         var created = await LocalHomeserver.RequestAsync(alice, "/_matrix/client/v3/createRoom", HttpMethod.Post, new

@@ -28,6 +28,11 @@ public sealed partial class ChatViewModel
             _logger?.LogWarning(ex, "Sync stopped: account locked.");
             SetConnection(ConnectionState.Locked, ex.Message);
         }
+        catch (Exception ex) when (ex is SessionEndedException or PasswordRequiredException)
+        {
+            SetConnection(ConnectionState.Stopped, ex.Message);
+            await ReturnToLoginAsync();
+        }
         catch (Exception ex)
         {
             _logger?.LogError(ex, "Sync stopped.");
@@ -37,28 +42,41 @@ public sealed partial class ChatViewModel
 
     internal async Task ApplyPendingUpdatesAsync()
     {
-        var initial = !_isInitialSyncDone;
+        var initial = !IsInitialSyncDone;
         var (rooms, updates) = await Task.Run(() => ReadPendingUpdates(initial), Lifetime);
         Lifetime.ThrowIfCancellationRequested();
-        if (rooms != null)
+        // Publish one tree for the batch, even when a resume restores hundreds of rooms.
+        _applyingUpdates = true;
+        try
         {
-            foreach (var (room, preview) in rooms)
-                if (room.IsJoined && !room.IsReplaced)
-                    AddRoom(room, preview);
-            RefreshSpaces();
-        }
+            if (rooms != null)
+            {
+                foreach (var (room, preview) in rooms)
+                    if (room.IsJoined && !room.IsReplaced)
+                        AddRoom(room, preview);
+                RefreshSpaces();
+            }
 
-        // A resumed sync may already have queued messages. Keep alerts off until we've replayed all of them.
-        ConnectionChanged? connection = null;
-        foreach (var update in updates)
-        {
-            if (initial && update.Value is ConnectionChanged changed)
-                connection = changed;
-            else
-                Apply(update);
+            // A resumed sync may already have queued messages. Keep alerts off until we've replayed all of them.
+            ConnectionChanged? connection = null;
+            foreach (var update in updates)
+            {
+                if (initial && update.Value is ConnectionChanged changed)
+                    connection = changed;
+                else
+                    Apply(update);
+            }
+            if (initial)
+                Apply(connection ?? new ConnectionChanged(true, null));
         }
-        if (initial)
-            Apply(connection ?? new ConnectionChanged(true, null));
+        finally
+        {
+            _applyingUpdates = false;
+            if (_sidebarChanged)
+                RefreshSidebar();
+            else if (_unreadChanged)
+                RefreshSidebarUnread();
+        }
     }
 
     private (Dictionary<Room, Message?>? Rooms, List<Update> Updates) ReadPendingUpdates(bool initial)
@@ -231,9 +249,9 @@ public sealed partial class ChatViewModel
         ConnectionDetail = detail;
         if (state == ConnectionState.Locked)
             _ = ReturnToLoginAsync();
-        if (!_isInitialSyncDone && state is ConnectionState.Online or ConnectionState.Reconnecting)
+        if (!IsInitialSyncDone && state is ConnectionState.Online or ConnectionState.Reconnecting)
         {
-            _isInitialSyncDone = true;
+            IsInitialSyncDone = true;
             SelectedConversation ??= (RoomIdToOpenAtStart is { } roomId ? _roomsById.GetValueOrDefault(roomId) : null)
                 ?? Rooms.FirstOrDefault();
         }
@@ -243,6 +261,20 @@ public sealed partial class ChatViewModel
     {
         KeyBackupState = backup;
         AccountSettings?.Devices.RefreshKeyBackupState();
+        if ((_pendingSecurity ?? _security) == state)
+            return;
+
+        // Setup and resets can publish a sync update before returning the new key.
+        if (SecurityScreen is { IsBusy: true } or { IsShowingRecoveryKey: true })
+        {
+            _pendingSecurity = state;
+            return;
+        }
+        UpdateSecurityScreen(state);
+    }
+
+    private void UpdateSecurityScreen(EncryptionState state)
+    {
         if (_security == state)
             return;
         var notice = state == EncryptionState.IdentityChanged ? null

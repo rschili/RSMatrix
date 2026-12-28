@@ -37,7 +37,8 @@ jobs:
         code=false
         while IFS= read -r file; do
           case "$file" in
-            *.md|LICENSE|docs/*|packaging/*|src/Directory.Build.props) ;;
+            packaging/notices.py|packaging/licenses/*|LICENSE) code=true; break ;;
+            *.md|docs/*|packaging/*|src/Directory.Build.props) ;;
             *) code=true; break ;;
           esac
         done < <(git -c core.quotepath=false diff --name-only HEAD^1 HEAD)
@@ -62,6 +63,9 @@ jobs:
     - name: Restore
       working-directory: ./src
       run: dotnet restore
+
+    - name: Check dependency notices
+      run: python3 packaging/notices.py
 
     - name: Build
       working-directory: ./src

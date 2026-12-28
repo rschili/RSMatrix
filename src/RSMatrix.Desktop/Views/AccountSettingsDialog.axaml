@@ -1,9 +1,12 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:RSMatrix.Desktop.ViewModels"
+             xmlns:controls="using:RSMatrix.Desktop.Controls"
              xmlns:views="using:RSMatrix.Desktop.Views"
              x:Class="RSMatrix.Desktop.Views.AccountSettingsDialog"
-             x:DataType="vm:AccountSettingsViewModel" Focusable="True">
+             x:DataType="vm:AccountSettingsViewModel" Focusable="True"
+             controls:NameColor.Overrides="{Binding Chat.UserColors}"
+             controls:MediaImageView.Loader="{Binding Chat.Media}">
   <Panel Classes="dialogBackdrop">
     <Border Classes="dialog settingsDialog">
       <DockPanel>
@@ -14,12 +17,22 @@
 
         <!-- Pages -->
         <Border DockPanel.Dock="Left" Width="190" Background="{DynamicResource SidebarBackgroundBrush}">
-          <ListBox x:Name="Pages" Classes="sidebar" Margin="0,12" SelectedIndex="{Binding SelectedPageIndex, Mode=TwoWay}">
-            <ListBoxItem Content="Profile" />
-            <ListBoxItem Content="Notifications" />
-            <ListBoxItem Content="Ignored users" />
-            <ListBoxItem Content="Devices" />
-          </ListBox>
+          <DockPanel>
+            <StackPanel DockPanel.Dock="Top" Margin="16,20,12,12" Spacing="4">
+              <TextBlock FontWeight="SemiBold" Text="{Binding Chat.CurrentUser.DisplayName}" TextTrimming="CharacterEllipsis" />
+              <Grid ColumnDefinitions="*,Auto" HorizontalAlignment="Left" ColumnSpacing="2">
+                <SelectableTextBlock Classes="caption secondary" Text="{Binding Chat.CurrentUser.UserId}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                <controls:CopyButton Grid.Column="1" Text="{Binding Chat.CurrentUser.UserId}" ToolTip.Tip="Copy Matrix ID" />
+              </Grid>
+            </StackPanel>
+            <ListBox x:Name="Pages" Classes="sidebar" SelectedIndex="{Binding SelectedPageIndex, Mode=TwoWay}">
+              <ListBoxItem Content="Profile" />
+              <ListBoxItem Content="Notifications" />
+              <ListBoxItem Content="Ignored users" />
+              <ListBoxItem Content="Devices" />
+              <ListBoxItem Content="Server info" />
+            </ListBox>
+          </DockPanel>
         </Border>
 
         <!-- One page per entry, in the same order -->
@@ -48,6 +61,8 @@
                            Text="Messages from muted users still appear in chat, without sounds, unread counts or mentions." />
                 <TextBlock Classes="secondary" TextWrapping="Wrap" IsVisible="{Binding HasNoMutedUsers}"
                            Text="No muted users." />
+                <TextBlock Classes="error" TextWrapping="Wrap" Text="{Binding MutedUsersError}"
+                           IsVisible="{Binding MutedUsersError, Converter={x:Static ObjectConverters.IsNotNull}}" />
                 <ItemsControl ItemsSource="{Binding MutedUsers}" />
               </StackPanel>
             </StackPanel>
@@ -59,6 +74,8 @@
                          Text="You don't ignore anyone. To ignore someone, right-click them in a room's member list." />
               <TextBlock Classes="caption secondary" TextWrapping="Wrap" IsVisible="{Binding !HasNoIgnoredUsers}"
                          Text="You don't see their messages, reactions or invites in any room." />
+              <TextBlock Classes="error" TextWrapping="Wrap" Text="{Binding IgnoredUsersError}"
+                         IsVisible="{Binding IgnoredUsersError, Converter={x:Static ObjectConverters.IsNotNull}}" />
               <ItemsControl ItemsSource="{Binding IgnoredUsers}" />
               <StackPanel Spacing="6" Margin="0,8,0,0" IsVisible="{Binding CanBlockInvites}">
                 <TextBlock Text="Invites" FontWeight="SemiBold" />
@@ -73,6 +90,9 @@
           </ScrollViewer>
           <ScrollViewer>
             <views:DevicesPage DataContext="{Binding Devices}" />
+          </ScrollViewer>
+          <ScrollViewer>
+            <views:ServerInfoPage DataContext="{Binding ServerInfo}" />
           </ScrollViewer>
         </Carousel>
       </DockPanel>

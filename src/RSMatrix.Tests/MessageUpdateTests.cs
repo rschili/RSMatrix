@@ -148,6 +148,9 @@ public class MessageUpdateTests
     [Arguments("> <@bob:example.org> hi\nanswer", "answer")]
     [Arguments("> <@bob:example.org> only a quote", "> <@bob:example.org> only a quote")]
     [Arguments("> my own quote\n\nanswer", "> my own quote\n\nanswer")]
+    [Arguments("> <https://example.org>\n\nanswer", "> <https://example.org>\n\nanswer")]
+    [Arguments("> * <@bob> waves\n\nanswer", "> * <@bob> waves\n\nanswer")]
+    [Arguments("> <@bob:example.org> hi\n\n> <https://example.org>\n\nanswer", "> <https://example.org>\n\nanswer")]
     [Arguments("answer\n> <@bob:example.org> later", "answer\n> <@bob:example.org> later")]
     public async Task ReplyFallback_StripFromBody(string body, string expected)
         => await Assert.That(ReplyFallback.StripFromBody(body)).IsEqualTo(expected);

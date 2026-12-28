@@ -38,6 +38,66 @@ public class EditAndDeleteTests
     }
 
     [Test]
+    public async Task Markdown_Reply_Matches_Its_Echo_And_Can_Be_Edited_Back_To_Plain_Text()
+    {
+        using var session = new DesktopTestContext();
+        await using var chat = Chat(session);
+        var room = chat.Rooms.Single();
+        room.StartReplyCommand.Execute(Find(room, "$alice"));
+        room.Draft = "```\n  a < b\n```";
+        await room.SendCommand.ExecuteAsync(null);
+
+        var sent = room.Timeline.LastMessage!;
+        var local = sent.Content.Blocks.Single();
+        await Assert.That(local).IsEqualTo(new CodeBlock("  a < b", null));
+        await Assert.That(room.LastMessagePreview).IsEqualTo("You: a < b");
+        var request = session.Context.Requests.Single(r => r.Path.Contains("/send/"));
+        var content = System.Text.Json.JsonSerializer.Deserialize<Models.RoomMessageContent>(request.Body)!;
+        await Assert.That(content.Body).IsEqualTo("```\n  a < b\n```");
+        await Assert.That(content.Format).IsEqualTo("org.matrix.custom.html");
+        await Assert.That(sent.ReplyToEventId).IsEqualTo("$alice");
+        chat.Receive(Room, chat.Message(Room, sent.EventId, Me, content.Body!, DateTimeOffset.Now,
+            html: content.FormattedBody, transactionId: sent.TransactionId, replyToEventId: "$alice"));
+        await Assert.That(sent.Content.Blocks.Single()).IsEqualTo(local);
+        await Assert.That(sent.PreviewText).IsEqualTo("a < b");
+        await Assert.That(room.LastMessagePreview).IsEqualTo("You: a < b");
+
+        room.StartEditCommand.Execute(sent);
+        await Assert.That(room.Draft).IsEqualTo(content.Body);
+        room.Draft = "a < b";
+        await room.SendCommand.ExecuteAsync(null);
+        var body = session.Context.Requests.Last(r => r.Path.Contains("/send/")).Body;
+        var edit = System.Text.Json.JsonSerializer.Deserialize<Models.RoomMessageContent>(body)!.NewContent!;
+        await Assert.That(edit.FormattedBody).IsNull();
+        await Assert.That(edit.Body).IsEqualTo("a < b");
+        await Assert.That(sent.Content.Blocks.Single()).IsTypeOf<ParagraphBlock>();
+    }
+
+    [Test]
+    public async Task Editing_A_Synced_Reply_Keeps_Its_Quoted_Markdown_Link()
+    {
+        using var session = new DesktopTestContext();
+        await using var chat = new ChatViewModel(session.Client, _ => { });
+        const string text = "> <https://example.org>\n\n**Look here**";
+        var original = MessageFormatter.Format(text, []);
+        await session.SyncOwnMessageAsync(Room.RoomId, new()
+        {
+            MsgType = "m.text", Body = original.Body, Format = "org.matrix.custom.html", FormattedBody = original.Html,
+            RelatesTo = new() { InReplyTo = new() { EventId = "$original" } },
+        });
+        await chat.ApplyPendingUpdatesAsync();
+        var room = chat.Rooms.Single();
+        room.EditLastMessage();
+        await Assert.That(room.Draft).IsEqualTo(text);
+        room.Draft += "!";
+        await room.SendCommand.ExecuteAsync(null);
+        var body = session.Context.Requests.Single(r => r.Path.Contains("/send/")).Body;
+        var edit = System.Text.Json.JsonSerializer.Deserialize<Models.RoomMessageContent>(body)!.NewContent!;
+        await Assert.That(edit.Body).IsEqualTo(text + "!");
+        await Assert.That(edit.FormattedBody).Contains("<blockquote>");
+    }
+
+    [Test]
     public async Task Only_Own_Text_Messages_Can_Be_Edited_And_Up_Picks_The_Newest()
     {
         await using var chat = Chat();

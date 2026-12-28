@@ -20,13 +20,6 @@
       <TextBlock Text="Name" />
       <TextBox x:Name="NameInput" Text="{Binding DisplayName}" />
     </StackPanel>
-    <StackPanel Spacing="6">
-      <TextBlock Text="Matrix ID" />
-      <StackPanel Orientation="Horizontal" Spacing="2">
-        <SelectableTextBlock Classes="secondary" Text="{Binding UserId}" VerticalAlignment="Center" />
-        <controls:CopyButton Text="{Binding UserId}" ToolTip.Tip="Copy Matrix ID" />
-      </StackPanel>
-    </StackPanel>
     <TextBlock Classes="caption secondary" TextWrapping="Wrap" Text="Others see your name and picture in every room you're in." />
     <TextBlock Classes="error" Text="{Binding ErrorText}" TextWrapping="Wrap"
                IsVisible="{Binding ErrorText, Converter={x:Static ObjectConverters.IsNotNull}}" />

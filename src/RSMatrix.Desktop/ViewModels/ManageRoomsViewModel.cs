@@ -27,7 +27,7 @@ public sealed partial class ManageRoomsViewModel : ObservableObject, IDisposable
     private readonly Action _close;
     private readonly CancellationTokenSource _lifetime;
     private readonly CancellationToken _lifetimeToken;
-    private readonly HashSet<string> _collapsedSpaceIds = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, bool> _collapsedBranches = [];
     private CancellationTokenSource? _publicSearchLifetime;
     private CancellationTokenSource? _spaceDiscoverLifetime;
     private RoomDirectoryPage? _publicPage;
@@ -42,23 +42,22 @@ public sealed partial class ManageRoomsViewModel : ObservableObject, IDisposable
         _lifetimeToken = _lifetime.Token;
         ServerPlaceholder = string.IsNullOrEmpty(chat.ServerName) ? "matrix.org" : chat.ServerName;
 
-        RefreshMyRooms();
         RefreshInvites();
         RefreshSentRequests();
-
         SelectedPageIndex = (int)initialPage;
-        if (initialPage == ManageRoomsPage.JoinRooms)
-            EnsureDiscoverLoaded();
     }
 
+    public string AccountId => _chat.CurrentUser.UserId;
     public string ServerPlaceholder { get; }
 
     [ObservableProperty]
-    public partial int SelectedPageIndex { get; set; }
+    public partial int SelectedPageIndex { get; set; } = -1;
 
     partial void OnSelectedPageIndexChanged(int value)
     {
-        if (value == (int)ManageRoomsPage.JoinRooms)
+        if (value == (int)ManageRoomsPage.MyRooms)
+            RefreshMyRooms();
+        else if (value == (int)ManageRoomsPage.JoinRooms)
             EnsureDiscoverLoaded();
     }
 
@@ -100,39 +99,25 @@ public sealed partial class ManageRoomsViewModel : ObservableObject, IDisposable
 
     internal void RefreshMyRooms()
     {
+        if (SelectedPageIndex != (int)ManageRoomsPage.MyRooms)
+            return;
         SpaceTreeEntries.Clear();
-        var path = new HashSet<string>(StringComparer.Ordinal);
 
-        void WalkSpace(ChatSpaceInfo space, string? parentSpaceId, bool canRemoveFromParent, int depth)
+        void AppendSpace(SpaceBranch branch, int depth)
         {
-            if (!path.Add(space.SpaceId))
+            var space = branch.Space;
+            var rooms = space.RoomIds.Select(_chat.FindRoom).OfType<RoomViewModel>().Where(r => !r.IsDirect).ToList();
+            SpaceTreeEntries.Add(ManagedRoomRowViewModel.ForSpace(this, branch, depth, rooms.Count > 0));
+            if (branch.IsCollapsed)
                 return;
-
-            var childRooms = space.RoomIds.Select(_chat.FindRoom).OfType<RoomViewModel>().Where(r => !r.IsDirect).ToList();
-            var childSpaces = space.Subspaces.Where(id => !path.Contains(id)).Select(_chat.FindSpace).OfType<ChatSpaceInfo>().ToList();
-            var hasChildren = childRooms.Count > 0 || childSpaces.Count > 0;
-            var isExpanded = !_collapsedSpaceIds.Contains(space.SpaceId);
-
-            SpaceTreeEntries.Add(ManagedRoomRowViewModel.ForSpace(
-                this, space, parentSpaceId, canRemoveFromParent, depth, hasChildren, isExpanded));
-
-            if (isExpanded)
-            {
-                foreach (var room in childRooms)
-                {
-                    SpaceTreeEntries.Add(ManagedRoomRowViewModel.ForRoom(
-                        this, room, space.SpaceId, space.Permissions.ManageSpaceChildren, depth + 1));
-                }
-                foreach (var sub in childSpaces)
-                {
-                    WalkSpace(sub, space.SpaceId, space.Permissions.ManageSpaceChildren, depth + 1);
-                }
-            }
-            path.Remove(space.SpaceId);
+            foreach (var room in rooms)
+                SpaceTreeEntries.Add(ManagedRoomRowViewModel.ForRoom(this, room, space.SpaceId, space.Permissions.ManageSpaceChildren, depth + 1));
+            foreach (var child in branch.Children)
+                AppendSpace(child, depth + 1);
         }
 
         foreach (var root in _chat.RootSpaces.OrderBy(s => s.Name, StringComparer.CurrentCultureIgnoreCase))
-            WalkSpace(root, parentSpaceId: null, canRemoveFromParent: false, depth: 0);
+            AppendSpace(SpaceBranch.Build(_chat, root, _collapsedBranches), 0);
 
         StandaloneRooms.Clear();
         foreach (var room in _chat.StandaloneRooms.OrderBy(r => r.Name, StringComparer.CurrentCultureIgnoreCase))
@@ -155,10 +140,9 @@ public sealed partial class ManageRoomsViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(HasNoRooms));
     }
 
-    internal void ToggleSpaceExpanded(string spaceId)
+    internal void SetSpaceCollapsed(string key, bool collapsed)
     {
-        if (!_collapsedSpaceIds.Add(spaceId))
-            _collapsedSpaceIds.Remove(spaceId);
+        _collapsedBranches[key] = collapsed;
         RefreshMyRooms();
     }
 
@@ -184,10 +168,7 @@ public sealed partial class ManageRoomsViewModel : ObservableObject, IDisposable
     {
         AddingToSpace = space.Space;
         var excludedIds = new HashSet<string>(StringComparer.Ordinal) { space.SpaceId };
-        excludedIds.UnionWith(space.RoomIds);
-        excludedIds.UnionWith(space.Subspaces);
-
-        // Exclude ancestors so adding a space as a child cannot create a cycle.
+        // In a cycle a child can also lead to other ancestors. Visit parents before excluding children.
         var queue = new Queue<string>(space.ParentSpaces);
         while (queue.Count > 0)
         {
@@ -201,6 +182,8 @@ public sealed partial class ManageRoomsViewModel : ObservableObject, IDisposable
             }
         }
 
+        excludedIds.UnionWith(space.RoomIds);
+        excludedIds.UnionWith(space.Subspaces);
         var candidates = new List<SpaceCandidateOption>();
         foreach (var room in _chat.Rooms
             .Where(r => !r.IsDirect && !excludedIds.Contains(r.RoomId))
@@ -820,12 +803,17 @@ public sealed partial class ManagedRoomRowViewModel : ObservableObject
         IsInSpaceTree = isInSpaceTree;
     }
 
-    internal static ManagedRoomRowViewModel ForSpace(ManageRoomsViewModel owner, ChatSpaceInfo space, string? parentSpaceId,
-        bool canRemoveFromParent, int depth, bool hasChildren, bool isExpanded)
-        => new(owner, space.SpaceId, space.Name, space.Topic, space.AvatarUrl, isSpace: true, isEncrypted: false,
-            isUpgraded: space.IsUpgraded, parentSpaceId, canRemoveFromParent,
+    private string? BranchKey { get; init; }
+
+    internal static ManagedRoomRowViewModel ForSpace(ManageRoomsViewModel owner, SpaceBranch branch, int depth, bool hasRooms)
+    {
+        var space = branch.Space;
+        var parent = branch.Parent?.Space;
+        return new(owner, space.SpaceId, space.Name, space.Topic, space.AvatarUrl, isSpace: true, isEncrypted: false,
+            isUpgraded: space.IsUpgraded, parent?.SpaceId, parent?.Permissions.ManageSpaceChildren == true,
             canManageChildren: space.Permissions.ManageSpaceChildren, canInvite: space.Permissions.Invite,
-            depth, hasChildren, isExpanded, isInSpaceTree: true);
+            depth, hasRooms || branch.HasSubspaces, !branch.IsCollapsed, isInSpaceTree: true) { BranchKey = branch.Key };
+    }
 
     internal static ManagedRoomRowViewModel ForRoom(ManageRoomsViewModel owner, RoomViewModel room, string? parentSpaceId,
         bool canRemoveFromParent, int depth)
@@ -859,7 +847,11 @@ public sealed partial class ManagedRoomRowViewModel : ObservableObject
     public Thickness IndentMargin => new(Depth * 20, 0, 0, 0);
 
     [RelayCommand]
-    private void ToggleExpand() => _owner.ToggleSpaceExpanded(RoomId);
+    private void ToggleExpand()
+    {
+        if (BranchKey != null)
+            _owner.SetSpaceCollapsed(BranchKey, IsExpanded);
+    }
 
     [RelayCommand]
     private void Open()

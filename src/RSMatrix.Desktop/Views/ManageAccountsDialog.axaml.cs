@@ -1,16 +1,14 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
-using Avalonia.Interactivity;
 using Avalonia.Threading;
 using RSMatrix.Desktop.ViewModels;
 
 namespace RSMatrix.Desktop.Views;
 
-/// <summary>Esc closes.</summary>
-public partial class ServerInfoDialog : UserControl
+public partial class ManageAccountsDialog : UserControl
 {
-    public ServerInfoDialog()
+    public ManageAccountsDialog()
     {
         InitializeComponent();
     }
@@ -24,15 +22,9 @@ public partial class ServerInfoDialog : UserControl
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
-        if (e.Key != Key.Escape || DataContext is not ServerInfoViewModel info)
+        if (e.Key != Key.Escape || DataContext is not ManageAccountsViewModel accounts)
             return;
-        info.CloseCommand.Execute(null);
+        accounts.CloseCommand.Execute(null);
         e.Handled = true;
-    }
-
-    private void OnSupportPageClick(object? sender, RoutedEventArgs e)
-    {
-        if (DataContext is ServerInfoViewModel { SupportPage: { } uri })
-            _ = TopLevel.GetTopLevel(this)?.Launcher.LaunchUriAsync(uri);
     }
 }

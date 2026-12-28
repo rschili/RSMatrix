@@ -39,6 +39,8 @@ public sealed partial class DeviceVerificationRequestViewModel : ObservableObjec
         _ = CloseWhenExpiredAsync();
     }
 
+    public string UserId => _request.From.User.UserId.Full;
+
     public string DeviceName => _request.DeviceName ?? _request.DeviceId;
 
     public string DeviceId => _request.DeviceId;

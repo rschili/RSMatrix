@@ -374,6 +374,7 @@ public class RoomManagementTests
         await Assert.ThrowsAsync<ArgumentException>(() => room.SendMessageAsync("hi", mentions: [null!]));
         await Assert.ThrowsAsync<ArgumentException>(() => room.EditMessageAsync("$m", "hi", mentions: [roomId]));
         await Assert.ThrowsAsync<ArgumentException>(() => room.EditMessageAsync("$m", "hi", mentions: [null!]));
+        await Assert.ThrowsAsync<ArgumentException>(() => room.EditMessageAsync("$m", MessageKind.Text, "hi", previousMentions: [roomId]));
 
         await Assert.That(context.Requests).IsEmpty();
     }

@@ -19,12 +19,12 @@
   </content_rating>
   <screenshots>
     <screenshot type="default">
-      <caption>Chat with replies, reactions, a thread and code</caption>
+      <caption>Two accounts in the sidebar and a chat with a picture, a formatted list, reactions and a thread</caption>
       <image>https://raw.githubusercontent.com/rschili/RSMatrix/main/docs/images/desktop-chat.png</image>
     </screenshot>
     <screenshot>
-      <caption>Images, file attachments and replies</caption>
-      <image>https://raw.githubusercontent.com/rschili/RSMatrix/main/docs/images/desktop-media.png</image>
+      <caption>A second account with formatted messages and a Markdown draft</caption>
+      <image>https://raw.githubusercontent.com/rschili/RSMatrix/main/docs/images/desktop-accounts.png</image>
     </screenshot>
     <screenshot>
       <caption>Appearance settings with themes and message layouts</caption>

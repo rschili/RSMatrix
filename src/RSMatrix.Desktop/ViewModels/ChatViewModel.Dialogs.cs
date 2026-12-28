@@ -7,6 +7,14 @@ namespace RSMatrix.Desktop.ViewModels;
 /// <summary>The dialogs over the chat. Each is open while its property is set.</summary>
 public sealed partial class ChatViewModel
 {
+    private bool HasChatDialog => ManageRooms != null || RoomSettings != null || RoomPreview != null || LeaveSpace != null
+        || MessageSource != null || DeviceVerificationRequest != null || UserColorDialog != null || UserVerification != null
+        || CreateRoom != null || Question != null || Upload != null;
+
+    // Questions and uploads have their own queues instead of using OpenDialog.
+    partial void OnQuestionChanged(QuestionViewModel? value) => OnChatVisibilityChanged();
+    partial void OnUploadChanged(UploadViewModel? value) => OnChatVisibilityChanged();
+
     /// <summary>
     /// Creates a dialog and sets the property that holds it. The close callback for the dialog clears the property,
     /// unless another dialog has taken its place.
@@ -19,9 +27,11 @@ public sealed partial class ChatViewModel
             if (get() != dialog)
                 return;
             set(null);
+            OnChatVisibilityChanged();
             RequestComposerFocus();
         });
         set(dialog);
+        OnChatVisibilityChanged();
         return dialog;
     }
 
@@ -47,9 +57,10 @@ public sealed partial class ChatViewModel
         {
             if (Upload != upload)
                 return;
-            Upload = null;
             if (index + 1 < sources.Count)
                 OpenUpload(conversation, sources, index + 1);
+            else
+                Upload = null;
         });
         Upload = upload;
         _ = upload.LoadAsync();
@@ -61,26 +72,18 @@ public sealed partial class ChatViewModel
 
     /// <summary>Opens Account settings on the Profile page.</summary>
     [RelayCommand]
-    private void OpenAccountSettings() => OpenAccountSettings(initialPageIndex: 0);
+    private void OpenAccountSettings() => OpenAccountSettings(AccountSettingsPage.Profile);
 
     /// <summary>Opens Account settings directly on the Devices page.</summary>
     [RelayCommand]
-    private void OpenDevicesSettings() => OpenAccountSettings(initialPageIndex: 3);
+    private void OpenDevicesSettings() => OpenAccountSettings(AccountSettingsPage.Devices);
 
-    private void OpenAccountSettings(int initialPageIndex)
+    private void OpenAccountSettings(AccountSettingsPage initialPage)
     {
         var settings = OpenDialog(() => AccountSettings, value => AccountSettings = value,
-            close => new AccountSettingsViewModel(this, close, initialPageIndex));
+            close => new AccountSettingsViewModel(this, close, initialPage));
         _ = settings.Devices.LoadAsync();
     }
-
-    /// <summary>The open Server info dialog, if any.</summary>
-    [ObservableProperty]
-    public partial ServerInfoViewModel? ServerInfo { get; private set; }
-
-    [RelayCommand]
-    private void OpenServerInfo()
-        => OpenDialog(() => ServerInfo, value => ServerInfo = value, close => new ServerInfoViewModel(this, close));
 
     /// <summary>The open message source dialog, if any.</summary>
     [ObservableProperty]
@@ -144,15 +147,15 @@ public sealed partial class ChatViewModel
 
     /// <summary>The open Manage rooms dialog, if any.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsManageRoomsOpen))]
     public partial ManageRoomsViewModel? ManageRooms { get; private set; }
-
-    public bool IsManageRoomsOpen => ManageRooms != null;
 
     partial void OnManageRoomsChanged(ManageRoomsViewModel? oldValue, ManageRoomsViewModel? newValue) => oldValue?.Dispose();
 
     [RelayCommand]
-    private void OpenManageRooms() => OpenManageRooms(ManageRoomsPage.MyRooms);
+    private void OpenManageRooms() => OpenManageRooms(HasPendingInvites ? ManageRoomsPage.Invites : ManageRoomsPage.MyRooms);
+
+    [RelayCommand]
+    private void OpenJoinRooms() => OpenManageRooms(ManageRoomsPage.JoinRooms);
 
     internal void OpenManageRooms(ManageRoomsPage initialPage)
     {
@@ -205,6 +208,7 @@ public sealed partial class ChatViewModel
     [ObservableProperty]
     public partial CreateRoomViewModel? CreateRoom { get; private set; }
 
+    [RelayCommand]
     internal void OpenCreateRoomDialog() => OpenCreateDialog(isSpace: false, parentSpaceId: null);
 
     internal void AskToCreateRoomInSpace(string spaceId)
@@ -223,8 +227,6 @@ public sealed partial class ChatViewModel
         {
             if (!isSpace)
                 OpenWhenJoined(createdId);
-            else if (_spaces.FirstOrDefault(s => s.Id == (root?.RoomId.Full ?? createdId)) is { } group)
-                SelectedRoomGroup = group;
         }, close, isSpace, parent, root));
     }
 
@@ -239,6 +241,7 @@ public sealed partial class ChatViewModel
 
     /// <summary>The open dialog for another device that asks to be verified, if any.</summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SecurityReminder), nameof(ShowAccountWarning))]
     public partial DeviceVerificationRequestViewModel? DeviceVerificationRequest { get; private set; }
 
     /// <summary>Requests that come while one is open are ignored; the other device can ask again.</summary>
@@ -252,6 +255,7 @@ public sealed partial class ChatViewModel
 
     /// <summary>Non-modal top banner for an incoming user verification request, if any.</summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SecurityReminder), nameof(ShowAccountWarning))]
     public partial UserVerificationBannerViewModel? IncomingUserVerification { get; private set; }
 
     private void OfferUserVerification(Models.UserVerificationRequest request)
@@ -288,8 +292,11 @@ public sealed partial class ChatViewModel
     [ObservableProperty]
     public partial RecoveryKeyViewModel? RecoveryKey { get; private set; }
 
-    internal void ShowRecoveryKey(string recoveryKey)
-        => OpenDialog(() => RecoveryKey, value => RecoveryKey = value, close => new RecoveryKeyViewModel(recoveryKey, close));
+    internal Task ShowRecoveryKeyAsync(string recoveryKey)
+    {
+        OpenDialog(() => RecoveryKey, value => RecoveryKey = value, close => new RecoveryKeyViewModel(CurrentUser.UserId, recoveryKey, close));
+        return KeepRecoveryKeyAsync(recoveryKey);
+    }
 
     /// <summary>The open Change password dialog, if any.</summary>
     [ObservableProperty]
@@ -327,6 +334,24 @@ public sealed partial class ChatViewModel
     {
         await DisposeAsync();
         _onSessionEnded(null);
+    }
+
+    // A room invitation can already be waiting in the hidden chat's question queue.
+    [ObservableProperty]
+    public partial QuestionViewModel? AccountQuestion { get; private set; }
+
+    internal void AskAccount(QuestionViewModel question)
+    {
+        if (AccountSettings != null)
+            question.AccountId = CurrentUser.UserId;
+        question.OnAnswer = async choice =>
+        {
+            if (AccountQuestion != question || !question.Choices.Contains(choice))
+                return;
+            AccountQuestion = null;
+            await choice.Pick();
+        };
+        AccountQuestion = question;
     }
 
     /// <summary>The question shown over the chat, if any. Further questions wait until it is answered.</summary>

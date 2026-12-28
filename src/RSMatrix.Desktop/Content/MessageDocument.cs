@@ -13,6 +13,12 @@ public sealed record MessageDocument(IReadOnlyList<MessageBlock> Blocks)
 
     public static MessageDocument Empty { get; } = new([]);
 
+    /// <summary>Selected names in the original body, for reopening our own messages in the composer.</summary>
+    internal IReadOnlyList<TextMention> SourceMentions { get; init; } = [];
+
+    /// <summary>Includes users whose names we couldn't locate unambiguously in the source.</summary>
+    internal IReadOnlyList<MatrixId> MentionedUserIds { get; init; } = [];
+
     // Without usable media, the sender's fallback text takes the place of the image or video.
     internal static MessageKind DisplayKind(Message message)
         => message.Attachment == null && message.Kind is MessageKind.Image or MessageKind.Video ? MessageKind.Text : message.Kind;
@@ -56,7 +62,7 @@ public sealed record MessageDocument(IReadOnlyList<MessageBlock> Blocks)
         if (message is { Kind: MessageKind.Sticker, Attachment: { } sticker })
             return new([new ImageBlock(new MediaReference(sticker, message.Id) { Description = message.Body }, IsSticker: true)]);
 
-        var text = message.Html is { } html ? MatrixHtmlParser.Parse(html) : PlainTextParser.Parse(message.Body);
+        var text = ParseText(message);
         if (message.Attachment is not { } attachment)
             return text;
         var media = new MediaReference(attachment, message.Id);
@@ -70,10 +76,67 @@ public sealed record MessageDocument(IReadOnlyList<MessageBlock> Blocks)
         return new([block, .. text.Blocks]);
     }
 
+    private static MessageDocument ParseText(Message message)
+    {
+        var nodes = message.Html is { } html ? MatrixHtmlParser.ParseFragment(html) : null;
+        var document = nodes == null ? PlainTextParser.Parse(message.Body) : MatrixHtmlParser.Parse(nodes);
+        if (!message.IsOwn || message.Mentions.Count == 0)
+            return document;
+        var userIds = message.Mentions.Select(m => m.User.UserId).ToList();
+        return document with
+        {
+            MentionedUserIds = userIds,
+            SourceMentions = nodes == null ? [] : MentionText.Restore(message.Body, nodes, userIds.Select(id => id.Full)),
+        };
+    }
+
+    internal string ToPreview() => PlainTextParser.PreviewSegments(Blocks.SelectMany(PreviewSegments));
+
+    private static IEnumerable<string> PreviewSegments(MessageBlock block)
+    {
+        IEnumerable<string> segments = block switch
+        {
+            ParagraphBlock paragraph => InlineText(paragraph.Inlines),
+            HeadingBlock heading => InlineText(heading.Inlines),
+            CodeBlock code => [code.Code],
+            QuoteBlock quote => quote.Blocks.SelectMany(PreviewSegments),
+            ListBlock list => list.Items.SelectMany(item => item.Blocks).SelectMany(PreviewSegments),
+            TableBlock table => table.Rows.SelectMany(row => row.Cells).SelectMany(cell => InlineText(cell).Append(" ")),
+            ImageBlock image => [image.Image.Description ?? ""],
+            _ => [],
+        };
+        return segments.Append(" ");
+    }
+
+    private static IEnumerable<string> InlineText(IReadOnlyList<MessageInline> inlines)
+    {
+        var inSpoiler = false;
+        foreach (var inline in inlines)
+        {
+            if (inline is TextInline text && text.Style.HasFlag(InlineStyle.Spoiler))
+            {
+                if (!inSpoiler)
+                {
+                    inSpoiler = true;
+                    yield return "[spoiler]";
+                }
+                continue;
+            }
+            inSpoiler = false;
+            if (inline is TextInline plain)
+                yield return plain.Text;
+            else if (inline is ImageInline image && image.Image.Description is { } description)
+                yield return description;
+        }
+    }
+
     internal MessageDocument WithPrefix(TextInline prefix)
-        => Blocks.FirstOrDefault() is ParagraphBlock first
-            ? new([new ParagraphBlock([prefix, .. first.Inlines]), .. Blocks.Skip(1)])
-            : new([new ParagraphBlock([prefix]), .. Blocks]);
+        => this with
+        {
+            Blocks = Blocks.FirstOrDefault() is ParagraphBlock first
+                ? [new ParagraphBlock([prefix, .. first.Inlines]), .. Blocks.Skip(1)]
+                : [new ParagraphBlock([prefix]), .. Blocks],
+        };
 }
 
 public abstract record MessageBlock;

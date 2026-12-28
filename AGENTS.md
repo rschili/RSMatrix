@@ -20,7 +20,7 @@ Make the smaller implementation decisions yourself and mention the ones that mat
 - `make build` builds the solution. `make test` runs SDK unit tests and `make test-desktop` runs Desktop tests.
 - Start local Synapse with `make matrix-up`, then run `make test-integration`. With Cargo installed this includes interoperability tests against a peer using the Matrix Rust SDK.
 - You often run in a sandbox which has no access to docker/podman, the user often started those beforehand, ask if you need them.
-- For a visual check, run `make matrix-seed` on a fresh local server, then `make desktop DESKTOP_USER=sam` for the showcase workspace. Alice, Bob and Carol have rooms for formatting, long history and encryption. Use the test server for development. `make desktop-real` can resume a real account.
+- `make matrix-up` also seeds the local Desktop rooms. For a visual check, run `make desktop DESKTOP_USER=sam` for the showcase workspace. Alice, Bob and Carol have rooms for formatting, long history and encryption. Use the test server for development. `make desktop-real` can resume a real account.
 - Focus tests on meaningful behavior, edge cases and interoperability rather than mirroring the implementation or only covering the happy path. Exploratory tests should be removed once they've served their purpose.
 - SDK unit tests and integration tests carry the main weight for protocol behavior, sync and encryption. Desktop tests focus on Desktop-owned logic that is easy to regress and hard to catch by running the app: parsers, formatting, timeline grouping, filters, settings, local echo vs sync ordering, read-state and focus rules, media/upload caching, and stale async guards. Skip thin ViewModel plumbing tests, avoid building heavy fake Matrix HTTP endpoints in Desktop tests.
 
@@ -30,6 +30,8 @@ Make the smaller implementation decisions yourself and mention the ones that mat
 - Treat notes and plans as public. Keep personal context in gitignored `notes/<topic>.local.md` files directly under `notes/`.
 - [Plans](plans/roadmap.md) are public working documents. Keep scope, decisions and progress current. Mark finished plans complete and move them with their supporting files to `plans/archive/`. Search the archive explicitly for past decisions.
 - Use the gitignored `temp/` for scratch files, logs and experiments.
+- Documentation should stay brief. Never add obvious phrases like "Click disconnect to disconnect".
+- Adding a feature does not imply adding documentation. Only document behavior that readers would struggle to understand on their own. For intuitive features, a changelog entry is sufficient.
 
 ## Stored files
 
@@ -61,7 +63,7 @@ Reuse the existing controls and styles:
 - **IDs and addresses get a `CopyButton`** right after the text (`Controls/CopyButton`, small copy icon that turns into a check mark for a moment).
 - **Notes use `NoteView`** (`Controls/NoteView`): a tinted box with an icon, grey with an info icon, or amber with a warning icon (`IsWarning`) for consequences the user should notice before acting. Errors stay plain red text; descriptions of a page stay plain secondary text.
 - **Colors and icons come from resources**: brushes in `Styles/Colors.axaml` (with light and dark values), line icons in `Styles/Icons.axaml` drawn with `Path.icon`. No hard-coded colors in views, except white text on an accent fill.
-- Dialogs about one thing (Server info) may have a header with an icon in a tinted circle; settings dialogs with a page list and short questions don't.
+- Dialogs about one thing (About RSMatrix) may have a header with an icon in a tinted circle; settings dialogs with a page list and short questions don't.
 - When you design new UI look for existing similar design patterns - we don't want patchwork.
 
 ## Matrix specification and interoperability
