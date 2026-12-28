@@ -5,14 +5,14 @@ namespace RSMatrix.IntegrationTests;
 
 public class RoomTests
 {
-    [Test]
-    public async Task FirstSync_FillsRooms_ThenChangesComeAsUpdates()
+    [Test, MatrixDataSource]
+    public async Task FirstSync_FillsRooms_ThenChangesComeAsUpdates(HomeserverKind kind)
     {
-        await using var server = new LocalHomeserver();
+        await using var server = new LocalHomeserver(kind);
         var aliceName = await server.RegisterUserAsync("alice");
         var bobName = await server.RegisterUserAsync("bob");
         var carolName = await server.RegisterUserAsync("carol");
-        var alice = await server.LoginAsync(aliceName);
+        var alice = await server.LoginAsync(aliceName, displayName: "Alice");
         var bobRaw = await server.LoginAsync(bobName);
 
         var created = await LocalHomeserver.RequestAsync(alice, "/_matrix/client/v3/createRoom", HttpMethod.Post,
@@ -26,7 +26,7 @@ public class RoomTests
         var room = bob.Rooms.Single();
         await Assert.That(room.RoomId.Full).IsEqualTo(roomId);
         await Assert.That(room.Name).IsNull();
-        await Assert.That(room.DisplayName).IsEqualTo(aliceName);
+        await Assert.That(room.DisplayName).IsEqualTo("Alice");
         await Assert.That(room.JoinedMemberCount).IsEqualTo(2);
         await Assert.That(bob.Updates.TryRead(out _)).IsFalse();
 
@@ -60,10 +60,10 @@ public class RoomTests
         await Assert.That(bob.Rooms).IsEmpty();
     }
 
-    [Test]
-    public async Task JoiningLater_ComesAsOneMembersChange()
+    [Test, MatrixDataSource]
+    public async Task JoiningLater_ComesAsOneMembersChange(HomeserverKind kind)
     {
-        await using var server = new LocalHomeserver();
+        await using var server = new LocalHomeserver(kind);
         var aliceName = await server.RegisterUserAsync("alice");
         var bobName = await server.RegisterUserAsync("bob");
         var alice = await server.LoginAsync(aliceName);
@@ -83,10 +83,10 @@ public class RoomTests
         await Assert.That(bob.Updates.TryRead(out var extra) && extra.Value is RoomChanged).IsFalse();
     }
 
-    [Test]
-    public async Task Leaving_ForgetsTheRoom()
+    [Test, MatrixDataSource]
+    public async Task Leaving_ForgetsTheRoom(HomeserverKind kind)
     {
-        await using var server = new LocalHomeserver();
+        await using var server = new LocalHomeserver(kind);
         var aliceName = await server.RegisterUserAsync("alice");
         var alice = await server.LoginClientAsync(aliceName);
         var aliceRaw = await server.LoginAsync(aliceName);
@@ -104,10 +104,10 @@ public class RoomTests
         await Assert.That(leftRoomIds).IsEquivalentTo([leftOnly.RoomId.Full]);
     }
 
-    [Test]
-    public async Task UpgradedRoom_NamesItsReplacement_AndJoiningItHidesTheOldRoom()
+    [Test, MatrixDataSource]
+    public async Task UpgradedRoom_NamesItsReplacement_AndJoiningItHidesTheOldRoom(HomeserverKind kind)
     {
-        await using var server = new LocalHomeserver();
+        await using var server = new LocalHomeserver(kind);
         var aliceName = await server.RegisterUserAsync("alice");
         var bobName = await server.RegisterUserAsync("bob");
         var alice = await server.LoginAsync(aliceName);

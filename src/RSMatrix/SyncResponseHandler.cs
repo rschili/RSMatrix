@@ -28,7 +28,7 @@ internal sealed class SyncResponseHandler(MatrixClient client)
         => createContent.ValueKind == JsonValueKind.Object && createContent.TryGetProperty("type", out var type)
             && type.ValueKind == JsonValueKind.String && type.GetString() == "m.space";
 
-    internal async Task HandleAsync(SyncResponse response)
+    internal async Task HandleAsync(SyncResponse response, bool restoringState = false)
     {
         if (response == null)
             return;
@@ -72,7 +72,12 @@ internal sealed class SyncResponseHandler(MatrixClient client)
                 if (roomEvents.State?.Events is { } state)
                     membersChanged |= HandleStateReceived(roomId, state, fromTimeline: false, knockCandidates);
                 if (roomEvents.Timeline != null)
-                    membersChanged |= HandleTimelineReceived(roomId, roomEvents.Timeline, messageUpdates, knockCandidates, verificationEvents);
+                {
+                    if (restoringState)
+                        RestoreTimelineState(room, roomEvents.Timeline, knockCandidates);
+                    else
+                        membersChanged |= HandleTimelineReceived(roomId, roomEvents.Timeline, messageUpdates, knockCandidates, verificationEvents);
+                }
                 // After the timeline, so a receipt finds the event it points at.
                 if (roomEvents.Ephemeral?.Events is { } ephemeral)
                     HandleEphemeralReceived(room, ephemeral);
@@ -1194,6 +1199,29 @@ internal sealed class SyncResponseHandler(MatrixClient client)
             isSpace: RoomState("m.room.create") is { } createEvent && IsSpaceType(createEvent.Content));
         client.Logger.LogInformation("Received {Invite}", invite);
         return invite;
+    }
+
+    // The snapshot's state precedes its timeline. Apply changes to that state, but leave messages and
+    // pagination to the sync from the saved position. Caching a missed message here would suppress it there.
+    private void RestoreTimelineState(Room room, SyncTimeline timeline, HashSet<(Room Room, MatrixId UserId)> knockCandidates)
+    {
+        foreach (var e in timeline.Events ?? [])
+        {
+            if (e?.StateKey != null)
+                HandleStateReceived(room.RoomId, [e], fromTimeline: false, knockCandidates);
+            else if (e?.Type == "m.room.redaction")
+            {
+                try
+                {
+                    if (client.EventReader.ReadEntry(room, e, live: false) is RedactionEntry redaction)
+                        RedactStateEvent(room, redaction.TargetId, out _);
+                }
+                catch (Exception ex) when (MatrixClient.IsEventError(ex))
+                {
+                    client.Logger.LogWarning(ex, "Could not interpret redaction in room {RoomId}.", room.RoomId.Full);
+                }
+            }
+        }
     }
 
     /// <summary>Returns whether the room's members changed.</summary>

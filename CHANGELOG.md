@@ -4,6 +4,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+- SDK: resuming a session on Continuwuity restores room names, spaces and other room state.
+
 ## [4.3.0] - 2026-12-28
 
 ### Added

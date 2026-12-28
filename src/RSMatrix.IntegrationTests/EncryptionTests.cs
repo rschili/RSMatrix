@@ -7,10 +7,10 @@ namespace RSMatrix.IntegrationTests;
 
 public class EncryptionTests
 {
-    [Test]
-    public async Task EncryptedRoom_SendReceiveReplyEditReactionHistory_AndRestart()
+    [Test, MatrixDataSource]
+    public async Task EncryptedRoom_SendReceiveReplyEditReactionHistory_AndRestart(HomeserverKind kind)
     {
-        await using var server = new LocalHomeserver();
+        await using var server = new LocalHomeserver(kind);
         var bobUser = await server.RegisterUserAsync("bob");
         var carolUser = await server.RegisterUserAsync("carol");
         var storeRoot = server.StoreRoot;
@@ -111,14 +111,14 @@ public class EncryptionTests
         await Assert.That(answer.Body).IsEqualTo("answer after restart");
     }
 
-    [Test]
-    public async Task LoginAgain_ReplacesStoredSession_AndLogsOutOldDevice()
+    [Test, MatrixDataSource]
+    public async Task LoginAgain_ReplacesStoredSession_AndLogsOutOldDevice(HomeserverKind kind)
     {
-        await using var server = new LocalHomeserver();
+        await using var server = new LocalHomeserver(kind);
         var bobUser = await server.RegisterUserAsync("bob");
         var bobId = $"@{bobUser}:localhost";
         var store = server.StoreRoot;
-        var observer = await server.LoginAsync("alice");
+        var observer = await server.LoginAsync(await server.RegisterUserAsync("observer"));
         var first = await server.LoginClientAsync(bobUser, store);
         await first.DisposeAsync();
         var firstDevice = MatrixClient.GetStoredSession(store, bobId)!.DeviceId;
@@ -133,10 +133,10 @@ public class EncryptionTests
         await Assert.That(devices.TryGetProperty(secondDevice, out _)).IsTrue();
     }
 
-    [Test]
-    public async Task RoomKey_RotatesAfterConfiguredMessageCount()
+    [Test, MatrixDataSource]
+    public async Task RoomKey_RotatesAfterConfiguredMessageCount(HomeserverKind kind)
     {
-        await using var server = new LocalHomeserver();
+        await using var server = new LocalHomeserver(kind);
         var bobUser = await server.RegisterUserAsync("bob");
         var carolUser = await server.RegisterUserAsync("carol");
         var storeRoot = server.StoreRoot;
@@ -157,10 +157,10 @@ public class EncryptionTests
         await Assert.That(sessionIds[2]).IsNotEqualTo(sessionIds[1]);
     }
 
-    [Test]
-    public async Task NewDevice_RestoresEncryptedHistoryFromKeyBackup()
+    [Test, MatrixDataSource]
+    public async Task NewDevice_RestoresEncryptedHistoryFromKeyBackup(HomeserverKind kind)
     {
-        await using var server = new LocalHomeserver();
+        await using var server = new LocalHomeserver(kind);
         var bobUser = await server.RegisterUserAsync("bob");
         var carolUser = await server.RegisterUserAsync("carol");
         var alice = await server.LoginAsync(await server.RegisterUserAsync("alice"));
@@ -183,10 +183,10 @@ public class EncryptionTests
         await Assert.That(restored.IsEncrypted).IsTrue();
     }
 
-    [Test]
-    public async Task NewDevice_ReceivesCurrentKey_CantReadOlderHistory_AndLeaveRotatesKey()
+    [Test, MatrixDataSource]
+    public async Task NewDevice_ReceivesCurrentKey_CantReadOlderHistory_AndLeaveRotatesKey(HomeserverKind kind)
     {
-        await using var server = new LocalHomeserver();
+        await using var server = new LocalHomeserver(kind);
         var bobUser = await server.RegisterUserAsync("bob");
         var carolUser = await server.RegisterUserAsync("carol");
         var storeRoot = server.StoreRoot;

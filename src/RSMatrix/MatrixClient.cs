@@ -925,7 +925,7 @@ public sealed class MatrixClient : IAsyncDisposable
     private string? _deviceId;
     private SessionStore? _sessionStore;
     private string? _resumeSyncToken;
-    // Our filter without messages, for the sync that loads the current state of a resumed session.
+    // The first sync on resume rebuilds room state before we fetch missed messages.
     private string? _currentStateFilter;
 
     private MatrixClient(HttpClientParameters parameters,
@@ -1420,9 +1420,8 @@ public sealed class MatrixClient : IAsyncDisposable
         };
 
         var currentStateFilter = JsonSerializer.SerializeToNode(filter, HttpClientHelper.IgnoreNullsJsonOptions)!;
-        // One event per room is unreliable for previews: it may be a reaction, or a missed message
-        // that the next sync needs to deliver in order.
-        currentStateFilter["room"]!["timeline"] = new JsonObject { ["limit"] = 0, ["unread_thread_notifications"] = true };
+        // Continuwuity omits room state when the timeline limit is zero.
+        currentStateFilter["room"]!["timeline"] = new JsonObject { ["limit"] = 1, ["unread_thread_notifications"] = true };
         _currentStateFilter = currentStateFilter.ToJsonString();
 
         FilterId = await UploadFilterAsync(filter).ConfigureAwait(false);
@@ -1439,10 +1438,9 @@ public sealed class MatrixClient : IAsyncDisposable
     /// offline. A sync from a position only brings what changed since then: changed state, changed summary fields,
     /// new receipts, and no entry at all for rooms where nothing happened. Clients that keep a cache add that to what
     /// they stored. We keep no cache, so that alone would leave us with an incomplete room list: quiet rooms missing,
-    /// rooms without names, no receipts from before. So a resumed session first syncs without a position and without
-    /// messages, which loads the current state of every room, and then continues at the stored position. That second
-    /// sync brings the missed messages, the events sent to this device and the changes in between, which end at the
-    /// same current state.
+    /// rooms without names, no receipts from before. So a resumed session first syncs without a position to load
+    /// the current state of every room. The second sync continues from the stored position and brings the missed
+    /// messages, the events sent to this device and the changes in between, which end at the same current state.
     /// </para>
     /// </remarks>
     internal async Task SyncAsync()
@@ -1502,7 +1500,7 @@ public sealed class MatrixClient : IAsyncDisposable
                     response.DeviceLists = null;
                 }
                 ReportsMessages = current.Since != null;
-                await SyncHandler.HandleAsync(response).ConfigureAwait(false);
+                await SyncHandler.HandleAsync(response, restoringState: currentStateRequest != null).ConfigureAwait(false);
                 ReportsMessages = true;
                 if (currentStateRequest != null)
                 {

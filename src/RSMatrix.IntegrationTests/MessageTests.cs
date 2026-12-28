@@ -6,10 +6,10 @@ namespace RSMatrix.IntegrationTests;
 
 public class MessageTests
 {
-    [Test]
-    public async Task PlainRoom_ThreadEditReactionsAndDeletion_ComeLive_AndFromHistory()
+    [Test, MatrixDataSource]
+    public async Task PlainRoom_ThreadEditReactionsAndDeletion_ComeLive_AndFromHistory(HomeserverKind kind)
     {
-        await using var server = new LocalHomeserver();
+        await using var server = new LocalHomeserver(kind);
         var token = server.CancellationToken;
         var aliceName = await server.RegisterUserAsync("alice");
         var bobName = await server.RegisterUserAsync("bob");
@@ -83,10 +83,10 @@ public class MessageTests
         await Assert.That(history[2].Body).IsEmpty();
     }
 
-    [Test]
-    public async Task TransactionId_ComesBack_OnlyToTheSendingDevice()
+    [Test, MatrixDataSource]
+    public async Task TransactionId_ComesBack_OnlyToTheSendingDevice(HomeserverKind kind)
     {
-        await using var server = new LocalHomeserver();
+        await using var server = new LocalHomeserver(kind);
         var token = server.CancellationToken;
         var aliceName = await server.RegisterUserAsync("alice");
         var bobName = await server.RegisterUserAsync("bob");

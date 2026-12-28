@@ -7,10 +7,10 @@ namespace RSMatrix.IntegrationTests;
 
 public class RoomDiscoveryTests
 {
-    [Test]
-    public async Task RoomPreview_AndKnocking_FullFlow()
+    [Test, MatrixDataSource]
+    public async Task RoomPreview_AndKnocking_FullFlow(HomeserverKind kind)
     {
-        await using var server = new LocalHomeserver();
+        await using var server = new LocalHomeserver(kind);
         var aliceName = await server.RegisterUserAsync("alice");
         var bobName = await server.RegisterUserAsync("bob");
         var alice = await server.LoginClientAsync(aliceName);
@@ -67,10 +67,10 @@ public class RoomDiscoveryTests
         await Assert.That(bob.KnockedRooms).IsEmpty();
     }
 
-    [Test]
-    public async Task PendingKnock_DeliveredOnFreshLogin()
+    [Test, MatrixDataSource]
+    public async Task PendingKnock_DeliveredOnFreshLogin(HomeserverKind kind)
     {
-        await using var server = new LocalHomeserver();
+        await using var server = new LocalHomeserver(kind);
         var aliceName = await server.RegisterUserAsync("alice");
         var bobName = await server.RegisterUserAsync("bob");
         var alice = await server.LoginClientAsync(aliceName);
@@ -93,10 +93,10 @@ public class RoomDiscoveryTests
         await Assert.That(bobAgain.KnockedRooms.Single().RoomId).IsEqualTo(room.RoomId);
     }
 
-    [Test]
-    public async Task PublicRoomDirectory_QueriesRoomsAndSpaces()
+    [Test, MatrixDataSource]
+    public async Task PublicRoomDirectory_QueriesRoomsAndSpaces(HomeserverKind kind)
     {
-        await using var server = new LocalHomeserver();
+        await using var server = new LocalHomeserver(kind);
         var aliceName = await server.RegisterUserAsync("alice");
         var bobName = await server.RegisterUserAsync("bob");
         var aliceParams = await server.LoginAsync(aliceName);

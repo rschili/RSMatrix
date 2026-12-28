@@ -5,10 +5,10 @@ namespace RSMatrix.IntegrationTests;
 
 public class DirectRoomTests
 {
-    [Test]
-    public async Task AcceptingADirectInvite_RecordsItInMDirect_ForEveryDevice()
+    [Test, MatrixDataSource]
+    public async Task AcceptingADirectInvite_RecordsItInMDirect_ForEveryDevice(HomeserverKind kind)
     {
-        await using var server = new LocalHomeserver();
+        await using var server = new LocalHomeserver(kind);
         var aliceName = await server.RegisterUserAsync("alice");
         var bobName = await server.RegisterUserAsync("bob");
         var alice = await server.LoginAsync(aliceName);
@@ -35,10 +35,10 @@ public class DirectRoomTests
         await Assert.That(room.IsDirect).IsFalse();
     }
 
-    [Test]
-    public async Task GetOrCreate_StartsAPlainDirectChat_AndFindsItAgain()
+    [Test, MatrixDataSource]
+    public async Task GetOrCreate_StartsAPlainDirectChat_AndFindsItAgain(HomeserverKind kind)
     {
-        await using var server = new LocalHomeserver();
+        await using var server = new LocalHomeserver(kind);
         var aliceName = await server.RegisterUserAsync("alice");
         var bobName = await server.RegisterUserAsync("bob");
         var alice = await server.LoginClientAsync(aliceName);
@@ -56,10 +56,10 @@ public class DirectRoomTests
         await Assert.That(await alice.GetOrCreateDirectRoomAsync(bobId!, server.CancellationToken)).IsEqualTo(room);
     }
 
-    [Test]
-    public async Task EnableEncryption_TurnsPlainDirectChatEncrypted_AndExchangesEncryptedMessages()
+    [Test, MatrixDataSource]
+    public async Task EnableEncryption_TurnsPlainDirectChatEncrypted_AndExchangesEncryptedMessages(HomeserverKind kind)
     {
-        await using var server = new LocalHomeserver();
+        await using var server = new LocalHomeserver(kind);
         var aliceName = await server.RegisterUserAsync("alice");
         var bobName = await server.RegisterUserAsync("bob");
         var alice = await server.LoginClientAsync(aliceName, Path.Combine(server.StoreRoot, "alice"));

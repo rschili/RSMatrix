@@ -5,10 +5,10 @@ namespace RSMatrix.IntegrationTests;
 
 public class PresenceTests
 {
-    [Test]
-    public async Task PresenceAndStatus_ReachOthersAndOurselves_AndAwayStaysAcrossSyncs()
+    [Test, MatrixDataSource]
+    public async Task PresenceAndStatus_ReachOthersAndOurselves_AndAwayStaysAcrossSyncs(HomeserverKind kind)
     {
-        await using var server = new LocalHomeserver();
+        await using var server = new LocalHomeserver(kind);
         var aliceName = await server.RegisterUserAsync("alice");
         var bobName = await server.RegisterUserAsync("bob");
         var alice = await server.LoginClientAsync(aliceName);

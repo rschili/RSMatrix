@@ -5,10 +5,10 @@ namespace RSMatrix.IntegrationTests;
 
 public class ReadStateTests
 {
-    [Test]
-    public async Task Counts_FollowTheReadReceipt()
+    [Test, MatrixDataSource]
+    public async Task Counts_FollowTheReadReceipt(HomeserverKind kind)
     {
-        await using var server = new LocalHomeserver();
+        await using var server = new LocalHomeserver(kind);
         var aliceName = await server.RegisterUserAsync("alice");
         var bobName = await server.RegisterUserAsync("bob");
         var alice = await server.LoginAsync(aliceName);
@@ -64,10 +64,10 @@ public class ReadStateTests
         await Assert.That(room.NotificationCount).IsEqualTo(0);
     }
 
-    [Test]
-    public async Task Typing_ComesThrough_UnlessLeftOut()
+    [Test, MatrixDataSource]
+    public async Task Typing_ComesThrough_UnlessLeftOut(HomeserverKind kind)
     {
-        await using var server = new LocalHomeserver();
+        await using var server = new LocalHomeserver(kind);
         var aliceName = await server.RegisterUserAsync("alice");
         var bobName = await server.RegisterUserAsync("bob");
         var botName = await server.RegisterUserAsync("carol");
@@ -109,10 +109,10 @@ public class ReadStateTests
             c => c.Change == RoomChange.Typing && c.Room.TypingUsers.All(u => u.User.UserId.Full != $"@{bobName}:localhost"), server.CancellationToken);
     }
 
-    [Test]
-    public async Task Threads_ListUnreadCountsAndThreadedReceipts()
+    [Test, MatrixDataSource]
+    public async Task Threads_ListUnreadCountsAndThreadedReceipts(HomeserverKind kind)
     {
-        await using var server = new LocalHomeserver();
+        await using var server = new LocalHomeserver(kind);
         var ct = server.CancellationToken;
         var alice = await server.LoginClientAsync(await server.RegisterUserAsync("alice"));
         var bob = await server.LoginClientAsync(await server.RegisterUserAsync("bob"));
@@ -142,10 +142,10 @@ public class ReadStateTests
             c => c.Change == RoomChange.Receipts && aliceRoom.GetThreadReadReceipts(rootId).Any(r => r.MessageId == replyId), ct);
     }
 
-    [Test]
-    public async Task Threads_MainReadPreservesUnreadThreads_PagingParticipatedAndResume()
+    [Test, MatrixDataSource]
+    public async Task Threads_MainReadPreservesUnreadThreads_PagingParticipatedAndResume(HomeserverKind kind)
     {
-        await using var server = new LocalHomeserver();
+        await using var server = new LocalHomeserver(kind);
         var ct = server.CancellationToken;
         var bobStore = Path.Combine(server.StoreRoot, "bob");
         var alice = await server.LoginClientAsync(await server.RegisterUserAsync("alice"));
@@ -212,10 +212,10 @@ public class ReadStateTests
         await Assert.That(aliceRoom.ReadReceipts.Any(r => r.MessageId == mainAfter)).IsTrue();
     }
 
-    [Test]
-    public async Task Threads_EncryptedRoom_ListsAndDecryptsThreads()
+    [Test, MatrixDataSource]
+    public async Task Threads_EncryptedRoom_ListsAndDecryptsThreads(HomeserverKind kind)
     {
-        await using var server = new LocalHomeserver();
+        await using var server = new LocalHomeserver(kind);
         var ct = server.CancellationToken;
         var alice = await server.LoginClientAsync(await server.RegisterUserAsync("alice"), Path.Combine(server.StoreRoot, "alice"));
         var bob = await server.LoginClientAsync(await server.RegisterUserAsync("bob"), Path.Combine(server.StoreRoot, "bob"));

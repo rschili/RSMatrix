@@ -403,7 +403,7 @@ public class ReadStateTests
     public async Task OwnReceipts_WithoutTimelineEvents_KeepTheNewerTimestamp()
     {
         using var context = new MatrixTestContext();
-        // Resumed initial sync (timeline limit 0) carrying both a newer main-thread receipt (Element X)
+        // Resume snapshot carrying both a newer main-thread receipt (Element X)
         // and an older unthreaded receipt (RSMatrix) in either order.
         var receipts = $$$$"""
             {

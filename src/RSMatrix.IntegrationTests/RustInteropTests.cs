@@ -11,15 +11,13 @@ namespace RSMatrix.IntegrationTests;
 /// </summary>
 public class RustInteropTests
 {
-    [Test]
-    [Arguments("bob-first")]
-    [Arguments("rust-first")]
-    public async Task EncryptedConversation_WithMatrixRustSdk(string mode)
+    [Test, MatrixDataSource]
+    public async Task EncryptedConversation_WithMatrixRustSdk(HomeserverKind kind, [Matrix("bob-first", "rust-first")] string mode)
     {
         var peer = Environment.GetEnvironmentVariable("RSMATRIX_RUST_PEER");
         TUnit.Core.Skip.When(string.IsNullOrEmpty(peer), "Set RSMATRIX_RUST_PEER to run the matrix-rust-sdk interop test.");
 
-        await using var server = new LocalHomeserver();
+        await using var server = new LocalHomeserver(kind);
         // New users: the peer creates its own cross-signing identity, which only works for a user without one.
         var bobUser = await server.RegisterUserAsync("bob");
         var peerUser = await server.RegisterUserAsync("rust");
@@ -90,13 +88,13 @@ public class RustInteropTests
     /// The peer plays the verified device, the way Element X answers a new login: it accepts, starts the emoji
     /// verification itself, confirms, and hands over the account's private keys.
     /// </summary>
-    [Test]
-    public async Task DeviceVerification_WithMatrixRustSdk()
+    [Test, MatrixDataSource]
+    public async Task DeviceVerification_WithMatrixRustSdk(HomeserverKind kind)
     {
         var peerPath = Environment.GetEnvironmentVariable("RSMATRIX_RUST_PEER");
         TUnit.Core.Skip.When(string.IsNullOrEmpty(peerPath), "Set RSMATRIX_RUST_PEER to run the matrix-rust-sdk interop test.");
 
-        await using var server = new LocalHomeserver();
+        await using var server = new LocalHomeserver(kind);
         // A new user: the peer creates the account's identity and holds its private keys.
         var user = await server.RegisterUserAsync("verify");
         var storeRoot = server.StoreRoot;
@@ -121,13 +119,13 @@ public class RustInteropTests
     /// The other direction: the peer is a new login asking our verified device, as Element X does after signing in. We
     /// accept, compare emojis, sign the new login and hand over the account's private keys.
     /// </summary>
-    [Test]
-    public async Task ApprovingANewLogin_WithMatrixRustSdk()
+    [Test, MatrixDataSource]
+    public async Task ApprovingANewLogin_WithMatrixRustSdk(HomeserverKind kind)
     {
         var peerPath = Environment.GetEnvironmentVariable("RSMATRIX_RUST_PEER");
         TUnit.Core.Skip.When(string.IsNullOrEmpty(peerPath), "Set RSMATRIX_RUST_PEER to run the matrix-rust-sdk interop test.");
 
-        await using var server = new LocalHomeserver();
+        await using var server = new LocalHomeserver(kind);
         var user = await server.RegisterUserAsync("approve");
         var storeRoot = server.StoreRoot;
         // Sets up the account's keys and keeps them.

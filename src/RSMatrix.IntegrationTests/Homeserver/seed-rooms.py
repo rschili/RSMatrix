@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """Fills a fresh local test server with rooms and messages for trying out clients.
 
-Run by `make matrix-up`. Uses the provisioned users alice, bob and carol. Only talks to
-loopback servers, and does nothing if it seeded the server before. Integration tests may have
-added rooms already; they don't get in the way.
+Run by `make matrix-up`. Uses the provisioned users alice, bob and carol on Synapse and
+registers them on Continuwuity. Only talks to loopback servers and skips previously seeded rooms.
 """
 import json
 import math
@@ -16,15 +15,22 @@ import struct
 import uuid
 import zlib
 
-PORT = os.environ.get("MATRIX_PORT", "8008")
-BASE = f"http://127.0.0.1:{PORT}"
+SEED_SERVER = os.environ.get("SEED_SERVER", "synapse")
+if SEED_SERVER == "synapse":
+    PORT = os.environ.get("MATRIX_PORT", "8008")
+elif SEED_SERVER == "continuwuity":
+    PORT = os.environ.get("MATRIX_CONTINUWUITY_PORT", "8010")
+else:
+    sys.exit("SEED_SERVER must be synapse or continuwuity")
+BASE = f"http://127.0.0.1:{int(PORT)}"
 PASSWORD = "rsmatrix-test-password"
 SERVER = "localhost"
 # Account data of alice that marks a seeded server.
 SEEDED_MARKER = "rsmatrix.seeded"
 
 
-def request(method, path, token=None, body=None, raw=None, content_type="application/json", missing_ok=False):
+def request(method, path, token=None, body=None, raw=None, content_type="application/json", missing_ok=False,
+            challenge=False, existing_user_ok=False):
     data = raw if raw is not None else (json.dumps(body).encode() if body is not None else None)
     req = urllib.request.Request(BASE + path, data=data, method=method)
     if data is not None:
@@ -39,13 +45,29 @@ def request(method, path, token=None, body=None, raw=None, content_type="applica
     except urllib.error.HTTPError as error:
         if missing_ok and error.code == 404:
             return None
-        sys.exit(f"{method} {path} failed: {error.code} {error.read().decode(errors='replace')}")
+        details = json.load(error)
+        if challenge and error.code == 401 and "session" in details:
+            return details
+        if existing_user_ok and error.code == 400 and details.get("errcode") == "M_USER_IN_USE":
+            return None
+        sys.exit(f"{method} {BASE}{path} failed: {error.code} {details.get('errcode', '')} {details.get('error', '')}")
+
+
+def register_continuwuity(name):
+    path = "/_matrix/client/v3/register"
+    body = {"username": name, "password": PASSWORD, "inhibit_login": True}
+    challenge = request("POST", path, body=body, challenge=True)
+    body["auth"] = {"type": "m.login.registration_token", "token": "rsmatrix-test-registration",
+                    "session": challenge["session"]}
+    request("POST", path, body=body, existing_user_ok=True)
 
 
 class User:
     def __init__(self, name):
         self.name = name
         self.id = f"@{name}:{SERVER}"
+        if SEED_SERVER == "continuwuity":
+            register_continuwuity(name)
         login = request("POST", "/_matrix/client/v3/login", body={
             "type": "m.login.password",
             "identifier": {"type": "m.id.user", "user": name},

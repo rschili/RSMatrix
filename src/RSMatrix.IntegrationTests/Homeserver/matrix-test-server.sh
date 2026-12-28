@@ -3,6 +3,7 @@
 #   - Legacy Synapse (password / UIA) on MATRIX_PORT (default 8008)
 #   - OAuth 2.0 Synapse + MAS + Postgres on MATRIX_OAUTH_PORT (default 8009) and MATRIX_MAS_PORT (default 8089).
 #     Like real deployments, a proxy on MATRIX_OAUTH_PORT sends password login, logout and refresh to MAS.
+#   - Continuwuity (password / UIA) on MATRIX_CONTINUWUITY_PORT (default 8010)
 # Requires Podman or Docker, Bash and curl (no Compose).
 set -euo pipefail
 
@@ -11,6 +12,8 @@ NAME=${MATRIX_CONTAINER_NAME:-rsmatrix-test-server}
 PORT=${MATRIX_PORT:-8008}
 OAUTH_PORT=${MATRIX_OAUTH_PORT:-8009}
 MAS_PORT=${MATRIX_MAS_PORT:-8089}
+CONTINUWUITY_PORT=${MATRIX_CONTINUWUITY_PORT:-8010}
+CONTINUWUITY_IMAGE=${MATRIX_CONTINUWUITY_IMAGE:-forgejo.ellis.link/continuwuation/continuwuity:v26.11.1}
 SYNAPSE_IMAGE=${MATRIX_SYNAPSE_IMAGE:-docker.io/matrixdotorg/synapse:v1.167.1@sha256:7349ce7195d8154b9aa1ba683cbae695d94b8eae172819bd3b372b94f2eb0550}
 MAS_IMAGE=${MATRIX_MAS_IMAGE:-ghcr.io/element-hq/matrix-authentication-service:1.31.1@sha256:35d46757d2f2848c648c497ad0ad1a3bbb34e21034d6fd49a8e75046e63c6255}
 POSTGRES_IMAGE=${MATRIX_POSTGRES_IMAGE:-docker.io/library/postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325}
@@ -23,12 +26,14 @@ OAUTH_NAME="${NAME}-oauth"
 MAS_NAME="${NAME}-mas"
 DB_NAME="${NAME}-mas-db"
 PROXY_NAME="${NAME}-proxy"
+CONTINUWUITY_NAME="${NAME}-continuwuity"
 NETWORK_NAME="${NAME}-net"
-ALL_CONTAINERS=("$LEGACY_NAME" "$OAUTH_NAME" "$MAS_NAME" "$DB_NAME" "$PROXY_NAME")
+ALL_CONTAINERS=("$LEGACY_NAME" "$OAUTH_NAME" "$MAS_NAME" "$DB_NAME" "$PROXY_NAME" "$CONTINUWUITY_NAME")
 
 LEGACY_URL="http://127.0.0.1:${PORT}"
 OAUTH_URL="http://127.0.0.1:${OAUTH_PORT}"
 MAS_URL="http://127.0.0.1:${MAS_PORT}"
+CONTINUWUITY_URL="http://127.0.0.1:${CONTINUWUITY_PORT}"
 
 CREATED_IDS=()
 CREATED_NETWORK=false
@@ -40,13 +45,13 @@ fail() { printf '%s\n' "$*" >&2; exit 1; }
 usage() {
     printf '%s\n' \
         "Usage: bash ${BASH_SOURCE[0]} {up|down|logs|status}" \
-        '  up      Start fresh legacy + OAuth (MAS) servers and provision alice/bob/carol; replaces old ones.' \
+        '  up      Start fresh Synapse (legacy and OAuth) and Continuwuity servers; provision Synapse users.' \
         '  down    Remove all test containers and their network (idempotent).' \
         '  logs    Show logs for all test containers.' \
         '  status  Show status of all test containers.' \
-        'Overrides: MATRIX_PORT, MATRIX_OAUTH_PORT, MATRIX_MAS_PORT, MATRIX_CONTAINER_NAME,' \
+        'Overrides: MATRIX_PORT, MATRIX_OAUTH_PORT, MATRIX_MAS_PORT, MATRIX_CONTINUWUITY_PORT,' \
         '           MATRIX_SYNAPSE_IMAGE, MATRIX_MAS_IMAGE, MATRIX_POSTGRES_IMAGE, MATRIX_PROXY_IMAGE,' \
-        '           MATRIX_CONTAINER_RUNTIME.'
+        '           MATRIX_CONTINUWUITY_IMAGE, MATRIX_CONTAINER_NAME, MATRIX_CONTAINER_RUNTIME.'
 }
 
 validate_port() {
@@ -185,6 +190,7 @@ up() {
     pull_if_missing "$POSTGRES_IMAGE"
     pull_if_missing "$MAS_IMAGE"
     pull_if_missing "$PROXY_IMAGE"
+    pull_if_missing "$CONTINUWUITY_IMAGE"
 
     "$RUNTIME" network create --label "$LABEL=true" "$NETWORK_NAME" >/dev/null
     CREATED_NETWORK=true
@@ -337,9 +343,33 @@ NGINX
     # Nginx looks up the Synapse and MAS names when it starts; both containers run by now.
     "$RUNTIME" start "$proxy_id" >/dev/null
 
+    # 6. Continuwuity release images lack open registration. Skip first-run mode so
+    # the same token works from the start and the first test user doesn't become an admin.
+    local continuwuity_id registration_token=rsmatrix-test-registration
+    continuwuity_id=$("$RUNTIME" create --name "$CONTINUWUITY_NAME" \
+        --label "$LABEL=true" \
+        --publish "127.0.0.1:${CONTINUWUITY_PORT}:8008" "${extra_args[@]}" \
+        --user 991:991 --cap-drop ALL --security-opt no-new-privileges \
+        --tmpfs /data:rw,nosuid,nodev,noexec,size=256m,mode=1777 \
+        --env CONTINUWUITY_SERVER_NAME=localhost \
+        --env CONTINUWUITY_ADDRESS=0.0.0.0 \
+        --env CONTINUWUITY_DATABASE_PATH=/data \
+        --env CONTINUWUITY_ROCKSDB_DIRECT_IO=false \
+        --env CONTINUWUITY_ALLOW_FEDERATION=false \
+        --env 'CONTINUWUITY_TRUSTED_SERVERS=[]' \
+        --env CONTINUWUITY_OAUTH__COMPATIBILITY_MODE=disabled \
+        --env CONTINUWUITY_FORCE_DISABLE_FIRST_RUN_MODE=true \
+        --env CONTINUWUITY_ALLOW_REGISTRATION=true \
+        --env "CONTINUWUITY_REGISTRATION_TOKEN=$registration_token" \
+        --env CONTINUWUITY_UNAUTHENTICATED_REQUEST_RATELIMIT=10000 \
+        "$CONTINUWUITY_IMAGE")
+    CREATED_IDS+=("$continuwuity_id")
+    "$RUNTIME" start "$continuwuity_id" >/dev/null
+
     wait_for_http "$legacy_id" 'Legacy Synapse' "$LEGACY_URL/_matrix/client/versions"
     wait_for_http "$mas_id" 'MAS' "$MAS_URL/.well-known/openid-configuration"
     wait_for_http "$proxy_id" 'OAuth Synapse' "$OAUTH_URL/_matrix/client/v1/auth_metadata"
+    wait_for_http "$continuwuity_id" 'Continuwuity' "$CONTINUWUITY_URL/_matrix/client/v3/login"
 
     for user in alice bob carol; do
         "$RUNTIME" exec "$legacy_id" register_new_matrix_user \
@@ -355,6 +385,7 @@ NGINX
     printf '\nLegacy Synapse ready: %s\n' "$LEGACY_URL"
     printf 'OAuth Synapse ready:  %s (MAS: %s)\n' "$OAUTH_URL" "$MAS_URL"
     printf 'Users on both: @alice:localhost, @bob:localhost and @carol:localhost\nPassword: rsmatrix-test-password\n'
+    printf 'Continuwuity ready:   %s (registration token: %s)\n' "$CONTINUWUITY_URL" "$registration_token"
     printf 'Local test credentials only. Stop and erase: make matrix-down\n'
 }
 
@@ -411,6 +442,7 @@ esac
 validate_port MATRIX_PORT "$PORT"
 validate_port MATRIX_OAUTH_PORT "$OAUTH_PORT"
 validate_port MATRIX_MAS_PORT "$MAS_PORT"
+validate_port MATRIX_CONTINUWUITY_PORT "$CONTINUWUITY_PORT"
 resolve_runtime
 trap cleanup EXIT
 trap 'exit 130' INT

@@ -75,12 +75,78 @@ public class SessionResumeTests
             await Assert.That(first.CurrentStateQueries.Count).IsEqualTo(0);
             await Assert.That(second.CurrentStateQueries.Single()).DoesNotContain("since=");
             await Assert.That(Uri.UnescapeDataString(second.CurrentStateQueries.Single())).Contains("""
-                "timeline":{"limit":0,"unread_thread_notifications":true}
+                "timeline":{"limit":1,"unread_thread_notifications":true}
                 """);
             await Assert.That(second.SyncQueries[0]).Contains("since=batch-1");
             // Answers right away instead of waiting for news, so resuming doesn't hang when nothing happened offline.
             await Assert.That(second.SyncQueries[0]).DoesNotContain("timeout=");
             await Assert.That(second.SyncQueries[1]).Contains("timeout=60000");
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Test]
+    public async Task Resume_AppliesTimelineStateAndRedactionsInQuietRooms()
+    {
+        var directory = NewDirectory();
+        try
+        {
+            StoreSession(directory);
+            var server = new FakeServer
+            {
+                CurrentStateResponse = """
+                    {"next_batch":"current-state","rooms":{"join":{
+                      "!renamed:example.org":{"timeline":{"events":[
+                        {"type":"m.room.name","state_key":"","event_id":"$name","sender":"@alice:example.org","origin_server_ts":1,"content":{"name":"Renamed"}}
+                      ]}},
+                      "!encrypted:example.org":{"timeline":{"events":[
+                        {"type":"m.room.encryption","state_key":"","event_id":"$encrypt","sender":"@alice:example.org","origin_server_ts":1,"content":{"algorithm":"m.megolm.v1.aes-sha2"}}
+                      ]}},
+                      "!redacted:example.org":{
+                        "state":{"events":[{"type":"m.room.name","state_key":"","event_id":"$old","sender":"@alice:example.org","origin_server_ts":1,"content":{"name":"Old"}}]},
+                        "timeline":{"events":[{"type":"m.room.redaction","event_id":"$delete","sender":"@alice:example.org","origin_server_ts":2,"content":{"redacts":"$old"}}]}
+                      }
+                    }}}
+                    """,
+                HangOnSync = 2,
+            };
+            await using var client = await ResumeAsync(server, directory);
+            var rooms = client.Rooms.ToDictionary(room => room.RoomId.Full);
+            await Assert.That(rooms["!renamed:example.org"].Name).IsEqualTo("Renamed");
+            await Assert.That(rooms["!encrypted:example.org"].IsEncrypted).IsTrue();
+            await Assert.That(rooms["!redacted:example.org"].Name).IsNull();
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Test]
+    public async Task Resume_QuietRoomHistoryStartsAtTheNewestMessage()
+    {
+        var directory = NewDirectory();
+        try
+        {
+            StoreSession(directory);
+            var server = new FakeServer
+            {
+                CurrentStateResponse = """
+                    {"next_batch":"current-state","rooms":{"join":{"!room:example.org":{
+                      "timeline":{"prev_batch":"before-last","limited":true,"events":[
+                        {"type":"m.room.message","event_id":"$last","sender":"@alice:example.org","origin_server_ts":1,"content":{"msgtype":"m.text","body":"Last"}}
+                      ]}}}}}
+                    """,
+                HangOnSync = 2,
+            };
+            await using var client = await ResumeAsync(server, directory);
+            var history = await client.Rooms.Single().GetMessagesAsync(limit: 1);
+            await Assert.That(server.HistoryQuery).IsNotNull();
+            await Assert.That(server.HistoryQuery!).DoesNotContain("from=");
+            await Assert.That(history.Single().Id).IsEqualTo("$last");
         }
         finally
         {
@@ -720,6 +786,7 @@ public class SessionResumeTests
         public List<string?> Tokens { get; } = [];
         public List<string> SyncQueries { get; } = [];
         public List<string> CurrentStateQueries { get; } = [];
+        public string? HistoryQuery { get; private set; }
         public string CurrentStateResponse { get; init; } = """{"next_batch":"current-state"}""";
         private int _acceptedSyncs;
 
@@ -802,6 +869,11 @@ public class SessionResumeTests
                 return Json("{}");
             if (path.EndsWith("/filter", StringComparison.Ordinal) && request.Method == HttpMethod.Post)
                 return Json("""{"filter_id":"filter1"}""");
+            if (path.EndsWith("/messages", StringComparison.Ordinal))
+            {
+                HistoryQuery = request.RequestUri.Query;
+                return Json($$"""{"start":"now","chunk":[{{MessageUpdateTests.Text("$last", "Last")}}]}""");
+            }
             // A resumed session loads the current state with an inline filter.
             if (path == "/_matrix/client/v3/sync" && request.RequestUri.Query.Contains("filter=%7B"))
             {

@@ -5,10 +5,10 @@ namespace RSMatrix.IntegrationTests;
 
 public class SpaceTests
 {
-    [Test]
-    public async Task SpaceInviteJoinAndChildren_ComeAsUpdates_AndFillTheFirstSync()
+    [Test, MatrixDataSource]
+    public async Task SpaceInviteJoinAndChildren_ComeAsUpdates_AndFillTheFirstSync(HomeserverKind kind)
     {
-        await using var server = new LocalHomeserver();
+        await using var server = new LocalHomeserver(kind);
         var aliceName = await server.RegisterUserAsync("alice");
         var bobName = await server.RegisterUserAsync("bob");
         var alice = await server.LoginAsync(aliceName);
@@ -63,10 +63,10 @@ public class SpaceTests
         await Assert.That(bob.Spaces).IsEmpty();
     }
 
-    [Test]
-    public async Task CreateNestedSpace_BrowseAndJoinRestrictedRoom()
+    [Test, MatrixDataSource]
+    public async Task CreateNestedSpace_BrowseAndJoinRestrictedRoom(HomeserverKind kind)
     {
-        await using var server = new LocalHomeserver();
+        await using var server = new LocalHomeserver(kind);
         var ct = server.CancellationToken;
         var alice = await server.LoginClientAsync(await server.RegisterUserAsync("alice"));
         var bob = await server.LoginClientAsync(await server.RegisterUserAsync("bob"));
@@ -102,10 +102,10 @@ public class SpaceTests
         await Assert.That(sub.ChildRooms).IsEmpty();
     }
 
-    [Test]
-    public async Task SpaceHierarchy_PagesWithSuggestedFilter_RestrictedJoinRuleChanges_AndExternalChild()
+    [Test, MatrixDataSource]
+    public async Task SpaceHierarchy_PagesWithSuggestedFilter_RestrictedJoinRuleChanges_AndExternalChild(HomeserverKind kind)
     {
-        await using var server = new LocalHomeserver();
+        await using var server = new LocalHomeserver(kind);
         var ct = server.CancellationToken;
         var alice = await server.LoginClientAsync(await server.RegisterUserAsync("alice"));
         var bob = await server.LoginClientAsync(await server.RegisterUserAsync("bob"));

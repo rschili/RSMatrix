@@ -5,10 +5,10 @@ namespace RSMatrix.IntegrationTests;
 
 public class SearchTests
 {
-    [Test]
-    public async Task Search_FindsMessagesAndEdits_AndJumpingThereWalksForwardToTheNewest()
+    [Test, MatrixDataSource]
+    public async Task Search_FindsMessagesAndEdits_AndJumpingThereWalksForwardToTheNewest(HomeserverKind kind)
     {
-        await using var server = new LocalHomeserver();
+        await using var server = new LocalHomeserver(kind);
         var token = server.CancellationToken;
         var aliceName = await server.RegisterUserAsync("alice");
         var alice = await server.LoginClientAsync(aliceName);

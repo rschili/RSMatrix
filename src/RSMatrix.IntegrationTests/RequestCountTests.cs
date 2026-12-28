@@ -9,10 +9,10 @@ namespace RSMatrix.IntegrationTests;
 /// </summary>
 public class RequestCountTests
 {
-    [Test]
-    public async Task LoginAndResume_SendTheExpectedRequests()
+    [Test, MatrixDataSource]
+    public async Task LoginAndResume_SendTheExpectedRequests(HomeserverKind kind)
     {
-        await using var server = new LocalHomeserver();
+        await using var server = new LocalHomeserver(kind);
         var user = await server.RegisterUserAsync("requests");
         var userId = $"@{user}:localhost";
         var store = server.StoreRoot;

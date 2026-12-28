@@ -5,10 +5,10 @@ namespace RSMatrix.IntegrationTests;
 
 public class DeviceManagementTests
 {
-    [Test]
-    public async Task Devices_AreListedWithTheirState_RenamedAndSignedOutWithThePassword()
+    [Test, MatrixDataSource]
+    public async Task Devices_AreListedWithTheirState_RenamedAndSignedOutWithThePassword(HomeserverKind kind)
     {
-        await using var server = new LocalHomeserver();
+        await using var server = new LocalHomeserver(kind);
         var user = await server.RegisterUserAsync("frank");
         var storeRoot = server.StoreRoot;
         var first = await server.LoginClientAsync(user, Path.Combine(storeRoot, "first"), $"FIRST{Guid.NewGuid():N}");
@@ -36,10 +36,10 @@ public class DeviceManagementTests
         await Assert.That(devices.Select(d => d.DeviceId)).Contains(verifiedDevice);
     }
 
-    [Test]
-    public async Task ChangePassword_ChangesThePassword_AndSignsOutOtherDevices()
+    [Test, MatrixDataSource]
+    public async Task ChangePassword_ChangesThePassword_AndSignsOutOtherDevices(HomeserverKind kind)
     {
-        await using var server = new LocalHomeserver();
+        await using var server = new LocalHomeserver(kind);
         var user = await server.RegisterUserAsync("pwuser");
         var first = await server.LoginClientAsync(user, Path.Combine(server.StoreRoot, "first"), $"FIRST{Guid.NewGuid():N}");
         var otherDevice = $"OTHER{Guid.NewGuid():N}";
@@ -61,10 +61,10 @@ public class DeviceManagementTests
         await Assert.That(relogin.CurrentUser.UserId.Full).IsEqualTo(fullUserId);
     }
 
-    [Test]
-    public async Task BlockInvites_RejectsInvitesWithMInviteBlocked_UntilUnblocked()
+    [Test, MatrixDataSource]
+    public async Task BlockInvites_RejectsInvitesWithMInviteBlocked_UntilUnblocked(HomeserverKind kind)
     {
-        await using var server = new LocalHomeserver();
+        await using var server = new LocalHomeserver(kind);
         var alice = await server.RegisterUserAsync("invblocka");
         var bob = await server.RegisterUserAsync("invblockb");
         var aliceClient = await server.LoginClientAsync(alice);

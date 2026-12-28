@@ -11,14 +11,14 @@ namespace RSMatrix.IntegrationTests;
 
 public class CrossSigningTests
 {
-    [Test]
-    public async Task LoggingInCreatesNoKeys_SetUpOnce_AndEveryDeviceWithTheRecoveryKeyIsVerified()
+    [Test, MatrixDataSource]
+    public async Task LoggingInCreatesNoKeys_SetUpOnce_AndEveryDeviceWithTheRecoveryKeyIsVerified(HomeserverKind kind)
     {
-        await using var server = new LocalHomeserver();
+        await using var server = new LocalHomeserver(kind);
         var user = await server.RegisterUserAsync("dana");
         var userId = $"@{user}:localhost";
         var storeRoot = server.StoreRoot;
-        var observer = await server.LoginAsync("alice");
+        var observer = await server.LoginAsync(await server.RegisterUserAsync("observer"));
         var firstDevice = $"FIRST{Guid.NewGuid():N}";
         var firstStore = Path.Combine(storeRoot, "first");
         var first = await server.LoginClientAsync(user, firstStore, firstDevice, crossSign: false);
@@ -64,14 +64,14 @@ public class CrossSigningTests
             .Throws<ArgumentException>().WithMessageContaining("does not belong");
     }
 
-    [Test]
-    public async Task Reset_ReplacesLostRecoveryKey_AndRunningDevicesNoticeAndNeedTheNewOne()
+    [Test, MatrixDataSource]
+    public async Task Reset_ReplacesLostRecoveryKey_AndRunningDevicesNoticeAndNeedTheNewOne(HomeserverKind kind)
     {
-        await using var server = new LocalHomeserver();
+        await using var server = new LocalHomeserver(kind);
         var user = await server.RegisterUserAsync("erin");
         var userId = $"@{user}:localhost";
         var storeRoot = server.StoreRoot;
-        var observer = await server.LoginAsync("alice");
+        var observer = await server.LoginAsync(await server.RegisterUserAsync("observer"));
         var firstDevice = $"FIRST{Guid.NewGuid():N}";
         var firstStore = Path.Combine(storeRoot, "first");
         var first = await server.LoginClientAsync(user, firstStore, firstDevice);
@@ -102,10 +102,10 @@ public class CrossSigningTests
         await Assert.That(second.CurrentUser.EncryptionNotice).IsNull();
     }
 
-    [Test]
-    public async Task DeviceNotCrossSigned_CanNeitherReadNorBeRead()
+    [Test, MatrixDataSource]
+    public async Task DeviceNotCrossSigned_CanNeitherReadNorBeRead(HomeserverKind kind)
     {
-        await using var server = new LocalHomeserver();
+        await using var server = new LocalHomeserver(kind);
         var bobUser = await server.RegisterUserAsync("bob");
         var carolUser = await server.RegisterUserAsync("carol");
         var storeRoot = server.StoreRoot;

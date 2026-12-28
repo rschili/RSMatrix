@@ -11,10 +11,10 @@ public class RoomManagementTests
     private static readonly byte[] OnePixelPng = Convert.FromBase64String(
         "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=");
 
-    [Test]
-    public async Task RoomDetails_NameTopicAvatar_UpdateAndClear_AndSyncToMembers()
+    [Test, MatrixDataSource]
+    public async Task RoomDetails_NameTopicAvatar_UpdateAndClear_AndSyncToMembers(HomeserverKind kind)
     {
-        await using var server = new LocalHomeserver();
+        await using var server = new LocalHomeserver(kind);
         var aliceName = await server.RegisterUserAsync("alice");
         var bobName = await server.RegisterUserAsync("bob");
         var alice = await server.LoginClientAsync(aliceName);
@@ -60,10 +60,10 @@ public class RoomManagementTests
         await ReceiveUpdateAsync<RoomChanged>(bob, c => c.Room == bobsRoom && c.Change == RoomChange.Avatar && bobsRoom.AvatarUrl == null, ct);
     }
 
-    [Test]
-    public async Task RoomAliases_AndDirectoryVisibility_LiveAgainstSynapse()
+    [Test, MatrixDataSource]
+    public async Task RoomAliases_AndDirectoryVisibility(HomeserverKind kind)
     {
-        await using var server = new LocalHomeserver();
+        await using var server = new LocalHomeserver(kind);
         var aliceName = await server.RegisterUserAsync("alice");
         var bobName = await server.RegisterUserAsync("bob");
         var alice = await server.LoginClientAsync(aliceName);
@@ -104,10 +104,10 @@ public class RoomManagementTests
         await Assert.That(await room.GetLocalAliasesAsync(ct)).IsEmpty();
     }
 
-    [Test]
-    public async Task UpgradeRoom_UpgradesToServerDefaultVersion_AndReplacesOldRoom()
+    [Test, MatrixDataSource]
+    public async Task UpgradeRoom_UpgradesToServerDefaultVersion_AndReplacesOldRoom(HomeserverKind kind)
     {
-        await using var server = new LocalHomeserver();
+        await using var server = new LocalHomeserver(kind);
         var aliceName = await server.RegisterUserAsync("alice");
         var alice = await server.LoginClientAsync(aliceName);
         var ct = server.CancellationToken;

@@ -9,14 +9,14 @@ namespace RSMatrix.IntegrationTests;
 
 public class MediaTests
 {
-    // A 64×48 PNG in one color, so Synapse has something to thumbnail.
+    // A 64×48 PNG in one color, so the server has something to thumbnail.
     private static readonly byte[] Png = Convert.FromBase64String(
         "iVBORw0KGgoAAAANSUhEUgAAAEAAAAAwCAIAAAAuKetIAAAAU0lEQVR4nO3PQQ3AIADAQEANcpCNrIngcVnSU9DOe/b4s6UDXjWgNaA1oDWgNaA1oDWgNaA1oDWgNaA1oDWgNaA1oDWgNaA1oDWgNaA1oDWgNaB9KlwBoBtb29kAAAAASUVORK5CYII=");
 
-    [Test]
-    public async Task Attachments_Download_Plain_Encrypted_AndAsThumbnails()
+    [Test, MatrixDataSource]
+    public async Task Attachments_Download_Plain_Encrypted_AndAsThumbnails(HomeserverKind kind)
     {
-        await using var server = new LocalHomeserver();
+        await using var server = new LocalHomeserver(kind);
         var alice = await server.LoginAsync(await server.RegisterUserAsync("alice"));
         var bob = await server.LoginClientAsync(await server.RegisterUserAsync("bob"));
         var created = await LocalHomeserver.RequestAsync(alice, "/_matrix/client/v3/createRoom", HttpMethod.Post,
@@ -77,10 +77,10 @@ public class MediaTests
         await Assert.That(await secret.DownloadThumbnailAsync(32, 32, token)).IsNull();
     }
 
-    [Test]
-    public async Task SentAttachments_Arrive_InPlainAndEncryptedRooms()
+    [Test, MatrixDataSource]
+    public async Task SentAttachments_Arrive_InPlainAndEncryptedRooms(HomeserverKind kind)
     {
-        await using var server = new LocalHomeserver();
+        await using var server = new LocalHomeserver(kind);
         var bobUser = await server.RegisterUserAsync("bob");
         var carolUser = await server.RegisterUserAsync("carol");
         var storeRoot = server.StoreRoot;
