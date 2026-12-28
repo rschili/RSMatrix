@@ -183,6 +183,13 @@ public sealed partial class ChatViewModel
             case ProfileChanged:
                 OnProfileSaved();
                 break;
+            case ClientIssue { Kind: ClientIssueKind.MalformedEvent }:
+                if (!_hasMalformedEvents)
+                {
+                    _hasMalformedEvents = true;
+                    OnChatVisibilityChanged();
+                }
+                break;
             case ClientIssue issue:
                 _logger?.LogWarning(issue.Exception, "Client issue: {Kind}", issue.Kind);
                 ReportIssue(issue.Kind == ClientIssueKind.DecryptionFailed

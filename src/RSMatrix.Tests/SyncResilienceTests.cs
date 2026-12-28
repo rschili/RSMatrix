@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.Json;
 using System.Threading.Channels;
 using Microsoft.Extensions.Logging;
 using RSMatrix.Http;
@@ -37,6 +38,51 @@ public class SyncResilienceTests
         var invites = updates.Select(u => u.Value).OfType<Models.Request>().Select(r => (Models.RoomInvite)r.Value!).ToList();
         await Assert.That(string.Join(",", invites.Select(i => $"{i.RoomId.Full}:{i.IsDirect}"))).IsEqualTo("!broken:example.org:False,!invite:example.org:True");
         await Assert.That(context.Logs.Any(l => l.Level == LogLevel.Error)).IsFalse();
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task BrokenEnvelopes_AreReportedIndividually_AndSyncAdvances(bool diagnostics)
+    {
+        using var context = new MatrixTestContext(diagnostics: diagnostics ? new MatrixDiagnostics(DiagnosticsMode.Unhandled) : null);
+        context.Send = (_, _) => Task.FromResult(context.Requests.Count switch
+        {
+            1 => MatrixTestContext.Json("""{"next_batch":"first"}"""),
+            2 => MatrixTestContext.Json("""
+                {"next_batch":"after_bad_events","to_device":{"events":[{"type":42,"content":{}}]},
+                 "rooms":{"join":{"!room:example.org":{
+                   "state":{"events":[{"type":"m.room.encryption","state_key":"","content":{"algorithm":"unknown"},
+                     "event_id":"$bad","origin_server_ts":1}]},
+                   "timeline":{"events":[{"type":"m.room.message","sender":"@alice:example.org","event_id":"$broken",
+                     "origin_server_ts":1.5,"content":{"body":"private message"}},{{Message}}]}}},
+                   "invite":{"!invite:example.org":{"invite_state":{"events":[
+                     {"type":"m.room.encryption","state_key":"","content":{"algorithm":"unknown"}},
+                     {"type":"m.room.member","state_key":"@bot:example.org","sender":"@alice:example.org","content":{"membership":"invite","is_direct":"wrong"}}]}}}}}
+                """.Replace("{{Message}}", Message)),
+            _ => MatrixTestContext.Json("""{"errcode":"M_UNKNOWN_TOKEN"}""", HttpStatusCode.Unauthorized)
+        });
+        await context.Client.SyncAsync();
+
+        var values = context.ReadUpdates().Select(u => u.Value).ToList();
+        await Assert.That(values.OfType<Models.ClientIssue>().Count(i => i.Kind == Models.ClientIssueKind.MalformedEvent)).IsEqualTo(4);
+        await Assert.That(values.OfType<Models.NewMessage>().Single().Message.Body).IsEqualTo("hello");
+        await Assert.That(values.OfType<Models.Request>().Single().Value is Models.RoomInvite { IsEncrypted: false, IsDirect: false }).IsTrue();
+        await Assert.That(context.Room().IsEncrypted).IsFalse();
+        await Assert.That(context.Requests.Last().Path).Contains("since=after_bad_events");
+        await Assert.That(context.Logs.Any(l => l.Message.Contains("private message"))).IsFalse();
+        await Assert.That(context.Logs.Any(l => l.Level == LogLevel.Debug && l.Message.Contains("sender: Undefined"))).IsTrue();
+    }
+
+    [Test]
+    [Arguments("{}")]
+    [Arguments("{\"next_batch\":null}")]
+    [Arguments("{\"next_batch\":\"next\",\"presence\":{\"events\":{}}}")]
+    [Arguments("{\"next_batch\":\"next\",\"presence\":{\"events\":[{]}}")]
+    public async Task BrokenResponse_IsNotTreatedAsAnInvalidEvent(string json)
+    {
+        using var context = new MatrixTestContext();
+        await Assert.ThrowsAsync<JsonException>(() => context.Process(json));
     }
 
     [Test]
@@ -136,16 +182,17 @@ public class SyncResilienceTests
     [Test]
     public async Task UnexpectedFailureInOneEvent_SkipsIt_AndTheSyncAdvances()
     {
-        using var context = new MatrixTestContext(new ThrowOnPresenceLogger());
+        using var context = new MatrixTestContext(new ThrowOnPresenceLogger(), new MatrixDiagnostics(DiagnosticsMode.Unhandled));
         context.Send = (_, _) => Task.FromResult(context.Requests.Count(r => r.Path.Contains("/sync")) == 1
             ? MatrixTestContext.Json("""
-              {"next_batch":"after_failure","presence":{"events":[{"type":"m.presence","sender":"@alice:example.org"}]}}
+              {"next_batch":"after_failure","presence":{"events":[{"type":"example.presence","sender":"@alice:example.org","content":{}}]}}
               """)
             : MatrixTestContext.Json("""{"errcode":"M_UNKNOWN_TOKEN"}""", HttpStatusCode.Unauthorized));
         await context.Client.SyncAsync();
         var syncs = context.Requests.Where(r => r.Path.Contains("/sync")).ToList();
         await Assert.That(syncs.Count).IsEqualTo(2);
         await Assert.That(syncs[1].Path.Contains("since=after_failure")).IsTrue();
+        await Assert.That(context.ReadUpdates().Any(u => u.Value is Models.ClientIssue { Exception: InvalidOperationException })).IsTrue();
     }
 
     [Test]
@@ -247,7 +294,7 @@ public class SyncResilienceTests
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
         public void Log<TState>(LogLevel level, EventId id, TState state, Exception? error, Func<TState, Exception?, string> formatter)
         {
-            if (formatter(state, error).StartsWith("Received presence event without object content"))
+            if (formatter(state, error).StartsWith("Unhandled PresenceEvent"))
                 throw new InvalidOperationException("Simulated unexpected processing failure");
         }
     }

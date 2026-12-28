@@ -9,13 +9,15 @@ namespace RSMatrix.Desktop.Storage;
 /// </summary>
 public sealed class LocalData
 {
+    private const int DebugLoggingExtraStarts = 2;
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
     private readonly string _settingsPath;
     private bool _debugLogging;
 
-    public LocalData(string directory)
+    public LocalData(string directory, bool verbose = false)
     {
         Directory = directory;
+        Verbose = verbose;
         _settingsPath = Path.Combine(directory, "settings.json");
     }
 
@@ -23,15 +25,16 @@ public sealed class LocalData
 
     public string LogDirectory => Path.Combine(Directory, "logs");
 
+    public bool Verbose { get; }
+
+    public bool IsDebugLoggingEnabled => Verbose || _debugLogging;
+
     public event Action<bool>? DebugLoggingChanged;
 
     public static string DefaultDirectory
         => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "rsmatrix");
 
-    /// <summary>
-    /// Settings are cheap to lose, so a file that can't be read gives defaults, and values this version can't use are
-    /// replaced one by one.
-    /// </summary>
+    /// <summary>A file that can't be read gives defaults, and values this version can't use are replaced one by one.</summary>
     public AppSettings LoadSettings()
     {
         AppSettings? settings = null;
@@ -44,7 +47,6 @@ public sealed class LocalData
         {
         }
         settings ??= new();
-        _debugLogging = settings.DebugLogging;
         settings.Accounts = settings.Accounts?.Where(account => Models.UserId.TryParse(account?.UserId, out _))
             .DistinctBy(account => account.UserId).ToList();
         settings.UserColors ??= [];
@@ -54,6 +56,28 @@ public sealed class LocalData
         if (settings.RoomListWidth is not (> 0 and < 10000))
             settings.RoomListWidth = null;
         return settings;
+    }
+
+    internal void AdvanceDebugLoggingCountdown(AppSettings settings)
+    {
+        if (!settings.DebugLogging)
+            return;
+
+        // Older settings have only the switch. SaveSettings starts a fresh countdown for them.
+        if (settings.DebugLoggingStartsRemaining is int remaining)
+        {
+            if (remaining is > 0 and <= DebugLoggingExtraStarts)
+                settings.DebugLoggingStartsRemaining--;
+            else
+                settings.DebugLogging = false;
+        }
+        try { SaveSettings(settings); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Don't keep logging across starts if we can't persist the countdown.
+            settings.DebugLogging = false;
+            settings.DebugLoggingStartsRemaining = null;
+        }
     }
 
     /// <summary>On the first start with older settings, resume only the last user if their session still exists.</summary>
@@ -84,16 +108,21 @@ public sealed class LocalData
 
     public void SaveSettings(AppSettings settings)
     {
-        System.IO.Directory.CreateDirectory(Directory);
+        var previousStarts = settings.DebugLoggingStartsRemaining;
+        settings.DebugLoggingStartsRemaining = settings.DebugLogging ? previousStarts ?? DebugLoggingExtraStarts : null;
+
         // Written next to the file and moved over it, so a crash leaves either the old or the new settings.
         var temporaryPath = $"{_settingsPath}.{Guid.NewGuid():N}.tmp";
         try
         {
+            System.IO.Directory.CreateDirectory(Directory);
             File.WriteAllText(temporaryPath, JsonSerializer.Serialize(settings, JsonOptions));
             File.Move(temporaryPath, _settingsPath, overwrite: true);
         }
         catch
         {
+            settings.DebugLogging = _debugLogging;
+            settings.DebugLoggingStartsRemaining = previousStarts;
             try { File.Delete(temporaryPath); }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
@@ -102,7 +131,8 @@ public sealed class LocalData
         if (_debugLogging != settings.DebugLogging)
         {
             _debugLogging = settings.DebugLogging;
-            DebugLoggingChanged?.Invoke(_debugLogging);
+            if (!Verbose)
+                DebugLoggingChanged?.Invoke(_debugLogging);
         }
     }
 
@@ -156,6 +186,10 @@ public sealed class AppSettings
     public bool OpenRoomsAtFirstUnread { get; set; }
 
     public bool DebugLogging { get; set; }
+
+    /// <summary>Zero keeps debug logging on for the rest of this run.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? DebugLoggingStartsRemaining { get; set; }
 
     public bool IsMemberListOpen { get; set; }
 

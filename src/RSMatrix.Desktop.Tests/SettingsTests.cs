@@ -27,8 +27,9 @@ public class SettingsTests
             localData.SaveSettings(settings);
 
             await Assert.That(File.ReadAllText(Path.Combine(directory, "settings.json"))).Contains("\"Dark\"");
-            await Assert.That(localData.LoadSettings().Appearance).IsEqualTo(settings.Appearance);
-            await Assert.That(localData.LoadSettings().LastUserId).IsEqualTo("@alice:example.org");
+            var saved = new LocalData(directory).LoadSettings();
+            await Assert.That(saved.Appearance).IsEqualTo(settings.Appearance);
+            await Assert.That(saved.LastUserId).IsEqualTo("@alice:example.org");
         }
         finally
         {
@@ -51,7 +52,8 @@ public class SettingsTests
 
             settings.DebugLogging = true;
             localData.SaveSettings(settings);
-            await Assert.That(new LocalData(directory).LoadSettings().DebugLogging).IsTrue();
+            await Assert.That(localData.IsDebugLoggingEnabled).IsTrue();
+            await Assert.That(settings.DebugLoggingStartsRemaining).IsEqualTo(2);
 
             settings = localData.LoadSettings();
             settings.PlaySound = true;
@@ -59,11 +61,113 @@ public class SettingsTests
             settings.DebugLogging = false;
             localData.SaveSettings(settings);
             await Assert.That(changes).IsEquivalentTo([true, false]);
-            await Assert.That(localData.LoadSettings().DebugLogging).IsFalse();
+            await Assert.That(new LocalData(directory).LoadSettings().DebugLogging).IsFalse();
         }
         finally
         {
             Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Test]
+    [Arguments(false, false)]
+    [Arguments(false, true)]
+    [Arguments(true, false)]
+    public async Task Debug_Logging_Expires_After_Two_More_Starts(bool legacy, bool saveOtherSettings)
+    {
+        var directory = Directory.CreateTempSubdirectory("rsmatrix-settings-tests");
+        try
+        {
+            if (legacy)
+                File.WriteAllText(Path.Combine(directory.FullName, "settings.json"), """{ "DebugLogging": true }""");
+            var data = new LocalData(directory.FullName);
+            var settings = data.LoadSettings();
+            data.AdvanceDebugLoggingCountdown(settings);
+            if (!legacy)
+            {
+                settings.DebugLogging = true;
+                data.SaveSettings(settings);
+            }
+            await Assert.That(settings.DebugLogging).IsTrue();
+            await Assert.That(settings.DebugLoggingStartsRemaining).IsEqualTo(2);
+            await Assert.That(data.IsDebugLoggingEnabled).IsTrue();
+
+            foreach (var remaining in new[] { 1, 0 })
+            {
+                data = new LocalData(directory.FullName);
+                settings = data.LoadSettings();
+                await Assert.That(settings.DebugLoggingStartsRemaining).IsEqualTo(remaining + 1);
+                data.AdvanceDebugLoggingCountdown(settings);
+                settings = data.LoadSettings();
+                await Assert.That(settings.DebugLoggingStartsRemaining).IsEqualTo(remaining);
+                await Assert.That(data.IsDebugLoggingEnabled).IsTrue();
+                await Assert.That(settings.DebugLogging).IsTrue();
+                if (saveOtherSettings)
+                {
+                    settings.DebugLogging = true;
+                    settings.PlaySound = false;
+                    data.SaveSettings(settings);
+                }
+            }
+
+            data = new LocalData(directory.FullName);
+            settings = data.LoadSettings();
+            data.AdvanceDebugLoggingCountdown(settings);
+            await Assert.That(data.LoadSettings().DebugLogging).IsFalse();
+            await Assert.That(settings.PlaySound).IsEqualTo(!saveOtherSettings);
+            await Assert.That(settings.DebugLogging).IsFalse();
+            await Assert.That(data.IsDebugLoggingEnabled).IsFalse();
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Test]
+    public async Task Verbose_Overrides_The_Switch_For_This_Run_Only()
+    {
+        var directory = Directory.CreateTempSubdirectory("rsmatrix-settings-tests");
+        try
+        {
+            var data = new LocalData(directory.FullName, verbose: true);
+            var settings = data.LoadSettings();
+            await Assert.That(settings.DebugLogging).IsFalse();
+            await Assert.That(data.IsDebugLoggingEnabled).IsTrue();
+            var changes = new List<bool>();
+            data.DebugLoggingChanged += changes.Add;
+            settings.DebugLogging = true;
+            data.SaveSettings(settings);
+            settings.DebugLogging = false;
+            data.SaveSettings(settings);
+            await Assert.That(changes).IsEmpty();
+            await Assert.That(data.IsDebugLoggingEnabled).IsTrue();
+            await Assert.That(new LocalData(directory.FullName).LoadSettings().DebugLogging).IsFalse();
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Test]
+    public async Task Startup_Leaves_Damaged_Settings_Untouched()
+    {
+        var directory = Directory.CreateTempSubdirectory("rsmatrix-settings-tests");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "settings.json");
+            const string broken = """{ "DebugLogging": true, "Accounts": [""";
+            File.WriteAllText(path, broken);
+            var data = new LocalData(directory.FullName);
+            var settings = data.LoadSettings();
+            data.AdvanceDebugLoggingCountdown(settings);
+            await Assert.That(settings.DebugLogging).IsFalse();
+            await Assert.That(File.ReadAllText(path)).IsEqualTo(broken);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
         }
     }
 
@@ -174,7 +278,7 @@ public class SettingsTests
             localData.SaveSettings(settings);
             var savedJson = File.ReadAllText(Path.Combine(directory, "settings.json"));
             await Assert.That(savedJson).DoesNotContain("\"Terms\"");
-            await Assert.That(localData.LoadSettings().Filters).IsEqualTo(settings.Filters);
+            await Assert.That(new LocalData(directory).LoadSettings().Filters).IsEqualTo(settings.Filters);
         }
         finally
         {

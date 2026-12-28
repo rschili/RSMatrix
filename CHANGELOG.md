@@ -9,8 +9,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 - Desktop app: one-to-one direct chats prefer global names and avatars in the room list, header and messages.
+- Desktop app: debug logging turns off automatically after two more app starts.
 
 ### Fixed
+- A malformed event can no longer stop an entire sync or history page from loading. Skipped events are reported through `ClientIssueKind.MalformedEvent`. Desktop warns once per connection.
 - SDK: resuming a session on Continuwuity restores room names, spaces and other room state.
 - SDK: leaving a room waits for sync before forgetting it, so the client can't miss the leave.
 - SDK: `OptionalUpdates` also works when a server ignores the sync filter.

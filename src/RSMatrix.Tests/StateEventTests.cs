@@ -110,10 +110,9 @@ public class StateEventTests
             Event("m.room.message", null, """{"msgtype":"m.text","body":"hello"}""")
         ]));
         await Assert.That(RoomFor(client).Name).IsEqualTo("Valid name");
-        await Assert.That(client.Updates.TryRead(out var update)).IsTrue();
-        await Assert.That(update!.Value is NewMessage).IsTrue();
-        var message = ((NewMessage)update.Value).Message;
-        await Assert.That(message.Body).IsEqualTo("hello");
+        var updates = ReadUpdates(client);
+        await Assert.That(updates.OfType<ClientIssue>().Count(issue => issue.Kind == ClientIssueKind.MalformedEvent)).IsEqualTo(4);
+        await Assert.That(updates.OfType<NewMessage>().Single().Message.Body).IsEqualTo("hello");
         await Assert.That(log.Levels.Contains(LogLevel.Error)).IsFalse();
     }
 

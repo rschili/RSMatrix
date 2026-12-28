@@ -976,6 +976,17 @@ public sealed class MatrixClient : IAsyncDisposable
             DefaultRoomVersion = ServerCapabilities.RoomVersions?.Default,
             ChangeContactAddresses = ServerCapabilities.ThreePidChanges?.Enabled ?? true,
         };
+        parameters.ResponseJson = new JsonSerializerOptions
+        {
+            Converters =
+            {
+                new EventListConverter<RoomEvent>(this),
+                new EventListConverter<BasicEvent>(this),
+                new EventListConverter<StrippedStateEvent>(this),
+                new EventListConverter<StrippedChildStateEvent>(this),
+                new EventListConverter<SearchResultItem>(this)
+            }
+        };
         EventReader = new TimelineEventReader(this);
         SyncHandler = new SyncResponseHandler(this);
     }
@@ -1617,6 +1628,12 @@ public sealed class MatrixClient : IAsyncDisposable
 
     /// <summary>About a century. Larger values come from broken or hostile servers and would overflow the date.</summary>
     internal const long MaxLastActiveAgoMs = 100L * 365 * 24 * 60 * 60 * 1000;
+
+    internal void ReportMalformedEvent(Room? room = null, string? eventId = null, Exception? exception = null)
+    {
+        Logger.LogWarning(exception, "Skipped a malformed Matrix event.");
+        ReportIssue(ClientIssueKind.MalformedEvent, "Skipped a malformed Matrix event.", room, eventId: eventId, exception: exception);
+    }
 
     internal void ReportIssue(ClientIssueKind kind, string message, Room? room = null, string? userId = null,
         string? eventId = null, Exception? exception = null)

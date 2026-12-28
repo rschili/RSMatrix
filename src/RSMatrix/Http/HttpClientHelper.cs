@@ -26,6 +26,7 @@ internal record HttpClientParameters
     public bool IsDisposed { get; set; }
 
     public MatrixDiagnostics Diagnostics { get; init; } = MatrixDiagnostics.Off;
+    internal JsonSerializerOptions ResponseJson { get; set; } = JsonSerializerOptions.Default;
 
     /// <summary>Set for OAuth 2.0 sessions: refreshes an expired access token, and the request is sent once more.</summary>
     internal TokenRefresher? TokenRefresher { get; set; }
@@ -94,13 +95,13 @@ internal static class HttpClientHelper
         if (diagnostics.Mode == DiagnosticsMode.Off)
         {
             using var contentStream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-            result = await JsonSerializer.DeserializeAsync<TResponse>(contentStream, cancellationToken: cancellationToken).ConfigureAwait(false);
+            result = await JsonSerializer.DeserializeAsync<TResponse>(contentStream, parameters.ResponseJson, cancellationToken).ConfigureAwait(false);
         }
         else
         {
             var body = await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
             diagnostics.LogBody(parameters.Logger, "Response", path, body);
-            result = JsonSerializer.Deserialize<TResponse>(body);
+            result = JsonSerializer.Deserialize<TResponse>(body, parameters.ResponseJson);
             if (result != null)
             {
                 using var document = JsonDocument.Parse(body);

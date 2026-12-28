@@ -23,7 +23,9 @@ These are ideas I’d pick up as the need arises. See the [feature table](../REA
 
 ### Encryption responsiveness
 
-A slow homeserver or a large key backup can hold up sync and sending. Reduce the time `EncryptionEngine` holds its lock during network requests. Check for changes to the device list or room membership while a request was in flight. Test a large restore separately to make sure retries make progress.
+Start with key backup. Sync holds the `EncryptionEngine` lock while uploading every pending batch. Until the first restore succeeds, each sync can repeat the backup checks and download. Reading `m.key_backup` can retry indefinitely on transient errors, and even requests with `retry: false` wait and retry on HTTP 429. Let uploads and restore retries run independently of sync and encrypted sends. Back off after failures and distinguish a missing or mismatched backup from a temporary outage.
+
+Keep the first restore attempt before processing messages that might need those keys. We don't retry decryption when keys arrive later. Test a large restore separately: the full backup download has no pagination. For other network requests, check for changes to the device list or room membership while a request was in flight before using the result.
 
 ### Sending videos
 
