@@ -26,7 +26,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     private bool _disposed;
     private RoomViewModel? _membersRoom;
     private int _membersLoadGeneration;
-    // A room selected while the window wasn't active or was behind the security screen, opened once visible.
+    // A room selected while the conversation was hidden, opened once visible.
     private RoomViewModel? _roomToOpen;
     private Dictionary<string, ChatSpaceInfo> _spacesById = new(StringComparer.Ordinal);
     private HashSet<string> _roomIdsInSpaces = new(StringComparer.Ordinal);
@@ -317,21 +317,22 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         }
     }
 
-    internal bool CanSeeChat => _isSelected && IsWindowActive && SecurityScreen == null;
+    internal bool CanSeeChat { get; private set; } = true;
 
-    /// <summary>This account is selected in the active window.</summary>
+    /// <summary>This account is selected in the active window with no window dialog in front.</summary>
     [ObservableProperty]
     public partial bool IsWindowActive { get; set; } = true;
 
-    partial void OnIsWindowActiveChanged(bool value)
-    {
-        if (!value && SelectedConversation is RoomViewModel room)
-            _ = room.MarkSeenAsReadAsync();
-        OnChatVisibilityChanged();
-    }
+    partial void OnIsWindowActiveChanged(bool value) => OnChatVisibilityChanged();
 
     private void OnChatVisibilityChanged()
     {
+        var visible = _isSelected && IsWindowActive && SecurityScreen == null && !HasChatDialog;
+        if (CanSeeChat == visible)
+            return;
+        CanSeeChat = visible;
+        if (!visible && SelectedConversation is RoomViewModel previous)
+            _ = previous.MarkSeenAsReadAsync();
         UpdateSeenRoom();
         if (!CanSeeChat)
             return;
@@ -367,7 +368,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             if (thread.HasUnread)
             {
                 thread.ClearUnread();
-                RefreshSidebar();
+                RefreshSidebarUnread();
             }
             _ = MarkAsReadAsync(thread.Room, thread.RootEventId);
         }
@@ -391,7 +392,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     internal async Task MarkRoomsAsReadAsync(IEnumerable<RoomViewModel> rooms)
     {
         var targets = rooms.Select(room => (Room: room, Threads: room.ClearThreadsUnread())).ToList();
-        RefreshSidebar();
+        RefreshSidebarUnread();
         foreach (var (room, threads) in targets)
         {
             await MarkAsReadAsync(room);
@@ -706,11 +707,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         }
     }
 
-    internal void CloseManageRooms()
-    {
-        if (ManageRooms != null)
-            ManageRooms = null;
-    }
+    internal void CloseManageRooms() => ManageRooms?.CloseCommand.Execute(null);
 
     internal RoomAccess GetRoomAccess(Models.RoomPreview preview, bool? pendingKnock = null)
     {
@@ -913,15 +910,20 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         else
             updated[userId] = color;
         UserColors = updated;
-        Members.FirstOrDefault(m => m.User.UserId == userId)?.RefreshColor();
-        foreach (var room in _roomsById.Values)
-        {
-            if (room.DirectPartner?.UserId == userId)
-                room.RefreshDirectPartnerColor();
-        }
     }
 
-    internal async Task SetMutedAsync(ChatUser user, bool mute)
+    partial void OnUserColorsChanged(Dictionary<string, string> oldValue, Dictionary<string, string> newValue)
+    {
+        bool HasOverrideChanged(string id) => oldValue.ContainsKey(id) != newValue.ContainsKey(id);
+        foreach (var member in Members)
+            if (HasOverrideChanged(member.User.UserId))
+                member.RefreshColor();
+        foreach (var room in Rooms)
+            if (room.DirectPartnerUserId is { } id && HasOverrideChanged(id))
+                room.RefreshDirectPartnerColor();
+    }
+
+    internal async Task SetMutedAsync(ChatUser user, bool mute, Action<string> reportError)
     {
         try
         {
@@ -933,7 +935,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            ReportIssue(mute ? $"Muting {user.DisplayName} failed: {ex.Message}" : $"Unmuting {user.DisplayName} failed: {ex.Message}");
+            reportError(mute ? $"Muting {user.DisplayName} failed: {ex.Message}" : $"Unmuting {user.DisplayName} failed: {ex.Message}");
         }
     }
 
@@ -941,7 +943,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     {
         foreach (var room in Rooms)
             room.RefreshNotificationMode();
-        RefreshSidebar();
+        RefreshSidebarUnread();
         if (IsMemberListOpen)
             _ = LoadMembersAsync();
         AccountSettings?.RefreshNotifications();
@@ -950,9 +952,9 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     internal void AskToIgnore(ChatUser user)
         => Ask(new QuestionViewModel($"Ignore {user.DisplayName}?",
             "You won't see their messages, reactions or invites in any room. You can stop ignoring them in Account settings.",
-            [QuestionChoice.Cancel(), new("Ignore", () => SetIgnoredAsync(user, ignore: true), IsAccent: true)], quote: user.UserId));
+            [QuestionChoice.Cancel(), new("Ignore", () => SetIgnoredAsync(user, ignore: true, error => ReportIssue(error)), IsAccent: true)], quote: user.UserId));
 
-    internal async Task SetIgnoredAsync(ChatUser user, bool ignore)
+    internal async Task SetIgnoredAsync(ChatUser user, bool ignore, Action<string> reportError)
     {
         try
         {
@@ -964,7 +966,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            ReportIssue(ignore ? $"Ignoring {user.DisplayName} failed: {ex.Message}" : $"Unignoring {user.DisplayName} failed: {ex.Message}");
+            reportError(ignore ? $"Ignoring {user.DisplayName} failed: {ex.Message}" : $"Couldn't stop ignoring {user.DisplayName}: {ex.Message}");
         }
     }
 
@@ -1266,7 +1268,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             if (_spacesById.ContainsKey(openSpaceSettings.Room.RoomId))
                 openSpaceSettings.Room.Refresh();
             else
-                RoomSettings = null;
+                openSpaceSettings.CloseCommand.Execute(null);
         }
         foreach (var info in spaces)
             RemovePendingInvite(info.SpaceId);
@@ -1524,18 +1526,19 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
 
     private void RefreshRoom(RoomViewModel room, RoomChange? change)
     {
-        var hadUnread = room.HasUnread;
         var threadCounts = room.ThreadUnreadCounts;
         var pendingRequests = room.PendingJoinRequestCount;
         var wasEncrypted = room.IsEncrypted;
         room.Refresh(change);
-        var threadCountsChanged = !ReferenceEquals(threadCounts, room.ThreadUnreadCounts);
-        if (threadCountsChanged)
+        if (!ReferenceEquals(threadCounts, room.ThreadUnreadCounts))
             Threads.OnRoomUpdated(room);
-        if (hadUnread != room.HasUnread || threadCountsChanged || change is null or RoomChange.Direct or RoomChange.Priority)
-            RefreshSidebar();
         if (change == RoomChange.Unread)
+        {
+            RefreshSidebarUnread();
             return;
+        }
+        if (change is null or RoomChange.Direct or RoomChange.Priority)
+            RefreshSidebar();
         if (room == SelectedConversation?.Room)
         {
             if (!wasEncrypted && room.IsEncrypted)
@@ -1587,7 +1590,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     private void RemoveRoom(RoomViewModel room)
     {
         if (RoomSettings?.Room == room)
-            RoomSettings = null;
+            RoomSettings.CloseCommand.Execute(null);
         PinnedMessages.OnRoomRemoved(room);
         Threads.OnRoomRemoved(room);
         _serverNoticeLoadGenerations.Remove(room.RoomId);

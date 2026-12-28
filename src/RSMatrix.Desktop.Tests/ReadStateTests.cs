@@ -320,6 +320,13 @@ public class ReadStateTests
         chat.UpdateRoom(shared with { IsFavourite = false, HasUnread = true, MentionCount = 1 });
         await Assert.That(space.ShowCollapsedUnreadDot).IsTrue();
         await Assert.That(space.HasHiddenMention).IsTrue();
+
+        var model = chat.Rooms.Single().Model;
+        model.ReadState.MainMentionCount = 0;
+        chat.ApplyRoomChange(model, Models.RoomChange.Unread);
+        await Assert.That(space.HasHiddenMention).IsFalse();
+        await Assert.That(space.ShowCollapsedUnreadDot).IsTrue();
+
         chat.UpdateRoom(shared);
         await Assert.That(chat.AllRoomsGroup.ShowCollapsedUnreadDot).IsFalse();
         await Assert.That(space.CanMarkAsRead).IsFalse();

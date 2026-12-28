@@ -61,6 +61,8 @@
                            Text="Messages from muted users still appear in chat, without sounds, unread counts or mentions." />
                 <TextBlock Classes="secondary" TextWrapping="Wrap" IsVisible="{Binding HasNoMutedUsers}"
                            Text="No muted users." />
+                <TextBlock Classes="error" TextWrapping="Wrap" Text="{Binding MutedUsersError}"
+                           IsVisible="{Binding MutedUsersError, Converter={x:Static ObjectConverters.IsNotNull}}" />
                 <ItemsControl ItemsSource="{Binding MutedUsers}" />
               </StackPanel>
             </StackPanel>
@@ -72,6 +74,8 @@
                          Text="You don't ignore anyone. To ignore someone, right-click them in a room's member list." />
               <TextBlock Classes="caption secondary" TextWrapping="Wrap" IsVisible="{Binding !HasNoIgnoredUsers}"
                          Text="You don't see their messages, reactions or invites in any room." />
+              <TextBlock Classes="error" TextWrapping="Wrap" Text="{Binding IgnoredUsersError}"
+                         IsVisible="{Binding IgnoredUsersError, Converter={x:Static ObjectConverters.IsNotNull}}" />
               <ItemsControl ItemsSource="{Binding IgnoredUsers}" />
               <StackPanel Spacing="6" Margin="0,8,0,0" IsVisible="{Binding CanBlockInvites}">
                 <TextBlock Text="Invites" FontWeight="SemiBold" />

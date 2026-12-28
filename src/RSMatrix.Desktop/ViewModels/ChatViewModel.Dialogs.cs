@@ -7,6 +7,14 @@ namespace RSMatrix.Desktop.ViewModels;
 /// <summary>The dialogs over the chat. Each is open while its property is set.</summary>
 public sealed partial class ChatViewModel
 {
+    private bool HasChatDialog => ManageRooms != null || RoomSettings != null || RoomPreview != null || LeaveSpace != null
+        || MessageSource != null || DeviceVerificationRequest != null || UserColorDialog != null || UserVerification != null
+        || CreateRoom != null || Question != null || Upload != null;
+
+    // Questions and uploads have their own queues instead of using OpenDialog.
+    partial void OnQuestionChanged(QuestionViewModel? value) => OnChatVisibilityChanged();
+    partial void OnUploadChanged(UploadViewModel? value) => OnChatVisibilityChanged();
+
     /// <summary>
     /// Creates a dialog and sets the property that holds it. The close callback for the dialog clears the property,
     /// unless another dialog has taken its place.
@@ -19,9 +27,11 @@ public sealed partial class ChatViewModel
             if (get() != dialog)
                 return;
             set(null);
+            OnChatVisibilityChanged();
             RequestComposerFocus();
         });
         set(dialog);
+        OnChatVisibilityChanged();
         return dialog;
     }
 
@@ -47,9 +57,10 @@ public sealed partial class ChatViewModel
         {
             if (Upload != upload)
                 return;
-            Upload = null;
             if (index + 1 < sources.Count)
                 OpenUpload(conversation, sources, index + 1);
+            else
+                Upload = null;
         });
         Upload = upload;
         _ = upload.LoadAsync();

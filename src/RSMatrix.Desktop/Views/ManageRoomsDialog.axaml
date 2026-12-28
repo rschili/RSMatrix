@@ -109,7 +109,13 @@
         <!-- Pages -->
         <Border DockPanel.Dock="Left" Width="190" Background="{DynamicResource SidebarBackgroundBrush}">
           <DockPanel Margin="0,12">
-            <TextBlock DockPanel.Dock="Top" Classes="caption secondary" Margin="20,4,16,8" Text="Manage rooms" />
+            <StackPanel DockPanel.Dock="Top" Margin="16,8,12,12" Spacing="4">
+              <TextBlock FontWeight="SemiBold" Text="Manage rooms" />
+              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="2" HorizontalAlignment="Left">
+                <SelectableTextBlock Classes="caption secondary" Text="{Binding AccountId}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                <controls:CopyButton Grid.Column="1" Text="{Binding AccountId}" ToolTip.Tip="Copy Matrix ID" />
+              </Grid>
+            </StackPanel>
             <ListBox x:Name="Pages" Classes="sidebar" SelectedIndex="{Binding SelectedPageIndex, Mode=TwoWay}">
               <ListBox.ItemsPanel>
                 <ItemsPanelTemplate>

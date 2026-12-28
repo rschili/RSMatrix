@@ -7,7 +7,7 @@ using RSMatrix.Models;
 namespace RSMatrix.Desktop.ViewModels;
 
 /// <summary>
-/// The current user's presence in the badge below the room list. In <see cref="PresenceMode.Online"/> the user is online
+/// The current user's presence in the account header. In <see cref="PresenceMode.Online"/> the user is online
 /// while active in the app and idle after <see cref="IdleMinutes"/>; Away and Invisible stay until the user changes them.
 /// </summary>
 public sealed partial class OwnPresenceViewModel : ObservableObject
@@ -351,7 +351,7 @@ public sealed partial class MemberViewModel(ChatMember member, Func<DateTimeOffs
     private void ToggleMute()
     {
         if (chat != null && CanMute)
-            _ = chat.SetMutedAsync(User, !IsMuted);
+            _ = chat.SetMutedAsync(User, !IsMuted, error => chat.ReportIssue(error));
     }
 
     [RelayCommand]
@@ -360,7 +360,7 @@ public sealed partial class MemberViewModel(ChatMember member, Func<DateTimeOffs
         if (chat == null)
             return;
         if (IsIgnored)
-            _ = chat.SetIgnoredAsync(User, ignore: false);
+            _ = chat.SetIgnoredAsync(User, ignore: false, error => chat.ReportIssue(error));
         else
             chat.AskToIgnore(User);
     }

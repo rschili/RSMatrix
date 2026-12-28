@@ -13,7 +13,7 @@
   <!-- No chat yet: a screen fills the window. Over the chat or a screen: a dialog inside the window. -->
   <Panel x:Name="Root" Grid.IsSharedSizeScope="True">
     <!-- Until this device is verified, the security screen covers the chats. -->
-    <Grid x:Name="Workspace" IsEnabled="{Binding AccountDialogOwner, Converter={x:Static ObjectConverters.IsNull}}"
+    <Grid x:Name="Workspace" IsEnabled="{Binding IsWorkspaceEnabled}"
           IsVisible="{Binding Chat.SecurityScreen, Converter={x:Static ObjectConverters.IsNull}, FallbackValue=False}">
       <Grid.ColumnDefinitions>
         <ColumnDefinition Width="{DynamicResource SidebarWidth}" MinWidth="180" MaxWidth="500" SharedSizeGroup="Navigation" />

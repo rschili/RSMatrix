@@ -12,6 +12,7 @@ public sealed partial class ChatViewModel
     private SidebarEntry? _selectedEntry;
     private bool _applyingUpdates;
     private bool _sidebarChanged;
+    private bool _unreadChanged;
 
     internal bool HasSelectedRow => _selectedEntry != null;
     internal IReadOnlyDictionary<string, bool>? CollapsedGroups { get; private set; }
@@ -115,6 +116,22 @@ public sealed partial class ChatViewModel
         _rootGroups = roots;
     }
 
+    private void RefreshSidebarUnread()
+    {
+        if (_applyingUpdates)
+        {
+            _unreadChanged = true;
+            return;
+        }
+        _unreadChanged = false;
+        foreach (var room in Rooms)
+            room.RefreshCanMarkAsRead();
+        AllRoomsGroup.RefreshUnread();
+        RoomsGroup.RefreshUnread();
+        foreach (var group in _spaceGroups.Values)
+            group.RefreshUnread();
+    }
+
     internal void RefreshSidebar()
     {
         if (_applyingUpdates)
@@ -123,13 +140,7 @@ public sealed partial class ChatViewModel
             return;
         }
         _sidebarChanged = false;
-        foreach (var room in Rooms)
-            room.RefreshCanMarkAsRead();
-        AllRoomsGroup.RefreshUnread();
-        RoomsGroup.RefreshUnread();
-        foreach (var group in _spaceGroups.Values)
-            group.RefreshUnread();
-
+        RefreshSidebarUnread();
         var previous = SidebarEntries.ToDictionary(e => (e.Item, e.Parent));
         var entries = new List<SidebarEntry>();
         foreach (var room in Rooms.Where(room => room.IsFavourite))

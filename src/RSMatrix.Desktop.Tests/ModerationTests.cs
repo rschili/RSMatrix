@@ -202,8 +202,15 @@ public class ModerationTests
         chat.OpenAccountSettingsCommand.Execute(null);
         var settings = chat.AccountSettings!;
         await Assert.That(settings.IgnoredUsers.Select(u => u.User.DisplayName)).IsEquivalentTo(["Erin's profile"]);
+        session.DelayResponse("m.ignored_user_list").SetException(new InvalidOperationException("Offline"));
+        settings.IgnoredUsers.Single().ActCommand.Execute(null);
+        await Wait.UntilAsync(() => settings.IgnoredUsersError != null);
+        await Assert.That(settings.IgnoredUsersError).Contains("Offline");
+        await Assert.That(chat.Issue).IsNull();
+
         settings.IgnoredUsers.Single().ActCommand.Execute(null);
         await Wait.UntilAsync(() => settings.IgnoredUsers.Count == 0);
+        await Assert.That(settings.IgnoredUsersError).IsNull();
 
         await Assert.That(session.Client.IgnoredUsers).IsEmpty();
         await Wait.UntilAsync(() => !Member(chat, "Erin").IsIgnored);
@@ -231,11 +238,18 @@ public class ModerationTests
         chat.OpenAccountSettingsCommand.Execute(null);
         var settings = chat.AccountSettings!;
         await Assert.That(settings.MutedUsers.Select(u => u.User.DisplayName)).IsEquivalentTo(["Erin"]);
+        session.DelayResponse(Erin.UserId).SetException(new InvalidOperationException("Offline"));
+        settings.MutedUsers.Single().ActCommand.Execute(null);
+        await Wait.UntilAsync(() => settings.MutedUsersError != null);
+        await Assert.That(settings.MutedUsersError).Contains("Offline");
+        await Assert.That(chat.Issue).IsNull();
+
         var unmute = session.DelayResponse(Erin.UserId);
         settings.MutedUsers.Single().ActCommand.Execute(null);
         session.Client.PushRules = Models.PushRules.Empty;
         unmute.SetResult(DesktopTestContext.Json(new { }));
         await Wait.UntilAsync(() => settings.MutedUsers.Count == 0);
+        await Assert.That(settings.MutedUsersError).IsNull();
 
         await Assert.That(session.Client.NotificationSettings.MutedUsers).IsEmpty();
         await Wait.UntilAsync(() => !Member(chat, "Erin").IsMuted);

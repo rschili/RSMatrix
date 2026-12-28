@@ -38,6 +38,7 @@ Only begin a new setup when the user is on that account. Keep an already generat
 
 - Keep one entry per saved account even before a chat exists. Resume enabled accounts independently. If the previously selected server is unreachable, let the user work in an available account without waiting. A late connection must not steal focus. Keep the failed account visible with its own status and retry action.
 - During a sync interruption keep the chat, selection and drafts intact while that account reconnects. Distinguish a temporary outage from a locked account or a session that requires a new sign-in. Report connection status independently of presence: an invisible user can still be connected.
+- Activity anywhere in Desktop keeps all connected accounts set to Online active. Away and Invisible stay in effect independently until changed.
 - Only a visible conversation in the active window can mark newly arrived messages read. This includes threads. Switching away can finish marking what was already seen. Opening a room under one identity must leave the other’s unread state alone.
 - Use the existing sound and window title indicator across accounts. An unread message on a hidden account still matters while the window is focused. Switching to a different account must not clear its indicator. Keep explicit actions such as **Mark as read** scoped to the selected group’s owner.
 
@@ -100,8 +101,3 @@ Only begin a new setup when the user is on that account. Keep an already generat
 - [ ] **Browser registration.** With a legacy account open, use **Manage accounts → Add account… → Create an account** on `http://127.0.0.1:8009`. Cancel once in the browser, then complete registration and encryption setup. Restart with the same data directory and check both devices. The SDK integration test reaches the MAS registration form. The local MAS configuration discards email, so note any required email confirmation.
 - [x] **Disconnect and Connect.** Desktop tests cover disconnecting the active and inactive account, restarting with one or both disconnected and resuming without signing in again.
 - [x] **Native file picker.** Picking a file worked with one account. Leave modality to the platform. Switching accounts with the native picker open was not tested manually.
-
-## Design questions to settle as we go
-
-- Does activity in one account keep the other online? How should app-wide idle detection interact with a manually invisible account?
-- Should user colors stay shared when the same person appears on both accounts? Message filters follow App settings and are global.

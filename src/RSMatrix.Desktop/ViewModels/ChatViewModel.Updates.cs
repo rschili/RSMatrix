@@ -74,6 +74,8 @@ public sealed partial class ChatViewModel
             _applyingUpdates = false;
             if (_sidebarChanged)
                 RefreshSidebar();
+            else if (_unreadChanged)
+                RefreshSidebarUnread();
         }
     }
 

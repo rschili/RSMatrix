@@ -41,17 +41,19 @@
                     <Button Grid.Column="3" HorizontalAlignment="Right" Classes="link" VerticalAlignment="Center" Content="Switch" IsVisible="{Binding CanSwitch}"
                             CommandParameter="{Binding}" Command="{Binding $parent[views:ManageAccountsDialog].((vm:ManageAccountsViewModel)DataContext).SwitchCommand}" />
                     <Button Grid.Column="4" HorizontalAlignment="Right" Classes="icon" VerticalAlignment="Center" ToolTip.Tip="Account menu"
-                            IsVisible="{Binding Chat, Converter={x:Static ObjectConverters.IsNotNull}}"
+                            IsVisible="{Binding HasAccountMenu}"
                             IsEnabled="{Binding Chat?.SecurityScreen?.CanSignOut, TargetNullValue=True}">
                       <Path Classes="icon" Data="{StaticResource MoreIcon}" />
                       <Button.Flyout>
                         <MenuFlyout Placement="BottomEdgeAlignedRight">
                           <MenuItem Header="Account settings…" CommandParameter="{Binding}"
+                                    IsVisible="{Binding Chat, Converter={x:Static ObjectConverters.IsNotNull}}"
                                     IsEnabled="{Binding Chat?.SecurityScreen, Converter={x:Static ObjectConverters.IsNull}}"
                                     Command="{Binding $parent[views:ManageAccountsDialog].((vm:ManageAccountsViewModel)DataContext).OpenAccountSettingsCommand}" />
                           <MenuItem Header="Disconnect" CommandParameter="{Binding}"
                                     Command="{Binding $parent[views:ManageAccountsDialog].((vm:ManageAccountsViewModel)DataContext).DisconnectCommand}" />
                           <MenuItem Header="Sign out…" CommandParameter="{Binding}"
+                                    IsVisible="{Binding Chat, Converter={x:Static ObjectConverters.IsNotNull}}"
                                     Command="{Binding $parent[views:ManageAccountsDialog].((vm:ManageAccountsViewModel)DataContext).SignOutCommand}" />
                         </MenuFlyout>
                       </Button.Flyout>

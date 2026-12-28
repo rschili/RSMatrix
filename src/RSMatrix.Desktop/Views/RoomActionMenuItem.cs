@@ -19,10 +19,11 @@ public sealed class RoomActionMenuItem : MenuItem
             RoomViewModel room => room.Chat,
             _ => null,
         };
-        if (chat == null || this.FindLogicalAncestorOfType<NavigationView>()?.DataContext is not MainWindowViewModel window)
+        if (chat is not { SecurityScreen: null } || this.FindLogicalAncestorOfType<NavigationView>()?.DataContext is not MainWindowViewModel window
+            || !window.Accounts.Any(account => account.Chat == chat))
             return;
+        // Open the dialog before activation so the previous conversation stays unread.
+        base.OnClick(e);
         window.ActivateChat(chat);
-        if (window.Chat == chat && chat.SecurityScreen == null)
-            base.OnClick(e);
     }
 }

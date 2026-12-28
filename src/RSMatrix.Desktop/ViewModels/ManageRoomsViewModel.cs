@@ -51,6 +51,7 @@ public sealed partial class ManageRoomsViewModel : ObservableObject, IDisposable
             EnsureDiscoverLoaded();
     }
 
+    public string AccountId => _chat.CurrentUser.UserId;
     public string ServerPlaceholder { get; }
 
     [ObservableProperty]

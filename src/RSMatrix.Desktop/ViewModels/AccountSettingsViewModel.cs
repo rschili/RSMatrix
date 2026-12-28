@@ -172,11 +172,19 @@ public sealed partial class AccountSettingsViewModel : ObservableObject
 
     public bool HasNoMutedUsers => MutedUsers.Count == 0;
 
+    [ObservableProperty]
+    public partial string? MutedUsersError { get; private set; }
+
+    private void Unmute(PersonRowViewModel row)
+    {
+        MutedUsersError = null;
+        _ = Chat.SetMutedAsync(row.User, mute: false, error => MutedUsersError = error);
+    }
+
     internal void RefreshMutedUsers()
         => MutedUsers = Chat.Client.NotificationSettings.MutedUsers.Select(ResolveUser)
             .OrderBy(u => u.DisplayName, StringComparer.CurrentCultureIgnoreCase)
-            .Select(u => new PersonRowViewModel(u, u.DisplayName == u.UserId ? null : u.UserId, "Unmute",
-                row => _ = Chat.SetMutedAsync(row.User, mute: false)))
+            .Select(u => new PersonRowViewModel(u, u.DisplayName == u.UserId ? null : u.UserId, "Unmute", Unmute))
             .ToList();
 
     public DevicesViewModel Devices { get; }
@@ -202,12 +210,20 @@ public sealed partial class AccountSettingsViewModel : ObservableObject
 
     public bool HasNoIgnoredUsers => IgnoredUsers.Count == 0;
 
+    [ObservableProperty]
+    public partial string? IgnoredUsersError { get; private set; }
+
+    private void StopIgnoring(PersonRowViewModel row)
+    {
+        IgnoredUsersError = null;
+        _ = Chat.SetIgnoredAsync(row.User, ignore: false, error => IgnoredUsersError = error);
+    }
+
     /// <summary>Reads the list again, after a change here or in another app.</summary>
     internal void RefreshIgnoredUsers()
         => IgnoredUsers = Chat.Client.IgnoredUsers.Select(ResolveUser)
             .OrderBy(u => u.DisplayName, StringComparer.CurrentCultureIgnoreCase)
-            .Select(u => new PersonRowViewModel(u, u.DisplayName == u.UserId ? null : u.UserId, "Stop ignoring",
-                row => _ = Chat.SetIgnoredAsync(row.User, ignore: false)))
+            .Select(u => new PersonRowViewModel(u, u.DisplayName == u.UserId ? null : u.UserId, "Stop ignoring", StopIgnoring))
             .ToList();
 
     private ChatUser ResolveUser(MatrixId id) => Chat.Client.GetKnownUser(id) is { } user

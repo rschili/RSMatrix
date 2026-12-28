@@ -26,13 +26,14 @@ public partial class AccountHeader : UserControl
 
     private void OnActivateChat(object? sender, RoutedEventArgs e) => ActivateChat();
 
-    private void OnJoinRoom(object? sender, RoutedEventArgs e) => ActivateChat()?.OpenJoinRoomsCommand.Execute(null);
+    private void OnJoinRoom(object? sender, RoutedEventArgs e) => ActivateChat(joinRoom: true);
 
-    private ChatViewModel? ActivateChat()
+    private void ActivateChat(bool joinRoom = false)
     {
         if (DataContext is not AccountEntry { Chat: { } chat } || TopLevel.GetTopLevel(this)?.DataContext is not MainWindowViewModel window)
-            return null;
+            return;
+        if (joinRoom)
+            chat.OpenJoinRoomsCommand.Execute(null);
         window.ActivateChat(chat);
-        return window.Chat == chat ? chat : null;
     }
 }

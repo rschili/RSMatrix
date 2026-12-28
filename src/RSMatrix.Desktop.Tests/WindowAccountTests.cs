@@ -436,6 +436,41 @@ public sealed class WindowAccountTests : IDisposable
     }
 
     [Test]
+    public async Task DisconnectingTheLastFailedAccountStopsAutomaticResumeUntilConnect()
+    {
+        _data.SaveSettings(new AppSettings { Accounts = [new(Alice) { Homeserver = Server, LastRoomId = LastRoom }] });
+        var window = new MainWindowViewModel(_data, NullLoggerFactory.Instance)
+        {
+            ConnectLegacy = (_, _) => throw new HttpRequestException("Offline"),
+        };
+        window.Start(_startup);
+        var entry = window.Accounts.Single();
+        await Assert.That(window.Login?.ErrorText).IsEqualTo("Offline");
+        await Assert.That(entry.HasAccountMenu).IsTrue();
+        window.OpenManageAccountsCommand.Execute(null);
+        await window.ManageAccounts!.DisconnectCommand.ExecuteAsync(entry);
+        await Assert.That(window.Login).IsNull();
+        await Assert.That(window.AllAccountsDisconnected).IsTrue();
+        await Assert.That(entry.ConnectionAction).IsEqualTo("Connect");
+        await Assert.That(entry.Error).IsNull();
+        await window.CloseAsync();
+
+        using var alice = new DesktopTestContext { UserId = Alice };
+        var restarted = new MainWindowViewModel(_data, NullLoggerFactory.Instance)
+        {
+            ConnectLegacy = (_, _) => Task.FromResult(alice.Client),
+        };
+        restarted.Start(_startup);
+        var saved = restarted.Accounts.Single();
+        await Assert.That(saved.ConnectionAction).IsEqualTo("Connect");
+        await Assert.That(saved.Settings.LastRoomId).IsEqualTo(LastRoom);
+        await Assert.That(saved.Settings.Homeserver).IsEqualTo(Server);
+        restarted.ManageAccounts!.RecoverCommand.Execute(saved);
+        await Assert.That(restarted.Chat?.Client).IsSameReferenceAs(alice.Client);
+        await restarted.CloseAsync();
+    }
+
+    [Test]
     public async Task RetryResumesOnlyTheFailedAccountWithoutChangingTheActiveChat()
     {
         _data.SaveSettings(new AppSettings { Accounts = [new(Alice), new(Bob)], LastUserId = Alice });
@@ -455,6 +490,7 @@ public sealed class WindowAccountTests : IDisposable
         window.ManageAccounts!.RecoverCommand.Execute(entry);
         await Assert.That(entry.State).IsEqualTo(ConnectionState.Connecting);
         await Assert.That(entry.ConnectionAction).IsEqualTo("Cancel");
+        await Assert.That(entry.HasAccountMenu).IsFalse();
         retry.SetResult(bob.Client);
         await Wait.UntilAsync(() => entry.CanSwitch);
         await Assert.That(entry.ConnectionAction).IsNull();
@@ -501,16 +537,81 @@ public sealed class WindowAccountTests : IDisposable
         await window.CloseAsync();
     }
 
-    private async Task<MainWindowViewModel> StartPairAsync(DesktopTestContext alice, DesktopTestContext bob)
+    private async Task<MainWindowViewModel> StartPairAsync(DesktopTestContext alice, DesktopTestContext bob, Func<DateTimeOffset>? getNow = null)
     {
         _data.SaveSettings(new AppSettings { Accounts = [new(Alice), new(Bob)], LastUserId = Alice, PlaySound = false });
         var window = new MainWindowViewModel(_data, NullLoggerFactory.Instance)
         {
+            GetNow = getNow,
             ConnectLegacy = (login, _) => Task.FromResult(login.UserId == Alice ? alice.Client : bob.Client),
         };
         window.Start(_startup);
         await Wait.UntilAsync(() => window.Accounts.All(a => a.Chat?.IsOnline == true));
         return window;
+    }
+
+    [Test]
+    public async Task ActivityKeepsBothAccountsOnlineAndRespectsManualPresence()
+    {
+        using var alice = new DesktopTestContext { UserId = Alice };
+        using var bob = new DesktopTestContext { UserId = Bob };
+        var now = DateTimeOffset.UtcNow;
+        var window = await StartPairAsync(alice, bob, () => now);
+        var selected = window.Chat!.Presence;
+        var hidden = window.Accounts[1].Chat!.Presence;
+        now = now.AddMinutes(4);
+        window.ReportActivity();
+        now = now.AddMinutes(2);
+        hidden.CheckIdle();
+        await Assert.That(hidden.IsOnline).IsTrue();
+
+        window.IsWindowActive = false;
+        now = now.AddMinutes(5);
+        selected.CheckIdle();
+        hidden.CheckIdle();
+        await Assert.That(selected.IsIdle && hidden.IsIdle).IsTrue();
+        window.IsWindowActive = true;
+        await Assert.That(selected.IsOnline && hidden.IsOnline).IsTrue();
+
+        selected.IsAwayMode = true;
+        hidden.IsInvisibleMode = true;
+        window.ReportActivity();
+        await Assert.That(selected.IsAway).IsTrue();
+        await Assert.That(hidden.IsOffline).IsTrue();
+        await window.CloseAsync();
+    }
+
+    [Test]
+    public async Task ChangingAColorRefreshesMemberAndDirectChatMenusOnTheOtherAccount()
+    {
+        using var alice = new DesktopTestContext { UserId = Alice };
+        using var bob = new DesktopTestContext { UserId = Bob };
+        var window = await StartPairAsync(alice, bob);
+        var hidden = window.Accounts[1].Chat!;
+        var carol = new ChatUser("@carol:example.org", "Carol");
+        hidden.Join(new TestRoom(LastRoom, "Carol", IsDirect: true) { Members = [carol] });
+        var direct = hidden.Rooms.Single();
+        hidden.SelectedConversation = direct;
+        window.Chat!.IsMemberListOpen = true;
+        await Wait.UntilAsync(() => hidden.Members.Any(m => m.User.UserId == carol.UserId));
+        var member = hidden.Members.Single(m => m.User.UserId == carol.UserId);
+        var memberColors = new List<bool>();
+        var directColors = new List<bool>();
+        member.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(member.HasCustomColor))
+                memberColors.Add(member.HasCustomColor);
+        };
+        direct.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(direct.HasCustomDirectPartnerColor))
+                directColors.Add(direct.HasCustomDirectPartnerColor);
+        };
+        window.Chat.SetUserColor(carol.UserId, "#036861");
+        window.Chat.SetUserColor(carol.UserId, null);
+        await Assert.That(memberColors.SequenceEqual([true, false])).IsTrue();
+        await Assert.That(directColors.SequenceEqual([true, false])).IsTrue();
+        await window.CloseAsync();
     }
 
     [Test]
@@ -711,6 +812,59 @@ public sealed class WindowAccountTests : IDisposable
         window.OpenEntry(Entry(second, "Shared"));
         await Assert.That(window.WindowTitle).IsEqualTo("Shared");
         await Assert.That(window.Chat!.SelectedConversation?.Draft).IsEqualTo("From Bob");
+        await window.CloseAsync();
+    }
+
+    [Test]
+    public async Task SwitchingWithRoomDialogsWaitsForTheLastDialogBeforeReadingTheThread()
+    {
+        using var alice = new DesktopTestContext { UserId = Alice };
+        using var bob = new DesktopTestContext { UserId = Bob };
+        var window = await StartPairAsync(alice, bob);
+        var chat = window.Accounts[1].Chat!;
+        chat.Join(new TestRoom(LastRoom, "Project") { ThreadUnreadCounts = new Dictionary<string, Models.UnreadCount> { ["$root"] = new(1, 0) } });
+        var room = chat.Rooms.Single();
+        var thread = room.GetOrCreateThread("$root");
+        chat.SelectedConversation = thread;
+        chat.OpenManageRoomsCommand.Execute(null);
+        window.ActivateChat(chat);
+        chat.AskToLeave(room);
+        await chat.AnswerCommand.ExecuteAsync(chat.Question!.Choices[0]);
+        window.IsWindowActive = false;
+        window.IsWindowActive = true;
+        await Assert.That(thread.HasUnread).IsTrue();
+        await Assert.That(bob.Context.Requests.Any(r => r.Path.Contains("/receipt/"))).IsFalse();
+
+        bob.RespondOnce("/m.thread", new { chunk = new[] { DesktopTestContext.TextEvent("$reply", "Hi", "$root") } });
+        chat.ManageRooms!.CloseCommand.Execute(null);
+        await Wait.UntilAsync(() => room.Model.ReadState.GetThreadReceipt("$root") == "$reply");
+        await Assert.That(thread.HasUnread).IsFalse();
+        await window.CloseAsync();
+    }
+
+    [Test]
+    public async Task ClosingAWindowDialogKeepsTheConversationHiddenBehindAnIncomingQuestion()
+    {
+        using var alice = new DesktopTestContext { UserId = Alice };
+        using var bob = new DesktopTestContext { UserId = Bob };
+        var window = await StartPairAsync(alice, bob);
+        var chat = window.Chat!;
+        var project = new TestRoom(LastRoom, "Project");
+        chat.Join(project);
+        var room = chat.Rooms.Single();
+        chat.SelectedConversation = room;
+        window.OpenAboutCommand.Execute(null);
+        await Assert.That(room.IsSeen).IsFalse();
+        chat.AskToLeave(room);
+        window.About!.CloseCommand.Execute(null);
+        chat.Client.CacheMessage(project, "$alert", "Hello");
+        room.Model.ReadState.Add("$alert", isOwn: false, isMessage: true, isThreadReply: false);
+        chat.Receive(project, chat.Message(project, "$alert", window.Accounts[1].Chat!.CurrentUser, "Hello", mentionsMe: true));
+        await Assert.That(chat.HasMessagesWhileAway).IsTrue();
+        await Assert.That(room.Model.ReadState.ReceiptEventId).IsNull();
+        await chat.AnswerCommand.ExecuteAsync(chat.Question!.Choices[0]);
+        await Wait.UntilAsync(() => room.Model.ReadState.ReceiptEventId == "$alert");
+        await Assert.That(chat.HasMessagesWhileAway).IsFalse();
         await window.CloseAsync();
     }
 
