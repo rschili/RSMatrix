@@ -93,10 +93,11 @@ public class RoomTests
         var leftOnly = await alice.CreateRoomAsync("Left only", cancellationToken: server.CancellationToken);
         var forgotten = await alice.CreateRoomAsync("Forgotten", cancellationToken: server.CancellationToken);
 
-        await LocalHomeserver.RequestAsync(aliceRaw, $"/_matrix/client/v3/rooms/{Uri.EscapeDataString(leftOnly.RoomId.Full)}/leave",
-            HttpMethod.Post, new { });
         await forgotten.LeaveAsync(server.CancellationToken);
         await Assert.That(forgotten.IsJoined).IsFalse();
+
+        await LocalHomeserver.RequestAsync(aliceRaw, $"/_matrix/client/v3/rooms/{Uri.EscapeDataString(leftOnly.RoomId.Full)}/leave",
+            HttpMethod.Post, new { });
 
         var filter = Uri.EscapeDataString("""{"room":{"include_leave":true}}""");
         var sync = await LocalHomeserver.RequestAsync(aliceRaw, $"/_matrix/client/v3/sync?filter={filter}", HttpMethod.Get);
