@@ -3,9 +3,9 @@
 My personal Matrix chat app built on the RSMatrix SDK and [Avalonia](https://avaloniaui.net). It's how I use Matrix every day.
 Text only, no audio/video, other than that is it pretty complete, though the admin and management features have little real world testing yet.
 
-![Chat with replies, reactions, a thread and code](images/desktop-chat.png)
+![Two accounts in the sidebar and a chat with a picture, a formatted list, reactions and a thread](images/desktop-chat.png)
 
-![Images, file attachments and replies](images/desktop-media.png)
+![A second account with formatted messages and a Markdown draft](images/desktop-accounts.png)
 
 ![Appearance settings with themes and message layouts](images/desktop-settings.png)
 

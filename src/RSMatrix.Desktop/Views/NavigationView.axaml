@@ -17,6 +17,10 @@
                      Button.navigation:pressed /template/ ContentPresenter#PART_ContentPresenter">
       <Setter Property="Background" Value="{DynamicResource SidebarItemHoverBrush}" />
     </Style>
+    <!-- Rows are disabled behind a dialog. -->
+    <Style Selector="Button.navigation:disabled /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="Transparent" />
+    </Style>
   </UserControl.Styles>
   <DockPanel Background="{DynamicResource SidebarBackgroundBrush}">
     <Border DockPanel.Dock="Bottom" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,1,0,0" Padding="8,5">

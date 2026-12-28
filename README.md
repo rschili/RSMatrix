@@ -4,7 +4,7 @@
 
 A .NET library for the [Matrix](https://matrix.org) chat protocol, and a desktop chat app built on it.
 
-![The desktop app: chat with replies, reactions, a thread and code](docs/images/desktop-chat.png)
+![The desktop app: two accounts in the sidebar and a chat with a picture, a formatted list, reactions and a thread](docs/images/desktop-chat.png)
 
 ## Scope
 

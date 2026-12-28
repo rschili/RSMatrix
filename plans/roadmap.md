@@ -8,7 +8,7 @@ These are ideas I’d pick up as the need arises. See the [feature table](../REA
 
 1. Finish [multiple accounts in Desktop](desktop-multiple-accounts.md) by checking browser registration through local MAS.
 2. Review room discovery while testing Desktop against real homeservers.
-3. Refresh the screenshots with a few representative setups. For the main screenshot, show an expanded space alongside the conversation. Use the Lighthouse preview as a guide: Development branches into Planning and Quality, with Social alongside Development.
+3. Take the new screenshots: recreate the local servers with `make matrix-down matrix-up`, then run `make screenshots`.
 
 ## Open work
 
