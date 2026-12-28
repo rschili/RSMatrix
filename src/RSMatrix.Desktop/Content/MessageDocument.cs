@@ -16,6 +16,9 @@ public sealed record MessageDocument(IReadOnlyList<MessageBlock> Blocks)
     /// <summary>Selected names in the original body, for reopening our own messages in the composer.</summary>
     internal IReadOnlyList<TextMention> SourceMentions { get; init; } = [];
 
+    /// <summary>Includes users whose names we couldn't locate unambiguously in the source.</summary>
+    internal IReadOnlyList<MatrixId> MentionedUserIds { get; init; } = [];
+
     // Without usable media, the sender's fallback text takes the place of the image or video.
     internal static MessageKind DisplayKind(Message message)
         => message.Attachment == null && message.Kind is MessageKind.Image or MessageKind.Video ? MessageKind.Text : message.Kind;
@@ -75,15 +78,16 @@ public sealed record MessageDocument(IReadOnlyList<MessageBlock> Blocks)
 
     private static MessageDocument ParseText(Message message)
     {
-        if (message.Html is not { } html)
-            return PlainTextParser.Parse(message.Body);
-
-        var nodes = MatrixHtmlParser.ParseFragment(html);
-        var document = MatrixHtmlParser.Parse(nodes);
+        var nodes = message.Html is { } html ? MatrixHtmlParser.ParseFragment(html) : null;
+        var document = nodes == null ? PlainTextParser.Parse(message.Body) : MatrixHtmlParser.Parse(nodes);
         if (!message.IsOwn || message.Mentions.Count == 0)
             return document;
-        var userIds = message.Mentions.Select(m => m.User.UserId.Full);
-        return document with { SourceMentions = MentionText.Restore(message.Body, nodes, userIds) };
+        var userIds = message.Mentions.Select(m => m.User.UserId).ToList();
+        return document with
+        {
+            MentionedUserIds = userIds,
+            SourceMentions = nodes == null ? [] : MentionText.Restore(message.Body, nodes, userIds.Select(id => id.Full)),
+        };
     }
 
     internal string ToPreview() => PlainTextParser.PreviewSegments(Blocks.SelectMany(PreviewSegments));

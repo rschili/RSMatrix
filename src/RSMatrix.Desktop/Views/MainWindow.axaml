@@ -31,20 +31,20 @@
         </ContentControl.ContentTemplate>
       </ContentControl>
     </Grid>
-    <ContentControl Content="{Binding Chat.SecurityScreen, FallbackValue={x:Null}}" />
-    <StackPanel IsVisible="{Binding ConnectingLogin, Converter={x:Static ObjectConverters.IsNotNull}}" Spacing="14" Width="280"
-                HorizontalAlignment="Center" VerticalAlignment="Center">
+    <ContentControl IsEnabled="{Binding IsWorkspaceEnabled}" Content="{Binding Chat.SecurityScreen, FallbackValue={x:Null}}" />
+    <StackPanel IsEnabled="{Binding IsWorkspaceEnabled}" IsVisible="{Binding ConnectingLogin, Converter={x:Static ObjectConverters.IsNotNull}}"
+                Spacing="14" Width="280" HorizontalAlignment="Center" VerticalAlignment="Center">
       <TextBlock Classes="secondary" HorizontalAlignment="Center" TextTrimming="CharacterEllipsis"
                  Text="{Binding ConnectingLogin.UserId, StringFormat='Connecting as {0}…', FallbackValue={x:Null}}" />
       <ProgressBar Classes="thin" />
       <Button Classes="link" HorizontalAlignment="Center" Content="Manage accounts…" IsVisible="{Binding HasAccounts}" Command="{Binding OpenManageAccountsCommand}" />
       <Button Classes="link" HorizontalAlignment="Center" Content="Cancel" Command="{Binding ConnectingLogin.CancelCommand, FallbackValue={x:Null}}" />
     </StackPanel>
-    <StackPanel Classes="screen" IsVisible="{Binding AllAccountsDisconnected}">
+    <StackPanel Classes="screen" IsEnabled="{Binding IsWorkspaceEnabled}" IsVisible="{Binding AllAccountsDisconnected}">
       <TextBlock Classes="title" Text="All accounts are disconnected" HorizontalAlignment="Center" />
       <Button Classes="wide accent" HorizontalAlignment="Center" Content="Manage accounts…" Command="{Binding OpenManageAccountsCommand}" />
     </StackPanel>
-    <ContentControl Content="{Binding Login}" />
+    <ContentControl IsEnabled="{Binding IsWorkspaceEnabled}" Content="{Binding Login}" />
     <ContentControl Content="{Binding AccountLogin}">
       <ContentControl.DataTemplates>
         <DataTemplate DataType="vm:LoginViewModel">

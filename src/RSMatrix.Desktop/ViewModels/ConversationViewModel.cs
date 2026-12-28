@@ -465,12 +465,17 @@ public abstract partial class ConversationViewModel : ObservableObject
 
     /// <summary>Shows the new text right away and puts the old one back when the server refuses it.</summary>
     private Task SaveEditAsync(MessageViewModel message, FormattedMessage edit)
-        => !message.CanEdit || edit.Body == message.Body && edit.Document.SourceMentions.SequenceEqual(message.Content.SourceMentions)
-            ? Task.CompletedTask
-            : ApplyOptimisticAsync(message,
-                message.Displayed with { Body = edit.Body, Content = edit.Document, IsEdited = true },
-                () => Room.Model.EditMessageAsync(message.EventId, edit.Body, edit.Html, edit.UserIds, Chat.Lifetime),
-                "Couldn't edit the message");
+    {
+        if (!message.CanEdit || edit.Body == message.Body && edit.Document.SourceMentions.SequenceEqual(message.Content.SourceMentions))
+            return Task.CompletedTask;
+
+        var previous = message.Displayed;
+        return ApplyOptimisticAsync(message,
+            previous with { Body = edit.Body, Content = edit.Document, IsEdited = true },
+            () => Room.Model.EditMessageAsync(message.EventId, previous.Kind, edit.Body, edit.Html, edit.UserIds,
+                previous.Content.MentionedUserIds, Chat.Lifetime),
+            "Couldn't edit the message");
+    }
 
     /// <summary>Own messages, and those of others when the user may delete them.</summary>
     internal bool CanDelete(MessageViewModel message)

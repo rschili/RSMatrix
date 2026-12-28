@@ -137,6 +137,27 @@ public class MentionTests
     }
 
     [Test]
+    public async Task Editing_Before_Sync_Only_Notifies_New_Mentions()
+    {
+        using var session = new DesktopTestContext();
+        await using var chat = Chat(session);
+        var room = chat.Rooms.Single();
+        room.InsertMention(Sikk, 0, 0);
+        room.Draft += "look";
+        await room.SendCommand.ExecuteAsync(null);
+
+        room.EditLastMessage();
+        room.Draft += " here ";
+        room.InsertMention(Sidus, room.Draft.Length, 0);
+        await room.SendCommand.ExecuteAsync(null);
+
+        var body = session.Context.Requests.Last(r => r.Path.Contains("/send/")).Body;
+        var edit = System.Text.Json.JsonSerializer.Deserialize<Models.RoomMessageContent>(body)!;
+        await Assert.That(edit.NewContent!.Mentions!.UserIds).IsEquivalentTo([Sikk.UserId, Sidus.UserId]);
+        await Assert.That(edit.Mentions!.UserIds).IsEquivalentTo([Sidus.UserId]);
+    }
+
+    [Test]
     [Arguments("m.text")]
     [Arguments("m.emote")]
     public async Task Editing_A_Synced_Message_Keeps_Selected_Names_And_The_Markdown_Source(string msgType)
@@ -168,6 +189,28 @@ public class MentionTests
         await Assert.That(edit.FormattedBody).Contains("<strong>Hi</strong>");
         await Assert.That(edit.FormattedBody).Contains(MentionText.ToLink(Sikk.UserId));
         await Assert.That(edit.FormattedBody).Contains("<code>test</code>");
+    }
+
+    [Test]
+    public async Task Reselecting_A_Mention_Without_A_Source_Link_Does_Not_Notify_Again()
+    {
+        using var session = new DesktopTestContext();
+        await using var chat = new ChatViewModel(session.Client, _ => { });
+        await session.SyncOwnMessageAsync(Room.RoomId, new()
+        {
+            MsgType = "m.text", Body = "sikk look", Mentions = new() { UserIds = [Sikk.UserId] },
+        });
+        await chat.ApplyPendingUpdatesAsync();
+        var room = chat.Rooms.Single();
+        room.EditLastMessage();
+        await Assert.That(room.DraftMentions).IsEmpty();
+        room.InsertMention(Sikk, 0, 4);
+        await room.SendCommand.ExecuteAsync(null);
+
+        var body = session.Context.Requests.Single(r => r.Path.Contains("/send/")).Body;
+        var edit = System.Text.Json.JsonSerializer.Deserialize<Models.RoomMessageContent>(body)!;
+        await Assert.That(edit.NewContent!.Mentions!.UserIds).IsEquivalentTo([Sikk.UserId]);
+        await Assert.That(edit.Mentions!.UserIds).IsNull();
     }
 
     [Test]

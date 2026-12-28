@@ -12,7 +12,7 @@ namespace RSMatrix.Desktop.Content;
 
 internal sealed record FormattedMessage(string Body, string? Html, MessageDocument Document)
 {
-    public IReadOnlyList<MatrixId> UserIds => Document.SourceMentions.Select(m => m.UserId).Distinct().Select(UserId.Parse).ToList();
+    public IReadOnlyList<MatrixId> UserIds => Document.MentionedUserIds;
 }
 
 internal static class MessageFormatter
@@ -45,7 +45,11 @@ internal static class MessageFormatter
         // A name in a link destination or fence info string isn't visible message text.
         if (tokens.Any(token => html.Contains(token, StringComparison.Ordinal)))
             return Plain();
-        var document = MatrixHtmlParser.Parse(body.ChildNodes) with { SourceMentions = active };
+        var document = MatrixHtmlParser.Parse(body.ChildNodes) with
+        {
+            SourceMentions = active,
+            MentionedUserIds = active.Select(m => m.UserId).Distinct().Select(UserId.Parse).ToList(),
+        };
         return new(text, html, document);
     }
 
