@@ -44,15 +44,15 @@ internal sealed class EventListConverter<T>(MatrixClient client) : JsonConverter
     {
         null => false,
         RoomEvent e => IsUsableRoomEvent(e),
-        BasicEvent e => !string.IsNullOrEmpty(e.Type) && e.Content is { ValueKind: JsonValueKind.Object },
-        StrippedStateEvent e => !string.IsNullOrEmpty(e.Type) && e.StateKey != null && !string.IsNullOrEmpty(e.Sender)
+        BasicEvent e => e.Type != null && e.Content is { ValueKind: JsonValueKind.Object },
+        StrippedStateEvent e => e.Type != null && e.StateKey != null && !string.IsNullOrEmpty(e.Sender)
             && e.Content.ValueKind == JsonValueKind.Object,
         SearchResultItem e => e.Result != null && IsUsableRoomEvent(e.Result),
-        StrippedChildStateEvent e => !string.IsNullOrEmpty(e.Type) && e.StateKey != null && e.Content.ValueKind == JsonValueKind.Object,
+        StrippedChildStateEvent e => e.Type != null && e.StateKey != null && e.Content.ValueKind == JsonValueKind.Object,
         _ => true
     };
 
-    private static bool IsUsableRoomEvent(RoomEvent e) => !string.IsNullOrEmpty(e.EventId) && !string.IsNullOrEmpty(e.Type)
+    private static bool IsUsableRoomEvent(RoomEvent e) => !string.IsNullOrEmpty(e.EventId) && e.Type != null
         && !string.IsNullOrEmpty(e.Sender) && e.Content is { ValueKind: JsonValueKind.Object };
 
     private void ReportInvalidEvent(JsonElement item, JsonException? error)
@@ -67,7 +67,7 @@ internal sealed class EventListConverter<T>(MatrixClient client) : JsonConverter
         var type = Field(value, "type");
         var content = Field(value, "content");
         var reason = value.ValueKind != JsonValueKind.Object ? (search ? "Search result needs a result object." : "Expected an event object.")
-            : !HasText(type) ? "Event needs a non-empty type string."
+            : type.ValueKind != JsonValueKind.String ? "Event needs a type string."
             : roomEvent && !HasText(id) ? "Room event needs a non-empty event_id string."
             : (roomEvent || typeof(T) == typeof(StrippedStateEvent)) && !HasText(sender) ? "Event needs a non-empty sender string."
             : roomEvent && (timestamp.ValueKind != JsonValueKind.Number || !timestamp.TryGetInt64(out _)) ? "Room event needs an integer origin_server_ts."

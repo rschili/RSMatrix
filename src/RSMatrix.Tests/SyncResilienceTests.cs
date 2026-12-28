@@ -75,6 +75,25 @@ public class SyncResilienceTests
     }
 
     [Test]
+    public async Task EmptyEventType_IsRetainedAsCustomState_OnlyInvalidTypesAreReported()
+    {
+        using var context = new MatrixTestContext();
+        await context.Process("""
+            {"next_batch":"next","rooms":{"join":{"!room:example.org":{"state":{"events":[
+              {"type":"","state_key":"","sender":"@alice:example.org","event_id":"$empty","origin_server_ts":1,"content":{}},
+              {"type":null,"state_key":"","sender":"@alice:example.org","event_id":"$null","origin_server_ts":2,"content":{}},
+              {"state_key":"","sender":"@alice:example.org","event_id":"$missing","origin_server_ts":3,"content":{}},
+              {"type":42,"state_key":"","sender":"@alice:example.org","event_id":"$number","origin_server_ts":4,"content":{}}
+            ]}}}}}
+            """);
+
+        await Assert.That(context.Room().StateEvents[("", "")].EventId).IsEqualTo("$empty");
+        var issues = context.ReadUpdates().Select(update => update.Value).OfType<Models.ClientIssue>().ToList();
+        await Assert.That(string.Join(",", issues.Select(issue => issue.EventId))).IsEqualTo("$null,$missing,$number");
+        await Assert.That(issues.All(issue => issue.Kind == Models.ClientIssueKind.MalformedEvent && issue.Message.Contains("type"))).IsTrue();
+    }
+
+    [Test]
     public async Task BadEnvelopes_KeepOriginalJsonAndNameTheInvalidField()
     {
         using var context = new MatrixTestContext();

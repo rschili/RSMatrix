@@ -652,9 +652,9 @@ internal sealed class SyncResponseHandler(MatrixClient client)
                 client.ReportMalformedEvent(reason, IssueDetails.FromEvent(e), room, e?.EventId);
                 continue;
             }
-            if (string.IsNullOrEmpty(e.Type) || string.IsNullOrEmpty(e.EventId) || e.Content is not { ValueKind: JsonValueKind.Object })
+            if (e.Type == null || string.IsNullOrEmpty(e.EventId) || e.Content is not { ValueKind: JsonValueKind.Object })
             {
-                var reason = string.IsNullOrEmpty(e.Type) ? "State event needs a non-empty type."
+                var reason = e.Type == null ? "State event needs a type string."
                     : string.IsNullOrEmpty(e.EventId) ? "State event needs a non-empty event_id."
                     : "State event needs a content object.";
                 client.ReportMalformedEvent(reason, IssueDetails.FromEvent(e), room, e.EventId);
