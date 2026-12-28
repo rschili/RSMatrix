@@ -68,9 +68,6 @@
     <DataTemplate DataType="vm:CreateRoomViewModel">
       <views:CreateRoomDialog />
     </DataTemplate>
-    <DataTemplate DataType="vm:MalformedEventViewModel">
-      <views:MalformedEventDialog />
-    </DataTemplate>
     <DataTemplate DataType="vm:QuestionViewModel">
       <views:QuestionDialog />
     </DataTemplate>

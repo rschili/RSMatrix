@@ -22,7 +22,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private readonly ObservableCollection<AccountEntry> _accounts = [];
     private readonly Action _playNotificationSound = NotificationSound.OncePerSecond(NotificationSound.Play, () => DateTimeOffset.UtcNow);
     private int _nextLogNumber;
-    private bool _verbose;
     private bool _closing;
     private LoginViewModel? _initialLogin;
     private Task _cancelledLogins = Task.CompletedTask;
@@ -35,12 +34,13 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     internal Func<MatrixLogin, CancellationToken, Task<MatrixClient>>? ConnectLegacy { get; init; }
     internal Func<DateTimeOffset>? GetNow { get; init; }
+    internal Func<Task<bool>>? OpenLogFolderAsync { get; init; }
     private IEnumerable<ChatViewModel> Chats => _accounts.Select(account => account.Chat).OfType<ChatViewModel>();
 
-    public MainWindowViewModel(LocalData localData, ILoggerFactory loggerFactory, Action<Uri>? openBrowser = null)
+    public MainWindowViewModel(LocalData localData, ILoggerFactory loggerFactory, Action<Uri>? openBrowser = null, AppSettings? settings = null)
     {
         _localData = localData;
-        _settings = localData.LoadSettings();
+        _settings = settings ?? localData.LoadSettings();
         _accounts.CollectionChanged += (_, _) => RefreshNavigation();
         _loggerFactory = loggerFactory;
         _openBrowser = openBrowser;
@@ -131,7 +131,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     public void Start(StartupOptions options)
     {
-        _verbose = options.Verbose;
         try
         {
             foreach (var saved in _localData.LoadOrMigrateAccounts(_settings))
@@ -417,8 +416,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             UserColors = _settings.UserColors,
             ShowSpacesAtTopLevel = account.Settings.ShowSpacesAtTopLevel,
             RoomIdToOpenAtStart = account.Settings.LastRoomId,
-            CreateMalformedEventWarning = close => new MalformedEventViewModel(account.UserId, _localData, close,
-                () => account.Chat?.Client == client ? DisconnectAccountAsync(account) : Task.CompletedTask),
+            CreateMalformedEventWarning = owner => CreateMalformedEventWarning(account, owner),
         };
         chat.ApplyMessageFilters(_settings.Filters);
         chat.Presence.Start(_settings.Presence with { Mode = account.Settings.PresenceMode });
@@ -561,6 +559,45 @@ public sealed partial class MainWindowViewModel : ObservableObject
         Chat?.RequestComposerFocus();
     }
 
+    private QuestionViewModel CreateMalformedEventWarning(AccountEntry account, ChatViewModel chat)
+    {
+        var logging = _localData.IsDebugLoggingEnabled;
+        var help = logging
+            ? "Debug logging is on. The logs may help diagnose the problem."
+            : "You can enable debug logging for all accounts now and for the next two starts. Try to reproduce the problem, then open the log folder in App settings → Log.";
+        return new QuestionViewModel("RSMatrix skipped an unreadable event",
+            $"Some messages or room information may be missing. Sync continues unless you disconnect this account.\n\n{help}",
+            [
+                QuestionChoice.Cancel("Ignore"),
+                new("Disconnect", () => account.Chat == chat ? DisconnectAccountAsync(account) : Task.CompletedTask),
+                logging ? new("Open log folder", OpenLogsAsync, IsAccent: true, RequiresClick: true)
+                    : new("Enable debug logging", EnableDebugLoggingAsync, IsAccent: true, RequiresClick: true),
+            ], warning: "Logs may contain private information. Review them before sharing them with a maintainer. RSMatrix never uploads logs automatically.")
+        {
+            AccountId = account.UserId,
+        };
+
+        async Task OpenLogsAsync()
+        {
+            if (OpenLogFolderAsync == null || !await OpenLogFolderAsync())
+                chat.ReportIssue("Couldn't open the log folder.");
+        }
+
+        Task EnableDebugLoggingAsync()
+        {
+            try
+            {
+                _settings.DebugLogging = true;
+                SaveSettings();
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                chat.ReportIssue($"Couldn't enable debug logging: {ex.Message}");
+            }
+            return Task.CompletedTask;
+        }
+    }
+
     [RelayCommand]
     private void OpenSettings()
     {
@@ -570,8 +607,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
         {
             LogDirectory = Path.GetFullPath(_localData.LogDirectory),
             DebugLogging = settings.DebugLogging,
-            DebugLoggingStartsRemaining = _localData.DebugLoggingStartsRemaining,
-            Verbose = _verbose,
+            DebugLoggingStartsRemaining = settings.DebugLoggingStartsRemaining,
+            Verbose = _localData.Verbose,
         };
     }
 

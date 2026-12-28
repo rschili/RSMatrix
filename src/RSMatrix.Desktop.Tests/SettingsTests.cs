@@ -53,7 +53,7 @@ public class SettingsTests
             settings.DebugLogging = true;
             localData.SaveSettings(settings);
             await Assert.That(localData.IsDebugLoggingEnabled).IsTrue();
-            await Assert.That(localData.DebugLoggingStartsRemaining).IsEqualTo(2);
+            await Assert.That(settings.DebugLoggingStartsRemaining).IsEqualTo(2);
 
             settings = localData.LoadSettings();
             settings.PlaySound = true;
@@ -82,18 +82,24 @@ public class SettingsTests
                 File.WriteAllText(Path.Combine(directory.FullName, "settings.json"), """{ "DebugLogging": true }""");
             var data = new LocalData(directory.FullName);
             var settings = data.LoadSettings();
+            data.AdvanceDebugLoggingCountdown(settings);
             if (!legacy)
-                data.EnableDebugLogging();
+            {
+                settings.DebugLogging = true;
+                data.SaveSettings(settings);
+            }
             await Assert.That(settings.DebugLogging).IsTrue();
-            await Assert.That(data.DebugLoggingStartsRemaining).IsEqualTo(2);
+            await Assert.That(settings.DebugLoggingStartsRemaining).IsEqualTo(2);
             await Assert.That(data.IsDebugLoggingEnabled).IsTrue();
 
             foreach (var remaining in new[] { 1, 0 })
             {
                 data = new LocalData(directory.FullName);
-                data.LoadSettings();
                 settings = data.LoadSettings();
-                await Assert.That(data.DebugLoggingStartsRemaining).IsEqualTo(remaining);
+                await Assert.That(settings.DebugLoggingStartsRemaining).IsEqualTo(remaining + 1);
+                data.AdvanceDebugLoggingCountdown(settings);
+                settings = data.LoadSettings();
+                await Assert.That(settings.DebugLoggingStartsRemaining).IsEqualTo(remaining);
                 await Assert.That(data.IsDebugLoggingEnabled).IsTrue();
                 await Assert.That(settings.DebugLogging).IsTrue();
                 if (saveOtherSettings)
@@ -106,6 +112,8 @@ public class SettingsTests
 
             data = new LocalData(directory.FullName);
             settings = data.LoadSettings();
+            data.AdvanceDebugLoggingCountdown(settings);
+            await Assert.That(data.LoadSettings().DebugLogging).IsFalse();
             await Assert.That(settings.PlaySound).IsEqualTo(!saveOtherSettings);
             await Assert.That(settings.DebugLogging).IsFalse();
             await Assert.That(data.IsDebugLoggingEnabled).IsFalse();
@@ -128,7 +136,8 @@ public class SettingsTests
             await Assert.That(data.IsDebugLoggingEnabled).IsTrue();
             var changes = new List<bool>();
             data.DebugLoggingChanged += changes.Add;
-            data.EnableDebugLogging();
+            settings.DebugLogging = true;
+            data.SaveSettings(settings);
             settings.DebugLogging = false;
             data.SaveSettings(settings);
             await Assert.That(changes).IsEmpty();
@@ -151,7 +160,9 @@ public class SettingsTests
             const string broken = """{ "DebugLogging": true, "Accounts": [""";
             File.WriteAllText(path, broken);
             var data = new LocalData(directory.FullName);
-            await Assert.That(data.LoadSettings().DebugLogging).IsFalse();
+            var settings = data.LoadSettings();
+            data.AdvanceDebugLoggingCountdown(settings);
+            await Assert.That(settings.DebugLogging).IsFalse();
             await Assert.That(File.ReadAllText(path)).IsEqualTo(broken);
         }
         finally

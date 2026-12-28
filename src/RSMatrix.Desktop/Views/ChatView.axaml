@@ -607,7 +607,6 @@
     <views:ImageViewer x:Name="Viewer" Grid.ColumnSpan="3" />
     <!-- Below the question dialog, which asks for confirmations from these -->
     <Panel x:Name="DialogHosts" Grid.ColumnSpan="3">
-      <ContentControl Content="{Binding MalformedEventWarning}" />
       <ContentControl Content="{Binding ManageRooms}" />
       <ContentControl Content="{Binding RoomSettings}" />
       <ContentControl Content="{Binding RoomPreview}" />

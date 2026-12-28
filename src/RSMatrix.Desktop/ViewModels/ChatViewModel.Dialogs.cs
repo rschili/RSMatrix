@@ -9,14 +9,11 @@ public sealed partial class ChatViewModel
 {
     private bool HasChatDialog => ManageRooms != null || RoomSettings != null || RoomPreview != null || LeaveSpace != null
         || MessageSource != null || DeviceVerificationRequest != null || UserColorDialog != null || UserVerification != null
-        || CreateRoom != null || Question != null || Upload != null || MalformedEventWarning != null;
+        || CreateRoom != null || Question != null || Upload != null;
 
-    internal Func<Action, MalformedEventViewModel>? CreateMalformedEventWarning { get; init; }
+    internal Func<ChatViewModel, QuestionViewModel>? CreateMalformedEventWarning { get; init; }
     private bool _hasMalformedEvents;
     private bool _malformedEventWarningShown;
-
-    [ObservableProperty]
-    public partial MalformedEventViewModel? MalformedEventWarning { get; private set; }
 
     // Questions and uploads have their own queues instead of using OpenDialog.
     partial void OnQuestionChanged(QuestionViewModel? value) => OnChatVisibilityChanged();

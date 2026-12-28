@@ -340,7 +340,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         if (visible && _hasMalformedEvents && !_malformedEventWarningShown && CreateMalformedEventWarning != null)
         {
             _malformedEventWarningShown = true;
-            OpenDialog(() => MalformedEventWarning, value => MalformedEventWarning = value, CreateMalformedEventWarning);
+            Ask(CreateMalformedEventWarning(this));
             return;
         }
         if (CanSeeChat == visible)

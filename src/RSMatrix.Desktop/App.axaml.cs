@@ -1,6 +1,8 @@
 using Avalonia;
+using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
+using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Microsoft.Extensions.Logging;
 using RSMatrix.Desktop.Storage;
@@ -26,6 +28,7 @@ public sealed class App : Application
         {
             var localData = new LocalData(Options.DataDirectory ?? LocalData.DefaultDirectory, Options.Verbose);
             var settings = localData.LoadSettings();
+            localData.AdvanceDebugLoggingCountdown(settings);
             var files = new DesktopLog(localData.LogDirectory, localData.IsDebugLoggingEnabled);
             localData.DebugLoggingChanged += files.SetDebugLogging;
             var loggerFactory = CreateLoggerFactory(files, Options.Verbose);
@@ -37,7 +40,10 @@ public sealed class App : Application
             {
                 _ = LaunchBrowserAsync(mainWindow, uri, appLogger);
             });
-            var viewModel = new MainWindowViewModel(localData, loggerFactory, openBrowser);
+            var viewModel = new MainWindowViewModel(localData, loggerFactory, openBrowser, settings)
+            {
+                OpenLogFolderAsync = () => TryOpenLogFolderAsync(mainWindow, localData.LogDirectory),
+            };
             HandleUnexpectedErrors(viewModel, appLogger);
             mainWindow.DataContext = viewModel;
             desktop.MainWindow = mainWindow;
@@ -73,6 +79,18 @@ public sealed class App : Application
             logger.LogCritical(e.ExceptionObject as Exception, "Unhandled error, the app closes.");
             Console.Error.WriteLine($"Unhandled error, the app closes: {e.ExceptionObject}");
         };
+    }
+
+    internal static async Task<bool> TryOpenLogFolderAsync(TopLevel window, string path)
+    {
+        try
+        {
+            return await window.Launcher.LaunchDirectoryInfoAsync(Directory.CreateDirectory(path));
+        }
+        catch (Exception)
+        {
+            return false;
+        }
     }
 
     private static async Task LaunchBrowserAsync(MainWindow mainWindow, Uri uri, ILogger logger)
