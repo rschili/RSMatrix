@@ -60,7 +60,7 @@ def write_notices(rid, output):
     include('RSMatrix', root / 'LICENSE')
     include('SDK dependencies', root / 'src/RSMatrix/THIRD-PARTY-NOTICES.txt')
     include('Noto Color Emoji', desktop / 'Assets/Fonts/NotoColorEmoji-OFL.txt')
-    for name in ('AngleSharp', 'Avalonia', 'Avalonia-Notice', 'Inter', 'Kenney', 'MicroCom', 'Tmds.DBus'):
+    for name in ('AngleSharp', 'Avalonia', 'Avalonia-Notice', 'Inter', 'Kenney', 'Markdig', 'MicroCom', 'Tmds.DBus'):
         include(name, licenses / f'{name}.txt')
     if rid == 'linux-x64':
         include('AppImage', licenses / 'AppImage.txt')

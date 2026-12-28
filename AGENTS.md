@@ -31,6 +31,7 @@ Make the smaller implementation decisions yourself and mention the ones that mat
 - [Plans](plans/roadmap.md) are public working documents. Keep scope, decisions and progress current. Mark finished plans complete and move them with their supporting files to `plans/archive/`. Search the archive explicitly for past decisions.
 - Use the gitignored `temp/` for scratch files, logs and experiments.
 - Documentation should stay brief. Never add obvious phrases like "Click disconnect to disconnect".
+- Adding a feature does not imply adding documentation. Only document behavior that readers would struggle to understand on their own. For intuitive features, a changelog entry is sufficient.
 
 ## Stored files
 

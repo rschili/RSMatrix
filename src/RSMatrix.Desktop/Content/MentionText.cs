@@ -1,5 +1,5 @@
 using System.Text;
-using RSMatrix.Models;
+using AngleSharp.Dom;
 
 namespace RSMatrix.Desktop.Content;
 
@@ -98,62 +98,23 @@ public static class MentionText
 
     public static string ToLink(string userId) => $"https://matrix.to/#/{userId}";
 
-    internal static List<MatrixId>? UserIds(IReadOnlyList<TextMention> mentions)
-        => mentions.Count == 0 ? null : mentions.Select(m => m.UserId).Distinct().Select(UserId.Parse).ToList();
-
-    /// <summary>Only messages with mentions need HTML, to link each name to its user.</summary>
-    public static string? ToHtml(string text, IReadOnlyList<TextMention> mentions)
+    /// <summary>Matrix sends mention links and IDs, but no source positions. Only restore unambiguous names.</summary>
+    internal static IReadOnlyList<TextMention> Restore(string text, INodeList nodes, IEnumerable<string> userIds)
     {
-        if (mentions.Count == 0)
-            return null;
-        var html = new StringBuilder(text.Length + mentions.Count * 64);
+        var links = userIds.Distinct().ToDictionary(ToLink);
+        var mentions = new List<TextMention>();
         var position = 0;
-        foreach (var mention in mentions.OrderBy(m => m.Start))
+        foreach (var link in nodes.QuerySelectorAll("a"))
         {
-            AppendEscaped(html, text.AsSpan(position, mention.Start - position));
-            html.Append("<a href=\"");
-            AppendEscaped(html, ToLink(mention.UserId));
-            html.Append("\">");
-            AppendEscaped(html, text.AsSpan(mention.Start, mention.Length));
-            html.Append("</a>");
-            position = mention.End;
+            if (link.GetAttribute("href") is not { } href || !links.TryGetValue(href, out var userId))
+                continue;
+            var name = link.TextContent;
+            var start = text.IndexOf(name, StringComparison.Ordinal);
+            if (name.Length == 0 || start < position || start != text.LastIndexOf(name, StringComparison.Ordinal))
+                continue;
+            mentions.Add(new TextMention(start, name.Length, userId));
+            position = start + name.Length;
         }
-        AppendEscaped(html, text.AsSpan(position));
-        return html.ToString();
-    }
-
-    /// <summary>How the message shows in the timeline before the server sends it back.</summary>
-    public static MessageDocument ToDocument(string text, IReadOnlyList<TextMention> mentions)
-    {
-        if (mentions.Count == 0)
-            return PlainTextParser.Parse(text);
-        var builder = new BlockBuilder();
-        var plain = new InlineFormat(InlineStyle.None, null, null, null);
-        var position = 0;
-        foreach (var mention in mentions.OrderBy(m => m.Start))
-        {
-            builder.AddText(text[position..mention.Start], plain, preserveWhitespace: true);
-            builder.AddText(text.Substring(mention.Start, mention.Length),
-                new InlineFormat(InlineStyle.Mention, ToLink(mention.UserId), null, null), preserveWhitespace: true);
-            position = mention.End;
-        }
-        builder.AddText(text[position..], plain, preserveWhitespace: true);
-        return new MessageDocument(builder.Build());
-    }
-
-    private static void AppendEscaped(StringBuilder html, ReadOnlySpan<char> text)
-    {
-        foreach (var c in text)
-        {
-            switch (c)
-            {
-                case '&': html.Append("&amp;"); break;
-                case '<': html.Append("&lt;"); break;
-                case '>': html.Append("&gt;"); break;
-                case '"': html.Append("&quot;"); break;
-                case '\n': html.Append("<br>"); break;
-                default: html.Append(c); break;
-            }
-        }
+        return mentions;
     }
 }

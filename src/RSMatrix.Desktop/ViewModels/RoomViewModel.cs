@@ -691,7 +691,7 @@ public sealed partial class RoomViewModel : ConversationViewModel
             thread.RefreshTitle();
         }
         if (eventId == _preview?.EventId)
-            SetPreview(_preview.Value with { Kind = content.Kind, Body = content.Body, IsDeleted = content.IsDeleted });
+            SetPreview(_preview.Value with { Content = content });
     }
 
     /// <summary>Re-evaluates loaded messages, threads and the room preview against updated message filters.</summary>
@@ -943,7 +943,7 @@ public sealed partial class RoomViewModel : ConversationViewModel
         if (message.Timestamp < LastActivity)
             return;
         LastActivity = message.Timestamp;
-        SetPreview(new Preview(message.EventId, message.Sender, message.Kind, message.Body, message.IsDeleted));
+        SetPreview(new Preview(message.EventId, message.Sender, message.Displayed));
     }
 
     /// <summary>Refreshes the sidebar without inserting a cached message ahead of queued sync updates.</summary>
@@ -953,17 +953,16 @@ public sealed partial class RoomViewModel : ConversationViewModel
             return;
         if (_preview == null)
             LastActivity = latest.Timestamp;
-        SetPreview(new Preview(latest.Id, ChatUser.From(latest.Sender), MessageDocument.DisplayKind(latest),
-            MessageDocument.DisplayBody(latest), IsDeleted: false));
+        SetPreview(new Preview(latest.Id, ChatUser.From(latest.Sender), DisplayedMessageContent.From(latest)));
     }
 
-    private readonly record struct Preview(string EventId, ChatUser Sender, MessageKind Kind, string Body, bool IsDeleted);
+    private readonly record struct Preview(string EventId, ChatUser Sender, DisplayedMessageContent Content);
 
     private void SetPreview(Preview message)
     {
         _preview = message;
         var isMine = message.Sender.UserId == Chat.CurrentUser.UserId;
-        var filtered = !isMine && !message.IsDeleted && Chat.MessageFilters.Matches(message.Body, message.Sender.UserId);
+        var filtered = !isMine && !message.Content.IsDeleted && Chat.MessageFilters.Matches(message.Content.Body, message.Sender.UserId);
         if (filtered && Chat.MessageFilters.Mode == MessageFilterMode.Hide)
         {
             PreviewSender = null;
@@ -971,7 +970,7 @@ public sealed partial class RoomViewModel : ConversationViewModel
             return;
         }
         PreviewSender = IsDirect && !isMine ? null : message.Sender;
-        var preview = MessageViewModel.FormatPreview(message.Kind, message.Body, message.IsDeleted, filtered);
+        var preview = MessageViewModel.FormatPreview(message.Content, filtered);
         LastMessagePreview = IsDirect && !isMine ? preview : $"{(isMine ? "You" : message.Sender.DisplayName)}: {preview}";
     }
 

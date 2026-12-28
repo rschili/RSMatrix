@@ -52,9 +52,10 @@ public class MentionTests
     [Test]
     public async Task Sent_Html_Links_The_Users_And_Escapes_The_Rest()
     {
-        var html = MentionText.ToHtml("<b> & sikk\nok", [new TextMention(6, 4, Sikk.UserId)]);
+        var message = MessageFormatter.Format("<b> & sikk\nok", [new TextMention(6, 4, Sikk.UserId)]);
 
-        await Assert.That(html).IsEqualTo("&lt;b&gt; &amp; <a href=\"https://matrix.to/#/@sikk:example.org\">sikk</a><br>ok");
+        await Assert.That(message.Html).Contains("&lt;b&gt; &amp; <a href=\"https://matrix.to/#/@sikk:example.org\">sikk</a><br>");
+        await Assert.That(message.Html).Contains("ok");
     }
 
     [Test]
@@ -133,6 +134,39 @@ public class MentionTests
         var mention = ((ParagraphBlock)sent.Content.Blocks.Single()).Inlines.OfType<TextInline>().First();
         await Assert.That(mention.Style).IsEqualTo(InlineStyle.Mention);
         await Assert.That(room.DraftMentions).IsEmpty();
+    }
+
+    [Test]
+    public async Task Editing_A_Synced_Message_Keeps_Selected_Names_And_The_Markdown_Source()
+    {
+        using var session = new DesktopTestContext();
+        await using var chat = Chat(session);
+        var room = chat.Rooms.Single();
+        const string text = "**Hi** sikk";
+        var original = MessageFormatter.Format(text, [new(7, 4, Sikk.UserId)]);
+        chat.Receive(Room, session.Client.BuildMessage(Room.RoomId, "$mine", Me, text, Noon.AddMinutes(1),
+            html: original.Html, mentions: [Sikk]));
+
+        room.EditLastMessage();
+        await Assert.That(room.Draft).IsEqualTo(text);
+        await Assert.That(room.DraftMentions.Single()).IsEqualTo(new TextMention(7, 4, Sikk.UserId));
+        room.Draft += " `test`";
+        await room.SendCommand.ExecuteAsync(null);
+
+        var body = session.Context.Requests.Single(r => r.Path.Contains("/send/")).Body;
+        var edit = System.Text.Json.JsonSerializer.Deserialize<Models.RoomMessageContent>(body)!.NewContent!;
+        await Assert.That(edit.Mentions!.UserIds).IsEquivalentTo([Sikk.UserId]);
+        await Assert.That(edit.FormattedBody).Contains("<strong>Hi</strong>");
+        await Assert.That(edit.FormattedBody).Contains(MentionText.ToLink(Sikk.UserId));
+        await Assert.That(edit.FormattedBody).Contains("<code>test</code>");
+    }
+
+    [Test]
+    public async Task Editing_Does_Not_Guess_Which_Occurrence_Or_Link_Should_Notify()
+    {
+        const string html = "<a href=\"https://matrix.to/#/@sikk:example.org\">sikk</a> sikk <a href=\"https://matrix.to/#/@sidus:example.org\">Sidus</a>";
+        var mentions = MentionText.Restore("sikk sikk Sidus", MatrixHtmlParser.ParseFragment(html), [Sikk.UserId]);
+        await Assert.That(mentions).IsEmpty();
     }
 
     private static ChatViewModel Chat(DesktopTestContext session)

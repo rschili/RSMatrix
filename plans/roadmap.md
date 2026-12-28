@@ -14,7 +14,6 @@ These are ideas I’d pick up as the need arises. See the [feature table](../REA
 
 | Area | What I’d like to improve |
 | --- | --- |
-| [Markdown in Desktop](desktop-markdown.md) | Format messages and edits, including code blocks, while keeping the source editable. |
 | [Encryption responsiveness](#encryption-responsiveness) | Keep sync and sends moving when one server or a large backup is slow. |
 | Encryption | Rotate the outbound Megolm session before the next send when history visibility changes between `joined`/`invited` and `shared`/`world_readable`. This applies even without invite-time history sharing. |
 | People | Search the user directory when starting a DM or inviting people. Fetch profiles on demand. |

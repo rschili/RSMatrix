@@ -99,12 +99,11 @@ public sealed partial class MessageViewModel : TimelineItemViewModel
     public DateTimeOffset Timestamp { get; }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsNotice), nameof(IsEmote), nameof(PreviewText))]
+    [NotifyPropertyChangedFor(nameof(IsNotice), nameof(IsEmote))]
     public partial MessageKind Kind { get; private set; }
 
     /// <summary>Plain text for copying and previews.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(PreviewText))]
     public partial string Body { get; private set; } = "";
 
     [ObservableProperty]
@@ -114,7 +113,7 @@ public sealed partial class MessageViewModel : TimelineItemViewModel
     public partial bool IsEdited { get; private set; }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(PreviewText), nameof(IsSentInPlaintext), nameof(ShowBackupInfo))]
+    [NotifyPropertyChangedFor(nameof(IsSentInPlaintext), nameof(ShowBackupInfo))]
     [NotifyCanExecuteChangedFor(nameof(ToggleReactionCommand))]
     public partial bool IsDeleted { get; private set; }
 
@@ -174,15 +173,16 @@ public sealed partial class MessageViewModel : TimelineItemViewModel
         return (shortTime, local.ToString("f", CultureInfo.CurrentCulture));
     }
 
-    public string PreviewText => FormatPreview(Kind, Body, IsDeleted, IsCollapsedByFilter || IsHiddenCompletely);
+    public string PreviewText => FormatPreview(Displayed, IsCollapsedByFilter || IsHiddenCompletely);
 
-    internal static string FormatPreview(MessageKind kind, string body, bool deleted, bool filtered)
-        => deleted ? DeletedText : filtered ? FilteredPreviewText : kind switch
+    internal static string FormatPreview(DisplayedMessageContent message, bool filtered)
+        => message.IsDeleted ? DeletedText : filtered ? FilteredPreviewText : message.Kind switch
         {
             MessageKind.Image => "Image",
             MessageKind.Video => "Video",
-            MessageKind.Sticker => string.IsNullOrWhiteSpace(body) ? "Sticker" : body,
-            _ => PlainTextParser.ToPreview(body),
+            MessageKind.Sticker => string.IsNullOrWhiteSpace(message.Body) ? "Sticker" : message.Body,
+            MessageKind.File or MessageKind.Audio => PlainTextParser.ToPreview(message.Body),
+            _ => message.Content.ToPreview() is { Length: > 0 } preview ? preview : PlainTextParser.ToPreview(message.Body),
         };
 
     private const string DeletedText = "Message deleted";
@@ -321,6 +321,7 @@ public sealed partial class MessageViewModel : TimelineItemViewModel
         Content = content.IsDeleted ? new MessageDocument([new ParagraphBlock([new TextInline(DeletedText, InlineStyle.Italic)])])
             : IsEmote ? content.Content.WithPrefix(new TextInline($"* {Sender.DisplayName} ", InlineStyle.Italic))
             : content.Content;
+        OnPropertyChanged(nameof(PreviewText));
     }
 
     /// <summary>Updates the encryption indicator when a local message's echo arrives, without touching edited text.</summary>

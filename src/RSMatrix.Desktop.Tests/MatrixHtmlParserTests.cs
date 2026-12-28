@@ -5,6 +5,30 @@ namespace RSMatrix.Desktop.Tests;
 public class MatrixHtmlParserTests
 {
     [Test]
+    public async Task Preview_Joins_Blocks_And_Preserves_Inline_Word_Boundaries()
+    {
+        var document = MatrixHtmlParser.Parse("""
+            <h2>News</h2><p>Re<strong>ad</strong> <a href="https://example.org">this</a>!</p>
+            <blockquote><ul><li>One</li><li>Two<br>lines</li></ul></blockquote>
+            <pre><code>  a &lt; b
+                next</code></pre>
+            <table><tr><td>First</td><td>Second</td></tr></table>
+            <p>Answer: <span data-mx-spoiler>secret</span></p>
+            """);
+
+        await Assert.That(document.ToPreview()).IsEqualTo("News Read this! One Two lines a < b next First Second Answer: [spoiler]");
+    }
+
+    [Test]
+    public async Task Preview_Truncates_Visible_Text_Without_Splitting_An_Emoji()
+    {
+        var code = new string('x', 135);
+        var document = MatrixHtmlParser.Parse($"<p><b>Try</b></p><pre><code>{code}😀more</code></pre>");
+
+        await Assert.That(document.ToPreview()).IsEqualTo("Try " + code);
+    }
+
+    [Test]
     public async Task Scripts_And_Event_Handlers_Are_Dropped()
     {
         var document = MatrixHtmlParser.Parse("<script>alert('x')</script><p onclick=\"steal()\">Hi <style>p{}</style>there</p>");

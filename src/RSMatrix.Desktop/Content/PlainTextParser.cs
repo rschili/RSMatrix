@@ -81,22 +81,30 @@ public static class PlainTextParser
         return new MessageDocument(builder.Build());
     }
 
+    private const int PreviewLength = 140;
+
     /// <summary>One line of text for previews like the room list.</summary>
-    public static string ToPreview(string? body, int maxLength = 140)
+    public static string ToPreview(string? body, int maxLength = PreviewLength)
+        => string.IsNullOrEmpty(body) ? "" : PreviewSegments([body], maxLength);
+
+    internal static string PreviewSegments(IEnumerable<string> segments, int maxLength = PreviewLength)
     {
-        if (string.IsNullOrWhiteSpace(body))
-            return "";
-        var builder = new StringBuilder(Math.Min(body.Length, maxLength));
-        var lastWasSpace = false;
-        foreach (var c in body)
+        var builder = new StringBuilder(Math.Min(PreviewLength, maxLength));
+        foreach (var segment in segments)
         {
-            var isSpace = char.IsWhiteSpace(c);
-            if (isSpace && (lastWasSpace || builder.Length == 0))
-                continue;
-            builder.Append(isSpace ? ' ' : c);
-            lastWasSpace = isSpace;
-            if (builder.Length >= maxLength)
-                break;
+            foreach (var c in segment)
+            {
+                var isSpace = char.IsWhiteSpace(c);
+                if (isSpace && (builder.Length == 0 || builder[^1] == ' '))
+                    continue;
+                builder.Append(isSpace ? ' ' : c);
+                if (builder.Length >= maxLength)
+                {
+                    if (char.IsHighSurrogate(c))
+                        builder.Length--;
+                    return builder.ToString().TrimEnd();
+                }
+            }
         }
         return builder.ToString().TrimEnd();
     }

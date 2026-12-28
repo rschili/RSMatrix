@@ -13,6 +13,9 @@ public sealed record MessageDocument(IReadOnlyList<MessageBlock> Blocks)
 
     public static MessageDocument Empty { get; } = new([]);
 
+    /// <summary>Selected names in the original body, for reopening our own messages in the composer.</summary>
+    internal IReadOnlyList<TextMention> SourceMentions { get; init; } = [];
+
     // Without usable media, the sender's fallback text takes the place of the image or video.
     internal static MessageKind DisplayKind(Message message)
         => message.Attachment == null && message.Kind is MessageKind.Image or MessageKind.Video ? MessageKind.Text : message.Kind;
@@ -56,7 +59,7 @@ public sealed record MessageDocument(IReadOnlyList<MessageBlock> Blocks)
         if (message is { Kind: MessageKind.Sticker, Attachment: { } sticker })
             return new([new ImageBlock(new MediaReference(sticker, message.Id) { Description = message.Body }, IsSticker: true)]);
 
-        var text = message.Html is { } html ? MatrixHtmlParser.Parse(html) : PlainTextParser.Parse(message.Body);
+        var text = ParseText(message);
         if (message.Attachment is not { } attachment)
             return text;
         var media = new MediaReference(attachment, message.Id);
@@ -69,6 +72,45 @@ public sealed record MessageDocument(IReadOnlyList<MessageBlock> Blocks)
         };
         return new([block, .. text.Blocks]);
     }
+
+    private static MessageDocument ParseText(Message message)
+    {
+        if (message.Html is not { } html)
+            return PlainTextParser.Parse(message.Body);
+
+        var nodes = MatrixHtmlParser.ParseFragment(html);
+        var document = MatrixHtmlParser.Parse(nodes);
+        if (!message.IsOwn || message.Mentions.Count == 0)
+            return document;
+        var userIds = message.Mentions.Select(m => m.User.UserId.Full);
+        return document with { SourceMentions = MentionText.Restore(message.Body, nodes, userIds) };
+    }
+
+    internal string ToPreview() => PlainTextParser.PreviewSegments(Blocks.SelectMany(PreviewSegments));
+
+    private static IEnumerable<string> PreviewSegments(MessageBlock block)
+    {
+        IEnumerable<string> segments = block switch
+        {
+            ParagraphBlock paragraph => InlineText(paragraph.Inlines),
+            HeadingBlock heading => InlineText(heading.Inlines),
+            CodeBlock code => [code.Code],
+            QuoteBlock quote => quote.Blocks.SelectMany(PreviewSegments),
+            ListBlock list => list.Items.SelectMany(item => item.Blocks).SelectMany(PreviewSegments),
+            TableBlock table => table.Rows.SelectMany(row => row.Cells).SelectMany(cell => InlineText(cell).Append(" ")),
+            ImageBlock image => [image.Image.Description ?? ""],
+            _ => [],
+        };
+        return segments.Append(" ");
+    }
+
+    private static IEnumerable<string> InlineText(IReadOnlyList<MessageInline> inlines)
+        => inlines.Select(inline => inline switch
+        {
+            TextInline text => text.Style.HasFlag(InlineStyle.Spoiler) ? "[spoiler]" : text.Text,
+            ImageInline image => image.Image.Description ?? "",
+            _ => "",
+        });
 
     internal MessageDocument WithPrefix(TextInline prefix)
         => Blocks.FirstOrDefault() is ParagraphBlock first

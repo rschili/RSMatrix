@@ -19,6 +19,7 @@ HarfBuzzSharp.NativeAssets.Linux/8.3.1.3 MIT LICENSE.txt THIRD-PARTY-NOTICES.txt
 HarfBuzzSharp.NativeAssets.Win32/8.3.1.3 MIT LICENSE.txt THIRD-PARTY-NOTICES.txt
 HarfBuzzSharp.NativeAssets.macOS/8.3.1.3 MIT LICENSE.txt THIRD-PARTY-NOTICES.txt
 HarfBuzzSharp/8.3.1.3 MIT LICENSE.txt
+Markdig/1.8.0 BSD-2-Clause
 MicroCom.Runtime/0.11.7 MIT
 Microsoft.Extensions.Configuration.Binder/11.0.1 MIT THIRD-PARTY-NOTICES.TXT
 Microsoft.Extensions.Configuration/11.0.1 MIT THIRD-PARTY-NOTICES.TXT
