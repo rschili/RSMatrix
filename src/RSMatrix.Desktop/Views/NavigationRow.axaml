@@ -146,8 +146,15 @@
   <Grid ColumnDefinitions="Auto,*" Margin="8,0,0,0">
     <controls:SidebarBranches Depth="{Binding Depth}" Opacity="0.55" Stroke="{DynamicResource QuoteBarBrush}" />
     <Panel Grid.Column="1" Classes.root="{Binding !Depth}" Classes.selected="{Binding IsSelected}">
-      <Path Data="M0 28 Q0 13 15 13 H224 Q245 13 245 0 V62 Q245 49 224 49 H15 Q0 49 0 34 Z"
-            Margin="0,-13,0,-13" Fill="{DynamicResource WindowBackgroundBrush}" IsHitTestVisible="False" Stretch="Fill" IsVisible="{Binding IsSelected}" />
+      <Panel IsVisible="{Binding IsSelected}" IsHitTestVisible="False" ClipToBounds="False">
+        <Border CornerRadius="14,0,0,14" Background="{DynamicResource WindowBackgroundBrush}" />
+        <Path Data="M 13,0 L 13,13 L 0,13 A 13,13 0 0 0 13,0 Z" Width="13" Height="13"
+              HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-13,0,0"
+              Fill="{DynamicResource WindowBackgroundBrush}" />
+        <Path Data="M 13,13 L 13,0 L 0,0 A 13,13 0 0 1 13,13 Z" Width="13" Height="13"
+              HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,0,-13"
+              Fill="{DynamicResource WindowBackgroundBrush}" />
+      </Panel>
       <ContentControl Content="{Binding Item}" HorizontalContentAlignment="Stretch" />
     </Panel>
   </Grid>

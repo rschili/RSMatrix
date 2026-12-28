@@ -147,6 +147,24 @@ public class MatrixHtmlParserTests
         await Assert.That(inlines.Last().Link).IsNull();
     }
 
+    [Test]
+    public async Task Inline_Code_Keeps_Trailing_Spaces()
+    {
+        var blank = MatrixHtmlParser.Parse("<p>Type <code> </code></p>");
+        var blankInlines = ((ParagraphBlock)blank.Blocks[0]).Inlines.Cast<TextInline>().ToList();
+        await Assert.That(blankInlines).IsEquivalentTo([new TextInline("Type "), new TextInline(" ", InlineStyle.Code)]);
+
+        var padded = MatrixHtmlParser.Parse("<p><code> spaced </code></p>");
+        await Assert.That(((ParagraphBlock)padded.Blocks[0]).Inlines.Single()).IsEqualTo(new TextInline(" spaced ", InlineStyle.Code));
+    }
+
+    [Test]
+    public async Task Formatted_Spoiler_Previews_Once()
+    {
+        var document = MatrixHtmlParser.Parse("<p>Here is <span data-mx-spoiler>the <b>secret</b> word</span>!</p>");
+        await Assert.That(document.ToPreview()).IsEqualTo("Here is [spoiler]!");
+    }
+
     internal static string TextOf(MessageBlock block)
         => string.Concat(((ParagraphBlock)block).Inlines.OfType<TextInline>().Select(i => i.Text));
 }

@@ -17,9 +17,6 @@
                      Button.navigation:pressed /template/ ContentPresenter#PART_ContentPresenter">
       <Setter Property="Background" Value="{DynamicResource SidebarItemHoverBrush}" />
     </Style>
-    <Style Selector="ItemsControl.accounts > ContentPresenter:nth-child(1) Border.accountDivider">
-      <Setter Property="IsVisible" Value="False" />
-    </Style>
   </UserControl.Styles>
   <DockPanel Background="{DynamicResource SidebarBackgroundBrush}">
     <Border DockPanel.Dock="Bottom" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,1,0,0" Padding="8,5">

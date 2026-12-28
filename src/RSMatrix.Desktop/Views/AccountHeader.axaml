@@ -4,9 +4,9 @@
              xmlns:views="using:RSMatrix.Desktop.Views"
              xmlns:controls="using:RSMatrix.Desktop.Controls"
              x:Class="RSMatrix.Desktop.Views.AccountHeader"
-             x:DataType="vm:AccountEntry" x:Name="Header" controls:MediaImageView.Loader="{Binding Chat.Media}">
+             x:DataType="vm:AccountEntry" x:Name="Header" controls:MediaImageView.Loader="{Binding Chat.Media, FallbackValue={x:Null}}">
   <StackPanel>
-    <Border Classes="accountDivider" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,1,0,0" Margin="14,10,14,0" />
+    <Border Classes="accountDivider" IsVisible="{Binding ShowDivider}" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,1,0,0" Margin="14,10,14,0" />
     <Grid Margin="6,0" MinHeight="56" ColumnDefinitions="*,Auto">
       <Button Classes="navigation" MinHeight="52" Command="{Binding $parent[views:NavigationView].((vm:MainWindowViewModel)DataContext).ToggleAccountCommand}"
               CommandParameter="{Binding}" ToolTip.Tip="{Binding UserId}" ToolTip.Placement="Right">
@@ -16,16 +16,17 @@
             <TextBlock Classes="caption secondary" Text="{Binding ConnectionText}" TextTrimming="CharacterEllipsis" />
           </StackPanel>
           <Grid ColumnDefinitions="30,32,*,Auto" IsVisible="{Binding Chat, Converter={x:Static ObjectConverters.IsNotNull}}">
-            <Panel IsVisible="{Binding Chat.SecurityScreen, Converter={x:Static ObjectConverters.IsNull}}">
+            <Panel IsVisible="{Binding Chat.SecurityScreen, Converter={x:Static ObjectConverters.IsNull}, FallbackValue=False}">
               <Path Classes="icon" Width="11" Height="6" Data="{StaticResource ChevronDownIcon}" IsVisible="{Binding IsExpanded}" />
               <Path Classes="icon" Width="6" Height="11" Data="{StaticResource ChevronRightIcon}" IsVisible="{Binding !IsExpanded}" />
             </Panel>
             <Panel Grid.Column="1" VerticalAlignment="Center">
-              <controls:AvatarView Width="32" Height="32" DisplayName="{Binding Chat.CurrentUser.DisplayName}"
-                                   ColorSeed="{Binding UserId}" AvatarUrl="{Binding Chat.CurrentUser.AvatarUrl}" />
-              <Ellipse Classes="presenceDot" IsVisible="{Binding Chat.IsOnline}"
-                       Classes.online="{Binding Chat.Presence.IsOnline}" Classes.away="{Binding Chat.Presence.IsAway}" />
-              <Ellipse Classes="unreadDot" IsVisible="{Binding Chat.HasPendingInvites}" ToolTip.Tip="{Binding Chat.PendingInviteCount, StringFormat='Pending invitations: {0}'}" />
+              <controls:AvatarView Width="32" Height="32" DisplayName="{Binding DisplayName}"
+                                   ColorSeed="{Binding UserId}" AvatarUrl="{Binding Chat.CurrentUser.AvatarUrl, FallbackValue={x:Null}}" />
+              <Ellipse Classes="presenceDot" IsVisible="{Binding Chat.IsOnline, FallbackValue=False}"
+                       Classes.online="{Binding Chat.Presence.IsOnline, FallbackValue=False}" Classes.away="{Binding Chat.Presence.IsAway, FallbackValue=False}" />
+              <Ellipse Classes="unreadDot" IsVisible="{Binding Chat.HasPendingInvites, FallbackValue=False}"
+                       ToolTip.Tip="{Binding Chat.PendingInviteCount, StringFormat='Pending invitations: {0}', FallbackValue={x:Null}}" />
             </Panel>
             <StackPanel Grid.Column="2" Margin="10,0,4,0" VerticalAlignment="Center" Spacing="1" DataContext="{Binding Chat}" x:DataType="vm:ChatViewModel">
               <TextBlock Text="{Binding CurrentUser.DisplayName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
@@ -71,21 +72,22 @@
               </Button>
             </StackPanel>
             <Panel Grid.Column="3" IsVisible="{Binding !IsExpanded}">
-              <Border Classes="badge" VerticalAlignment="Center" IsVisible="{Binding Chat.AllRoomsGroup.HasUnread}">
-                <TextBlock Text="{Binding Chat.AllRoomsGroup.UnreadRoomCount}" />
+              <Border Classes="badge" VerticalAlignment="Center" IsVisible="{Binding Chat.AllRoomsGroup.HasUnread, FallbackValue=False}">
+                <TextBlock Text="{Binding Chat.AllRoomsGroup.UnreadRoomCount, FallbackValue=0}" />
               </Border>
             </Panel>
           </Grid>
         </Panel>
       </Button>
       <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" DataContext="{Binding Chat}" x:DataType="vm:ChatViewModel"
-                  IsVisible="{Binding #Header.DataContext.Chat, Converter={x:Static ObjectConverters.IsNotNull}}">
-        <Button Classes="shieldIcon" IsVisible="{Binding HasKeyBackupWarning}" Command="{Binding OpenDevicesSettingsCommand}"
+                  IsVisible="{Binding Converter={x:Static ObjectConverters.IsNotNull}}">
+        <Button Classes="shieldIcon" IsVisible="{Binding ShowKeyBackupWarning}" Command="{Binding OpenDevicesSettingsCommand}"
                 ToolTip.Tip="Server key backup doesn't match this device's recovery key. Click to review.">
           <Path Classes="icon shieldWarning" Width="13" Height="13" Data="{StaticResource ShieldWarningIcon}" />
         </Button>
-        <Button Classes="icon" IsVisible="{Binding ShowAccountWarning}" Click="OnActivateChat" ToolTip.Tip="{Binding #Header.DataContext.ConnectionText}">
-          <Path Classes="icon shieldWarning" Width="14" Height="14" Data="{StaticResource WarningIcon}" />
+        <Button Classes="icon" IsVisible="{Binding ShowAccountWarning}" Click="OnActivateChat"
+                ToolTip.Tip="{Binding #Header.((vm:AccountEntry)DataContext).ConnectionText}">
+          <Path Classes="icon warning" Width="14" Height="14" Data="{StaticResource WarningIcon}" />
         </Button>
         <Button Classes="icon" ToolTip.Tip="Account menu" Width="36" Height="36" IsVisible="{Binding SecurityScreen, Converter={x:Static ObjectConverters.IsNull}}">
           <Path Classes="icon" Data="{StaticResource MoreIcon}" />
@@ -115,7 +117,7 @@
         <MultiBinding Converter="{x:Static BoolConverters.And}">
           <Binding Path="IsExpanded" />
           <Binding Path="Chat.IsInitialSyncDone" FallbackValue="False" />
-          <Binding Path="Chat.SecurityScreen" Converter="{x:Static ObjectConverters.IsNull}" />
+          <Binding Path="Chat.SecurityScreen" Converter="{x:Static ObjectConverters.IsNull}" FallbackValue="False" />
           <Binding Path="!Chat.SidebarEntries.Count" FallbackValue="False" />
         </MultiBinding>
       </Button.IsVisible>

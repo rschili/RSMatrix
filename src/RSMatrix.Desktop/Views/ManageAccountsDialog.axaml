@@ -16,22 +16,29 @@
           </Grid>
         </Border>
         <ScrollViewer MaxHeight="480">
-          <ItemsControl ItemsSource="{Binding Accounts}" Margin="20,0">
+          <ItemsControl ItemsSource="{Binding Accounts}" Margin="20,0" Grid.IsSharedSizeScope="True">
             <ItemsControl.ItemTemplate>
               <DataTemplate DataType="vm:AccountEntry">
                 <Border BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,1,0,0" Padding="0,12"
                         controls:MediaImageView.Loader="{Binding Chat.Media, FallbackValue={x:Null}}">
-                  <Grid ColumnDefinitions="36,*,Auto,Auto,Auto" ColumnSpacing="12">
-                    <controls:AvatarView Width="36" Height="36" DisplayName="{Binding Chat.CurrentUser.DisplayName, FallbackValue=Account}"
+                  <Grid ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="36" />
+                      <ColumnDefinition Width="*" />
+                      <ColumnDefinition Width="180" />
+                      <ColumnDefinition Width="Auto" SharedSizeGroup="AccountAction" />
+                      <ColumnDefinition Width="Auto" SharedSizeGroup="AccountMenu" />
+                    </Grid.ColumnDefinitions>
+                    <controls:AvatarView Width="36" Height="36" DisplayName="{Binding DisplayName}"
                                          ColorSeed="{Binding UserId}" AvatarUrl="{Binding Chat.CurrentUser.AvatarUrl, FallbackValue={x:Null}}" />
                     <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
-                      <TextBlock FontWeight="SemiBold" Text="{Binding Chat.CurrentUser.DisplayName, FallbackValue=Account}" TextTrimming="CharacterEllipsis" />
+                      <TextBlock FontWeight="SemiBold" Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis" />
                       <Grid ColumnDefinitions="*,Auto" ColumnSpacing="2" HorizontalAlignment="Left">
                         <SelectableTextBlock Classes="caption secondary" Text="{Binding UserId}" TextWrapping="Wrap" VerticalAlignment="Center" />
                         <controls:CopyButton Grid.Column="1" Text="{Binding UserId}" ToolTip.Tip="Copy Matrix ID" />
                       </Grid>
                     </StackPanel>
-                    <Grid Grid.Column="2" ColumnDefinitions="8,*" ColumnSpacing="6" VerticalAlignment="Center" Width="180">
+                    <Grid Grid.Column="2" ColumnDefinitions="8,*" ColumnSpacing="6" VerticalAlignment="Center">
                       <Ellipse Classes="status" Classes.online="{Binding Chat.IsOnline, FallbackValue=False}" Width="8" Height="8" />
                       <TextBlock Grid.Column="1" Classes="secondary" Text="{Binding ConnectionText}" TextWrapping="Wrap" />
                     </Grid>

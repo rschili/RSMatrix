@@ -105,12 +105,26 @@ public sealed record MessageDocument(IReadOnlyList<MessageBlock> Blocks)
     }
 
     private static IEnumerable<string> InlineText(IReadOnlyList<MessageInline> inlines)
-        => inlines.Select(inline => inline switch
+    {
+        var inSpoiler = false;
+        foreach (var inline in inlines)
         {
-            TextInline text => text.Style.HasFlag(InlineStyle.Spoiler) ? "[spoiler]" : text.Text,
-            ImageInline image => image.Image.Description ?? "",
-            _ => "",
-        });
+            if (inline is TextInline text && text.Style.HasFlag(InlineStyle.Spoiler))
+            {
+                if (!inSpoiler)
+                {
+                    inSpoiler = true;
+                    yield return "[spoiler]";
+                }
+                continue;
+            }
+            inSpoiler = false;
+            if (inline is TextInline plain)
+                yield return plain.Text;
+            else if (inline is ImageInline image && image.Image.Description is { } description)
+                yield return description;
+        }
+    }
 
     internal MessageDocument WithPrefix(TextInline prefix)
         => this with

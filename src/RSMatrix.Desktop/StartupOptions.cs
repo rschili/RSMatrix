@@ -12,6 +12,13 @@ public sealed record StartupOptions(string? DataDirectory, bool Verbose, IReadOn
         var verbose = false;
         var accounts = new List<StartupAccount>();
         var account = new StartupAccount();
+        void StartNextIf(bool alreadySet)
+        {
+            if (!alreadySet)
+                return;
+            accounts.Add(account);
+            account = new();
+        }
         for (var i = 0; i < args.Count; i++)
         {
             string Value() => i + 1 < args.Count ? args[++i] : throw new ArgumentException($"{args[i]} needs a value.");
@@ -20,16 +27,21 @@ public sealed record StartupOptions(string? DataDirectory, bool Verbose, IReadOn
                 case "--verbose": verbose = true; break;
                 case "--data-dir": directory = Value(); break;
                 case "--user":
-                    if (account.UserId != null)
-                    {
-                        accounts.Add(account);
-                        account = new();
-                    }
+                    StartNextIf(account.UserId != null);
                     account = account with { UserId = Value() };
                     break;
-                case "--password": account = account with { Password = Value() }; break;
-                case "--homeserver": account = account with { Homeserver = Value() }; break;
-                case "--recovery-key-file": account = account with { RecoveryKeyFile = Value() }; break;
+                case "--password":
+                    StartNextIf(account.Password != null);
+                    account = account with { Password = Value() };
+                    break;
+                case "--homeserver":
+                    StartNextIf(account.Homeserver != null);
+                    account = account with { Homeserver = Value() };
+                    break;
+                case "--recovery-key-file":
+                    StartNextIf(account.RecoveryKeyFile != null);
+                    account = account with { RecoveryKeyFile = Value() };
+                    break;
                 default: throw new ArgumentException($"Unknown option {args[i]}.");
             }
         }

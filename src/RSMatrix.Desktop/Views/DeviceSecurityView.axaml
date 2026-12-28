@@ -4,7 +4,7 @@
              xmlns:controls="using:RSMatrix.Desktop.Controls"
              xmlns:views="using:RSMatrix.Desktop.Views"
              x:Class="RSMatrix.Desktop.Views.DeviceSecurityView"
-             x:DataType="vm:DeviceSecurityViewModel">
+             x:DataType="vm:DeviceSecurityViewModel" Focusable="True">
   <UserControl.Styles>
     <Style Selector="TextBlock">
       <Setter Property="TextWrapping" Value="Wrap" />

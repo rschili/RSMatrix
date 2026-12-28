@@ -85,10 +85,11 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasKeyBackupWarning))]
+    [NotifyPropertyChangedFor(nameof(HasKeyBackupWarning), nameof(ShowKeyBackupWarning))]
     public partial Models.KeyBackupState KeyBackupState { get; private set; }
 
     public bool HasKeyBackupWarning => KeyBackupState == Models.KeyBackupState.Mismatched;
+    public bool ShowKeyBackupWarning => HasKeyBackupWarning && SecurityScreen == null;
 
     internal void RefreshKeyBackupState()
     {
@@ -98,7 +99,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
 
     /// <summary>Covers the chats until this device can take part in them. Null when it can.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(SecurityReminder), nameof(ShowAccountWarning))]
+    [NotifyPropertyChangedFor(nameof(SecurityReminder), nameof(ShowAccountWarning), nameof(ShowKeyBackupWarning))]
     public partial DeviceSecurityViewModel? SecurityScreen { get; private set; }
 
     public bool ShowAccountWarning => !IsOnline || SecurityReminder != null;

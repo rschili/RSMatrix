@@ -181,7 +181,6 @@ public sealed partial class MessageViewModel : TimelineItemViewModel
             MessageKind.Image => "Image",
             MessageKind.Video => "Video",
             MessageKind.Sticker => string.IsNullOrWhiteSpace(message.Body) ? "Sticker" : message.Body,
-            MessageKind.File or MessageKind.Audio => PlainTextParser.ToPreview(message.Body),
             _ => message.Content.ToPreview() is { Length: > 0 } preview ? preview : PlainTextParser.ToPreview(message.Body),
         };
 

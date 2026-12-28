@@ -255,23 +255,23 @@ public class ReadStateTests
         chat.SetConnection(ConnectionState.Online);
         chat.SelectedConversation = chat.Rooms.Single(r => r.RoomId == Lounge.RoomId);
 
-        var chats = chat.RoomsGroup;
+        var rooms = chat.RoomsGroup;
         var space = chat.SidebarEntries.Select(e => e.Item).OfType<RoomGroupViewModel>().Single(g => g.IsSpace);
         var buildsRoom = chat.Rooms.Single(r => r.RoomId == Builds.RoomId);
         var mutedRoom = chat.Rooms.Single(r => r.RoomId == muted.RoomId);
 
-        await Assert.That(chats.HasUnread).IsTrue();
-        await Assert.That(chats.CanMarkAsRead).IsTrue();
+        await Assert.That(rooms.HasUnread).IsTrue();
+        await Assert.That(rooms.CanMarkAsRead).IsTrue();
         await Assert.That(space.HasUnread).IsTrue();
         await Assert.That(buildsRoom.CanMarkAsRead).IsTrue();
         await Assert.That(mutedRoom.CanMarkAsRead).IsTrue();
 
-        await chats.MarkAsReadCommand.ExecuteAsync(null);
+        await rooms.MarkAsReadCommand.ExecuteAsync(null);
         await chat.ApplyPendingUpdatesAsync();
         await Assert.That(session.Context.Room(dm.RoomId).HasUnread).IsFalse();
         await Assert.That(session.Context.Room(loose.RoomId).HasUnread).IsFalse();
-        await Assert.That(chats.HasUnread).IsFalse();
-        await Assert.That(chats.CanMarkAsRead).IsFalse();
+        await Assert.That(rooms.HasUnread).IsFalse();
+        await Assert.That(rooms.CanMarkAsRead).IsFalse();
         await Assert.That(space.HasUnread).IsTrue();
         await Assert.That(buildsRoom.Model.HasUnread).IsTrue();
         await Assert.That(mutedRoom.Model.HasUnread).IsTrue();
@@ -342,17 +342,17 @@ public class ReadStateTests
             ThreadUnreadCounts = new Dictionary<string, Models.UnreadCount> { ["$root"] = new(1, 0) },
         });
         chat.SetConnection(ConnectionState.Online);
-        var chats = chat.RoomsGroup;
-        await Assert.That(chats.HasUnread).IsTrue();
-        await Assert.That(chats.CanMarkAsRead).IsTrue();
+        var rooms = chat.RoomsGroup;
+        await Assert.That(rooms.HasUnread).IsTrue();
+        await Assert.That(rooms.CanMarkAsRead).IsTrue();
 
         session.RespondOnce("/m.thread", new { chunk = new[] { TextEvent("$reply", "Hi", "$root") } });
-        await chats.MarkAsReadCommand.ExecuteAsync(null);
+        await rooms.MarkAsReadCommand.ExecuteAsync(null);
         await chat.ApplyPendingUpdatesAsync();
 
         await Assert.That(session.Context.Room(Lounge.RoomId).ReadState.GetThreadReceipt("$root")).IsEqualTo("$reply");
-        await Assert.That(chats.HasUnread).IsFalse();
-        await Assert.That(chats.CanMarkAsRead).IsFalse();
+        await Assert.That(rooms.HasUnread).IsFalse();
+        await Assert.That(rooms.CanMarkAsRead).IsFalse();
     }
 
     [Test]

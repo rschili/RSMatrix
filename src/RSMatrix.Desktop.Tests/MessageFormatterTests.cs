@@ -79,6 +79,16 @@ public class MessageFormatterTests
     {
         var message = MessageFormatter.Format("```csharp&#32;other more info\ntext\n```", []);
         await Assert.That(message.Html).Contains("<code class=\"language-csharp\">");
+
+        var blankLanguage = MessageFormatter.Format("```&#32;csharp\ntext\n```", []);
+        await Assert.That(blankLanguage.Html).Contains("<pre><code>text\n</code></pre>");
+    }
+
+    [Test]
+    public async Task Www_Auto_Links_Use_Https()
+    {
+        var message = MessageFormatter.Format("**see** www.example.org", []);
+        await Assert.That(message.Html).Contains("<a href=\"https://www.example.org\">www.example.org</a>");
     }
 
     [Test]

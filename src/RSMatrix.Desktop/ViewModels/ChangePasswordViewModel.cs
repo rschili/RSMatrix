@@ -8,6 +8,7 @@ namespace RSMatrix.Desktop.ViewModels;
 public sealed partial class ChangePasswordViewModel(MatrixClient client, CancellationToken cancellationToken,
     Action<bool> onChanged, Action close) : ObservableObject
 {
+    public string UserId => client.CurrentUser.UserId.Full;
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(SaveCommand))]
     public partial string CurrentPassword { get; set; } = "";

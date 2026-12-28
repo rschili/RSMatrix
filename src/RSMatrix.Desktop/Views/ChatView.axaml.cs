@@ -332,7 +332,11 @@ public partial class ChatView : UserControl
     {
         base.OnDataContextChanged(e);
         if (_viewModel != null)
+        {
             _viewModel.ComposerFocusRequested -= OnComposerFocusRequested;
+            Card.CloseCard();
+            Viewer.Close();
+        }
         _viewModel = DataContext as ChatViewModel;
         if (_viewModel != null)
             _viewModel.ComposerFocusRequested += OnComposerFocusRequested;

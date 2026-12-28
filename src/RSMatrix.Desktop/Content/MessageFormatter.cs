@@ -2,6 +2,7 @@ using System.Text;
 using AngleSharp.Dom;
 using AngleSharp.Html.Parser;
 using Markdig;
+using Markdig.Extensions.AutoLinks;
 using Markdig.Extensions.EmphasisExtras;
 using Markdig.Syntax;
 using Markdig.Syntax.Inlines;
@@ -18,7 +19,7 @@ internal static class MessageFormatter
 {
     private static readonly MarkdownPipeline Pipeline = new MarkdownPipelineBuilder { MaximumNestingDepth = 64 }
         .DisableHtml()
-        .UseAutoLinks()
+        .UseAutoLinks(new AutoLinkOptions { UseHttpsForWWWLinks = true })
         .UseSoftlineBreakAsHardlineBreak()
         .UseEmphasisExtras(EmphasisExtraOptions.Strikethrough)
         .Build();
@@ -70,7 +71,14 @@ internal static class MessageFormatter
     {
         // Entities in the language name can decode to spaces and introduce extra classes.
         foreach (var code in body.QuerySelectorAll("code[class]"))
-            code.ClassName = code.ClassList.First(c => c.StartsWith("language-", StringComparison.Ordinal));
+        {
+            var language = code.ClassList.FirstOrDefault(c =>
+                c.StartsWith("language-", StringComparison.Ordinal) && c.Length > "language-".Length);
+            if (language != null)
+                code.ClassName = language;
+            else
+                code.RemoveAttribute("class");
+        }
         foreach (var image in body.QuerySelectorAll("img"))
             image.ReplaceWith(body.Owner!.CreateTextNode(image.GetAttribute("alt") ?? ""));
         foreach (var link in body.QuerySelectorAll("a"))

@@ -11,8 +11,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 - SDK: `MatrixClient.TargetSpecVersion` now reports v1.20, the latest Matrix specification we’ve reviewed.
-- Desktop app: Server info reworked
-- Desktop app: Completely redesigned the left area showing multiple accounts and the rooms for them
+- Desktop app: redesigned the sidebar into a single account, space and room tree, and moved Server info into Account settings.
 
 ### Fixed
 - Desktop app: moving the pointer onto a message’s hover menu no longer switches to the message above.

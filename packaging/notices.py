@@ -10,7 +10,10 @@ from pathlib import Path
 root = Path(__file__).resolve().parents[1]
 licenses = root / 'packaging/licenses'
 desktop = root / 'src/RSMatrix.Desktop'
-assets = json.loads((desktop / 'obj/project.assets.json').read_text())
+assets_file = desktop / 'obj/project.assets.json'
+if not assets_file.is_file():
+    sys.exit('Restore or build RSMatrix.Desktop before checking notices.')
+assets = json.loads(assets_file.read_text(encoding='utf-8'))
 framework, = assets['project']['frameworks']
 packages = assets['libraries']
 
@@ -69,7 +72,7 @@ def write_notices(rid, output):
     name = f'Microsoft.NETCore.App.Runtime.{rid}'
     downloads = assets['project']['frameworks'][framework]['downloadDependencies']
     pack = next(item for item in downloads if item['name'] == name)
-    version = pack['version'].lstrip('[').split(',')[0]
+    version = pack['version'].strip('[]').split(',')[0]
     runtime = package_path(f'{name.lower()}/{version}')
     include(f'.NET {version} and Microsoft.Extensions', runtime / 'LICENSE.TXT')
     include(f'.NET {version}', runtime / 'THIRD-PARTY-NOTICES.TXT')

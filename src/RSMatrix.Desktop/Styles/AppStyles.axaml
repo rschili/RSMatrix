@@ -207,6 +207,7 @@
     <Setter Property="ClipToBounds" Value="True" />
     <Setter Property="Background" Value="{DynamicResource WindowBackgroundBrush}" />
     <Setter Property="BoxShadow" Value="0 8 32 0 #40000000" />
+    <Setter Property="KeyboardNavigation.TabNavigation" Value="Cycle" />
   </Style>
   <!-- Settings dialogs with a page list grow with the window, so long lists have room. -->
   <Style Selector="Border.dialog.settingsDialog">

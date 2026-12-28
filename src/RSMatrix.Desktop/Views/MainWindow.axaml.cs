@@ -98,6 +98,12 @@ public partial class MainWindow : Window
             return;
         }
 
+        if (previousFocus is Visual visual && TopLevel.GetTopLevel(visual) != this && CanRestoreFocus(previousFocus))
+        {
+            previousFocus.Focus();
+            return;
+        }
+
         if (ChatHost.Presenter?.Child is ChatView chatView)
             chatView.FocusOnWindowActivated(previousFocus);
         else if (CanRestoreFocus(previousFocus))
@@ -106,7 +112,10 @@ public partial class MainWindow : Window
 
     /// <summary>The topmost screen or dialog covering the chat, if any.</summary>
     private Control? FindTopOverlay()
-        => _overlayHosts.FirstOrDefault(host => host.Content != null)?.Presenter?.Child;
+    {
+        var child = _overlayHosts.FirstOrDefault(host => host.Content != null)?.Presenter?.Child;
+        return child == null || child.Focusable ? child : child.FindDescendantOfType<LoginView>() ?? child;
+    }
 
     internal static bool CanRestoreFocus(IInputElement? element, Visual? within = null)
         => element is Control control

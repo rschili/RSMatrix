@@ -10,6 +10,8 @@ public sealed partial class AddEmailViewModel(MatrixClient client, CancellationT
 {
     private EmailVerification? _verification;
 
+    public string UserId => client.CurrentUser.UserId.Full;
+
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(SendCommand))]
     public partial string Email { get; set; } = "";

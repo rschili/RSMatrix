@@ -9,7 +9,7 @@
              controls:NameColor.Overrides="{Binding UserColors}"
              controls:MediaImageView.Loader="{Binding Media}">
   <UserControl.Styles>
-    <Style Selector="controls|TypingDots">
+    <Style Selector="controls|TypingDots[IsVisible=True]">
       <Style.Animations>
         <Animation Duration="0:0:1.6" IterationCount="Infinite">
           <KeyFrame Cue="0%">

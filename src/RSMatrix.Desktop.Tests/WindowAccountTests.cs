@@ -976,4 +976,33 @@ public sealed class WindowAccountTests : IDisposable
         await Assert.That(visible.CanSeeChat).IsFalse();
         await window.CloseAsync();
     }
+
+    [Test]
+    public async Task AccountDividersAndDisplayNamesFollowAccountState()
+    {
+        using var alice = new DesktopTestContext { UserId = Alice };
+        using var bob = new DesktopTestContext { UserId = Bob };
+        var window = await StartPairAsync(alice, bob);
+        await Assert.That(window.Accounts[0].ShowDivider).IsFalse();
+        await Assert.That(window.Accounts[1].ShowDivider).IsTrue();
+        await Assert.That(window.Accounts[0].DisplayName).IsEqualTo(alice.Client.CurrentUser.DisplayName);
+
+        window.OpenManageAccountsCommand.Execute(null);
+        await window.ManageAccounts!.DisconnectCommand.ExecuteAsync(window.Accounts[0]);
+        await Assert.That(window.Accounts[0].DisplayName).IsEqualTo(Alice);
+
+        await window.CloseAsync();
+    }
+
+    [Test]
+    public async Task StartupOptionsSplitRepeatedPerAccountFlags()
+    {
+        var options = StartupOptions.Parse([
+            "--homeserver", "http://127.0.0.1:8008", "--user", Alice, "--password", "a",
+            "--homeserver", "http://127.0.0.1:8009", "--user", Bob, "--password", "b",
+        ]);
+        await Assert.That(options.Accounts.Count).IsEqualTo(2);
+        await Assert.That(options.Accounts[0]).IsEqualTo(new StartupAccount(Alice, "a", "http://127.0.0.1:8008"));
+        await Assert.That(options.Accounts[1]).IsEqualTo(new StartupAccount(Bob, "b", "http://127.0.0.1:8009"));
+    }
 }

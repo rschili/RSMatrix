@@ -49,8 +49,13 @@
       <ContentControl.DataTemplates>
         <DataTemplate DataType="vm:LoginViewModel">
           <Panel Classes.dialogBackdrop="{Binding IsDialog}">
+            <Panel.Styles>
+              <Style Selector="Border.accountLogin.dialog">
+                <Setter Property="Width" Value="508" />
+              </Style>
+            </Panel.Styles>
             <Border Background="{DynamicResource WindowBackgroundBrush}" IsVisible="{Binding !IsDialog}" />
-            <Border Classes.dialog="{Binding IsDialog}" Width="508">
+            <Border Classes="accountLogin" Classes.dialog="{Binding IsDialog}">
               <views:LoginView />
             </Border>
           </Panel>

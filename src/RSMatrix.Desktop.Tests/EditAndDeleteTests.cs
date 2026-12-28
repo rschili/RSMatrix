@@ -74,7 +74,7 @@ public class EditAndDeleteTests
     }
 
     [Test]
-    public async Task EditingASyncedReplyKeepsItsQuotedMarkdownLink()
+    public async Task Editing_A_Synced_Reply_Keeps_Its_Quoted_Markdown_Link()
     {
         using var session = new DesktopTestContext();
         await using var chat = new ChatViewModel(session.Client, _ => { });

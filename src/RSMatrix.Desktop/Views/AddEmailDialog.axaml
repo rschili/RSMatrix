@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:RSMatrix.Desktop.ViewModels"
+             xmlns:controls="using:RSMatrix.Desktop.Controls"
              x:Class="RSMatrix.Desktop.Views.AddEmailDialog"
              x:DataType="vm:AddEmailViewModel" Focusable="True">
   <Panel Classes="dialogBackdrop">
@@ -17,6 +18,10 @@
           </StackPanel>
         </Border>
         <StackPanel Classes="dialogContent" Spacing="12">
+          <Grid ColumnDefinitions="*,Auto" HorizontalAlignment="Left" ColumnSpacing="2">
+            <SelectableTextBlock Text="{Binding UserId}" TextWrapping="Wrap" VerticalAlignment="Center" />
+            <controls:CopyButton Grid.Column="1" Text="{Binding UserId}" ToolTip.Tip="Copy Matrix ID" />
+          </Grid>
           <TextBlock Classes="title" Text="Add email address" />
 
           <StackPanel Spacing="6" IsVisible="{Binding IsEnteringEmail}" IsEnabled="{Binding !IsBusy}">

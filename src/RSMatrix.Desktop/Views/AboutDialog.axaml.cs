@@ -34,6 +34,12 @@ public partial class AboutDialog : UserControl
         LicenseText.Focus();
     }
 
+    private void OnBack(object? sender, RoutedEventArgs e)
+    {
+        Licenses.IsVisible = false;
+        Focus();
+    }
+
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);

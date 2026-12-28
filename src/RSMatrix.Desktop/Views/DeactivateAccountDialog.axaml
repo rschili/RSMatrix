@@ -16,6 +16,10 @@
           </StackPanel>
         </Border>
         <StackPanel Classes="dialogContent" Spacing="12">
+          <Grid ColumnDefinitions="*,Auto" HorizontalAlignment="Left" ColumnSpacing="2">
+            <SelectableTextBlock Text="{Binding UserId}" TextWrapping="Wrap" VerticalAlignment="Center" />
+            <controls:CopyButton Grid.Column="1" Text="{Binding UserId}" ToolTip.Tip="Copy Matrix ID" />
+          </Grid>
           <TextBlock Classes="title" Text="Deactivate account" />
           <controls:NoteView IsWarning="True" Text="{Binding WarningText}" />
           <StackPanel Spacing="6" IsEnabled="{Binding !IsBusy}">

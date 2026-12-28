@@ -10,6 +10,10 @@ public sealed partial class AccountEntry(AccountSettings settings, Action? saveS
     internal AccountSettings Settings { get; } = settings;
     internal bool IsSaved { get; set; } = true;
     public string UserId => Settings.UserId;
+    public string DisplayName => Chat?.CurrentUser.DisplayName ?? UserId;
+
+    [ObservableProperty]
+    public partial bool ShowDivider { get; internal set; }
 
     public bool IsExpanded
     {
@@ -27,7 +31,7 @@ public sealed partial class AccountEntry(AccountSettings settings, Action? saveS
     internal partial LoginViewModel? Attempt { get; set; }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ConnectionText), nameof(ConnectionAction), nameof(CanSwitch), nameof(HasAccountMenu))]
+    [NotifyPropertyChangedFor(nameof(DisplayName), nameof(ConnectionText), nameof(ConnectionAction), nameof(CanSwitch), nameof(HasAccountMenu))]
     public partial ChatViewModel? Chat { get; internal set; }
 
     [ObservableProperty]
@@ -93,6 +97,9 @@ public sealed partial class AccountEntry(AccountSettings settings, Action? saveS
             return;
         switch (e.PropertyName)
         {
+            case nameof(ChatViewModel.CurrentUser):
+                OnPropertyChanged(nameof(DisplayName));
+                return;
             case nameof(ChatViewModel.IsSelected):
                 OnPropertyChanged(nameof(CanSwitch));
                 return;

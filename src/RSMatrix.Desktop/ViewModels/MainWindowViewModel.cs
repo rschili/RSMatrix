@@ -326,8 +326,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
         if (_closing)
             return;
         var rows = new List<object>();
-        foreach (var account in _accounts)
+        for (var i = 0; i < _accounts.Count; i++)
         {
+            var account = _accounts[i];
+            account.ShowDivider = i > 0;
             rows.Add(account);
             if (account.IsExpanded && account.Chat is { SecurityScreen: null } chat)
                 rows.AddRange(chat.SidebarEntries);
@@ -574,6 +576,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private void OpenAbout() => About ??= new AboutViewModel(() =>
     {
         About = null;
+        Login?.RequestInputFocus();
         Chat?.RequestComposerFocus();
     });
 
@@ -603,6 +606,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         Settings = null;
         if (result == null)
         {
+            Login?.RequestInputFocus();
             Chat?.RequestComposerFocus();
             return;
         }
@@ -624,6 +628,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             if (result.Filters != null)
                 chat.ApplyMessageFilters(result.Filters);
         }
+        Login?.RequestInputFocus();
         Chat?.RequestComposerFocus();
     }
 
