@@ -11,7 +11,7 @@ public class DirectRoomTests
         await using var server = new LocalHomeserver(kind);
         var aliceName = await server.RegisterUserAsync("alice");
         var bobName = await server.RegisterUserAsync("bob");
-        var alice = await server.LoginAsync(aliceName);
+        var alice = await server.LoginAsync(aliceName, displayName: "Alice");
         var bob = await server.LoginClientAsync(bobName);
 
         var created = await LocalHomeserver.RequestAsync(alice, "/_matrix/client/v3/createRoom", HttpMethod.Post,
@@ -27,8 +27,15 @@ public class DirectRoomTests
         var direct = await LocalHomeserver.RequestAsync(bobRaw, directPath, HttpMethod.Get);
         await Assert.That(direct.GetProperty($"@{aliceName}:localhost")[0].GetString()).IsEqualTo(roomId);
 
-        var secondDevice = await server.LoginClientAsync(bobName);
+        var secondDevice = await server.LoginClientAsync(bobName, server.StoreRoot, crossSign: false);
         await Assert.That(secondDevice.Rooms.Single().IsDirect).IsTrue();
+        await secondDevice.DisposeAsync();
+
+        var resumed = await server.ResumeClientAsync(bobName, server.StoreRoot, crossSign: false);
+        var partnerId = resumed.Rooms.Single().DirectUserId;
+        await Assert.That(partnerId?.Full).IsEqualTo($"@{aliceName}:localhost");
+        var partner = await resumed.GetUserAsync(partnerId!, server.CancellationToken);
+        await Assert.That(partner?.ProfileName).IsEqualTo("Alice");
 
         await LocalHomeserver.RequestAsync(bobRaw, directPath, HttpMethod.Put, new { });
         await ReceiveUpdateAsync<RoomChanged>(bob, c => c.Room == room && c.Change == RoomChange.Direct, server.CancellationToken);

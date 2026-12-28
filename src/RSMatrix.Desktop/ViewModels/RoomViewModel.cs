@@ -437,11 +437,8 @@ public sealed partial class RoomViewModel : ConversationViewModel
             ApplyReadState();
             RefreshThreadCounts();
         }
-        if (change is null or RoomChange.Name or RoomChange.CanonicalAlias or RoomChange.Members)
-        {
-            Name = Model.DisplayName;
+        if (change is null or RoomChange.Name)
             ExplicitName = Model.Name ?? "";
-        }
         if (change is null or RoomChange.Topic)
             Topic = Model.Topic;
         if (change is null or RoomChange.CanonicalAlias)
@@ -456,6 +453,8 @@ public sealed partial class RoomViewModel : ConversationViewModel
             IsDirect = Model.IsDirect;
         if (change is null or RoomChange.Members or RoomChange.Direct or RoomChange.Avatar or RoomChange.Encryption)
             RefreshMembers();
+        else if (change is RoomChange.Name or RoomChange.CanonicalAlias)
+            RefreshName();
         if (change is null or RoomChange.Priority)
             IsFavourite = Model.Priority == RoomPriority.Favourite;
         if (change is null or RoomChange.ServerNotice)
@@ -491,7 +490,6 @@ public sealed partial class RoomViewModel : ConversationViewModel
         JoinedMemberCount = Model.JoinedMemberCount;
         InvitedMemberCount = Model.InvitedMemberCount;
         RoomAvatarUrl = Model.AvatarUrl;
-        var avatar = RoomAvatarUrl;
         var pendingRequests = 0;
         List<ChatUser> flagged = [];
         var severe = false;
@@ -507,22 +505,55 @@ public sealed partial class RoomViewModel : ConversationViewModel
                 continue;
             if (IsEncrypted && member.User.EncryptionNotice is { } notice)
             {
-                flagged.Add(ChatUser.From(member));
+                flagged.Add(ChatUser.FromMember(Model, member));
                 severe |= notice.Kind == UserEncryptionNoticeKind.VerifiedIdentityChanged;
             }
             if (IsDirect && member.User.UserId.Full != ownId)
             {
                 others++;
                 partner = member;
-                if (membership == Membership.Join)
-                    avatar ??= member.AvatarUrl;
             }
         }
-        AvatarUrl = avatar;
-        DirectPartner = others == 1 && partner != null ? ChatUser.From(partner) : null;
+        var previousPartner = DirectPartner;
+        DirectPartner = ResolveDirectPartner(partner, others);
+        AvatarUrl = RoomAvatarUrl ?? DirectPartner?.AvatarUrl;
+        RefreshName();
+        if (DirectPartner != previousPartner)
+            RefreshSenders();
         PendingJoinRequestCount = pendingRequests;
         FlaggedMembers = flagged;
         HasSevereEncryptionNotice = severe;
+    }
+
+    private ChatUser? ResolveDirectPartner(RoomUser? partner, int others)
+    {
+        var count = JoinedMemberCount + InvitedMemberCount;
+        if (!IsDirect || count > 2 || others > 1)
+            return null;
+        if (partner != null)
+            return ChatUser.FromMember(Model, partner);
+
+        // Lazy loading can leave us with just the other person's ID in m.direct.
+        if (count != 2 || Model.DirectUserId is not { } id || id == Chat.Client.CurrentUser.UserId)
+            return null;
+        var member = Model.Users.GetValueOrDefault(id);
+        return member?.Membership == null ? ChatUser.FromDirectProfile(id, Chat.Client.GetKnownUser(id), member) : null;
+    }
+
+    internal void RefreshSenders()
+    {
+        Timeline.Messages.RefreshSenders(Model);
+        foreach (var thread in _threadsByRootId.Values)
+        {
+            thread.Root?.RefreshSender(Model);
+            thread.Timeline.Messages.RefreshSenders(Model);
+        }
+    }
+
+    private void RefreshName()
+    {
+        Name = DirectPartner != null && string.IsNullOrWhiteSpace(Model.Name) && Model.CanonicalAlias == null
+            ? DirectPartner.DisplayName : Model.DisplayName;
     }
 
     private void RefreshThreadCounts()
@@ -953,7 +984,7 @@ public sealed partial class RoomViewModel : ConversationViewModel
             return;
         if (_preview == null)
             LastActivity = latest.Timestamp;
-        SetPreview(new Preview(latest.Id, ChatUser.From(latest.Sender), DisplayedMessageContent.From(latest)));
+        SetPreview(new Preview(latest.Id, ChatUser.FromMember(Model, latest.Sender), DisplayedMessageContent.From(latest)));
     }
 
     private readonly record struct Preview(string EventId, ChatUser Sender, DisplayedMessageContent Content);

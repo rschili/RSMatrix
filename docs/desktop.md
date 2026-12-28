@@ -23,7 +23,7 @@ dotnet run --project src/RSMatrix.Desktop
 
 ### Blank browser page after creating an account
 
-If the browser goes blank after you submit the registration form and RSMatrix keeps waiting, your account may already exist. We saw this on `continuwuity.rocks`. Select **Cancel** in RSMatrix, then try **Sign in** with your new Matrix ID and password before registering again.
+If the browser goes blank after you submit the registration form and RSMatrix keeps waiting, your account may already exist. We saw this on `continuwuity.rocks`. Select **Cancel** in RSMatrix, then try signing in with your new Matrix ID and password.
 
 ### Logs
 

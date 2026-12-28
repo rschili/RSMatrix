@@ -212,7 +212,7 @@ public sealed partial class ThreadListItemViewModel : ObservableObject
     public ThreadListItemViewModel(Message root, DateOnly today, UnreadCount? unread)
     {
         RootMessage = root;
-        Sender = ChatUser.From(root.Sender);
+        Sender = ChatUser.FromMember(root.Room, root.Sender);
         RootPreview = FormatLine(root);
         var summary = root.Thread;
         var count = summary?.ReplyCount ?? 0;
@@ -220,7 +220,7 @@ public sealed partial class ThreadListItemViewModel : ObservableObject
         if (summary?.LatestReply is { } latest)
         {
             var latestBody = FormatLine(latest);
-            LatestReplyText = $"{latest.Sender.DisplayName}: {latestBody}";
+            LatestReplyText = $"{ChatUser.FromMember(root.Room, latest.Sender).DisplayName}: {latestBody}";
         }
         (TimeText, FullTimeText) = MessageViewModel.FormatCardTime((summary?.LatestReply ?? root).Timestamp, today);
         UpdateUnread(unread);

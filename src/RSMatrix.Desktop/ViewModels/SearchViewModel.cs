@@ -195,7 +195,7 @@ public sealed class SearchResultViewModel
     {
         EventId = message.Id;
         ThreadRootId = message.ThreadRoot?.Id;
-        Sender = ChatUser.From(message.Sender);
+        Sender = ChatUser.FromMember(message.Room, message.Sender);
         Highlights = highlights;
         Fragment = CreateFragment(MessageDocument.DisplayBody(message), highlights);
         (TimeText, FullTimeText) = MessageViewModel.FormatCardTime(message.Timestamp, today);

@@ -87,7 +87,9 @@ internal static class CrossSigning
         {
             ["user_id"] = userId,
             ["usage"] = new JsonArray(usage),
-            ["keys"] = new JsonObject { [$"ed25519:{publicKey}"] = publicKey }
+            ["keys"] = new JsonObject { [$"ed25519:{publicKey}"] = publicKey },
+            // Continuwuity needs this object even on a new master key to store other users' signatures later.
+            ["signatures"] = new JsonObject()
         };
         if (signedBy != null)
             CanonicalJson.Sign(value, userId, $"ed25519:{CryptoPrimitives.ToBase64(signedBy.PublicKey)}", data => signedBy.Sign(data));

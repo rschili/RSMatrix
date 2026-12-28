@@ -80,7 +80,7 @@ public class SessionTests
     }
 
     [Test, MatrixDataSource]
-    public async Task Restart_KeepsTheNameOfAnUnnamedRoom(HomeserverKind kind)
+    public async Task Restart_NamesAnUnnamedRoomFromAvailableMembers(HomeserverKind kind)
     {
         await using var server = new LocalHomeserver(kind);
         var store = server.StoreRoot;
@@ -100,6 +100,12 @@ public class SessionTests
         var restarted = await server.ResumeClientAsync(bobName, store, crossSign: false);
         var room = restarted.Rooms.Single();
         await Assert.That(room.JoinedMemberCount).IsEqualTo(2);
+        var aliceId = UserId.Parse($"@{aliceName}:localhost");
+        if (!room.Users.ContainsKey(aliceId))
+        {
+            await Assert.That(room.DisplayName).IsEqualTo(aliceId.Full);
+            await room.GetMembersAsync(server.CancellationToken);
+        }
         await Assert.That(room.DisplayName).IsEqualTo("Alice");
     }
 

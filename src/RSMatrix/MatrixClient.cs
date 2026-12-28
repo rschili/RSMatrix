@@ -35,6 +35,27 @@ public sealed class MatrixClient : IAsyncDisposable
         return _users.GetValueOrDefault(userId.Full);
     }
 
+    /// <summary>
+    /// Fetches the user's global profile and updates the same user returned by <see cref="GetKnownUser"/>.
+    /// Returns null if the server reports no profile. A profile may have no name or picture.
+    /// </summary>
+    public async Task<User?> GetUserAsync(MatrixId userId, CancellationToken cancellationToken = default)
+    {
+        MatrixId.RequireKind(userId, IdKind.User);
+        ProfileResponse profile;
+        try
+        {
+            profile = await MatrixHelper.GetProfileAsync(HttpClientParameters, userId, cancellationToken).ConfigureAwait(false);
+        }
+        catch (MatrixResponseException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
+        {
+            return null;
+        }
+        var user = GetOrAddUser(userId);
+        ApplyProfile(user, profile);
+        return user;
+    }
+
     internal IList<SpecVersion> SupportedSpecVersions { get; }
     internal static SpecVersion CurrentSpecVersion { get; } = new(1, 20, null, null);
     private static readonly SpecVersion MinimumServerVersion = new(1, 12, null, null);
@@ -621,8 +642,8 @@ public sealed class MatrixClient : IAsyncDisposable
     /// <summary>Every room the client has seen, joined or not, spaces included, by room ID.</summary>
     internal ConcurrentDictionary<string, Room> KnownRooms { get; } = new(StringComparer.Ordinal);
     /// <summary>The direct chats m.direct lists, room IDs by the user ID of the other person. See <see cref="Room.IsDirect"/>.</summary>
-    private ImmutableDictionary<string, ImmutableList<string>> _directRooms = ImmutableDictionary<string, ImmutableList<string>>.Empty;
-    internal ImmutableDictionary<string, ImmutableList<string>> DirectRooms { get => _directRooms; set => _directRooms = value; }
+    private ImmutableDictionary<MatrixId, ImmutableList<string>> _directRooms = ImmutableDictionary<MatrixId, ImmutableList<string>>.Empty;
+    internal ImmutableDictionary<MatrixId, ImmutableList<string>> DirectRooms { get => _directRooms; set => _directRooms = value; }
     /// <summary>Completed by the first sync after which their condition holds, see <see cref="WaitForSyncAsync"/>.</summary>
     private readonly ConcurrentDictionary<TaskCompletionSource, Func<bool>> _syncWaiters = new();
     /// <summary>The error that ended the sync, which also ends every wait for a sync.</summary>
@@ -876,9 +897,13 @@ public sealed class MatrixClient : IAsyncDisposable
             Logger.LogWarning(ex, "Could not read our own profile.");
             return false;
         }
+        return ApplyProfile(CurrentUser, response);
+    }
+
+    private static bool ApplyProfile(User user, ProfileResponse response)
+    {
         var name = string.IsNullOrWhiteSpace(response.DisplayName) ? null : response.DisplayName;
         var avatarUrl = string.IsNullOrWhiteSpace(response.AvatarUrl) ? null : response.AvatarUrl;
-        var user = CurrentUser;
         lock (user)
         {
             if (user.ProfileName == name && user.AvatarUrl == avatarUrl)
@@ -911,7 +936,7 @@ public sealed class MatrixClient : IAsyncDisposable
     // Kept to log in again after a soft logout.
     private string? _password;
     private OAuthServerMetadata? _authMetadata;
-    private OptionalUpdates _optionalUpdates = OptionalUpdates.All;
+    internal OptionalUpdates RequestedUpdates { get; private init; } = OptionalUpdates.All;
     // What we ask the server to show for us. The presence goes with every sync, since each sync sets it again; both go
     // with each PUT, since the server drops a status text the PUT leaves out.
     private volatile Presence _requestedPresence = Presence.Online;
@@ -1215,7 +1240,7 @@ public sealed class MatrixClient : IAsyncDisposable
             _resumeSyncToken = syncToken,
             _requestedPresence = ParsePresence(sessionStore?.Session?.Presence),
             _lifetime = lifetime,
-            _optionalUpdates = optionalUpdates,
+            RequestedUpdates = optionalUpdates,
         };
         if (client.MeetsMinimumSpecVersion == false)
             logger.LogWarning("The server advertises Matrix up to {ServerVersion}. RSMatrix expects {MinimumVersion} or later. Some features may not work.",
@@ -1371,7 +1396,7 @@ public sealed class MatrixClient : IAsyncDisposable
     // Fills in our own presence before the first sync, which may not include it on a resumed session.
     private async Task FetchOwnPresenceAsync()
     {
-        if (!_optionalUpdates.HasFlag(OptionalUpdates.Presence))
+        if (!RequestedUpdates.HasFlag(OptionalUpdates.Presence))
             return;
         PresenceResponse response;
         try
@@ -1395,14 +1420,14 @@ public sealed class MatrixClient : IAsyncDisposable
         await FetchOwnProfileAsync().ConfigureAwait(false);
         await FetchOwnPresenceAsync().ConfigureAwait(false);
         List<string> ephemeralNotTypes = [];
-        if (!_optionalUpdates.HasFlag(OptionalUpdates.Receipts))
+        if (!RequestedUpdates.HasFlag(OptionalUpdates.Receipts))
             ephemeralNotTypes.Add("m.receipt");
-        if (!_optionalUpdates.HasFlag(OptionalUpdates.Typing))
+        if (!RequestedUpdates.HasFlag(OptionalUpdates.Typing))
             ephemeralNotTypes.Add("m.typing");
         // Leaves out what the client doesn't use, and the optional updates the app turned off.
         Filter filter = new()
         {
-            Presence = _optionalUpdates.HasFlag(OptionalUpdates.Presence) ? null : new() { NotTypes = ["*"] },
+            Presence = RequestedUpdates.HasFlag(OptionalUpdates.Presence) ? null : new() { NotTypes = ["*"] },
             Room = new()
             {
                 Ephemeral = ephemeralNotTypes.Count == 0 ? null : new() { NotTypes = ephemeralNotTypes },
@@ -1885,7 +1910,7 @@ public sealed class MatrixClient : IAsyncDisposable
 
     internal async Task<Room> GetOrCreateDirectRoomForVerificationAsync(MatrixId userId, CancellationToken cancellationToken)
     {
-        if (_directRooms.TryGetValue(userId.Full, out var roomIds))
+        if (_directRooms.TryGetValue(userId, out var roomIds))
         {
             var candidates = roomIds
                 .Select(roomId => KnownRooms.GetValueOrDefault(roomId))
@@ -1925,7 +1950,7 @@ public sealed class MatrixClient : IAsyncDisposable
 
     private Room? FindDirectRoom(MatrixId userId)
     {
-        if (!_directRooms.TryGetValue(userId.Full, out var roomIds))
+        if (!_directRooms.TryGetValue(userId, out var roomIds))
             return null;
         return roomIds
             .Select(roomId => KnownRooms.GetValueOrDefault(roomId))
@@ -1988,8 +2013,8 @@ public sealed class MatrixClient : IAsyncDisposable
                 rooms.Add(roomId.Full);
             await MatrixHelper.PutAccountDataAsync(HttpClientParameters, CurrentUser.UserId, "m.direct", content, cancellationToken)
                 .ConfigureAwait(false);
-            ImmutableInterlocked.Update(ref _directRooms, directRooms => directRooms.SetItem(userId.Full,
-                directRooms.GetValueOrDefault(userId.Full, []).Remove(roomId.Full).Add(roomId.Full)));
+            ImmutableInterlocked.Update(ref _directRooms, directRooms => directRooms.SetItem(userId,
+                directRooms.GetValueOrDefault(userId, []).Remove(roomId.Full).Add(roomId.Full)));
             return true;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)

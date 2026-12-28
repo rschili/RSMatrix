@@ -126,6 +126,9 @@ public class RoomTests
         await ReceiveUpdateAsync<RoomChanged>(bob, c => c.Room == oldRoom && c.Change == RoomChange.Replaced, server.CancellationToken);
         await Assert.That(oldRoom.ReplacementRoomId!.Full).IsEqualTo(newRoomId);
         await Assert.That(oldRoom.IsReplaced).IsFalse();
+        // The power level change can arrive in a later sync than the tombstone.
+        if (oldRoom.Permissions.SendMessages)
+            await ReceiveUpdateAsync<RoomChanged>(bob, c => c.Room == oldRoom && c.Change == RoomChange.PowerLevels, server.CancellationToken);
         await Assert.That(oldRoom.Permissions.SendMessages).IsFalse();
 
         var newRoom = await oldRoom.JoinReplacementRoomAsync(server.CancellationToken);

@@ -87,7 +87,7 @@ if (auth.PasswordAccountCreation is { } creation)
 ### After logging in
 
 `LoginAsync`, `CreateAccountAsync`, `BrowserLogin.CompleteAsync`, `DeviceLogin.CompleteAsync` and `ResumeAsync` return after the first sync, so `client.Rooms` is filled.
-A bot that doesn't need read receipts, typing or presence can pass `optionalUpdates: OptionalUpdates.None`, so the server leaves them out of the sync.
+A bot that doesn't need read receipts, typing or presence can pass `optionalUpdates: OptionalUpdates.None`. The SDK asks the server to leave them out of sync and ignores any that still arrive.
 
 Sync begins immediately after those methods return.
 To stop the sync, dispose the client. That stops sync, waits until it has ended and completes `client.Updates`. If the session ends with an error, reading `client.Updates` throws it.
@@ -150,7 +150,7 @@ await last.ReplyAsync("Agreed.");
 await room.MarkAsReadAsync();
 ```
 
-`client.GetKnownUser(userId)` looks up a user without asking the server. For a name and avatar in a particular room, use `room.Users`. It starts with just the members the client has seen. `room.GetMembersAsync()`, `room.GetBannedUsersAsync()` and `room.GetJoinRequestsAsync()` share one request for the full list, which sync keeps up to date.
+`client.GetKnownUser(userId)` looks up a user without asking the server. `await client.GetUserAsync(userId)` fetches their global profile and updates the same user. `room.DirectUserId` identifies the user listed for a direct chat in your account data, even before their membership is loaded. For a name and avatar in a particular room, use `room.Users`. It starts with just the members the client has seen. `room.GetMembersAsync()`, `room.GetBannedUsersAsync()` and `room.GetJoinRequestsAsync()` share one request for the full list, which sync keeps up to date.
 
 To jump to a message far back, `room.GetMessagesAroundAsync(eventId, limit)` returns it with the messages around it. Continue with `GetMessagesAsync(limit, before: first)` and `GetNewerMessagesAsync(limit, after: last)`; fewer newer messages than asked for means the newest one is among them.
 

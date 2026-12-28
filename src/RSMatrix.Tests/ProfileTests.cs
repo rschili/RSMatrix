@@ -19,6 +19,38 @@ public class ProfileTests
             : "{}"));
 
     [Test]
+    public async Task GetUser_UpdatesTheKnownProfileWithoutChangingRoomNames()
+    {
+        using var context = new MatrixTestContext();
+        var id = UserId.Parse("@alice:example.org");
+        var user = context.Client.GetOrAddUser(id);
+        var member = context.Client.GetOrAddUser(user, context.Room());
+        member.RoomName = "Alice here";
+        context.Send = (_, _) => Task.FromResult(MatrixTestContext.Json("""{"displayname":"Alice","avatar_url":"mxc://example.org/a"}"""));
+
+        await Assert.That(await context.Client.GetUserAsync(id)).IsSameReferenceAs(user);
+        await Assert.That(context.Requests.Single().Path).IsEqualTo("/_matrix/client/v3/profile/%40alice%3Aexample.org");
+        await Assert.That(context.Client.GetKnownUser(id)?.ProfileName).IsEqualTo("Alice");
+        await Assert.That(user.AvatarUrl).IsEqualTo("mxc://example.org/a");
+        await Assert.That(member.DisplayName).IsEqualTo("Alice here");
+    }
+
+    [Test]
+    public async Task GetUser_DistinguishesAnEmptyProfileFromAMissingOne()
+    {
+        using var context = new MatrixTestContext();
+        var id = UserId.Parse("@alice:example.org");
+        context.Send = (_, _) => Task.FromResult(MatrixTestContext.Json("""{"errcode":"M_NOT_FOUND","error":"Unknown"}""", System.Net.HttpStatusCode.NotFound));
+        await Assert.That(await context.Client.GetUserAsync(id)).IsNull();
+        await Assert.That(context.Client.GetKnownUser(id)).IsNull();
+
+        context.Send = (_, _) => Task.FromResult(MatrixTestContext.Json("{}"));
+        var user = await context.Client.GetUserAsync(id);
+        await Assert.That(user).IsNotNull();
+        await Assert.That(user!.ProfileName).IsNull();
+    }
+
+    [Test]
     public async Task SetAvatar_UploadsThePicture_AndPutsItsUriIntoTheProfile()
     {
         using var context = new MatrixTestContext();

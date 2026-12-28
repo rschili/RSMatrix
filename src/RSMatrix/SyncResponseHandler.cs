@@ -46,7 +46,7 @@ internal sealed class SyncResponseHandler(MatrixClient client)
         List<(Room Room, RoomEvent Event)> verificationEvents = [];
         if (response.AccountData?.Events is { } accountData)
             HandleAccountDataReceived(null, accountData, updates);
-        if (response.Presence?.Events is { } presence)
+        if (client.RequestedUpdates.HasFlag(OptionalUpdates.Presence) && response.Presence?.Events is { } presence)
             HandlePresenceReceived(presence);
 
         if (response.Rooms?.Joined is { } joined)
@@ -476,10 +476,19 @@ internal sealed class SyncResponseHandler(MatrixClient client)
         {
             changed = user.UpdatePresence(parsedPresence.Presence, statusMessage, parsedPresence.CurrentlyActive, parsedPresence.LastActiveAgo);
             // Our own profile comes from the profile itself, see FetchOwnProfileAsync.
-            if (parsedPresence.AvatarUrl != null && user != client.CurrentUser)
-                user.AvatarUrl = parsedPresence.AvatarUrl;
-            if (parsedPresence.DisplayName != null && user != client.CurrentUser)
-                user.ProfileName = parsedPresence.DisplayName;
+            if (user != client.CurrentUser)
+            {
+                if (parsedPresence.AvatarUrl != null && parsedPresence.AvatarUrl != user.AvatarUrl)
+                {
+                    user.AvatarUrl = parsedPresence.AvatarUrl;
+                    changed = true;
+                }
+                if (parsedPresence.DisplayName != null && parsedPresence.DisplayName != user.ProfileName)
+                {
+                    user.ProfileName = parsedPresence.DisplayName;
+                    changed = true;
+                }
+            }
         }
 
         // Keeps a text set on another device; our next PUT would clear it otherwise.
@@ -496,9 +505,15 @@ internal sealed class SyncResponseHandler(MatrixClient client)
             try
             {
                 if (e.Type == "m.receipt")
-                    HandleReceiptsReceived(room, e.Content);
+                {
+                    if (client.RequestedUpdates.HasFlag(OptionalUpdates.Receipts))
+                        HandleReceiptsReceived(room, e.Content);
+                }
                 else if (e.Type == "m.typing")
-                    HandleTypingReceived(room, e.Content);
+                {
+                    if (client.RequestedUpdates.HasFlag(OptionalUpdates.Typing))
+                        HandleTypingReceived(room, e.Content);
+                }
                 else
                     Diagnostics.ReportUnhandled(client.Logger, UnhandledKind.EphemeralEvent, e.Type, e);
             }
@@ -1484,16 +1499,16 @@ internal sealed class SyncResponseHandler(MatrixClient client)
     }
 
     /// <summary>Room IDs by user ID. Entries that aren't lists of strings are skipped.</summary>
-    private static ImmutableDictionary<string, ImmutableList<string>> ReadDirectRooms(JsonElement? content)
+    private static ImmutableDictionary<MatrixId, ImmutableList<string>> ReadDirectRooms(JsonElement? content)
     {
-        var directRooms = ImmutableDictionary.CreateBuilder<string, ImmutableList<string>>(StringComparer.Ordinal);
+        var directRooms = ImmutableDictionary.CreateBuilder<MatrixId, ImmutableList<string>>();
         if (content is not { ValueKind: JsonValueKind.Object } users)
             return directRooms.ToImmutable();
         foreach (var user in users.EnumerateObject())
         {
-            if (user.Value.ValueKind != JsonValueKind.Array)
+            if (user.Value.ValueKind != JsonValueKind.Array || !UserId.TryParse(user.Name, out var userId) || userId == null)
                 continue;
-            directRooms[user.Name] = [.. user.Value.EnumerateArray()
+            directRooms[userId] = [.. user.Value.EnumerateArray()
                 .Where(roomId => roomId.ValueKind == JsonValueKind.String).Select(roomId => roomId.GetString()!)];
         }
         return directRooms.ToImmutable();
@@ -1504,14 +1519,27 @@ internal sealed class SyncResponseHandler(MatrixClient client)
     /// </summary>
     private void UpdateDirectRooms(HashSet<Room> joinedOrLeft, List<Update> updates)
     {
-        var directRoomIds = client.DirectRooms.Values.SelectMany(roomIds => roomIds).ToHashSet(StringComparer.Ordinal);
+        Dictionary<string, MatrixId?> directUsers = new(StringComparer.Ordinal);
+        foreach (var (userId, roomIds) in client.DirectRooms)
+        {
+            foreach (var id in roomIds)
+            {
+                if (!directUsers.TryAdd(id, userId) && directUsers[id] != userId)
+                    directUsers[id] = null;
+            }
+        }
         foreach (var room in client.KnownRooms.Values)
         {
-            var isDirect = !room.IsSpace && directRoomIds.Contains(room.RoomId.Full);
-            if (isDirect == room.IsDirect)
+            var isDirect = directUsers.TryGetValue(room.RoomId.Full, out var partner) && !room.IsSpace;
+            if (!isDirect)
+                partner = null;
+            if (isDirect == room.IsDirect && partner == room.DirectUserId)
                 continue;
             lock (room)
+            {
                 room.IsDirect = isDirect;
+                room.DirectUserId = partner;
+            }
             if (_hasSynced && room.IsJoined && !joinedOrLeft.Contains(room))
                 updates.Add(new RoomChanged(room, RoomChange.Direct));
         }

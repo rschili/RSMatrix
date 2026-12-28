@@ -1,8 +1,7 @@
 namespace RSMatrix.Models;
 
 /// <summary>
-/// Kinds of updates the server sends only when asked. Bots usually need none of them; leaving them out saves traffic,
-/// since in busy rooms receipts and typing arrive far more often than messages.
+/// Updates the client requests and processes. Bots can leave these out to save traffic on servers that honor sync filters.
 /// </summary>
 [Flags]
 public enum OptionalUpdates

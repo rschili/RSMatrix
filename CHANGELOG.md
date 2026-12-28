@@ -4,8 +4,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+- SDK: fetch a user's global profile with `GetUserAsync` and look up the user listed for a direct chat with `Room.DirectUserId`.
+
+### Changed
+- Desktop app: one-to-one direct chats prefer global names and avatars in the room list, header and messages.
+
 ### Fixed
 - SDK: resuming a session on Continuwuity restores room names, spaces and other room state.
+- SDK: leaving a room waits for sync before forgetting it, so the client can't miss the leave.
+- SDK: `OptionalUpdates` also works when a server ignores the sync filter.
+- SDK: Continuwuity can store other users' verification signatures on newly created identities.
 
 ## [4.3.0] - 2026-12-28
 

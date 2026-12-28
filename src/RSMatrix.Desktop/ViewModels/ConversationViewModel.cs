@@ -198,7 +198,7 @@ public abstract partial class ConversationViewModel : ObservableObject
         {
             var members = await Room.Model.GetMembersAsync(Chat.Lifetime);
             return members.Where(m => m.Membership == Membership.Join && m.User.UserId != Chat.Client.CurrentUser.UserId)
-                .Select(ChatUser.From).ToList();
+                .Select(member => ChatUser.FromMember(Room.Model, member)).ToList();
         }
         catch (OperationCanceledException)
         {
