@@ -9,10 +9,13 @@ public enum ClientIssueKind
     RoomKeyNotShared,
 
     /// <summary>The client skipped an event it couldn't read. Messages or room information may be missing.</summary>
-    MalformedEvent
+    MalformedEvent,
+
+    /// <summary>The client couldn't read a sync response. After three unsuccessful retries, sync stops.</summary>
+    MalformedResponse
 }
 
-/// <summary>Something went wrong that callers may want to know about. The client keeps running.</summary>
+/// <summary>A problem encountered while processing Matrix data.</summary>
 public sealed class ClientIssue
 {
     public ClientIssueKind Kind { get; }
@@ -32,8 +35,15 @@ public sealed class ClientIssue
 
     public Exception? Exception { get; }
 
+    /// <summary>
+    /// Diagnostic text, such as an event or a server response excerpt. It may be reconstructed or truncated.
+    /// Treat it as sensitive: it can include private messages. Review before sharing and keep it out of logs.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? Details { get; }
+
     internal ClientIssue(ClientIssueKind kind, string message, Room? room, RoomUser? user, MatrixId? userId,
-        string? eventId, Exception? exception)
+        string? eventId, Exception? exception, string? details = null)
     {
         Kind = kind;
         Message = message;
@@ -42,6 +52,7 @@ public sealed class ClientIssue
         UserId = userId;
         EventId = eventId;
         Exception = exception;
+        Details = details;
     }
 
     public override string ToString() => Room == null ? $"{Kind}: {Message}" : $"{Kind} in {Room.RoomId.Full}: {Message}";

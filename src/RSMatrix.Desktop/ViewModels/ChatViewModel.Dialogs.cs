@@ -11,9 +11,21 @@ public sealed partial class ChatViewModel
         || MessageSource != null || DeviceVerificationRequest != null || UserColorDialog != null || UserVerification != null
         || CreateRoom != null || Question != null || Upload != null;
 
-    internal Func<ChatViewModel, QuestionViewModel>? CreateMalformedEventWarning { get; init; }
-    private bool _hasMalformedEvents;
-    private bool _malformedEventWarningShown;
+    internal Action<Models.ClientIssue>? RecordIssue { get; init; }
+    private QuestionViewModel? _pendingIssueWarning;
+
+    internal void ShowIssueWarning(QuestionViewModel warning)
+    {
+        _pendingIssueWarning ??= warning;
+        OnChatVisibilityChanged();
+    }
+
+    internal void ClearIssueWarning()
+    {
+        _pendingIssueWarning = null;
+        if (Question is { Report: not null } warning)
+            Withdraw(warning);
+    }
 
     // Questions and uploads have their own queues instead of using OpenDialog.
     partial void OnQuestionChanged(QuestionViewModel? value) => OnChatVisibilityChanged();

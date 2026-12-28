@@ -160,7 +160,7 @@ internal sealed class SyncResponseHandler(MatrixClient client)
                 }
                 catch (Exception ex) when (MatrixClient.IsEventError(ex))
                 {
-                    client.ReportMalformedEvent(exception: ex);
+                    client.ReportMalformedEvent("Could not read the room invitation.", IssueDetails.FromEvent(pair.Value?.InviteState), exception: ex);
                 }
             }
         }
@@ -431,7 +431,7 @@ internal sealed class SyncResponseHandler(MatrixClient client)
             }
             catch (Exception ex) when (MatrixClient.IsEventError(ex))
             {
-                client.ReportMalformedEvent(exception: ex);
+                client.ReportMalformedEvent("Could not read the presence event.", IssueDetails.FromEvent(ev), exception: ex);
             }
         }
     }
@@ -458,7 +458,7 @@ internal sealed class SyncResponseHandler(MatrixClient client)
         var userId = UserId.TryParse(ev.Sender, out MatrixId? id) ? id : null;
         if (userId == null)
         {
-            client.ReportMalformedEvent();
+            client.ReportMalformedEvent("Presence event has an invalid sender ID.", IssueDetails.FromEvent(ev));
             return;
         }
         var user = client.GetOrAddUser(userId);
@@ -466,7 +466,7 @@ internal sealed class SyncResponseHandler(MatrixClient client)
         var parsedPresence = client.ParseContent<PresenceContent>(ev.Content.Value);
         if (parsedPresence == null || !Enum.IsDefined(parsedPresence.Presence))
         {
-            client.ReportMalformedEvent();
+            client.ReportMalformedEvent("Presence event has an invalid presence value.", IssueDetails.FromEvent(ev));
             return;
         }
 
@@ -512,25 +512,25 @@ internal sealed class SyncResponseHandler(MatrixClient client)
                 else if (e.Type == "m.typing")
                 {
                     if (client.RequestedUpdates.HasFlag(OptionalUpdates.Typing))
-                        HandleTypingReceived(room, e.Content);
+                        HandleTypingReceived(room, e);
                 }
                 else
                     Diagnostics.ReportUnhandled(client.Logger, UnhandledKind.EphemeralEvent, e.Type, e);
             }
             catch (Exception ex) when (MatrixClient.IsEventError(ex))
             {
-                client.ReportMalformedEvent(room, exception: ex);
+                client.ReportMalformedEvent("Could not read the ephemeral room event.", IssueDetails.FromEvent(e), room, exception: ex);
             }
         }
     }
 
     /// <summary>Each typing event replaces the whole list of users who are typing.</summary>
-    private void HandleTypingReceived(Room room, JsonElement? content)
+    private void HandleTypingReceived(Room room, BasicEvent e)
     {
-        if (content is not { ValueKind: JsonValueKind.Object } typing
+        if (e.Content is not { ValueKind: JsonValueKind.Object } typing
             || !typing.TryGetProperty("user_ids", out var userIds) || userIds.ValueKind != JsonValueKind.Array)
         {
-            client.ReportMalformedEvent(room);
+            client.ReportMalformedEvent("Typing event needs a user_ids array.", IssueDetails.FromEvent(e), room);
             return;
         }
         List<RoomUser> users = [];
@@ -646,10 +646,18 @@ internal sealed class SyncResponseHandler(MatrixClient client)
 
         foreach (var e in events)
         {
-            if (e == null || e.StateKey == null || string.IsNullOrEmpty(e.Type) || string.IsNullOrEmpty(e.EventId) ||
-                e.Content is not { ValueKind: JsonValueKind.Object })
+            if (e?.StateKey == null)
             {
-                client.ReportMalformedEvent(room, e?.EventId);
+                var reason = e == null ? "Expected a state event object." : "State event needs a state_key string.";
+                client.ReportMalformedEvent(reason, IssueDetails.FromEvent(e), room, e?.EventId);
+                continue;
+            }
+            if (string.IsNullOrEmpty(e.Type) || string.IsNullOrEmpty(e.EventId) || e.Content is not { ValueKind: JsonValueKind.Object })
+            {
+                var reason = string.IsNullOrEmpty(e.Type) ? "State event needs a non-empty type."
+                    : string.IsNullOrEmpty(e.EventId) ? "State event needs a non-empty event_id."
+                    : "State event needs a content object.";
+                client.ReportMalformedEvent(reason, IssueDetails.FromEvent(e), room, e.EventId);
                 continue;
             }
 
@@ -662,7 +670,15 @@ internal sealed class SyncResponseHandler(MatrixClient client)
             }
             catch (Exception ex) when (MatrixClient.IsEventError(ex))
             {
-                client.ReportMalformedEvent(room, e.EventId, ex);
+                var reason = ex switch
+                {
+                    ArgumentOutOfRangeException { ParamName: "milliseconds" } => "State event has an out-of-range origin_server_ts.",
+                    JsonException when e.Type == "m.room.member" => "Invalid membership content or member state_key.",
+                    JsonException when e.Type == "m.room.encryption" => "Room encryption event needs a valid algorithm string.",
+                    JsonException => "Could not read the state event content.",
+                    _ => "Could not apply the room state event."
+                };
+                client.ReportMalformedEvent(reason, IssueDetails.FromEvent(e), room, e.EventId, ex);
             }
         }
         return membersChanged;
@@ -870,7 +886,7 @@ internal sealed class SyncResponseHandler(MatrixClient client)
                     }
                     catch (JsonException ex)
                     {
-                        client.ReportMalformedEvent(room, exception: ex);
+                        client.ReportMalformedEvent("Could not read the membership event for a room we left.", IssueDetails.FromJson(e), room, exception: ex);
                     }
                 }
             }
@@ -950,12 +966,12 @@ internal sealed class SyncResponseHandler(MatrixClient client)
             }
             catch (JsonException ex)
             {
-                client.ReportMalformedEvent(room, e.EventId, ex);
+                client.ReportMalformedEvent("Could not read the room member content.", IssueDetails.FromEvent(e), room, e.EventId, ex);
                 continue;
             }
             if (member == null || !Enum.IsDefined(member.Membership))
             {
-                client.ReportMalformedEvent(room, e.EventId);
+                client.ReportMalformedEvent("Room member event has an invalid membership value.", IssueDetails.FromEvent(e), room, e.EventId);
                 continue;
             }
             var roomUser = client.GetOrAddUser(client.GetOrAddUser(userId), room);
@@ -986,7 +1002,7 @@ internal sealed class SyncResponseHandler(MatrixClient client)
                 }
                 catch (Exception ex) when (MatrixClient.IsEventError(ex))
                 {
-                    client.ReportMalformedEvent(room, e.EventId, ex);
+                    client.ReportMalformedEvent("Could not store the member state event.", IssueDetails.FromEvent(e), room, e.EventId, ex);
                 }
             }
         }
@@ -1010,7 +1026,7 @@ internal sealed class SyncResponseHandler(MatrixClient client)
             }
             catch (Exception ex) when (MatrixClient.IsEventError(ex))
             {
-                client.ReportMalformedEvent(room, exception: ex);
+                client.ReportMalformedEvent("Could not read the encryption algorithm from stripped room state.", IssueDetails.FromEvent(ev), room, exception: ex);
             }
         }
     }
@@ -1063,7 +1079,7 @@ internal sealed class SyncResponseHandler(MatrixClient client)
             }
             catch (Exception ex) when (MatrixClient.IsEventError(ex))
             {
-                client.ReportMalformedEvent(exception: ex);
+                client.ReportMalformedEvent("Could not read a knock state event.", IssueDetails.FromEvent(e), exception: ex);
                 return null;
             }
         }
@@ -1163,7 +1179,7 @@ internal sealed class SyncResponseHandler(MatrixClient client)
             }
             catch (Exception ex) when (MatrixClient.IsEventError(ex))
             {
-                client.ReportMalformedEvent(exception: ex);
+                client.ReportMalformedEvent("Could not read an invite state event.", IssueDetails.FromEvent(e), exception: ex);
                 return null;
             }
         }
@@ -1227,7 +1243,7 @@ internal sealed class SyncResponseHandler(MatrixClient client)
                 }
                 catch (Exception ex) when (MatrixClient.IsEventError(ex))
                 {
-                    client.ReportMalformedEvent(room, e.EventId, ex);
+                    client.ReportMalformedEvent("Could not restore a redaction from the timeline.", IssueDetails.FromEvent(e), room, e.EventId, ex);
                 }
             }
         }
@@ -1285,7 +1301,7 @@ internal sealed class SyncResponseHandler(MatrixClient client)
                 }
                 catch (Exception ex) when (MatrixClient.IsEventError(ex))
                 {
-                    client.ReportMalformedEvent(room, e.EventId, ex);
+                    client.EventReader.ReportInvalidEntry(room, e, ex);
                     continue;
                 }
                 if (!string.IsNullOrEmpty(e.EventId))
@@ -1473,7 +1489,8 @@ internal sealed class SyncResponseHandler(MatrixClient client)
             }
             catch (Exception ex) when (MatrixClient.IsEventError(ex))
             {
-                client.ReportMalformedEvent(roomId == null ? null : client.GetOrAddRoom(roomId), exception: ex);
+                client.ReportMalformedEvent("Could not read the account data event.", IssueDetails.FromEvent(ev),
+                    roomId == null ? null : client.GetOrAddRoom(roomId), exception: ex);
             }
         }
     }

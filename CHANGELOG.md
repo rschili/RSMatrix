@@ -5,6 +5,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Added
+- Desktop app: inspect recent problems and enable optional warnings in App settings → Troubleshooting.
 - SDK: fetch a user's global profile with `GetUserAsync` and look up the user listed for a direct chat with `Room.DirectUserId`.
 
 ### Changed
@@ -12,7 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Desktop app: debug logging turns off automatically after two more app starts.
 
 ### Fixed
-- A malformed event can no longer stop an entire sync or history page from loading. Skipped events are reported through `ClientIssueKind.MalformedEvent`. Desktop warns once per connection.
+- SDK: skip unreadable events and retry malformed sync responses. `ClientIssue.Details` provides diagnostic information for both.
 - SDK: resuming a session on Continuwuity restores room names, spaces and other room state.
 - SDK: leaving a room waits for sync before forgetting it, so the client can't miss the leave.
 - SDK: `OptionalUpdates` also works when a server ignores the sync filter.

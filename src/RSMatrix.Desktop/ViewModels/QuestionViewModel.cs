@@ -12,6 +12,8 @@ public sealed partial class QuestionViewModel(string title, string text, IReadOn
 {
     public string? AccountId { get; internal set; }
 
+    public IssueReport? Report { get; init; }
+
     public string Title { get; } = title;
 
     public string Text { get; } = text;

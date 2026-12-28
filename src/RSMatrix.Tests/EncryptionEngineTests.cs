@@ -32,6 +32,22 @@ public class EncryptionEngineTests
     }
 
     [Test]
+    public async Task MalformedEncryptedEdit_ReportsTheEncryptedEnvelopeOnly()
+    {
+        using var fixture = await EncryptedRoomFixture.StartAsync();
+        var sentId = await fixture.Context.Room().SendMessageAsync("private text");
+        var sent = fixture.Context.Requests.Last(r => r.Path.Contains("/send/m.room.encrypted/"));
+        var content = JsonNode.Parse(sent.Body)!;
+        content["m.relates_to"] = new JsonObject { ["rel_type"] = "m.replace", ["event_id"] = "$original" };
+        await fixture.ProcessEncryptedEvent(sentId, "@bot:example.org", content.ToJsonString());
+
+        var issue = ClientIssueTests.ReadAll(fixture.Context.Client).Single(i => i.Kind == ClientIssueKind.MalformedEvent);
+        await Assert.That(issue.Message).Contains("m.new_content");
+        await Assert.That(issue.Details!).Contains("ciphertext");
+        await Assert.That(issue.Details!).DoesNotContain("private text");
+    }
+
+    [Test]
     public async Task UnknownSession_IsReportedAsDecryptionFailed()
     {
         using var fixture = await EncryptedRoomFixture.StartAsync();

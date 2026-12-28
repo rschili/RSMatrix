@@ -25,7 +25,8 @@ dotnet run --project src/RSMatrix.Desktop
 
 If the browser goes blank after you submit the registration form and RSMatrix keeps waiting, your account may already exist. We saw this on `continuwuity.rocks`. Select **Cancel** in RSMatrix, then try signing in with your new Matrix ID and password.
 
-### Logs
+### Reports and logs
 
-Open **App settings → Log** from the menu at the bottom left to find the log folder. Desktop appends to `desktop.log` across restarts and keeps up to four older files, about 2 MiB each.
-Review logs before sharing them.
+**App settings → Troubleshooting** counts unreadable events and invalid sync responses across all accounts since startup. You can inspect the last 10 reports.
+
+The same page opens the log folder. Desktop appends to `desktop.log` across restarts and keeps up to four older files, about 2 MiB each. Review logs before sharing them.

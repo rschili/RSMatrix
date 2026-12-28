@@ -1,0 +1,20 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:RSMatrix.Desktop.ViewModels"
+             xmlns:controls="using:RSMatrix.Desktop.Controls"
+             x:Class="RSMatrix.Desktop.Controls.IssueDetailsView"
+             x:DataType="vm:IssueReport">
+  <StackPanel Spacing="8">
+    <controls:NoteView IsWarning="True" Text="This report may contain private messages and other personal information. Review it before sharing." />
+    <Border CornerRadius="8" Background="{DynamicResource CodeBackgroundBrush}">
+      <Grid>
+        <ScrollViewer MaxHeight="240">
+          <SelectableTextBlock Margin="14,12,40,12" Text="{Binding Details}" TextWrapping="Wrap"
+                               FontFamily="{DynamicResource MonospaceFont}" FontSize="{DynamicResource FontSizeCompact}" />
+        </ScrollViewer>
+        <controls:CopyButton Text="{Binding Details}" ToolTip.Tip="Copy report" Margin="0,6,10,0"
+                             HorizontalAlignment="Right" VerticalAlignment="Top" />
+      </Grid>
+    </Border>
+  </StackPanel>
+</UserControl>

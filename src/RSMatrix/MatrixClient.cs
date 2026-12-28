@@ -1505,9 +1505,10 @@ public sealed class MatrixClient : IAsyncDisposable
                 current.SetPresence = _requestedPresence;
                 try
                 {
-                    response = await MatrixRetry.ExecuteAsync(HttpClientParameters, "Matrix sync",
-                        () => MatrixHelper.GetSyncAsync(HttpClientParameters, current),
-                        onFirstTransientFailure: ex => SetOnline(false, ex)).ConfigureAwait(false);
+                    response = await MatrixHelper.GetSyncAsync(HttpClientParameters, current,
+                        onFirstTransientFailure: ex => SetOnline(false, ex),
+                        onMalformedResponse: (ex, excerpt) => ReportIssue(ClientIssueKind.MalformedResponse,
+                            "Could not read the sync response.", exception: ex, details: excerpt)).ConfigureAwait(false);
                 }
                 // A token rejected right after logging in again won't get better with another login.
                 catch (MatrixResponseException ex) when (ex.ErrorCode == "M_UNKNOWN_TOKEN" && !loggedInSinceLastSync)
@@ -1629,14 +1630,14 @@ public sealed class MatrixClient : IAsyncDisposable
     /// <summary>About a century. Larger values come from broken or hostile servers and would overflow the date.</summary>
     internal const long MaxLastActiveAgoMs = 100L * 365 * 24 * 60 * 60 * 1000;
 
-    internal void ReportMalformedEvent(Room? room = null, string? eventId = null, Exception? exception = null)
+    internal void ReportMalformedEvent(string message, string? details, Room? room = null, string? eventId = null, Exception? exception = null)
     {
-        Logger.LogWarning(exception, "Skipped a malformed Matrix event.");
-        ReportIssue(ClientIssueKind.MalformedEvent, "Skipped a malformed Matrix event.", room, eventId: eventId, exception: exception);
+        Logger.LogWarning("Skipped a malformed Matrix event. {Reason}", message);
+        ReportIssue(ClientIssueKind.MalformedEvent, message, room, eventId: eventId, exception: exception, details: details);
     }
 
     internal void ReportIssue(ClientIssueKind kind, string message, Room? room = null, string? userId = null,
-        string? eventId = null, Exception? exception = null)
+        string? eventId = null, Exception? exception = null, string? details = null)
     {
         MatrixId? parsedUserId = null;
         RoomUser? user = null;
@@ -1646,7 +1647,7 @@ public sealed class MatrixClient : IAsyncDisposable
             if (room != null)
                 user = GetOrAddUser(GetOrAddUser(id), room);
         }
-        _updates.Writer.TryWrite(new ClientIssue(kind, message, room, user, parsedUserId, eventId, exception));
+        _updates.Writer.TryWrite(new ClientIssue(kind, message, room, user, parsedUserId, eventId, exception, details));
     }
 
     internal User GetOrAddUser(MatrixId id)

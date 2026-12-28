@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Net;
 using System.Net.Mime;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.Logging;
@@ -66,12 +67,13 @@ internal static class HttpClientHelper
     /// <param name="cancellationToken">Cancels this request in addition to the client's own token.</param>
     /// <param name="isExpectedError">Errors the caller handles itself, logged as information instead of as errors.</param>
     public static async Task<TResponse> SendAsync<TResponse>(HttpClientParameters parameters, string path, HttpMethod? method = null, HttpContent? content = null,
-        CancellationToken cancellationToken = default, Func<MatrixResponseException, bool>? isExpectedError = null)
+        CancellationToken cancellationToken = default, Func<MatrixResponseException, bool>? isExpectedError = null,
+        Action<JsonException, string?>? onMalformedResponse = null)
     {
         using var linked = Link(parameters, cancellationToken);
         cancellationToken = linked?.Token ?? parameters.CancellationToken;
         using var response = await SendRequestAsync(parameters, path, method, content, cancellationToken, isExpectedError: isExpectedError).ConfigureAwait(false);
-        return await ReadJsonAsync<TResponse>(parameters, path, response, cancellationToken).ConfigureAwait(false);
+        return await ReadJsonAsync<TResponse>(parameters, path, response, cancellationToken, onMalformedResponse).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -88,31 +90,67 @@ internal static class HttpClientHelper
     }
 
     private static async Task<TResponse> ReadJsonAsync<TResponse>(HttpClientParameters parameters, string path, HttpResponseMessage response,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, Action<JsonException, string?>? onMalformedResponse = null)
     {
-        TResponse? result;
-        var diagnostics = parameters.Diagnostics;
-        if (diagnostics.Mode == DiagnosticsMode.Off)
+        try
         {
-            using var contentStream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-            result = await JsonSerializer.DeserializeAsync<TResponse>(contentStream, parameters.ResponseJson, cancellationToken).ConfigureAwait(false);
-        }
-        else
-        {
-            var body = await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
-            diagnostics.LogBody(parameters.Logger, "Response", path, body);
-            result = JsonSerializer.Deserialize<TResponse>(body, parameters.ResponseJson);
-            if (result != null)
+            TResponse? result;
+            var diagnostics = parameters.Diagnostics;
+            if (diagnostics.Mode == DiagnosticsMode.Off)
             {
-                using var document = JsonDocument.Parse(body);
-                diagnostics.ReportUnknownFields<TResponse>(parameters.Logger, document.RootElement);
+                var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+                result = await JsonSerializer.DeserializeAsync<TResponse>(stream, parameters.ResponseJson, cancellationToken).ConfigureAwait(false);
             }
-        }
-        if (result != null)
-            return result;
+            else
+            {
+                var body = await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
+                result = JsonSerializer.Deserialize<TResponse>(body, parameters.ResponseJson);
+                if (result != null)
+                {
+                    diagnostics.LogBody(parameters.Logger, "Response", path, body);
+                    using var document = JsonDocument.Parse(body);
+                    diagnostics.ReportUnknownFields<TResponse>(parameters.Logger, document.RootElement);
+                }
+            }
+            if (result != null)
+                return result;
+            if (onMalformedResponse != null)
+                throw new JsonException("Expected a response object, received null.");
 
-        parameters.Logger.LogError("Failed to deserialize response from {Url}", path);
-        throw new HttpRequestException($"Failed to deserialize response from {path}.");
+            parameters.Logger.LogError("Failed to deserialize response from {Url}", path);
+            throw new HttpRequestException($"Failed to deserialize response from {path}.");
+        }
+        catch (JsonException ex) when (onMalformedResponse != null)
+        {
+            onMalformedResponse(ex, await ReadExcerptAsync(response.Content, ex, cancellationToken).ConfigureAwait(false));
+            throw;
+        }
+    }
+
+    private static async Task<string?> ReadExcerptAsync(HttpContent content, JsonException error, CancellationToken cancellationToken)
+    {
+        try
+        {
+            // HttpContent owns the buffered response stream until the response is disposed.
+            var stream = await content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+            if (!stream.CanSeek)
+                return null;
+            // BytePositionInLine is an absolute offset only on the first line.
+            const int limit = 1024;
+            var offset = error.LineNumber == 0 ? error.BytePositionInLine ?? 0 : 0;
+            var start = Math.Clamp(offset - limit / 2, 0, Math.Max(0, stream.Length - limit));
+            stream.Position = start;
+            var buffer = new byte[limit];
+            var length = await stream.ReadAtLeastAsync(buffer, buffer.Length, throwOnEndOfStream: false, cancellationToken).ConfigureAwait(false);
+            if (length == 0)
+                return null;
+            var text = Encoding.UTF8.GetString(buffer, 0, length);
+            return (start > 0 ? "…" : "") + text + (stream.Position < stream.Length ? "…" : "");
+        }
+        catch (Exception ex) when (ex is IOException or NotSupportedException or ObjectDisposedException)
+        {
+            return null;
+        }
     }
 
     /// <param name="cancellationToken">Cancels this request in addition to the client's own token.</param>

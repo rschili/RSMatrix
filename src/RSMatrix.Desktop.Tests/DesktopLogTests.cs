@@ -44,7 +44,7 @@ public class DesktopLogTests
     }
 
     [Test]
-    public async Task Malformed_Event_Diagnostics_Only_Log_Field_Types_And_Only_In_Debug_Mode()
+    public async Task Malformed_Event_Details_Stay_Out_Of_Logs_Even_In_Debug_Mode()
     {
         var directory = Directory.CreateTempSubdirectory();
         try
@@ -64,7 +64,7 @@ public class DesktopLogTests
             files.SetDebugLogging(true);
             await context.Process(sync);
             var log = File.ReadAllText(path);
-            await Assert.That(log).Contains("origin_server_ts: String");
+            await Assert.That(log.Length).IsGreaterThan(first.Length);
             await Assert.That(log).DoesNotContain("private");
         }
         finally

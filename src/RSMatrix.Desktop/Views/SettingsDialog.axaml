@@ -114,7 +114,7 @@
             <ListBoxItem Content="Presence" />
             <ListBoxItem Content="Notifications" />
             <ListBoxItem Content="Filters" />
-            <ListBoxItem Content="Log" />
+            <ListBoxItem Content="Troubleshooting" />
           </ListBox>
         </Border>
 
@@ -280,8 +280,42 @@
 
           <ScrollViewer>
             <StackPanel Classes="settingsPage">
-              <TextBlock Classes="title" Text="Log" />
+              <TextBlock Classes="title" Text="Troubleshooting" />
+              <StackPanel Spacing="6">
+                <CheckBox IsChecked="{Binding ShowIssueWarnings}">
+                  <TextBlock TextWrapping="Wrap" Text="Show warnings about problems communicating with the server" />
+                </CheckBox>
+                <TextBlock Classes="secondary" TextWrapping="Wrap"
+                           Text="RSMatrix keeps the 10 most recent reports in memory even when warnings are off." />
+              </StackPanel>
+              <StackPanel Spacing="6">
+                <TextBlock FontWeight="SemiBold" Text="All accounts since startup" />
+                <TextBlock Text="{Binding Troubleshooting.UnreadableEvents, StringFormat='Unreadable events: {0}'}" />
+                <TextBlock Text="{Binding Troubleshooting.InvalidResponses, StringFormat='Invalid responses: {0}'}" />
+              </StackPanel>
+              <StackPanel Spacing="6" IsVisible="{Binding !!Troubleshooting.Reports.Count}">
+                <TextBlock FontWeight="SemiBold" Text="Recent reports" />
+                <ItemsControl ItemsSource="{Binding Troubleshooting.Reports}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:IssueReport">
+                      <Expander HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Margin="0,2">
+                        <Expander.Header>
+                          <StackPanel Spacing="2">
+                            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                              <TextBlock Classes="caption secondary" Text="{Binding Time}" />
+                              <TextBlock Grid.Column="1" Classes="caption secondary" Text="{Binding AccountId}" TextTrimming="CharacterEllipsis" />
+                            </Grid>
+                            <TextBlock Text="{Binding Summary}" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
+                          </StackPanel>
+                        </Expander.Header>
+                        <controls:IssueDetailsView />
+                      </Expander>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </StackPanel>
               <StackPanel Spacing="8">
+                <TextBlock FontWeight="SemiBold" Text="Logs" />
                 <TextBlock Classes="secondary" TextWrapping="Wrap"
                            Text="RSMatrix keeps up to five log files on this device, about 2 MiB each." />
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="2" HorizontalAlignment="Left">

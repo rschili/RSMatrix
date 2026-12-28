@@ -12,8 +12,14 @@ At `760b18645c2f`, `Raw<T>` lets the rest of a sync deserialize before the SDK i
 
 ## RSMatrix decisions
 
-The [event list reader](../src/RSMatrix/Http/EventListConverter.cs) isolates envelope errors before sync or history handlers run. A malformed response or missing sync position still fails. Test both stages: a fractional timestamp fails during JSON deserialization, while `long.MaxValue` parses as an integer and fails when converted to a date. History pages can be empty even with more events to come if all entries were unreadable.
+The [event list reader](../src/RSMatrix/Http/EventListConverter.cs) isolates envelope errors before sync or history handlers run. A malformed sync response or missing sync position fails the request. Sync retries three times at the same position, including on startup. Test both stages: a fractional timestamp fails during JSON deserialization, while `long.MaxValue` parses as an integer and fails when converted to a date. History pages can be empty even with more events to come if all entries were unreadable.
 
 [Malformed encryption events](../src/RSMatrix.Tests/RoomEncryptionTests.cs) leave previously established encryption intact. A valid redaction or unsupported algorithm still prevents plaintext sends. We accept that skipping a malformed first `m.room.encryption` event can leave an encrypted room looking unencrypted. In that case even Desktop's plaintext indicator can't help. We don't want an invalid event to permanently prevent sends in an otherwise unencrypted room. This applies to stripped invites and to the single timeline entry on [session resume](continuwuity-session-resume.md).
 
-Desktop warns once per connected account. The warning waits for account selection and other dialogs without blocking updates. Debug logging is app-wide and lasts through two more starts so a user can reproduce startup problems. The original event may never reappear. Log a warning immediately and only collect extra field types when debug logging is already enabled.
+## Troubleshooting
+
+A startup event may never reappear, and a warning can wait behind account selection or another dialog long after the event arrived. Capture details immediately, independently of logging and warning preferences. Desktop keeps the last 10 reports in memory across accounts. Each warning holds its own report so later problems cannot change what the user is inspecting.
+
+The event list reader copies the reader position and extracts original JSON only on failure. Later handlers reconstruct an approximation from the event model. This avoids a second copy of every successful event. Use the encrypted envelope when handling encrypted messages. Event details are limited to 16 KiB.
+
+A proxy can return HTML with HTTP 200. The usual HTTP retry policy already covers 5xx. A malformed response excerpt may contain unrelated private data. Read up to 1 KiB from a seekable stream on failure, near the error when its byte offset is known. Keep excerpts and event details out of ordinary logs.

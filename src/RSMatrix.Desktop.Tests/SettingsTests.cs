@@ -6,7 +6,7 @@ namespace RSMatrix.Desktop.Tests;
 public class SettingsTests
 {
     [Test]
-    public async Task Appearance_Survives_A_Save_And_Older_Files_Get_Defaults()
+    public async Task Appearance_And_Issue_Warnings_Survive_A_Save_And_Older_Files_Get_Defaults()
     {
         var directory = Directory.CreateTempSubdirectory("rsmatrix-settings-tests").FullName;
         try
@@ -15,7 +15,9 @@ public class SettingsTests
             File.WriteAllText(Path.Combine(directory, "settings.json"), """{ "LastUserId": "@alice:example.org" }""");
             var settings = localData.LoadSettings();
             await Assert.That(settings.Appearance).IsEqualTo(new AppearanceSettings());
+            await Assert.That(settings.ShowIssueWarnings).IsFalse();
 
+            settings.ShowIssueWarnings = true;
             settings.Appearance = new AppearanceSettings
             {
                 WhenSystemIsLight = AppTheme.Dark,
@@ -29,6 +31,7 @@ public class SettingsTests
             await Assert.That(File.ReadAllText(Path.Combine(directory, "settings.json"))).Contains("\"Dark\"");
             var saved = new LocalData(directory).LoadSettings();
             await Assert.That(saved.Appearance).IsEqualTo(settings.Appearance);
+            await Assert.That(saved.ShowIssueWarnings).IsTrue();
             await Assert.That(saved.LastUserId).IsEqualTo("@alice:example.org");
         }
         finally
@@ -178,6 +181,7 @@ public class SettingsTests
         var settings = new SettingsViewModel(new AppearanceSettings(), 5, playSound: true, openRoomsAtFirstUnread: false, ["Inter", "Hack"], results.Add);
 
         settings.FontFamily = "Hack";
+        settings.ShowIssueWarnings = true;
         settings.CancelCommand.Execute(null);
         settings.ShowRoomPreviews = false;
         settings.IsClassicLayout = true;
@@ -191,7 +195,7 @@ public class SettingsTests
         await Assert.That(results[0]).IsNull();
         await Assert.That(results[1]).IsEqualTo(new SettingsDialogResult(
             new AppearanceSettings { FontFamily = "Hack", ShowRoomPreviews = false, MessageLayout = MessageLayout.Classic }, 0,
-            PlaySound: false, OpenRoomsAtFirstUnread: true, Filters: new MessageFilterSettings(), DebugLogging: true));
+            PlaySound: false, OpenRoomsAtFirstUnread: true, Filters: new MessageFilterSettings(), DebugLogging: true, ShowIssueWarnings: true));
         await Assert.That(settings.IsComfortableLayout).IsFalse();
     }
 

@@ -1,6 +1,5 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using Microsoft.Extensions.Logging;
 using RSMatrix.Models;
 
 namespace RSMatrix.Http;
@@ -16,29 +15,26 @@ internal sealed class EventListConverter<T>(MatrixClient client) : JsonConverter
         List<T> events = [];
         while (reader.Read() && reader.TokenType != JsonTokenType.EndArray)
         {
-            T? item;
+            var start = reader;
+            JsonException? error = null;
             try
             {
-                item = JsonSerializer.Deserialize<T>(ref reader, options);
+                var item = JsonSerializer.Deserialize<T>(ref reader, options);
+                if (IsUsable(item))
+                {
+                    events.Add(item!);
+                    continue;
+                }
             }
             catch (JsonException ex)
             {
-                // Deserialize restores the reader to the start of the value on failure.
-                client.ReportMalformedEvent(exception: ex);
-                if (client.Logger.IsEnabled(LogLevel.Debug))
-                {
-                    using var document = JsonDocument.ParseValue(ref reader);
-                    LogShape(document.RootElement);
-                }
-                else
-                    reader.Skip();
-                continue;
+                error = ex;
             }
 
-            if (IsUsable(item))
-                events.Add(item!);
-            else
-                client.ReportMalformedEvent(eventId: (item as RoomEvent)?.EventId);
+            // Read the original value only when deserialization or envelope validation failed.
+            using var document = JsonDocument.ParseValue(ref start);
+            reader = start;
+            ReportInvalidEvent(document.RootElement, error);
         }
         return events;
     }
@@ -59,12 +55,30 @@ internal sealed class EventListConverter<T>(MatrixClient client) : JsonConverter
     private static bool IsUsableRoomEvent(RoomEvent e) => !string.IsNullOrEmpty(e.EventId) && !string.IsNullOrEmpty(e.Type)
         && !string.IsNullOrEmpty(e.Sender) && e.Content is { ValueKind: JsonValueKind.Object };
 
-    private void LogShape(JsonElement value)
+    private void ReportInvalidEvent(JsonElement item, JsonException? error)
     {
-        JsonValueKind Kind(string name) => value.ValueKind == JsonValueKind.Object && value.TryGetProperty(name, out var field)
-            ? field.ValueKind : JsonValueKind.Undefined;
-        client.Logger.LogDebug("Invalid event: {Kind}, type: {EventType}, sender: {Sender}, event_id: {Id}, origin_server_ts: {Timestamp}, state_key: {StateKey}, content: {Content}.",
-            value.ValueKind, Kind("type"), Kind("sender"), Kind("event_id"), Kind("origin_server_ts"), Kind("state_key"), Kind("content"));
+        var search = typeof(T) == typeof(SearchResultItem);
+        var roomEvent = typeof(T) == typeof(RoomEvent) || search;
+        var value = search ? Field(item, "result") : item;
+        var id = Field(value, "event_id");
+        var timestamp = Field(value, "origin_server_ts");
+        var sender = Field(value, "sender");
+        var stateKey = Field(value, "state_key");
+        var type = Field(value, "type");
+        var content = Field(value, "content");
+        var reason = value.ValueKind != JsonValueKind.Object ? (search ? "Search result needs a result object." : "Expected an event object.")
+            : !HasText(type) ? "Event needs a non-empty type string."
+            : roomEvent && !HasText(id) ? "Room event needs a non-empty event_id string."
+            : (roomEvent || typeof(T) == typeof(StrippedStateEvent)) && !HasText(sender) ? "Event needs a non-empty sender string."
+            : roomEvent && (timestamp.ValueKind != JsonValueKind.Number || !timestamp.TryGetInt64(out _)) ? "Room event needs an integer origin_server_ts."
+            : (typeof(T) == typeof(StrippedStateEvent) || typeof(T) == typeof(StrippedChildStateEvent)) && stateKey.ValueKind != JsonValueKind.String ? "Stripped state event needs a state_key string."
+            : content.ValueKind != JsonValueKind.Object ? "Event needs a content object."
+            : "Could not deserialize the event envelope.";
+        client.ReportMalformedEvent(reason, IssueDetails.FromJson(item), eventId: roomEvent && HasText(id) ? id.GetString() : null, exception: error);
+
+        static JsonElement Field(JsonElement obj, string name)
+            => obj.ValueKind == JsonValueKind.Object && obj.TryGetProperty(name, out var field) ? field : default;
+        static bool HasText(JsonElement field) => field.ValueKind == JsonValueKind.String && !field.ValueEquals("");
     }
 
     public override void Write(Utf8JsonWriter writer, List<T> value, JsonSerializerOptions options)

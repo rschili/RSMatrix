@@ -34,7 +34,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     internal Func<MatrixLogin, CancellationToken, Task<MatrixClient>>? ConnectLegacy { get; init; }
     internal Func<DateTimeOffset>? GetNow { get; init; }
-    internal Func<Task<bool>>? OpenLogFolderAsync { get; init; }
+    internal Troubleshooting Troubleshooting { get; } = new();
     private IEnumerable<ChatViewModel> Chats => _accounts.Select(account => account.Chat).OfType<ChatViewModel>();
 
     public MainWindowViewModel(LocalData localData, ILoggerFactory loggerFactory, Action<Uri>? openBrowser = null, AppSettings? settings = null)
@@ -416,7 +416,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             UserColors = _settings.UserColors,
             ShowSpacesAtTopLevel = account.Settings.ShowSpacesAtTopLevel,
             RoomIdToOpenAtStart = account.Settings.LastRoomId,
-            CreateMalformedEventWarning = owner => CreateMalformedEventWarning(account, owner),
+            RecordIssue = issue => RecordIssue(account, issue),
         };
         chat.ApplyMessageFilters(_settings.Filters);
         chat.Presence.Start(_settings.Presence with { Mode = account.Settings.PresenceMode });
@@ -559,43 +559,44 @@ public sealed partial class MainWindowViewModel : ObservableObject
         Chat?.RequestComposerFocus();
     }
 
-    private QuestionViewModel CreateMalformedEventWarning(AccountEntry account, ChatViewModel chat)
+    private void RecordIssue(AccountEntry account, Models.ClientIssue issue)
     {
-        var logging = _localData.IsDebugLoggingEnabled;
-        var help = logging
-            ? "Debug logging is on. The logs may help diagnose the problem."
-            : "You can enable debug logging for all accounts now and for the next two starts. Try to reproduce the problem, then open the log folder in App settings → Log.";
-        return new QuestionViewModel("RSMatrix skipped an unreadable event",
-            $"Some messages or room information may be missing. Sync continues unless you disconnect this account.\n\n{help}",
+        var report = Troubleshooting.Record(account.UserId, issue);
+        if (!_settings.ShowIssueWarnings || account.Chat is not { } chat || Chats.Any(c => c.Question?.Report != null))
+            return;
+
+        chat.ShowIssueWarning(new QuestionViewModel("There was an issue communicating with the server",
+            "Some messages or room information may be missing. RSMatrix will continue trying to sync.",
             [
-                QuestionChoice.Cancel("Ignore"),
-                new("Disconnect", () => account.Chat == chat ? DisconnectAccountAsync(account) : Task.CompletedTask),
-                logging ? new("Open log folder", OpenLogsAsync, IsAccent: true, RequiresClick: true)
-                    : new("Enable debug logging", EnableDebugLoggingAsync, IsAccent: true, RequiresClick: true),
-            ], warning: "Logs may contain private information. Review them before sharing them with a maintainer. RSMatrix never uploads logs automatically.")
+                QuestionChoice.Cancel("Dismiss"),
+                new("Turn off warnings", TurnOffWarningsAsync, RequiresClick: true),
+            ])
         {
             AccountId = account.UserId,
-        };
+            Report = report,
+        });
 
-        async Task OpenLogsAsync()
+        Task TurnOffWarningsAsync()
         {
-            if (OpenLogFolderAsync == null || !await OpenLogFolderAsync())
-                chat.ReportIssue("Couldn't open the log folder.");
-        }
-
-        Task EnableDebugLoggingAsync()
-        {
+            SetIssueWarnings(false);
             try
             {
-                _settings.DebugLogging = true;
                 SaveSettings();
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                chat.ReportIssue($"Couldn't enable debug logging: {ex.Message}");
+                chat.ReportIssue($"Couldn't save warning settings: {ex.Message}");
             }
             return Task.CompletedTask;
         }
+    }
+
+    private void SetIssueWarnings(bool enabled)
+    {
+        _settings.ShowIssueWarnings = enabled;
+        if (!enabled)
+            foreach (var chat in Chats)
+                chat.ClearIssueWarning();
     }
 
     [RelayCommand]
@@ -605,6 +606,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
         Settings ??= new SettingsViewModel(settings.Appearance, settings.Presence.IdleMinutes, settings.PlaySound,
             settings.OpenRoomsAtFirstUnread, Appearance.GetFontFamilies(), CloseSettings, settings.Filters)
         {
+            Troubleshooting = Troubleshooting,
+            ShowIssueWarnings = settings.ShowIssueWarnings,
             LogDirectory = Path.GetFullPath(_localData.LogDirectory),
             DebugLogging = settings.DebugLogging,
             DebugLoggingStartsRemaining = settings.DebugLoggingStartsRemaining,
@@ -655,6 +658,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         settings.Presence = settings.Presence with { IdleMinutes = result.IdleMinutes };
         settings.PlaySound = result.PlaySound;
         settings.DebugLogging = result.DebugLogging;
+        SetIssueWarnings(result.ShowIssueWarnings);
         settings.OpenRoomsAtFirstUnread = result.OpenRoomsAtFirstUnread;
         if (result.Filters != null)
             settings.Filters = result.Filters;

@@ -22,21 +22,30 @@
             </ItemsControl.ItemTemplate>
           </ItemsControl>
         </Border>
-        <StackPanel Classes="dialogContent" Spacing="12">
-          <Grid ColumnDefinitions="*,Auto" HorizontalAlignment="Left" ColumnSpacing="2"
-                IsVisible="{Binding AccountId, Converter={x:Static ObjectConverters.IsNotNull}}">
-            <SelectableTextBlock Text="{Binding AccountId}" TextWrapping="Wrap" VerticalAlignment="Center" />
-            <controls:CopyButton Grid.Column="1" Text="{Binding AccountId}" ToolTip.Tip="Copy Matrix ID" />
-          </Grid>
-          <TextBlock Classes="title" Text="{Binding Title}" TextWrapping="Wrap" />
-          <Border CornerRadius="6" Padding="12,8" Background="{DynamicResource CodeBackgroundBrush}" IsVisible="{Binding HasQuote}">
-            <TextBlock Text="{Binding Quote}" TextWrapping="Wrap" MaxLines="3" TextTrimming="CharacterEllipsis" />
-          </Border>
-          <TextBlock Classes="secondary" TextWrapping="Wrap" Text="{Binding Text}" />
-          <controls:NoteView IsWarning="True" IsVisible="{Binding HasWarning}" Text="{Binding Warning}" />
-          <TextBox x:Name="Input" IsVisible="{Binding HasInput}" Text="{Binding InputText}" PlaceholderText="{Binding InputPlaceholder}"
-                   PasswordChar="•" RevealPassword="{Binding !IsPassword}" />
-        </StackPanel>
+        <ScrollViewer>
+          <StackPanel Classes="dialogContent" Spacing="12">
+            <Grid ColumnDefinitions="*,Auto" HorizontalAlignment="Left" ColumnSpacing="2"
+                  IsVisible="{Binding AccountId, Converter={x:Static ObjectConverters.IsNotNull}}">
+              <SelectableTextBlock Text="{Binding AccountId}" TextWrapping="Wrap" VerticalAlignment="Center" />
+              <controls:CopyButton Grid.Column="1" Text="{Binding AccountId}" ToolTip.Tip="Copy Matrix ID" />
+            </Grid>
+            <TextBlock Classes="title" Text="{Binding Title}" TextWrapping="Wrap" />
+            <Border CornerRadius="6" Padding="12,8" Background="{DynamicResource CodeBackgroundBrush}" IsVisible="{Binding HasQuote}">
+              <TextBlock Text="{Binding Quote}" TextWrapping="Wrap" MaxLines="3" TextTrimming="CharacterEllipsis" />
+            </Border>
+            <TextBlock Classes="secondary" TextWrapping="Wrap" Text="{Binding Text}" />
+            <StackPanel Spacing="12" IsVisible="{Binding Report, Converter={x:Static ObjectConverters.IsNotNull}}">
+              <Expander Header="Show technical details" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                <controls:IssueDetailsView DataContext="{Binding Report}" />
+              </Expander>
+              <TextBlock Classes="caption secondary" TextWrapping="Wrap"
+                         Text="You can turn warnings back on in App settings → Troubleshooting." />
+            </StackPanel>
+            <controls:NoteView IsWarning="True" IsVisible="{Binding HasWarning}" Text="{Binding Warning}" />
+            <TextBox x:Name="Input" IsVisible="{Binding HasInput}" Text="{Binding InputText}" PlaceholderText="{Binding InputPlaceholder}"
+                     PasswordChar="•" RevealPassword="{Binding !IsPassword}" />
+          </StackPanel>
+        </ScrollViewer>
       </DockPanel>
     </Border>
   </Panel>

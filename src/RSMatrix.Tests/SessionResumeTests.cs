@@ -737,6 +737,26 @@ public class SessionResumeTests
     }
 
     [Test]
+    public async Task Resume_MalformedCurrentState_RetriesAndKeepsTheStoredPosition()
+    {
+        var directory = NewDirectory();
+        try
+        {
+            StoreSession(directory);
+            var server = new FakeServer { CurrentStateResponse = "{}" };
+            await Assert.ThrowsAsync<System.Text.Json.JsonException>(() => ResumeAsync(server, directory));
+            await Assert.That(server.CurrentStateQueries.Count).IsEqualTo(4);
+            await Assert.That(server.CurrentStateQueries.Distinct().Count()).IsEqualTo(1);
+            await Assert.That(server.SyncQueries).IsEmpty();
+            await Assert.That(ReadSession(directory)!.SyncToken).IsEqualTo("stored-batch");
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Test]
     public async Task Resume_WithRejectedSyncToken_ContinuesFromTheCurrentState()
     {
         var directory = NewDirectory();

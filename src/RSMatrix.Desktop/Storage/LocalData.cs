@@ -182,6 +182,8 @@ public sealed class AppSettings
     /// <summary>Plays a sound for messages that notify.</summary>
     public bool PlaySound { get; set; } = true;
 
+    public bool ShowIssueWarnings { get; set; }
+
     /// <summary>Opens rooms at the "New" line instead of the newest message, when it's close enough.</summary>
     public bool OpenRoomsAtFirstUnread { get; set; }
 

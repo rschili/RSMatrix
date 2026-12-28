@@ -284,14 +284,17 @@ internal static class MatrixHelper
         await HttpClientHelper.SendAsync(parameters, path, HttpMethod.Post, content, cancellationToken).ConfigureAwait(false);
     }
 
-    internal static async Task<SyncResponse> GetSyncAsync(HttpClientParameters httpClientParameters, SyncParameters parameters)
+    internal static Task<SyncResponse> GetSyncAsync(HttpClientParameters httpClientParameters, SyncParameters parameters,
+        Action<Exception> onFirstTransientFailure, Action<JsonException, string?> onMalformedResponse)
     {
         ArgumentNullException.ThrowIfNull(httpClientParameters, nameof(httpClientParameters));
         ArgumentNullException.ThrowIfNull(parameters, nameof(parameters));
 
         var path = HttpParameterHelper.AppendParameters("/_matrix/client/v3/sync", parameters.GetAsParameters());
 
-        return await HttpClientHelper.SendAsync<SyncResponse>(httpClientParameters, path, HttpMethod.Get).ConfigureAwait(false);
+        return MatrixRetry.ExecuteAsync(httpClientParameters, "Matrix sync",
+            () => HttpClientHelper.SendAsync<SyncResponse>(httpClientParameters, path, onMalformedResponse: onMalformedResponse),
+            onFirstTransientFailure, maxJsonRetries: 3);
     }
 
     /// <param name="timeout">How long the server shows the user as typing. Ignored when <paramref name="isTyping"/> is false.</param>

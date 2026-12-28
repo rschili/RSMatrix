@@ -25,10 +25,22 @@ internal sealed class TimelineEventReader(MatrixClient client)
             }
             catch (Exception ex) when (MatrixClient.IsEventError(ex))
             {
-                client.ReportMalformedEvent(room, e.EventId, ex);
+                ReportInvalidEntry(room, e, ex);
             }
         }
         return entries;
+    }
+
+    internal void ReportInvalidEntry(Room room, RoomEvent envelope, Exception ex)
+    {
+        var reason = ex switch
+        {
+            ArgumentOutOfRangeException { ParamName: "milliseconds" } => "Timeline event has an out-of-range origin_server_ts.",
+            JsonException when envelope.Type == "m.room.encrypted" => "Could not read the decrypted timeline event content.",
+            JsonException => "Could not read the timeline event content.",
+            _ => "Could not apply the timeline event."
+        };
+        client.ReportMalformedEvent(reason, IssueDetails.FromEvent(envelope), room, envelope.EventId, ex);
     }
 
     /// <summary>
@@ -39,12 +51,13 @@ internal sealed class TimelineEventReader(MatrixClient client)
     {
         if (string.IsNullOrEmpty(e.EventId))
         {
-            client.ReportMalformedEvent(room);
+            client.ReportMalformedEvent("Timeline event needs a non-empty event_id.", IssueDetails.FromEvent(e), room);
             return null;
         }
         // The server stops sending events of ignored users, but a sync or page may have started before.
         if (client.IsIgnored(e.Sender))
             return null;
+        var envelope = e;
         var isEncrypted = e.Type == "m.room.encrypted";
         if (e.Unsigned?.RedactedBecause != null)
         {
@@ -63,7 +76,7 @@ internal sealed class TimelineEventReader(MatrixClient client)
 
         if (e.Content is not { ValueKind: JsonValueKind.Object } content)
         {
-            client.ReportMalformedEvent(room, e.EventId);
+            client.ReportMalformedEvent("Timeline event needs a content object.", IssueDetails.FromEvent(envelope), room, e.EventId);
             return null;
         }
 
@@ -82,7 +95,7 @@ internal sealed class TimelineEventReader(MatrixClient client)
                 if (messageContent == null)
                     return null;
                 return messageContent.RelatesTo?.RelType == "m.replace"
-                    ? ReadEdit(room, e, messageContent)
+                    ? ReadEdit(room, envelope, messageContent, e.EncryptionSource)
                     : ReadMessage(room, e, messageContent, isEncrypted);
             case "m.sticker":
                 var stickerContent = client.ParseContent<StickerContent>(content, withExamples: !isEncrypted);
@@ -184,6 +197,7 @@ internal sealed class TimelineEventReader(MatrixClient client)
 
     private EditEntry? ReadBundledEdit(Room room, RoomEvent edit)
     {
+        var envelope = edit;
         var isEncrypted = edit.Type == "m.room.encrypted";
         if (isEncrypted)
         {
@@ -196,18 +210,19 @@ internal sealed class TimelineEventReader(MatrixClient client)
         {
             return null;
         }
-        return ReadEdit(room, edit, editContent);
+        return ReadEdit(room, envelope, editContent, edit.EncryptionSource);
     }
 
-    private EditEntry? ReadEdit(Room room, RoomEvent e, RoomMessageContent content)
+    private EditEntry? ReadEdit(Room room, RoomEvent e, RoomMessageContent content, MessageEncryptionSource encryptionSource)
     {
         if (content.RelatesTo?.EventId is not { } targetId || content.NewContent is not { } newContent)
         {
-            client.ReportMalformedEvent(room, e.EventId);
+            var reason = content.RelatesTo?.EventId == null ? "Edit is missing m.relates_to.event_id." : "Edit is missing m.new_content.";
+            client.ReportMalformedEvent(reason, IssueDetails.FromEvent(e), room, e.EventId);
             return null;
         }
         return new EditEntry(e.EventId, targetId, e.Sender, new MessageEdit(e.EventId, DateTimeOffset.FromUnixTimeMilliseconds(e.OriginServerTs),
-            ToMessageContent(room, e, newContent), e.EncryptionSource));
+            ToMessageContent(room, e, newContent), encryptionSource));
     }
 
     private ReactionEntry? ReadReaction(Room room, RoomEvent e, ReactionContent? content)
@@ -224,7 +239,7 @@ internal sealed class TimelineEventReader(MatrixClient client)
     {
         if ((content?.Redacts ?? e.Redacts) is not { } redactedId)
         {
-            client.ReportMalformedEvent(room, e.EventId);
+            client.ReportMalformedEvent("Redaction is missing the redacts event ID.", IssueDetails.FromEvent(e), room, e.EventId);
             return null;
         }
         return GetRoomUser(room, e.Sender) is { } redactedBy ? new RedactionEntry(e.EventId, redactedId, redactedBy) : null;

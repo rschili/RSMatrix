@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
+using System.Text.Json;
 using Microsoft.Extensions.Logging.Abstractions;
 using RSMatrix.Http;
 using RSMatrix.Models;
@@ -124,6 +125,33 @@ public class HttpRetryTests
         await Assert.That(error.SoftLogout).IsTrue();
         await Assert.That(error.IsTransient).IsFalse();
         await Assert.That(requests).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task CancellationDuringMalformedSyncBackoff_PreventsAnotherRequest()
+    {
+        using var context = new MatrixTestContext();
+        context.Send = (_, _) => Task.FromResult(MatrixTestContext.Json("null"));
+        var parameters = context.Client.HttpClientParameters with
+        {
+            RetryDelayAsync = (_, _) => { context.Lifetime.Cancel(); return Task.CompletedTask; }
+        };
+
+        await Assert.ThrowsAsync<OperationCanceledException>(() => MatrixHelper.GetSyncAsync(parameters, new SyncParameters(),
+            _ => { }, (_, _) => { }));
+        await Assert.That(context.Requests.Count).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task MalformedJsonOutsideSync_IsNotRetried()
+    {
+        using var context = new MatrixTestContext();
+        context.Send = (_, _) => Task.FromResult(MatrixTestContext.Json(context.Requests.Count == 1 ? "<html>" : """{"versions":[]}"""));
+        var parameters = context.Client.HttpClientParameters;
+
+        await Assert.ThrowsAsync<JsonException>(() => MatrixRetry.ExecuteAsync(parameters, "Fetching spec versions",
+            () => MatrixHelper.FetchSupportedSpecVersionsAsync(parameters)));
+        await Assert.That(context.Requests.Count).IsEqualTo(1);
     }
 
     [Test]

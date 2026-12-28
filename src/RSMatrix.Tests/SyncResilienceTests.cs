@@ -71,7 +71,44 @@ public class SyncResilienceTests
         await Assert.That(context.Room().IsEncrypted).IsFalse();
         await Assert.That(context.Requests.Last().Path).Contains("since=after_bad_events");
         await Assert.That(context.Logs.Any(l => l.Message.Contains("private message"))).IsFalse();
-        await Assert.That(context.Logs.Any(l => l.Level == LogLevel.Debug && l.Message.Contains("sender: Undefined"))).IsTrue();
+        await Assert.That(values.OfType<Models.ClientIssue>().Count(i => i.Message.Contains("sender"))).IsEqualTo(2);
+    }
+
+    [Test]
+    public async Task BadEnvelopes_KeepOriginalJsonAndNameTheInvalidField()
+    {
+        using var context = new MatrixTestContext();
+        const string invalidTimestamp = """{"type":"m.room.message", "sender":"@alice:example.org","event_id":"$bad","origin_server_ts":1.50,"content":{"body":"private message"}}""";
+        const string nullSender = """{"sender":null, "type":"m.room.name","state_key":"","content":{},"extra":"private field"}""";
+        await context.Process("""
+            {"next_batch":"next","rooms":{"join":{"!room:example.org":{"timeline":{"events":[{{InvalidTimestamp}},{{Message}}]}}},
+             "invite":{"!invite:example.org":{"invite_state":{"events":[{{NullSender}}]}}}}}
+            """.Replace("{{InvalidTimestamp}}", invalidTimestamp).Replace("{{Message}}", Message).Replace("{{NullSender}}", nullSender));
+
+        var updates = context.ReadUpdates().Select(update => update.Value).ToList();
+        var issues = updates.OfType<Models.ClientIssue>().ToList();
+        var timestamp = issues.Single(issue => issue.Exception is JsonException);
+        await Assert.That(timestamp.Message).Contains("origin_server_ts");
+        await Assert.That(timestamp.Details).IsEqualTo(invalidTimestamp);
+        var sender = issues.Single(issue => issue.Exception == null);
+        await Assert.That(sender.Message).Contains("sender");
+        await Assert.That(sender.Details).IsEqualTo(nullSender);
+        await Assert.That(updates.OfType<Models.NewMessage>().Single().Message.Body).IsEqualTo("hello");
+        await Assert.That(issues.Any(issue => issue.ToString().Contains("private"))).IsFalse();
+        await Assert.That(context.Logs.Any(log => log.Message.Contains("private"))).IsFalse();
+    }
+
+    [Test]
+    public async Task OversizedEventDetailsAreTruncatedAtACharacterBoundary()
+    {
+        using var context = new MatrixTestContext();
+        var body = string.Concat(Enumerable.Repeat("🙂", 5000));
+        await context.Process("""
+            {"next_batch":"next","to_device":{"events":[{"type":42,"content":{"body":"BODY"}}]}}
+            """.Replace("BODY", body));
+        var issue = ClientIssueTests.ReadAll(context.Client).Single();
+        await Assert.That(System.Text.Encoding.UTF8.GetByteCount(issue.Details!)).IsLessThanOrEqualTo(16 * 1024);
+        await Assert.That(issue.Details!).EndsWith("🙂\n[truncated]");
     }
 
     [Test]
@@ -83,6 +120,71 @@ public class SyncResilienceTests
     {
         using var context = new MatrixTestContext();
         await Assert.ThrowsAsync<JsonException>(() => context.Process(json));
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task MalformedSync_RetriesFromTheSamePosition_AndReportsEachResponse(bool verbose)
+    {
+        using var context = new MatrixTestContext(diagnostics: verbose ? new MatrixDiagnostics(DiagnosticsMode.Verbose) : null);
+        var html = "<html>private proxy response" + new string('x', 1500);
+        var invalidRooms = "{\"next_batch\":\"" + new string('x', 1500) + "\",\"rooms\":[]}";
+        context.Send = (_, _) => Task.FromResult(context.Requests.Count switch
+        {
+            1 => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(html, System.Text.Encoding.UTF8, "text/html") },
+            2 => MatrixTestContext.Json("""{"next_batch":"first"}"""),
+            3 => MatrixTestContext.Json("null"),
+            4 => MatrixTestContext.Json("{}", HttpStatusCode.BadGateway),
+            5 => MatrixTestContext.Json("""{"next_batch":null}"""),
+            6 => MatrixTestContext.Json(invalidRooms),
+            7 => MatrixTestContext.Json("""{"next_batch":"recovered"}"""),
+            _ => MatrixTestContext.Json("{}", HttpStatusCode.Forbidden)
+        });
+
+        await context.Client.SyncAsync();
+
+        var values = context.ReadUpdates().Select(u => u.Value).ToList();
+        var issues = values.OfType<Models.ClientIssue>().ToList();
+        await Assert.That(issues.Count).IsEqualTo(4);
+        await Assert.That(issues.All(i => i.Kind == Models.ClientIssueKind.MalformedResponse && i.Exception is JsonException)).IsTrue();
+        await Assert.That(issues[0].Details).IsEqualTo(html[..1024] + "…");
+        await Assert.That(issues[^1].Details).IsEqualTo("…" + invalidRooms[^1024..]);
+        await Assert.That(context.Logs.Any(l => l.Message.Contains("private proxy response"))).IsFalse();
+        var changes = values.OfType<Models.ConnectionChanged>().ToList();
+        await Assert.That(changes.Select(c => c.IsOnline).SequenceEqual([false, true, false, true])).IsTrue();
+        await Assert.That(changes[0].Error).IsSameReferenceAs(issues[0].Exception!);
+        var paths = context.Requests.Select(r => r.Path).ToList();
+        await Assert.That(paths[0]).IsEqualTo(paths[1]);
+        await Assert.That(paths[2]).Contains("since=first");
+        await Assert.That(paths.Skip(2).Take(5).Distinct().Count()).IsEqualTo(1);
+        await Assert.That(paths[7]).Contains("since=recovered");
+    }
+
+    [Test]
+    [Arguments("null")]
+    [Arguments("{}")]
+    [Arguments("{\"next_batch\":\"\"}")]
+    [Arguments("{\"next_batch\":")]
+    public async Task MalformedSync_FourthBadResponseEndsSync(string body)
+    {
+        using var context = new MatrixTestContext();
+        context.Send = (_, _) => Task.FromResult(context.Requests.Count switch
+        {
+            1 => MatrixTestContext.Json("""{"next_batch":"first"}"""),
+            <= 5 => MatrixTestContext.Json(body),
+            _ => MatrixTestContext.Json("{}", HttpStatusCode.Forbidden)
+        });
+
+        await context.Client.SyncAsync();
+
+        var issues = ClientIssueTests.ReadAll(context.Client);
+        var error = await Assert.ThrowsAsync<JsonException>(() => context.Client.Updates.Completion);
+        await Assert.That(context.Requests.Count).IsEqualTo(5);
+        await Assert.That(context.Requests.Skip(1).All(r => r.Path.Contains("since=first"))).IsTrue();
+        await Assert.That(issues.Count).IsEqualTo(4);
+        await Assert.That(issues[^1].Exception).IsSameReferenceAs(error!);
+        await Assert.That(issues[^1].Details).IsEqualTo(body);
     }
 
     [Test]
@@ -284,7 +386,14 @@ public class SyncResilienceTests
         await Assert.That(room.Name).IsEqualTo("Valid");
         await Assert.That(room.Topic).IsNull();
         await Assert.That(room.StateEvents.ContainsKey(("m.room.topic", ""))).IsFalse();
-        var messages = context.ReadMessages();
+        var updates = context.ReadUpdates().Select(update => update.Value).ToList();
+        var issue = updates.OfType<Models.ClientIssue>().Single(i => i.EventId == "$badts");
+        await Assert.That(issue.Room).IsSameReferenceAs(room);
+        await Assert.That(issue.Message).Contains("origin_server_ts");
+        using var details = JsonDocument.Parse(issue.Details!);
+        await Assert.That(details.RootElement.GetProperty("content").GetProperty("topic").GetString()).IsEqualTo("ignored");
+        await Assert.That(details.RootElement.TryGetProperty("unsigned", out _)).IsFalse();
+        var messages = updates.OfType<Models.NewMessage>().Select(update => update.Message);
         await Assert.That(messages.Select(m => m.Id)).IsEquivalentTo(["$message"]);
     }
 

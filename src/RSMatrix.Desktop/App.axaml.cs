@@ -40,10 +40,7 @@ public sealed class App : Application
             {
                 _ = LaunchBrowserAsync(mainWindow, uri, appLogger);
             });
-            var viewModel = new MainWindowViewModel(localData, loggerFactory, openBrowser, settings)
-            {
-                OpenLogFolderAsync = () => TryOpenLogFolderAsync(mainWindow, localData.LogDirectory),
-            };
+            var viewModel = new MainWindowViewModel(localData, loggerFactory, openBrowser, settings);
             HandleUnexpectedErrors(viewModel, appLogger);
             mainWindow.DataContext = viewModel;
             desktop.MainWindow = mainWindow;

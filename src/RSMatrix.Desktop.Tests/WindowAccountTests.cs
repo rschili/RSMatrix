@@ -609,9 +609,10 @@ public sealed class WindowAccountTests : IDisposable
         await window.CloseAsync();
     }
 
-    private async Task<MainWindowViewModel> StartPairAsync(DesktopTestContext alice, DesktopTestContext bob, Func<DateTimeOffset>? getNow = null)
+    private async Task<MainWindowViewModel> StartPairAsync(DesktopTestContext alice, DesktopTestContext bob, Func<DateTimeOffset>? getNow = null,
+        bool showIssueWarnings = false)
     {
-        _data.SaveSettings(new AppSettings { Accounts = [new(Alice), new(Bob)], LastUserId = Alice, PlaySound = false });
+        _data.SaveSettings(new AppSettings { Accounts = [new(Alice), new(Bob)], LastUserId = Alice, PlaySound = false, ShowIssueWarnings = showIssueWarnings });
         var window = new MainWindowViewModel(_data, NullLoggerFactory.Instance)
         {
             GetNow = getNow,
@@ -627,11 +628,11 @@ public sealed class WindowAccountTests : IDisposable
     {
         using var alice = new DesktopTestContext { UserId = Alice };
         using var bob = new DesktopTestContext { UserId = Bob };
-        var window = await StartPairAsync(alice, bob);
+        var window = await StartPairAsync(alice, bob, showIssueWarnings: true);
         var chat = window.Chat!;
         chat.OpenManageRoomsCommand.Execute(null);
         window.OpenAboutCommand.Execute(null);
-        alice.Client.ReportIssue(Models.ClientIssueKind.MalformedEvent, "Skipped event");
+        alice.Client.ReportIssue(Models.ClientIssueKind.MalformedEvent, "Skipped event", details: "{\"origin_server_ts\":1.5}");
         alice.Client.UpdateWriter.TryWrite(new Models.ConnectionChanged(false, null));
         await Wait.UntilAsync(() => !chat.IsOnline);
         await Assert.That(chat.Question).IsNull();
@@ -643,26 +644,29 @@ public sealed class WindowAccountTests : IDisposable
         await Assert.That(warning.EnterChoice).IsNull();
         await Assert.That(chat.CanSeeChat).IsFalse();
 
-        alice.Client.ReportIssue(Models.ClientIssueKind.MalformedEvent, "Another skipped event");
+        for (var i = 0; i < 10; i++)
+            alice.Client.ReportIssue(Models.ClientIssueKind.MalformedEvent, "Another skipped event");
         alice.Client.UpdateWriter.TryWrite(new Models.ConnectionChanged(true, null));
         await Wait.UntilAsync(() => chat.IsOnline);
         await Assert.That(chat.Question).IsSameReferenceAs(warning);
+        await Assert.That(warning.Report!.Summary).IsEqualTo("Skipped event");
+        await Assert.That(warning.Report.Details).Contains("origin_server_ts");
+        await Assert.That(window.Troubleshooting.Reports.Contains(warning.Report)).IsFalse();
         await warning.AnswerCommand.ExecuteAsync(warning.Choices[0]);
-        alice.Client.ReportIssue(Models.ClientIssueKind.MalformedEvent, "Skipped again");
-        alice.Client.UpdateWriter.TryWrite(new Models.ConnectionChanged(false, null));
-        await Wait.UntilAsync(() => !chat.IsOnline);
         await Assert.That(chat.Question).IsNull();
         await Assert.That(chat.CanSeeChat).IsTrue();
-        await Assert.That(_data.IsDebugLoggingEnabled).IsFalse();
+        alice.Client.ReportIssue(Models.ClientIssueKind.MalformedResponse, "Invalid response");
+        await Wait.UntilAsync(() => chat.Question != null);
+        await Assert.That(chat.Question!.Report!.Summary).IsEqualTo("Invalid response");
         await window.CloseAsync();
     }
 
     [Test]
-    public async Task HiddenAccountWaitsForSelectionAndOffersLogsEnabledFromAnotherAccount()
+    public async Task TurningOffWarningsAlsoClearsPendingWarningsForOtherAccounts()
     {
         using var alice = new DesktopTestContext { UserId = Alice };
         using var bob = new DesktopTestContext { UserId = Bob };
-        var window = await StartPairAsync(alice, bob);
+        var window = await StartPairAsync(alice, bob, showIssueWarnings: true);
         var selected = window.Chat!;
         var hidden = window.Accounts[1].Chat!;
         var issue = new Models.ClientIssue(Models.ClientIssueKind.MalformedEvent, "Skipped event", null, null, null, null, null);
@@ -672,65 +676,38 @@ public sealed class WindowAccountTests : IDisposable
         await Assert.That(selected.CanSeeChat).IsTrue();
         selected.Apply(issue);
         var first = selected.Question!;
-        await first.AnswerCommand.ExecuteAsync(first.Choices.Single(c => c.Text == "Enable debug logging"));
+        await first.AnswerCommand.ExecuteAsync(first.Choices.Single(c => c.Text == "Turn off warnings"));
         await Assert.That(selected.Question).IsNull();
-        await Assert.That(_data.IsDebugLoggingEnabled).IsTrue();
-
+        await Assert.That(_data.LoadSettings().ShowIssueWarnings).IsFalse();
         window.ActivateChat(hidden);
-        var warning = hidden.Question!;
-        await Assert.That(warning.AccountId).IsEqualTo(Bob);
-        await Assert.That(warning.Choices.Single(c => c.IsAccent).Text).IsEqualTo("Open log folder");
-        await warning.AnswerCommand.ExecuteAsync(warning.Choices.Single(c => c.Text == "Disconnect"));
-        await Assert.That(window.Accounts[1].Chat).IsNull();
-        await Assert.That(window.Chat).IsSameReferenceAs(selected);
-        await Assert.That(selected.IsOnline).IsTrue();
+        await Assert.That(hidden.Question).IsNull();
+        hidden.Apply(issue);
+        await Assert.That(hidden.Question).IsNull();
+        await Assert.That(window.Troubleshooting.UnreadableEvents).IsEqualTo(3);
         await window.CloseAsync();
-        await Assert.That(_data.LoadSettings().DebugLoggingStartsRemaining).IsEqualTo(2);
     }
 
     [Test]
-    public async Task FailedLogFolderLaunchShowsAnIssueInTheAffectedChat()
+    public async Task TroubleshootingCountsAcrossAccountsButOnlyKeepsTenRecentReportsWithoutInterruptingChatByDefault()
     {
         using var alice = new DesktopTestContext { UserId = Alice };
-        _data.SaveSettings(new AppSettings { Accounts = [new(Alice)], DebugLogging = true });
-        var window = new MainWindowViewModel(_data, NullLoggerFactory.Instance)
-        {
-            ConnectLegacy = (_, _) => Task.FromResult(alice.Client),
-            OpenLogFolderAsync = () => Task.FromResult(false),
-        };
-        alice.Client.ReportIssue(Models.ClientIssueKind.MalformedEvent, "Skipped event");
-        window.Start(_startup);
-        await Wait.UntilAsync(() => window.Chat?.Question != null);
-        var chat = window.Chat!;
-        var warning = chat.Question!;
-        await warning.AnswerCommand.ExecuteAsync(warning.Choices.Single(c => c.Text == "Open log folder"));
-        await Assert.That(chat.Question).IsNull();
-        await Assert.That(chat.Issue).IsEqualTo("Couldn't open the log folder.");
-        await window.CloseAsync();
-    }
-
-    [Test]
-    public async Task ReconnectingAnAccountAllowsAnotherWarningAndAnOldDialogCannotDisconnectIt()
-    {
-        using var first = new DesktopTestContext { UserId = Alice };
-        using var second = new DesktopTestContext { UserId = Alice };
-        _data.SaveSettings(new AppSettings { Accounts = [new(Alice)] });
-        var clients = new Queue<MatrixClient>([first.Client, second.Client]);
-        var window = new MainWindowViewModel(_data, NullLoggerFactory.Instance)
-        {
-            ConnectLegacy = (_, _) => Task.FromResult(clients.Dequeue()),
-        };
-        first.Client.ReportIssue(Models.ClientIssueKind.MalformedEvent, "Skipped event");
-        window.Start(_startup);
-        await Wait.UntilAsync(() => window.Chat?.Question != null);
-        var warning = window.Chat!.Question!;
-        var disconnect = warning.Choices.Single(c => c.Text == "Disconnect");
-        await warning.AnswerCommand.ExecuteAsync(disconnect);
-        second.Client.ReportIssue(Models.ClientIssueKind.MalformedEvent, "Skipped event");
-        window.ManageAccounts!.RecoverCommand.Execute(window.Accounts.Single());
-        await Wait.UntilAsync(() => window.Chat?.Question != null);
-        await warning.AnswerCommand.ExecuteAsync(disconnect);
-        await Assert.That(window.Chat?.Client).IsSameReferenceAs(second.Client);
+        using var bob = new DesktopTestContext { UserId = Bob };
+        var window = await StartPairAsync(alice, bob);
+        var selected = window.Chat!;
+        for (var i = 1; i <= 11; i++)
+            selected.Apply(new Models.ClientIssue(Models.ClientIssueKind.MalformedEvent, $"Event {i}", null, null, null, null, null));
+        await Assert.That(selected.Question).IsNull();
+        var problems = window.Troubleshooting;
+        var hidden = window.Accounts[1].Chat!;
+        hidden.Apply(new Models.ClientIssue(Models.ClientIssueKind.DecryptionFailed, "No key", null, null, null, null, null));
+        hidden.Apply(new Models.ClientIssue(Models.ClientIssueKind.MalformedResponse, "Invalid response", null, null, null, null, null, "<html>"));
+        await Assert.That(problems.UnreadableEvents).IsEqualTo(11);
+        await Assert.That(problems.InvalidResponses).IsEqualTo(1);
+        await Assert.That(problems.Reports.Count).IsEqualTo(10);
+        await Assert.That(problems.Reports[0].AccountId).IsEqualTo(Bob);
+        await Assert.That(problems.Reports[0].Details).Contains("<html>");
+        await Assert.That(problems.Reports[1].Summary).IsEqualTo("Event 11");
+        await Assert.That(problems.Reports[^1].Summary).IsEqualTo("Event 3");
         await window.CloseAsync();
     }
 

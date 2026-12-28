@@ -130,7 +130,7 @@ Task HandleRequestAsync(Request request) => request switch
 };
 ```
 
-`ClientIssue` updates report problems the client keeps running through, like messages it could not decrypt.
+`ClientIssue` updates report problems like messages the client could not decrypt. The SDK skips unreadable events (`MalformedEvent`) and retries malformed sync responses (`MalformedResponse`) up to three times from the same position.
 
 ```cs
 if (update is ClientIssue issue)

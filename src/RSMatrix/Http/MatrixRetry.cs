@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.Json;
 using Microsoft.Extensions.Logging;
 
 namespace RSMatrix.Http;
@@ -46,11 +47,12 @@ internal static class MatrixRetry
     }
 
     internal static async Task<T> ExecuteAsync<T>(HttpClientParameters parameters, string operation, Func<Task<T>> action,
-        Action<Exception>? onFirstTransientFailure = null, CancellationToken cancellationToken = default)
+        Action<Exception>? onFirstTransientFailure = null, CancellationToken cancellationToken = default, int maxJsonRetries = 0)
     {
         using var linked = HttpClientHelper.Link(parameters, cancellationToken);
         var token = linked?.Token ?? parameters.CancellationToken;
         var failureCount = 0;
+        var jsonRetries = 0;
         while (true)
         {
             token.ThrowIfCancellationRequested();
@@ -58,8 +60,11 @@ internal static class MatrixRetry
             {
                 return await action().ConfigureAwait(false);
             }
-            catch (Exception ex) when (IsTransient(ex, token))
+            catch (Exception ex) when (IsTransient(ex, token)
+                || (ex is JsonException && jsonRetries < maxJsonRetries && !token.IsCancellationRequested))
             {
+                if (ex is JsonException)
+                    jsonRetries++;
                 if (failureCount == 0)
                     onFirstTransientFailure?.Invoke(ex);
                 var delay = GetDelay(failureCount, (ex as MatrixResponseException)?.RetryAfter);
