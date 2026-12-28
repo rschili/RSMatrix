@@ -49,6 +49,8 @@
                           <MenuItem Header="Account settings…" CommandParameter="{Binding}"
                                     IsEnabled="{Binding Chat?.SecurityScreen, Converter={x:Static ObjectConverters.IsNull}}"
                                     Command="{Binding $parent[views:ManageAccountsDialog].((vm:ManageAccountsViewModel)DataContext).OpenAccountSettingsCommand}" />
+                          <MenuItem Header="Disconnect" CommandParameter="{Binding}"
+                                    Command="{Binding $parent[views:ManageAccountsDialog].((vm:ManageAccountsViewModel)DataContext).DisconnectCommand}" />
                           <MenuItem Header="Sign out…" CommandParameter="{Binding}"
                                     Command="{Binding $parent[views:ManageAccountsDialog].((vm:ManageAccountsViewModel)DataContext).SignOutCommand}" />
                         </MenuFlyout>

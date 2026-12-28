@@ -5,6 +5,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Added
+- Desktop app: keep multiple accounts connected in one window.
 - Desktop app: open the log folder and enable debug logging in App settings.
 
 ### Changed

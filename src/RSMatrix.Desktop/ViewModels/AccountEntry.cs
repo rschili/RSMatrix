@@ -34,14 +34,24 @@ public sealed partial class AccountEntry(AccountSettings settings) : ObservableO
     [NotifyPropertyChangedFor(nameof(CanSwitch))]
     public partial bool IsSelected { get; internal set; }
 
-    public string? ConnectionAction => Chat != null || Attempt == null ? null
-        : Attempt.IsConnecting ? "Cancel" : Attempt.CanRetryResume ? "Retry" : "Sign in…";
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ConnectionText), nameof(ConnectionAction))]
+    internal partial Task? Disconnecting { get; set; }
+
+    public string? ConnectionAction => Attempt switch
+    {
+        { IsConnecting: true } => "Cancel",
+        { CanRetryResume: true } => "Retry",
+        not null => "Sign in…",
+        null when Settings.StayDisconnected && Disconnecting == null => "Connect",
+        _ => null,
+    };
     public bool CanSwitch => !IsSelected && Chat != null;
     internal ConnectionState DisconnectedState { get; set; } = ConnectionState.Stopped;
     internal ConnectionState State => Chat?.ConnectionState ?? (Attempt?.IsConnecting == true ? ConnectionState.Connecting : DisconnectedState);
     internal string? Error => Chat?.ConnectionDetail ?? Attempt?.ErrorText;
     public string ConnectionText => Chat?.SecurityReminder ?? Chat?.ConnectionText
-        ?? (State == ConnectionState.Connecting ? "Connecting…" : Error ?? "Disconnected");
+        ?? (Disconnecting != null ? "Disconnecting…" : State == ConnectionState.Connecting ? "Connecting…" : Error ?? "Disconnected");
 
     partial void OnAttemptChanged(LoginViewModel? oldValue, LoginViewModel? newValue)
     {

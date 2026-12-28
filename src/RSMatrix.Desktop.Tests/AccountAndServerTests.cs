@@ -80,7 +80,7 @@ public class AccountAndServerTests
         var dialog = new ManageAccountsViewModel([
             new(new(aliceSession.UserId)) { Chat = alice },
             new(new(bobSession.UserId)) { Chat = bob, IsSelected = true },
-        ], _ => { }, () => { }, _ => { }, () => { });
+        ], _ => { }, () => { }, _ => { }, _ => Task.CompletedTask, () => { });
 
         alice.Apply(new ConnectionChanged(false, new HttpRequestException("Offline")));
         await Assert.That(dialog.Accounts[0].ConnectionText).IsEqualTo("Reconnecting…");

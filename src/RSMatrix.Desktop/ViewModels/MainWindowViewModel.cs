@@ -26,6 +26,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private bool _closing;
 
     public bool HasAccounts => _accounts.Count > 0;
+    public bool AllAccountsDisconnected => HasAccounts && SelectedAccount == null;
     public IReadOnlyList<AccountEntry> Accounts => _accounts;
     internal AccountEntry? SelectedAccount
     {
@@ -39,6 +40,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             field = value;
             if (field != null)
                 field.IsSelected = true;
+            OnPropertyChanged(nameof(AllAccountsDisconnected));
         }
     }
 
@@ -150,16 +152,23 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 _accounts.Add(new AccountEntry(new AccountSettings(id)) { IsSaved = false });
         }
         var preferred = first.UserId == null ? _settings.LastUserId : LoginViewModel.NormalizeUserId(first.UserId);
-        SelectedAccount = _accounts.FirstOrDefault(a => a.UserId == preferred) ?? _accounts.FirstOrDefault();
+        var connecting = _accounts.Where(a => !a.Settings.StayDisconnected || requested.ContainsKey(a.UserId)).ToList();
+        SelectedAccount = connecting.FirstOrDefault(a => a.UserId == preferred) ?? connecting.FirstOrDefault();
         OnPropertyChanged(nameof(HasAccounts));
-        if (SelectedAccount == null)
+        if (AllAccountsDisconnected)
+        {
+            OnPropertyChanged(nameof(AllAccountsDisconnected));
+            OpenManageAccounts();
+            return;
+        }
+        if (!HasAccounts)
         {
             StartLogin(null, first);
             return;
         }
 
         // Start the others first so even a synchronous failure of the preferred login has a fallback.
-        foreach (var account in _accounts.OrderBy(a => a.IsSelected).ToList())
+        foreach (var account in connecting.OrderBy(a => a.IsSelected))
         {
             var startup = requested.GetValueOrDefault(account.UserId);
             if (account.IsSelected && first.UserId == null)
@@ -170,6 +179,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     private void StartLogin(AccountEntry? account, StartupAccount options)
     {
+        if (account?.Settings.StayDisconnected == true)
+        {
+            account.Settings.StayDisconnected = false;
+            SaveAccounts();
+        }
         var login = CreateLogin(account, options.Homeserver);
         login.RecoveryKeyFile = options.RecoveryKeyFile;
         if (options.Password != null || account is { IsSaved: true } || (account != null && HasStoredSession(login)))
@@ -261,6 +275,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             _accounts.Remove(owner);
         }
         account.IsSaved = true;
+        account.Settings.StayDisconnected = false;
         account.Settings.Homeserver = login.ExplicitServerUrl;
         var select = additional || owner == SelectedAccount;
         SaveAccounts(select ? account : null);
@@ -421,7 +436,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public Task CloseAsync()
     {
         _closing = true;
-        var pending = new List<Task>();
+        var pending = _accounts.Select(a => a.Disconnecting).OfType<Task>().ToList();
         foreach (var attempt in _accounts.Select(a => a.Attempt).Append(Login).Append(AccountLogin).Append(ConnectingLogin).OfType<LoginViewModel>().Distinct())
             pending.Add(attempt.CancelAndWaitAsync());
         foreach (var account in _accounts)
@@ -437,7 +452,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [RelayCommand]
     private void OpenManageAccounts()
     {
-        ManageAccounts ??= new ManageAccountsViewModel(Accounts, SelectAccount, () => OpenAccountLogin(null), RecoverAccount, () =>
+        ManageAccounts ??= new ManageAccountsViewModel(Accounts, SelectAccount, () => OpenAccountLogin(null), RecoverAccount, DisconnectAccountAsync, () =>
         {
             ManageAccounts = null;
             Login?.RequestInputFocus();
@@ -445,16 +460,41 @@ public sealed partial class MainWindowViewModel : ObservableObject
         });
     }
 
+    private async Task DisconnectAccountAsync(AccountEntry account)
+    {
+        if (account.Chat is not { } chat || chat.SecurityScreen is { CanSignOut: false })
+            return;
+        account.Settings.StayDisconnected = true;
+        account.DisconnectedState = ConnectionState.Stopped;
+        DetachChat(account, chat);
+        if (SelectedAccount == account)
+            SelectAfterDisconnect(account);
+        else
+            SaveAccounts();
+
+        // Wait for the old client to release the session store before offering Connect.
+        account.Disconnecting = chat.DisposeAsync().AsTask();
+        try
+        {
+            await account.Disconnecting;
+        }
+        finally
+        {
+            account.Disconnecting = null;
+        }
+    }
+
     private void RecoverAccount(AccountEntry account)
     {
-        if (account.Chat != null || account.Attempt is not { } attempt)
+        if (account.Chat != null || account.Disconnecting != null)
             return;
-        if (attempt.IsConnecting)
+        var attempt = account.Attempt;
+        if (attempt?.IsConnecting == true)
         {
             attempt.CancelCommand.Execute(null);
             return;
         }
-        if (!attempt.CanRetryResume)
+        if (!account.Settings.StayDisconnected && attempt?.CanRetryResume != true)
         {
             OpenAccountLogin(account);
             return;
@@ -466,7 +506,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             SelectedAccount = account;
             Login = null;
         }
-        StartLogin(account, new StartupAccount(RecoveryKeyFile: attempt.RecoveryKeyFile));
+        StartLogin(account, new StartupAccount(RecoveryKeyFile: attempt?.RecoveryKeyFile));
     }
 
     private void OpenAccountLogin(AccountEntry? account)
@@ -643,12 +683,20 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
 
         ManageAccounts = null;
+        SelectAfterDisconnect(account);
+    }
+
+    private void SelectAfterDisconnect(AccountEntry account)
+    {
         if (TrySelectAvailableAccount())
             return;
-        SelectedAccount = error == null ? _accounts.FirstOrDefault() : account;
+        SelectedAccount = account.Attempt != null ? account : _accounts.FirstOrDefault(a => !a.Settings.StayDisconnected);
         _settings.LastUserId = SelectedAccount?.UserId ?? account.UserId;
-        _settings.LastHomeserver = SelectedAccount == null ? account.Settings.Homeserver : null;
+        _settings.LastHomeserver = HasAccounts ? null : account.Settings.Homeserver;
         SaveAccounts();
-        Login = SelectedAccount?.Attempt ?? CreateLogin(SelectedAccount);
+        if (AllAccountsDisconnected)
+            OpenManageAccounts();
+        else
+            Login = SelectedAccount?.Attempt ?? CreateLogin(SelectedAccount);
     }
 }

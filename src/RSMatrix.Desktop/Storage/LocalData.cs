@@ -115,6 +115,7 @@ public sealed class LocalData
 
 public sealed record AccountSettings(string UserId)
 {
+    public bool StayDisconnected { get; set; }
     public string? Homeserver { get; set; }
     public string? LastRoomId { get; set; }
     public PresenceMode PresenceMode { get; set; }

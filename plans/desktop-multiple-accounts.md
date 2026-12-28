@@ -22,9 +22,10 @@ If both accounts join the same room, show it independently under each. The selec
 ### Account and room management
 
 - The app menu beside **Add account…** contains **Manage accounts…**, **App settings…** and **About RSMatrix…**. Each account menu shows the full Matrix ID, **Manage rooms…** and **Account settings…**. Room discovery, invitations and join requests belong to that account. Show pending invites on its avatar even when a different account is selected.
-- **Manage accounts** lists each account with avatar, full ID and connection or setup status. Let the user switch accounts, add one or return to a sign-in that needs attention. Each row’s menu offers **Account settings…** and **Sign out…**. Allow actions on an inactive account without switching the visible conversation. Its questions and dialogs need to be visible even though its chat is hidden.
+- **Manage accounts** lists each account with avatar, full ID and connection or setup status. Let the user switch accounts, add one or return to a sign-in that needs attention. Each connected account’s menu offers **Account settings…**, **Disconnect** and **Sign out…**. Allow actions on an inactive account without switching the visible conversation. Its questions and dialogs need to be visible even though its chat is hidden.
 - Keep the account name and full ID visible on every **Account settings** page. Include **Server info** there. Two accounts on one homeserver still have separate connections, devices and settings.
 - **Add account…** reuses sign-in, browser authorization, **Create an account** and password recovery. Keep existing chats connected. Cancel returns to the previous selection. Use the existing screen when no account is connected and an in-window dialog over a chat.
+- **Disconnect** stops sync and keeps the session, keys and preferences. Skip that account on startup until **Connect** or an explicit command-line request. If all accounts are disconnected, open **Manage accounts**.
 - Signing out affects only the chosen account. Name it in the confirmation and keep the existing checks for the last verified device. Switch to another account if available. Return to sign-in after the last account leaves.
 
 ### Recovery keys and verification
@@ -35,14 +36,14 @@ Only begin a new setup when the user is on that account. Keep an already generat
 
 ### Background activity
 
-- Keep one entry per saved account even before a chat exists. Resume independently. If the previously selected server is unreachable, let the user work in an available account without waiting. A late connection must not steal focus. Keep the failed account visible with its own status and retry action.
+- Keep one entry per saved account even before a chat exists. Resume enabled accounts independently. If the previously selected server is unreachable, let the user work in an available account without waiting. A late connection must not steal focus. Keep the failed account visible with its own status and retry action.
 - During a sync interruption keep the chat, selection and drafts intact while that account reconnects. Distinguish a temporary outage from a locked account or a session that requires a new sign-in. Report connection status independently of presence: an invisible user can still be connected.
 - Only a visible conversation in the active window can mark newly arrived messages read. This includes threads. Switching away can finish marking what was already seen. Opening a room under one identity must leave the other’s unread state alone.
 - Use the existing sound and window title indicator across accounts. An unread message on a hidden account still matters while the window is focused. Switching to a different account must not clear its indicator. Keep explicit actions such as **Mark as read** scoped to the selected group’s owner.
 
 ## Where to resume
 
-**Finish the two manual checks in step 7:** browser registration through local MAS and the native file picker. Keep public registration on hold. `make desktop-pair` starts Alice and Bob on local Synapse. Expand either account and select a room. For a restart without clearing either store, run `dotnet run --project src/RSMatrix.Desktop -- --data-dir temp/desktop-data/pair`.
+**Finish browser registration through local MAS in step 7.** `make desktop-pair` starts Alice and Bob on local Synapse. Expand either account and select a room. For a restart without clearing either store, run `dotnet run --project src/RSMatrix.Desktop -- --data-dir temp/desktop-data/pair`.
 
 - [x] Single account and room tree, both space layouts, favourites, nested branches and the empty account screen. **Manage rooms…** starts on **Invites** when any are pending.
 - [x] App and account menus, Server info in Account settings, and sign-out from Manage accounts with the full ID in the confirmation. The dialog shows connection status independently of presence.
@@ -65,7 +66,7 @@ Only begin a new setup when the user is on that account. Keep an already generat
 
 ### 3. First two-account startup
 
-- [x] Start all saved accounts independently. Keep the selected account unless it fails or the user switches. **Manage accounts** is available during connection, sign-in and setup. It shows connecting, failed and running entries. Late success leaves the selection alone. Shutdown cancels pending attempts and disposes chats concurrently. Client and chat logs use per-run labels such as `[A1]`.
+- [x] Start saved accounts independently unless the user disconnected them. Keep the selected account unless it fails or the user switches. **Manage accounts** is available during connection, sign-in and setup. It shows connecting, failed and running entries. Late success leaves the selection alone. Shutdown cancels pending attempts and disposes chats concurrently. Client and chat logs use per-run labels such as `[A1]`.
 - [x] Only the selected account starts encryption setup. Security screens show the full Matrix ID. Hidden rooms and threads keep their unread state. Tests cover switching during resume, failure in either order, a hidden account locking, deferred setup, unread state and closing during reconnect.
 - [x] `make desktop-pair` uses separate recovery files outside the disposable pair directory. Checked with headless Avalonia and local Synapse: Bob waited for selection before setup, the dialog switched accounts, both devices resumed with encryption operational and Bob stayed selected after restart. Fresh devices also verified with the two development recovery files.
 
@@ -97,7 +98,8 @@ Only begin a new setup when the user is on that account. Keep an already generat
 - [x] Interrupted one local account’s connection at startup and during live sync. Used **Manage accounts → Switch** while the preferred account retried. Read messages and replied on the working account during both outages. Reconnection kept the conversation, draft and composer focus. Quit during reconnect and reopened both stores.
 - [x] Reproduced and accepted a [Synapse cache limitation on quick restarts](../notes/synapse-quick-restarts.md). A recently joined room can be missing or a renamed room can show its previous name.
 - [ ] **Browser registration.** With a legacy account open, use **Manage accounts → Add account… → Create an account** on `http://127.0.0.1:8009`. Cancel once in the browser, then complete registration and encryption setup. Restart with the same data directory and check both devices. The SDK integration test reaches the MAS registration form. The local MAS configuration discards email, so note any required email confirmation.
-- [ ] **Native file picker.** Open the attachment picker from a conversation, cancel once and choose a file on the next attempt. If the platform allows switching accounts with the picker open, check that a late selection never opens an upload for the other account.
+- [x] **Disconnect and Connect.** Desktop tests cover disconnecting the active and inactive account, restarting with one or both disconnected and resuming without signing in again.
+- [x] **Native file picker.** Picking a file worked with one account. Leave modality to the platform. Switching accounts with the native picker open was not tested manually.
 
 ## Design questions to settle as we go
 

@@ -372,6 +372,70 @@ public sealed class WindowAccountTests : IDisposable
     }
 
     [Test]
+    public async Task DisconnectKeepsTheDeviceAndOnlyResumesTheOtherAccountOnRestart()
+    {
+        using var alice = new DesktopTestContext { UserId = Alice };
+        using var bob = new DesktopTestContext { UserId = Bob };
+        var window = await StartPairAsync(alice, bob);
+        window.OpenManageAccountsCommand.Execute(null);
+        var entry = window.Accounts[0];
+        await window.ManageAccounts!.DisconnectCommand.ExecuteAsync(entry);
+        await Assert.That(entry.ConnectionAction).IsEqualTo("Connect");
+        await Assert.That(window.Chat!.Client).IsSameReferenceAs(bob.Client);
+        await Assert.That(alice.Context.Requests.Any(r => r.Path.EndsWith("/logout"))).IsFalse();
+        await window.CloseAsync();
+
+        using var resumedBob = new DesktopTestContext { UserId = Bob };
+        using var resumedAlice = new DesktopTestContext { UserId = Alice };
+        var attempts = new List<string>();
+        var restarted = new MainWindowViewModel(_data, NullLoggerFactory.Instance)
+        {
+            ConnectLegacy = (login, _) =>
+            {
+                attempts.Add(login.UserId);
+                return Task.FromResult(login.UserId == Bob ? resumedBob.Client : resumedAlice.Client);
+            },
+        };
+        restarted.Start(_startup);
+        await Assert.That(attempts.Single()).IsEqualTo(Bob);
+        restarted.OpenManageAccountsCommand.Execute(null);
+        restarted.ManageAccounts!.RecoverCommand.Execute(restarted.Accounts[0]);
+        await Assert.That(restarted.Accounts[0].Chat!.Client).IsSameReferenceAs(resumedAlice.Client);
+        await Assert.That(restarted.Chat!.Client).IsSameReferenceAs(resumedBob.Client);
+        await Assert.That(_data.LoadSettings().Accounts![0].StayDisconnected).IsFalse();
+        await restarted.CloseAsync();
+    }
+
+    [Test]
+    public async Task LastDisconnectLeavesAccountPickerAvailableAcrossRestarts()
+    {
+        using var alice = new DesktopTestContext { UserId = Alice };
+        using var bob = new DesktopTestContext { UserId = Bob };
+        var window = await StartPairAsync(alice, bob);
+        window.OpenManageAccountsCommand.Execute(null);
+        await window.ManageAccounts!.DisconnectCommand.ExecuteAsync(window.Accounts[1]);
+        await Assert.That(window.Chat!.Client).IsSameReferenceAs(alice.Client);
+        await window.ManageAccounts.DisconnectCommand.ExecuteAsync(window.Accounts[0]);
+        await Assert.That(window.AllAccountsDisconnected).IsTrue();
+        await Assert.That(window.Login).IsNull();
+        await window.CloseAsync();
+
+        using var resumed = new DesktopTestContext { UserId = Bob };
+        var restarted = new MainWindowViewModel(_data, NullLoggerFactory.Instance)
+        {
+            ConnectLegacy = (_, _) => Task.FromResult(resumed.Client),
+        };
+        restarted.Start(_startup);
+        await Assert.That(restarted.AllAccountsDisconnected).IsTrue();
+        await Assert.That(restarted.ManageAccounts!.Accounts.All(a => a.ConnectionAction == "Connect")).IsTrue();
+        restarted.ManageAccounts.RecoverCommand.Execute(restarted.Accounts[1]);
+        await Assert.That(restarted.Chat!.Client).IsSameReferenceAs(resumed.Client);
+        await Assert.That(restarted.AllAccountsDisconnected).IsFalse();
+        await Assert.That(restarted.ManageAccounts).IsNull();
+        await restarted.CloseAsync();
+    }
+
+    [Test]
     public async Task RetryResumesOnlyTheFailedAccountWithoutChangingTheActiveChat()
     {
         _data.SaveSettings(new AppSettings { Accounts = [new(Alice), new(Bob)], LastUserId = Alice });
