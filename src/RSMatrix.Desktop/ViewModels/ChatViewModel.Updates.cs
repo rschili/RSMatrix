@@ -175,11 +175,13 @@ public sealed partial class ChatViewModel
             case PresenceChanged(var user) when ChatPresence.From(user) is { } presence:
                 if (user == Client.CurrentUser)
                     Presence.ApplyReported(presence);
+                else
+                    RefreshDirectProfiles(user);
                 foreach (var member in Members.Where(m => m.User.UserId == user.UserId.Full))
                     member.Presence = presence;
                 break;
             case ProfileChanged:
-                OnPropertyChanged(nameof(CurrentUser));
+                OnProfileSaved();
                 break;
             case ClientIssue issue:
                 _logger?.LogWarning(issue.Exception, "Client issue: {Kind}", issue.Kind);
@@ -221,7 +223,7 @@ public sealed partial class ChatViewModel
         else if (change == RoomChange.Receipts)
             ApplyReceipts(room);
         else if (change == RoomChange.Typing)
-            room.TypingText = FormatTyping(model.TypingUsers.Select(ChatUser.From).ToList());
+            room.TypingText = FormatTyping(model.TypingUsers.Select(user => ChatUser.FromMember(model, user)).ToList());
         else
             RefreshRoom(room, change);
         if (change == RoomChange.PowerLevels && RoomSettings?.Room.Model == model)

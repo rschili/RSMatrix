@@ -63,7 +63,7 @@ public class MembershipTests
     }
 
     [Test]
-    public async Task Invite_AndLeave_PostToTheRoom_AndLeaveForgetsAndWaitsForTheSync()
+    public async Task Invite_AndLeave_PostToTheRoom_AndLeaveWaitsForSyncBeforeForgetting()
     {
         using var context = new MatrixTestContext();
         context.Send = (_, _) => Task.FromResult(MatrixTestContext.Json("{}"));
@@ -73,7 +73,8 @@ public class MembershipTests
 
         await room.InviteAsync(carol!, "Join us");
         var leaving = room.LeaveAsync();
-        await WaitUntil(() => context.Requests.Count == 3);
+        await WaitUntil(() => context.Requests.Count >= 2);
+        await Assert.That(context.Requests.Count).IsEqualTo(2);
         await Assert.That(leaving.IsCompleted).IsFalse();
         await context.Process("""{"next_batch":"next","rooms":{"leave":{"!room:example.org":{}}}}""");
         await leaving;

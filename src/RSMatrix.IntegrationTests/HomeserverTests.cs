@@ -8,19 +8,21 @@ namespace RSMatrix.IntegrationTests;
 
 public class HomeserverTests
 {
-    [Test]
-    public async Task PasswordLogin_WhoAmI_Logout_AndInvalidPassword()
+    [Test, MatrixDataSource]
+    public async Task PasswordLogin_WhoAmI_Logout_AndInvalidPassword(HomeserverKind kind)
     {
-        await using var server = new LocalHomeserver();
+        await using var server = new LocalHomeserver(kind);
+        var aliceName = await server.RegisterUserAsync("alice");
+        var aliceId = $"@{aliceName}:localhost";
         var invalid = await Assert.ThrowsAsync<MatrixResponseException>(() =>
-            MatrixHelper.PasswordLoginAsync(server.Parameters(), "@alice:localhost",
+            MatrixHelper.PasswordLoginAsync(server.Parameters(), aliceId,
                 "not-the-test-password", $"RSMATRIX-{Guid.NewGuid():N}", null));
         await Assert.That(invalid!.ErrorCode).IsEqualTo("M_FORBIDDEN");
         await Assert.That(invalid.StatusCode).IsEqualTo(HttpStatusCode.Forbidden);
 
-        var alice = await server.LoginAsync("alice");
+        var alice = await server.LoginAsync(aliceName);
         var who = await LocalHomeserver.RequestAsync(alice, "/_matrix/client/v3/account/whoami", HttpMethod.Get);
-        await Assert.That(who.GetProperty("user_id").GetString()).IsEqualTo("@alice:localhost");
+        await Assert.That(who.GetProperty("user_id").GetString()).IsEqualTo(aliceId);
 
         await MatrixHelper.LogoutAsync(alice);
         var revoked = await Assert.ThrowsAsync<MatrixResponseException>(() =>
@@ -29,10 +31,10 @@ public class HomeserverTests
         await Assert.That(revoked.StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
     }
 
-    [Test]
-    public async Task Login_UploadsTheSyncFilter_UnderTheIdTheServerReturned()
+    [Test, MatrixDataSource]
+    public async Task Login_UploadsTheSyncFilter_UnderTheIdTheServerReturned(HomeserverKind kind)
     {
-        await using var server = new LocalHomeserver();
+        await using var server = new LocalHomeserver(kind);
         var user = await server.RegisterUserAsync("filter");
         var client = await server.LoginClientAsync(user);
         await Assert.That(client.FilterId).IsNotNull().And.IsNotEmpty();
@@ -45,16 +47,16 @@ public class HomeserverTests
             .Any(type => type.GetString() == "m.fully_read")).IsTrue();
     }
 
-    [Test]
-    public async Task Invite_Accept_Sync_TextReply_Notice_AndHistory()
+    [Test, MatrixDataSource]
+    public async Task Invite_Accept_Sync_TextReply_Notice_AndHistory(HomeserverKind kind)
     {
-        await using var server = new LocalHomeserver();
+        await using var server = new LocalHomeserver(kind);
         var aliceName = await server.RegisterUserAsync("alice");
         var alice = await server.LoginAsync(aliceName);
         var bob = await server.LoginClientAsync(await server.RegisterUserAsync("bob"));
 
         var marker = Guid.NewGuid().ToString("N");
-        // Use Synapse's default room version to catch compatibility regressions.
+        // Use each server's default room version to catch compatibility regressions.
         var created = await LocalHomeserver.RequestAsync(alice, "/_matrix/client/v3/createRoom",
             HttpMethod.Post, new
             {

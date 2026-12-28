@@ -3,15 +3,15 @@ using RSMatrix.Models;
 namespace RSMatrix.IntegrationTests;
 
 /// <summary>
-/// End-to-end user-to-user emoji verification between two live RSMatrix clients against Synapse, covering fresh DM
+/// End-to-end user-to-user emoji verification between two live RSMatrix clients, covering fresh DM
 /// creation + invite join, encrypted DM verification, and cross-device visibility of uploaded user-signing signatures.
 /// </summary>
 public class UserVerificationIntegrationTests
 {
-    [Test]
-    public async Task TwoUsers_VerifyEachOther_AcrossFreshDm_AndSignatureVisibleOnSecondDevice()
+    [Test, MatrixDataSource]
+    public async Task TwoUsers_VerifyEachOther_AcrossFreshDm_AndSignatureVisibleOnSecondDevice(HomeserverKind kind)
     {
-        await using var server = new LocalHomeserver();
+        await using var server = new LocalHomeserver(kind);
         var aliceUser = await server.RegisterUserAsync("alice");
         var bobUser = await server.RegisterUserAsync("bob");
         var alice = await server.LoginClientAsync(aliceUser, Path.Combine(server.StoreRoot, "alice"));
@@ -39,7 +39,7 @@ public class UserVerificationIntegrationTests
         await Assert.That(alice.GetKnownUser(bob.CurrentUser.UserId)?.IsVerified).IsTrue();
         await Assert.That(bob.GetKnownUser(alice.CurrentUser.UserId)?.IsVerified).IsTrue();
 
-        // A second verified device of Alice sees Bob as verified through Synapse's stored user-signing signature.
+        // A second verified device of Alice sees Bob as verified through the stored user-signing signature.
         var aliceSecond = await server.LoginClientAsync(aliceUser, Path.Combine(server.StoreRoot, "alice-2"));
         var sharedDm = aliceSecond.Rooms.First(r => r.IsDirect);
         await sharedDm.EnableEncryptionAsync(ct);
@@ -47,10 +47,10 @@ public class UserVerificationIntegrationTests
         await Assert.That(aliceSecond.GetKnownUser(bob.CurrentUser.UserId)?.IsVerified).IsTrue();
     }
 
-    [Test]
-    public async Task TwoUsers_VerifyEachOther_InAnEncryptedDirectRoom()
+    [Test, MatrixDataSource]
+    public async Task TwoUsers_VerifyEachOther_InAnEncryptedDirectRoom(HomeserverKind kind)
     {
-        await using var server = new LocalHomeserver();
+        await using var server = new LocalHomeserver(kind);
         var aliceUser = await server.RegisterUserAsync("alice");
         var bobUser = await server.RegisterUserAsync("bob");
         var alice = await server.LoginClientAsync(aliceUser, Path.Combine(server.StoreRoot, "alice"));

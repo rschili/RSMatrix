@@ -5,20 +5,16 @@ namespace RSMatrix.IntegrationTests;
 
 public class PresenceTests
 {
-    [Test]
-    public async Task PresenceAndStatus_ReachOthersAndOurselves_AndAwayStaysAcrossSyncs()
+    [Test, MatrixDataSource]
+    public async Task PresenceAndStatus_ReachOthersAndOurselves_AndAwayStaysAcrossSyncs(HomeserverKind kind)
     {
-        await using var server = new LocalHomeserver();
+        await using var server = new LocalHomeserver(kind);
         var aliceName = await server.RegisterUserAsync("alice");
         var bobName = await server.RegisterUserAsync("bob");
         var alice = await server.LoginClientAsync(aliceName);
         var bob = await server.LoginClientAsync(bobName);
-        var created = await LocalHomeserver.RequestAsync(await server.LoginAsync(aliceName), "/_matrix/client/v3/createRoom",
-            HttpMethod.Post, new { preset = "private_chat", invite = new[] { $"@{bobName}:localhost" } });
-        var roomId = created.GetProperty("room_id").GetString()!;
-        await AcceptInviteAsync(bob, roomId, server.CancellationToken);
-        var room = (await ReceiveUpdateAsync<RoomChanged>(alice, c => c.Room.RoomId.Full == roomId && c.Room.JoinedMemberCount == 2,
-            server.CancellationToken)).Room;
+        var room = await alice.CreateRoomAsync("Presence", joinRule: JoinRule.Public, cancellationToken: server.CancellationToken);
+        await bob.JoinRoomAsync(room.RoomId.Full, server.CancellationToken);
 
         await alice.SetStatusMessageAsync("lunch", server.CancellationToken);
         await ReceiveUpdateAsync<PresenceChanged>(alice, c => c.User == alice.CurrentUser && c.User.StatusMessage == "lunch",

@@ -7,10 +7,10 @@ namespace RSMatrix.IntegrationTests;
 
 public class RoomDiscoveryTests
 {
-    [Test]
-    public async Task RoomPreview_AndKnocking_FullFlow()
+    [Test, MatrixDataSource]
+    public async Task RoomPreview_AndKnocking_FullFlow(HomeserverKind kind)
     {
-        await using var server = new LocalHomeserver();
+        await using var server = new LocalHomeserver(kind);
         var aliceName = await server.RegisterUserAsync("alice");
         var bobName = await server.RegisterUserAsync("bob");
         var alice = await server.LoginClientAsync(aliceName);
@@ -25,10 +25,10 @@ public class RoomDiscoveryTests
         await room.SetJoinRuleAsync(JoinRule.Knock, ct);
         await Assert.That(room.JoinRule).IsEqualTo(JoinRule.Knock);
 
-        // Bob previews the room by alias. Synapse updates room_stats_state asynchronously under heavy load, so wait briefly for the name to appear.
+        // Synapse can publish the room name before the member count catches up.
         var preview = await PollUntilAsync(
             () => bob.GetRoomPreviewAsync($"#{alias}:localhost", ct),
-            p => p.DisplayName == "Secret Garden", ct);
+            p => p.DisplayName == "Secret Garden" && p.MemberCount == 1, ct);
         await Assert.That(preview.RoomId).IsEqualTo(room.RoomId);
         await Assert.That(preview.DisplayName).IsEqualTo("Secret Garden");
         await Assert.That(preview.Topic).IsEqualTo("Ask nicely");
@@ -67,10 +67,10 @@ public class RoomDiscoveryTests
         await Assert.That(bob.KnockedRooms).IsEmpty();
     }
 
-    [Test]
-    public async Task PendingKnock_DeliveredOnFreshLogin()
+    [Test, MatrixDataSource]
+    public async Task PendingKnock_DeliveredOnFreshLogin(HomeserverKind kind)
     {
-        await using var server = new LocalHomeserver();
+        await using var server = new LocalHomeserver(kind);
         var aliceName = await server.RegisterUserAsync("alice");
         var bobName = await server.RegisterUserAsync("bob");
         var alice = await server.LoginClientAsync(aliceName);
@@ -93,10 +93,10 @@ public class RoomDiscoveryTests
         await Assert.That(bobAgain.KnockedRooms.Single().RoomId).IsEqualTo(room.RoomId);
     }
 
-    [Test]
-    public async Task PublicRoomDirectory_QueriesRoomsAndSpaces()
+    [Test, MatrixDataSource]
+    public async Task PublicRoomDirectory_QueriesRoomsAndSpaces(HomeserverKind kind)
     {
-        await using var server = new LocalHomeserver();
+        await using var server = new LocalHomeserver(kind);
         var aliceName = await server.RegisterUserAsync("alice");
         var bobName = await server.RegisterUserAsync("bob");
         var aliceParams = await server.LoginAsync(aliceName);

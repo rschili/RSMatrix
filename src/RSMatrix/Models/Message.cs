@@ -107,9 +107,8 @@ public sealed class Message
     public bool IsOwn { get; }
 
     /// <summary>
-    /// The transaction ID this client sent the message with, as the server reports it back. Null for messages of other
-    /// users and other devices, and after signing in again. Apps pass their own ID to <see cref="Room.SendMessageAsync"/>
-    /// to recognize their message when the sync delivers it before the send returned.
+    /// The transaction ID reported by the server. Apps pass their own ID to <see cref="Room.SendMessageAsync"/>
+    /// to recognize their message when sync delivers it before the send returns.
     /// </summary>
     public string? TransactionId { get; }
 

@@ -345,6 +345,8 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         UpdateSeenRoom();
         if (!CanSeeChat)
             return;
+        if (SelectedConversation != null)
+            _ = LoadDirectProfileAsync(SelectedConversation.Room);
         HasMessagesWhileAway = false;
         if (SelectedConversation is not RoomViewModel room)
         {
@@ -434,7 +436,55 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     [ObservableProperty]
     public partial IReadOnlyList<MemberViewModel> Members { get; private set; } = [];
 
-    internal void OnProfileSaved() => OnPropertyChanged(nameof(CurrentUser));
+    internal void OnProfileSaved()
+    {
+        OnPropertyChanged(nameof(CurrentUser));
+        RefreshDirectProfiles(Client.CurrentUser);
+    }
+
+    private readonly HashSet<Models.MatrixId> _requestedProfiles = [];
+
+    private async Task LoadDirectProfileAsync(RoomViewModel room)
+    {
+        if (!CanSeeChat || room.DirectPartner is not { } partner)
+            return;
+        var id = partner.MatrixId;
+        if (!string.IsNullOrWhiteSpace(Client.GetKnownUser(id)?.ProfileName) || !_requestedProfiles.Add(id))
+            return;
+        try
+        {
+            if (await Client.GetUserAsync(id, Lifetime) is { } user && !Lifetime.IsCancellationRequested)
+                RefreshDirectProfiles(user);
+        }
+        catch (OperationCanceledException) when (Lifetime.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            _requestedProfiles.Remove(id);
+            _logger?.LogDebug(ex, "Could not load a direct chat profile.");
+        }
+    }
+
+    private void RefreshDirectProfiles(Models.User user)
+    {
+        foreach (var room in _roomsById.Values)
+        {
+            if (room.DirectPartner == null || user != Client.CurrentUser && room.DirectPartner.UserId != user.UserId.Full)
+                continue;
+            if (user == Client.CurrentUser)
+                room.RefreshSenders();
+            else
+            {
+                var previous = room.DirectPartner;
+                room.RefreshMembers();
+                if (room.DirectPartner == previous)
+                    continue;
+                if (room == SelectedConversation?.Room)
+                    OnPropertyChanged(nameof(WindowTitle));
+            }
+            if (room == _membersRoom && room.Model.Users.TryGetValue(user.UserId, out var member))
+                Members.FirstOrDefault(m => m.User.UserId == user.UserId.Full)?.Update(ToMember(member, room.Model, room.Model.Permissions));
+        }
+    }
 
     internal RoomViewModel? FindRoom(string roomId) => _roomsById.GetValueOrDefault(roomId);
     internal ChatSpaceInfo? FindSpace(string spaceId) => _spacesById.GetValueOrDefault(spaceId);
@@ -1236,6 +1286,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             _ = LoadMembersAsync();
         if (value == null)
             return;
+        _ = LoadDirectProfileAsync(value.Room);
         // Fill the view with some history if the sync delivered only a few messages.
         if (value.Timeline.MessageCount < 20 && value.HasMoreHistory && value.LoadOlderMessagesCommand.CanExecute(null))
             value.LoadOlderMessagesCommand.Execute(null);
@@ -1440,9 +1491,9 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             if (generation != _membersLoadGeneration || _membersRoom != room)
                 return;
             var permissions = room.Model.Permissions;
-            Members = members.OrderBy(m => m.Membership == Models.Membership.Invite)
-                .ThenBy(m => m.DisplayName, StringComparer.CurrentCultureIgnoreCase)
-                .Select(m => new MemberViewModel(ToMember(m, permissions), _getNow, this, room))
+            Members = members.Select(m => ToMember(m, room.Model, permissions)).OrderBy(m => m.IsInvited)
+                .ThenBy(m => m.User.DisplayName, StringComparer.CurrentCultureIgnoreCase)
+                .Select(m => new MemberViewModel(m, _getNow, this, room))
                 .ToList();
         }
         catch (OperationCanceledException) when (_lifetimeToken.IsCancellationRequested)
@@ -1483,10 +1534,10 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         return new ReplyCardViewModel(target, GetToday(), () => _ = conversation.JumpToMessageAsync(target.EventId));
     }
 
-    private ChatMember ToMember(Models.RoomUser member, Models.RoomPermissions permissions)
+    private ChatMember ToMember(Models.RoomUser member, Models.Room room, Models.RoomPermissions permissions)
     {
         var id = member.User.UserId;
-        return new(ChatUser.From(member), member.Membership == Models.Membership.Invite, ChatPresence.From(member.User),
+        return new(ChatUser.FromMember(room, member), member.Membership == Models.Membership.Invite, ChatPresence.From(member.User),
             member.Role, Client.IgnoredUsers.Contains(id), permissions.CanKick(id), permissions.CanBan(id),
             Client.NotificationSettings.MutedUsers.Contains(id), ChatUserEncryption.From(member.User));
     }
@@ -1497,7 +1548,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         {
             var members = await room.Model.GetMembersAsync(_lifetimeToken);
             if (members.FirstOrDefault(m => m.User.UserId.Full == card.User.UserId) is { } member)
-                card.Update(ToMember(member, room.Model.Permissions));
+                card.Update(ToMember(member, room.Model, room.Model.Permissions));
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -1552,8 +1603,10 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         {
             if (!wasEncrypted && room.IsEncrypted)
                 Search.Close();
-            if (change is null or RoomChange.Name or RoomChange.Members or RoomChange.CanonicalAlias)
+            if (change is null or RoomChange.Name or RoomChange.Members or RoomChange.CanonicalAlias or RoomChange.Direct)
                 OnPropertyChanged(nameof(WindowTitle));
+            if (change is RoomChange.Direct or RoomChange.Members)
+                _ = LoadDirectProfileAsync(room);
         }
         if (room == _membersRoom && change is (null or RoomChange.Members or RoomChange.PowerLevels))
             _ = LoadMembersAsync();

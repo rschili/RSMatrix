@@ -21,20 +21,17 @@ SHARED_SECRET = b"rsmatrix-local-test-registration-only"
 SEEDED_MARKER = "rsmatrix.showcase"
 
 
-def register(name):
+def register_synapse(name):
     nonce = request("GET", "/_synapse/admin/v1/register")["nonce"]
     mac = hmac.new(SHARED_SECRET, f"{nonce}\0{name}\0{PASSWORD}\0notadmin".encode(), hashlib.sha1).hexdigest()
     body = {"nonce": nonce, "username": name, "password": PASSWORD, "admin": False, "mac": mac}
-    try:
-        request("POST", "/_synapse/admin/v1/register", body=body)
-    except SystemExit as error:
-        if "M_USER_IN_USE" not in str(error):
-            raise
+    request("POST", "/_synapse/admin/v1/register", body=body, existing_user_ok=True)
 
 
 class User(seed.User):
     def __init__(self, name, display_name):
-        register(name)
+        if seed.SEED_SERVER == "synapse":
+            register_synapse(name)
         super().__init__(name)
         self.call("PUT", f"/_matrix/client/v3/profile/{urllib.parse.quote(self.id)}/displayname",
                   {"displayname": display_name})
@@ -251,6 +248,7 @@ def seed_private(sammy, ida, noah, mum):
 def main():
     sam = User("sam", "Sam")
     if sam.call("GET", sam.account_data_path(SEEDED_MARKER), missing_ok=True) is not None:
+        sam.logout()
         print("The showcase was seeded before. Recreate the server with make matrix-down matrix-up.")
         return
     maya, jonas, lena, theo = User("maya", "Maya"), User("jonas", "Jonas"), User("lena", "Lena"), User("theo", "Theo")

@@ -5,10 +5,10 @@ namespace RSMatrix.IntegrationTests;
 
 public class ModerationTests
 {
-    [Test]
-    public async Task Ban_RemovesTheMember_WhoLearnsWhyAndShowsUpAsBanned_UntilUnbanned()
+    [Test, MatrixDataSource]
+    public async Task Ban_RemovesTheMember_WhoLearnsWhyAndShowsUpAsBanned_UntilUnbanned(HomeserverKind kind)
     {
-        await using var server = new LocalHomeserver();
+        await using var server = new LocalHomeserver(kind);
         var aliceName = await server.RegisterUserAsync("alice");
         var bobName = await server.RegisterUserAsync("bob");
         var alice = await server.LoginClientAsync(aliceName);
@@ -40,10 +40,10 @@ public class ModerationTests
         await Assert.That(await room.GetBannedUsersAsync(server.CancellationToken)).IsEmpty();
     }
 
-    [Test]
-    public async Task Kick_TellsTheMemberWhoRemovedThem()
+    [Test, MatrixDataSource]
+    public async Task Kick_TellsTheMemberWhoRemovedThem(HomeserverKind kind)
     {
-        await using var server = new LocalHomeserver();
+        await using var server = new LocalHomeserver(kind);
         var aliceName = await server.RegisterUserAsync("alice");
         var bobName = await server.RegisterUserAsync("bob");
         var alice = await server.LoginClientAsync(aliceName);
@@ -60,10 +60,10 @@ public class ModerationTests
         await Assert.That(bobsRoom.Removal).IsEqualTo(new RoomRemoval(bobsRoom.Users[alice.CurrentUser.UserId], null, IsBanned: false));
     }
 
-    [Test]
-    public async Task IgnoredUser_TheirMessagesStopComing_AndAnotherLoginLearnsOfIt()
+    [Test, MatrixDataSource]
+    public async Task IgnoredUser_TheirMessagesStopComing_AndAnotherLoginLearnsOfIt(HomeserverKind kind)
     {
-        await using var server = new LocalHomeserver();
+        await using var server = new LocalHomeserver(kind);
         var aliceName = await server.RegisterUserAsync("alice");
         var bobName = await server.RegisterUserAsync("bob");
         var alice = await server.LoginClientAsync(aliceName);
@@ -91,10 +91,10 @@ public class ModerationTests
         await Assert.That((await bobsRoom.GetMessagesAsync(10, cancellationToken: server.CancellationToken)).Select(m => m.Id)).Contains(hello);
     }
 
-    [Test]
-    public async Task MutedUser_TheirMessagesStillArrive_WithoutNotifications_AndAnotherLoginLearnsOfIt()
+    [Test, MatrixDataSource]
+    public async Task MutedUser_TheirMessagesStillArrive_WithoutNotifications_AndAnotherLoginLearnsOfIt(HomeserverKind kind)
     {
-        await using var server = new LocalHomeserver();
+        await using var server = new LocalHomeserver(kind);
         var aliceName = await server.RegisterUserAsync("alice");
         var bobName = await server.RegisterUserAsync("bob");
         var alice = await server.LoginClientAsync(aliceName);

@@ -18,9 +18,10 @@ Make the smaller implementation decisions yourself and mention the ones that mat
 ## Build and tests
 
 - `make build` builds the solution. `make test` runs SDK unit tests and `make test-desktop` runs Desktop tests.
-- Start local Synapse with `make matrix-up`, then run `make test-integration`. With Cargo installed this includes interoperability tests against a peer using the Matrix Rust SDK.
+- Start local Synapse and Continuwuity with `make matrix-up`, then run `make test-integration`. With Cargo installed this includes interoperability tests against a peer using the Matrix Rust SDK.
 - You often run in a sandbox which has no access to docker/podman, the user often started those beforehand, ask if you need them.
-- `make matrix-up` also seeds the local Desktop rooms. For a visual check, run `make desktop DESKTOP_USER=sam` for the showcase workspace. Alice, Bob and Carol have rooms for formatting, long history and encryption. Use the test server for development. `make desktop-real` can resume a real account.
+- Run all non-OAuth integration tests against both `HomeserverKind` values. OAuth tests use Synapse with MAS. Each test registers its own users, independently of the Desktop seeds.
+- `make matrix-up` seeds both password servers. For a visual check, run `make desktop DESKTOP_USER=sam` for Synapse or add `DESKTOP_SERVER=continuwuity` for the independent Continuwuity showcase. Alice, Bob and Carol have rooms for formatting, long history and encryption. Use the test server for development. `make desktop-real` can resume a real account.
 - Focus tests on meaningful behavior, edge cases and interoperability rather than mirroring the implementation or only covering the happy path. Exploratory tests should be removed once they've served their purpose.
 - SDK unit tests and integration tests carry the main weight for protocol behavior, sync and encryption. Desktop tests focus on Desktop-owned logic that is easy to regress and hard to catch by running the app: parsers, formatting, timeline grouping, filters, settings, local echo vs sync ordering, read-state and focus rules, media/upload caching, and stale async guards. Skip thin ViewModel plumbing tests, avoid building heavy fake Matrix HTTP endpoints in Desktop tests.
 

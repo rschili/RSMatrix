@@ -192,6 +192,12 @@ public sealed class Room
     public bool IsDirect { get; internal set; }
 
     /// <summary>
+    /// The user our m.direct data associates with this room, or null if there is no unique user.
+    /// This account data doesn't establish who is currently in the room.
+    /// </summary>
+    public MatrixId? DirectUserId { get; internal set; }
+
+    /// <summary>
     /// Whether this room is a space (<c>m.space</c>): a room that groups other rooms and subspaces and has no messages.
     /// Spaces appear in <see cref="MatrixClient.Spaces"/> instead of <see cref="MatrixClient.Rooms"/>.
     /// </summary>
@@ -771,6 +777,8 @@ public sealed class Room
     public async Task LeaveAsync(CancellationToken cancellationToken = default)
     {
         await MatrixHelper.PostLeaveRoomAsync(Client.HttpClientParameters, RoomId, cancellationToken: cancellationToken).ConfigureAwait(false);
+        // Forgetting can remove the room from sync before we see the leave.
+        await Client.WaitForSyncAsync(() => !IsJoined, cancellationToken).ConfigureAwait(false);
         try
         {
             await MatrixHelper.PostForgetRoomAsync(Client.HttpClientParameters, RoomId, cancellationToken).ConfigureAwait(false);
@@ -780,7 +788,6 @@ public sealed class Room
             // The leave went through, which is what the caller asked for.
             Client.Logger.LogWarning(ex, "Couldn't forget room {RoomId} after leaving it.", RoomId.Full);
         }
-        await Client.WaitForSyncAsync(() => !IsJoined, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>

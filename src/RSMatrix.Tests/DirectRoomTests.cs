@@ -25,6 +25,20 @@ public class DirectRoomTests
     }
 
     [Test]
+    public async Task DirectUser_FollowsAccountDataEvenWithoutLoadedMembers()
+    {
+        using var context = new MatrixTestContext();
+        await context.Process(Sync("""{"@alice:example.org":["!dm:example.org"]}""", "!dm:example.org"));
+        var dm = context.Room("!dm:example.org");
+        await Assert.That(dm.DirectUserId).IsEqualTo(Alice);
+
+        await context.Process(Sync("""{"@alice:example.org":["!dm:example.org"],"@bob:example.org":["!dm:example.org"]}"""));
+        await Assert.That(dm.IsDirect).IsTrue();
+        await Assert.That(dm.DirectUserId).IsNull();
+        await Assert.That(context.ReadUpdates().Single().Value).IsEqualTo(new RoomChanged(dm, RoomChange.Direct));
+    }
+
+    [Test]
     public async Task IsDirectOnMemberEvent_DoesNotMarkTheRoom()
     {
         using var context = new MatrixTestContext();

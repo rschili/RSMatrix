@@ -72,18 +72,18 @@ The [Matrix v1.20 feature profiles](https://spec.matrix.org/v1.20/client-server-
 | `src/RSMatrix.Console` | A minimal bot, as an example |
 | `src/RSMatrix.Desktop` | The desktop app |
 | `src/RSMatrix.Tests`, `src/RSMatrix.Desktop.Tests` | Unit tests |
-| `src/RSMatrix.IntegrationTests` | Tests against a local Synapse server |
+| `src/RSMatrix.IntegrationTests` | Tests against local Synapse and Continuwuity servers |
 
 ## Testing
 
 `make test` runs the server-free SDK unit tests and `make test-desktop` runs the desktop unit tests.
 
-Integration tests run against a disposable Synapse homeserver (requires Python 3 and either Podman or Docker):
+Integration tests run against disposable Synapse and Continuwuity servers. OAuth tests use Synapse with Matrix Authentication Service (MAS). You'll need Python 3 and either Podman or Docker:
 
 ```sh
 make matrix-up
 make test-integration
-make matrix-down               # removes the server and all its data
+make matrix-down               # removes the servers and their data
 ```
 
 See [local homeserver notes](src/RSMatrix.IntegrationTests/Homeserver/README.md) for details.

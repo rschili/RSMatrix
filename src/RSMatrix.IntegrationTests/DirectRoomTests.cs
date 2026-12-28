@@ -5,13 +5,13 @@ namespace RSMatrix.IntegrationTests;
 
 public class DirectRoomTests
 {
-    [Test]
-    public async Task AcceptingADirectInvite_RecordsItInMDirect_ForEveryDevice()
+    [Test, MatrixDataSource]
+    public async Task AcceptingADirectInvite_RecordsItInMDirect_ForEveryDevice(HomeserverKind kind)
     {
-        await using var server = new LocalHomeserver();
+        await using var server = new LocalHomeserver(kind);
         var aliceName = await server.RegisterUserAsync("alice");
         var bobName = await server.RegisterUserAsync("bob");
-        var alice = await server.LoginAsync(aliceName);
+        var alice = await server.LoginAsync(aliceName, displayName: "Alice");
         var bob = await server.LoginClientAsync(bobName);
 
         var created = await LocalHomeserver.RequestAsync(alice, "/_matrix/client/v3/createRoom", HttpMethod.Post,
@@ -27,18 +27,25 @@ public class DirectRoomTests
         var direct = await LocalHomeserver.RequestAsync(bobRaw, directPath, HttpMethod.Get);
         await Assert.That(direct.GetProperty($"@{aliceName}:localhost")[0].GetString()).IsEqualTo(roomId);
 
-        var secondDevice = await server.LoginClientAsync(bobName);
+        var secondDevice = await server.LoginClientAsync(bobName, server.StoreRoot, crossSign: false);
         await Assert.That(secondDevice.Rooms.Single().IsDirect).IsTrue();
+        await secondDevice.DisposeAsync();
+
+        var resumed = await server.ResumeClientAsync(bobName, server.StoreRoot, crossSign: false);
+        var partnerId = resumed.Rooms.Single().DirectUserId;
+        await Assert.That(partnerId?.Full).IsEqualTo($"@{aliceName}:localhost");
+        var partner = await resumed.GetUserAsync(partnerId!, server.CancellationToken);
+        await Assert.That(partner?.ProfileName).IsEqualTo("Alice");
 
         await LocalHomeserver.RequestAsync(bobRaw, directPath, HttpMethod.Put, new { });
         await ReceiveUpdateAsync<RoomChanged>(bob, c => c.Room == room && c.Change == RoomChange.Direct, server.CancellationToken);
         await Assert.That(room.IsDirect).IsFalse();
     }
 
-    [Test]
-    public async Task GetOrCreate_StartsAPlainDirectChat_AndFindsItAgain()
+    [Test, MatrixDataSource]
+    public async Task GetOrCreate_StartsAPlainDirectChat_AndFindsItAgain(HomeserverKind kind)
     {
-        await using var server = new LocalHomeserver();
+        await using var server = new LocalHomeserver(kind);
         var aliceName = await server.RegisterUserAsync("alice");
         var bobName = await server.RegisterUserAsync("bob");
         var alice = await server.LoginClientAsync(aliceName);
@@ -56,10 +63,10 @@ public class DirectRoomTests
         await Assert.That(await alice.GetOrCreateDirectRoomAsync(bobId!, server.CancellationToken)).IsEqualTo(room);
     }
 
-    [Test]
-    public async Task EnableEncryption_TurnsPlainDirectChatEncrypted_AndExchangesEncryptedMessages()
+    [Test, MatrixDataSource]
+    public async Task EnableEncryption_TurnsPlainDirectChatEncrypted_AndExchangesEncryptedMessages(HomeserverKind kind)
     {
-        await using var server = new LocalHomeserver();
+        await using var server = new LocalHomeserver(kind);
         var aliceName = await server.RegisterUserAsync("alice");
         var bobName = await server.RegisterUserAsync("bob");
         var alice = await server.LoginClientAsync(aliceName, Path.Combine(server.StoreRoot, "alice"));

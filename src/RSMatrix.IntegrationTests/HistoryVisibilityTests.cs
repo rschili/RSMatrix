@@ -5,10 +5,10 @@ namespace RSMatrix.IntegrationTests;
 
 public class HistoryVisibilityTests
 {
-    [Test]
-    public async Task ChangedSetting_ReachesTheOtherMember_AndANewLogin()
+    [Test, MatrixDataSource]
+    public async Task ChangedSetting_ReachesTheOtherMember_AndANewLogin(HomeserverKind kind)
     {
-        await using var server = new LocalHomeserver();
+        await using var server = new LocalHomeserver(kind);
         var aliceName = await server.RegisterUserAsync("alice");
         var bobName = await server.RegisterUserAsync("bob");
         var alice = await server.LoginClientAsync(aliceName);

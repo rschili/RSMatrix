@@ -17,7 +17,7 @@ We reproduced this on Synapse 1.167.1 with one account and one device. Start wit
 
 ## Why it happens
 
-RSMatrix saves the sync position but keeps room state in memory. On resume, the SDK first requests `/sync` without `since` and with a timeline limit of zero to rebuild room state. It then requests changes since the saved position to pick up events that arrived while the client was offline.
+RSMatrix saves the sync position but keeps room state in memory. On resume, the SDK first requests `/sync` without `since` to rebuild room state. The reproduction used a timeline limit of zero. We now request [one event for compatibility with Continuwuity](continuwuity-session-resume.md). The SDK then requests changes since the saved position to pick up events that arrived while the client was offline.
 
 Synapse [caches sync responses for two minutes by default](https://github.com/element-hq/synapse/blob/v1.167.1/synapse/config/cache.py#L222-L228). The [cache key](https://github.com/element-hq/synapse/blob/v1.167.1/synapse/rest/client/sync.py#L219-L229) includes the user, device, filter and `since` value. The initial state requests at 0 and 90 seconds matched and returned the same `next_batch` token. The cached state predated both changes, while the saved sync position already included them. The incremental sync therefore had neither change to replay.
 

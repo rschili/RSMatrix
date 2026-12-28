@@ -6,10 +6,10 @@ namespace RSMatrix.IntegrationTests;
 
 public class PowerLevelsTests
 {
-    [Test]
-    public async Task CreatedRoom_GivesTheCreatorEverything_AndAPromotionReachesTheOtherMember()
+    [Test, MatrixDataSource]
+    public async Task CreatedRoom_GivesTheCreatorEverything_AndAPromotionReachesTheOtherMember(HomeserverKind kind)
     {
-        await using var server = new LocalHomeserver();
+        await using var server = new LocalHomeserver(kind);
         var aliceName = await server.RegisterUserAsync("alice");
         var bobName = await server.RegisterUserAsync("bob");
         var alice = await server.LoginClientAsync(aliceName);
@@ -41,10 +41,10 @@ public class PowerLevelsTests
         await Assert.That(refused!.ErrorCode).IsEqualTo("M_FORBIDDEN");
     }
 
-    [Test]
-    public async Task PublicRoom_CanBeJoinedThroughItsAddress_WhichCantBeTakenTwice()
+    [Test, MatrixDataSource]
+    public async Task PublicRoom_CanBeJoinedThroughItsAddress_WhichCantBeTakenTwice(HomeserverKind kind)
     {
-        await using var server = new LocalHomeserver();
+        await using var server = new LocalHomeserver(kind);
         var aliceName = await server.RegisterUserAsync("alice");
         var bobName = await server.RegisterUserAsync("bob");
         var alice = await server.LoginClientAsync(aliceName);

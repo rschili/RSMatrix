@@ -10,12 +10,15 @@ using RSMatrix.Models;
 
 namespace RSMatrix.IntegrationTests;
 
+public enum HomeserverKind { Synapse, Continuwuity }
+
 /// <summary>Real HTTP fixture for the local test server.</summary>
 internal sealed class LocalHomeserver : IAsyncDisposable
 {
     internal const string Password = "rsmatrix-test-password";
     /// <summary>Matches registration_shared_secret in Homeserver/homeserver.yaml.</summary>
     private const string RegistrationSharedSecret = "rsmatrix-local-test-registration-only";
+    internal string? RegistrationToken { get; }
     private readonly CancellationTokenSource _lifetime;
     /// <summary>Access tokens to sign out at the end, so the shared users don't pile up devices across runs.</summary>
     private readonly ConcurrentBag<string> _tokens = [];
@@ -28,9 +31,11 @@ internal sealed class LocalHomeserver : IAsyncDisposable
     /// <summary>A temporary folder for the test's stores, deleted after the clients are disposed.</summary>
     internal string StoreRoot { get; } = Path.Combine(Path.GetTempPath(), $"rsmatrix-it-{Guid.NewGuid():N}");
 
-    internal LocalHomeserver()
+    internal LocalHomeserver(HomeserverKind kind)
     {
-        BaseUri = GetBaseUri(Environment.GetEnvironmentVariable("RSMATRIX_INTEGRATION_URL"));
+        RegistrationToken = kind == HomeserverKind.Continuwuity ? "rsmatrix-test-registration" : null;
+        var urlVariable = kind == HomeserverKind.Continuwuity ? "RSMATRIX_CONTINUWUITY_INTEGRATION_URL" : "RSMATRIX_INTEGRATION_URL";
+        BaseUri = GetBaseUri(Environment.GetEnvironmentVariable(urlVariable));
         _lifetime = new CancellationTokenSource(TimeSpan.FromSeconds(90));
     }
 
@@ -43,7 +48,7 @@ internal sealed class LocalHomeserver : IAsyncDisposable
             uri.UserInfo.Length != 0 || uri.Query.Length != 0 || uri.Fragment.Length != 0)
         {
             throw new InvalidOperationException(
-                "Live tests require RSMATRIX_INTEGRATION_URL=http://127.0.0.1:8008 (loopback HTTP only). " +
+                "Live tests require a loopback HTTP URL, e.g. http://127.0.0.1:8008. " +
                 "Run make matrix-up && make test-integration.");
         }
         return uri;
@@ -60,14 +65,17 @@ internal sealed class LocalHomeserver : IAsyncDisposable
         => new(CreateHttpClient(), BaseUri.AbsoluteUri.TrimEnd('/'), token, NullLogger.Instance,
             cancellationToken ?? CancellationToken);
 
-    internal async Task<HttpClientParameters> LoginAsync(string user)
+    internal async Task<HttpClientParameters> LoginAsync(string user, string? displayName = null)
     {
         var parameters = Parameters();
         var login = await MatrixHelper.PasswordLoginAsync(parameters, $"@{user}:localhost",
             Password, $"RSMATRIX-{Guid.NewGuid():N}", null);
         parameters.BearerToken = login.AccessToken
-            ?? throw new InvalidOperationException("Synapse returned no access token.");
+            ?? throw new InvalidOperationException("The homeserver returned no access token.");
         _tokens.Add(parameters.BearerToken);
+        if (displayName != null)
+            await RequestAsync(parameters, $"/_matrix/client/v3/profile/@{user}:localhost/displayname", HttpMethod.Put,
+                new { displayname = displayName });
         return parameters;
     }
 
@@ -79,6 +87,14 @@ internal sealed class LocalHomeserver : IAsyncDisposable
     {
         var localpart = $"{prefix}-{Guid.NewGuid():N}"[..(prefix.Length + 9)];
         var parameters = Parameters();
+        if (RegistrationToken != null)
+        {
+            var login = await RegistrationHelper.RegisterAsync(parameters, localpart, Password,
+                RegistrationToken, acceptTerms: false, deviceId: null, "RSMatrix Test", CancellationToken);
+            _tokens.Add(login.AccessToken);
+            return localpart;
+        }
+
         var nonce = (await RequestAsync(parameters, "/_synapse/admin/v1/register", HttpMethod.Get)).GetProperty("nonce").GetString()!;
         var mac = HMACSHA1.HashData(Encoding.UTF8.GetBytes(RegistrationSharedSecret),
             Encoding.UTF8.GetBytes($"{nonce}\0{localpart}\0{Password}\0notadmin"));

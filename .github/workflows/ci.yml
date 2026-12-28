@@ -109,17 +109,18 @@ jobs:
       if: steps.rust-peer-cache.outputs.cache-hit != 'true'
       run: cargo build --release --locked --manifest-path src/RSMatrix.IntegrationTests/RustPeer/Cargo.toml
 
-    - name: Start Synapse
-      id: synapse
+    - name: Start local homeservers
+      id: homeservers
       run: bash src/RSMatrix.IntegrationTests/Homeserver/matrix-test-server.sh up
 
     - name: Execute integration tests
       env:
         RSMATRIX_INTEGRATION_URL: http://127.0.0.1:8008
         RSMATRIX_OAUTH_INTEGRATION_URL: http://127.0.0.1:8009
+        RSMATRIX_CONTINUWUITY_INTEGRATION_URL: http://127.0.0.1:8010
         RSMATRIX_RUST_PEER: ${{ github.workspace }}/src/RSMatrix.IntegrationTests/RustPeer/target/release/rust-peer
       run: dotnet run --no-build --configuration Release --project src/RSMatrix.IntegrationTests/RSMatrix.IntegrationTests.csproj
 
-    - name: Synapse logs on failure
-      if: failure() && steps.synapse.outcome == 'success'
+    - name: Homeserver logs on failure
+      if: failure() && steps.homeservers.outcome == 'success'
       run: bash src/RSMatrix.IntegrationTests/Homeserver/matrix-test-server.sh logs

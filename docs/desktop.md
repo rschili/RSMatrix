@@ -21,6 +21,12 @@ dotnet run --project src/RSMatrix.Desktop
 
 ## Troubleshooting
 
+### Blank browser page after creating an account
+
+If the browser goes blank after you submit the registration form and RSMatrix keeps waiting, your account may already exist. We saw this on `continuwuity.rocks`. Select **Cancel** in RSMatrix, then try signing in with your new Matrix ID and password.
+
+### Logs
+
 Open **App settings → Log** from the menu at the bottom left to find the log folder. Desktop appends to `desktop.log` across restarts and keeps up to four older files, about 2 MiB each. To capture request timings, enable **Debug logging**, save changes and reproduce the problem. Turn it off again afterwards. `--verbose` keeps debug logging on for that run.
 
 The files omit request and response bodies, full URLs and exception messages. Review logs before sharing them: timestamps and operations can still reveal activity. Console output can contain more detail.

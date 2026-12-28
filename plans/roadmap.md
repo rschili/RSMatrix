@@ -4,11 +4,6 @@ I use RSMatrix for chatbots and as my everyday desktop client. I want the SDK to
 
 These are ideas I’d pick up as the need arises. See the [feature table](../README.md#features) for what works today and the [changelog](../CHANGELOG.md) for shipped changes.
 
-## Next release
-
-1. Finish [multiple accounts in Desktop](desktop-multiple-accounts.md) by checking browser registration through local MAS.
-2. Review room discovery while testing Desktop against real homeservers.
-3. Take the new screenshots: recreate the local servers with `make matrix-down matrix-up`, then run `make screenshots`.
 
 ## Open work
 

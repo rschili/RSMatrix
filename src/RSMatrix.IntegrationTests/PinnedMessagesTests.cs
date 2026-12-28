@@ -5,10 +5,10 @@ namespace RSMatrix.IntegrationTests;
 
 public class PinnedMessagesTests
 {
-    [Test]
-    public async Task PinAndUnpin_ReachesTheOtherMember_AndANewLogin()
+    [Test, MatrixDataSource]
+    public async Task PinAndUnpin_ReachesTheOtherMember_AndANewLogin(HomeserverKind kind)
     {
-        await using var server = new LocalHomeserver();
+        await using var server = new LocalHomeserver(kind);
         var aliceName = await server.RegisterUserAsync("alice");
         var bobName = await server.RegisterUserAsync("bob");
         var alice = await server.LoginClientAsync(aliceName);

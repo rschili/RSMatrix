@@ -47,14 +47,16 @@ public sealed partial class MessageViewModel : TimelineItemViewModel
     private const int MaxReaderAvatars = 3;
     private const int MaxListedNames = 10;
     private readonly Func<MessageViewModel, string, Task>? _toggleReaction;
+    private readonly RoomUser? _senderMember;
 
     /// <param name="toggleReaction">Adds or takes back the current user's reaction with the given key.</param>
     public MessageViewModel(Message message, string currentUserId, Func<MessageViewModel, string, Task>? toggleReaction = null,
         MessageFilterSettings? filters = null, ChatUserEncryption? senderEncryption = null)
-        : this(ChatUser.From(message.Sender), message.Timestamp, DisplayedMessageContent.From(message),
+        : this(ChatUser.FromMember(message.Room, message.Sender), message.Timestamp, DisplayedMessageContent.From(message),
             message.ThreadRoot?.Id, message.ReplyTo?.Id, message.TransactionId, toggleReaction, senderEncryption,
             message.Id, message.IsOwn, fromServer: true, filters)
     {
+        _senderMember = message.Sender;
         SetReactions(message.Reactions, currentUserId);
     }
 
@@ -94,7 +96,20 @@ public sealed partial class MessageViewModel : TimelineItemViewModel
     [NotifyCanExecuteChangedFor(nameof(ToggleReactionCommand))]
     public partial string EventId { get; set; }
 
-    public ChatUser Sender { get; }
+    [ObservableProperty]
+    public partial ChatUser Sender { get; private set; }
+
+    internal void RefreshSender(Room room)
+    {
+        if (_senderMember == null)
+            return;
+        var sender = ChatUser.FromMember(room, _senderMember);
+        if (sender == Sender)
+            return;
+        Sender = sender;
+        if (IsEmote && !IsDeleted)
+            Content = EmoteContent();
+    }
 
     public DateTimeOffset Timestamp { get; }
 
@@ -318,10 +333,12 @@ public sealed partial class MessageViewModel : TimelineItemViewModel
         IsEdited = content.IsEdited && !content.IsDeleted;
         IsDeleted = content.IsDeleted;
         Content = content.IsDeleted ? new MessageDocument([new ParagraphBlock([new TextInline(DeletedText, InlineStyle.Italic)])])
-            : IsEmote ? content.Content.WithPrefix(new TextInline($"* {Sender.DisplayName} ", InlineStyle.Italic))
+            : IsEmote ? EmoteContent()
             : content.Content;
         OnPropertyChanged(nameof(PreviewText));
     }
+
+    private MessageDocument EmoteContent() => Displayed.Content.WithPrefix(new TextInline($"* {Sender.DisplayName} ", InlineStyle.Italic));
 
     /// <summary>Updates the encryption indicator when a local message's echo arrives, without touching edited text.</summary>
     internal bool ApplyEncryptionSource(MessageEncryptionSource source)
@@ -338,6 +355,7 @@ public sealed partial class MessageViewModel : TimelineItemViewModel
     /// <summary>The message this one replies to changed its text or visibility.</summary>
     internal void RefreshReplyPreview()
     {
+        OnPropertyChanged(nameof(ReplyToName));
         OnPropertyChanged(nameof(ReplyToPreview));
         OnPropertyChanged(nameof(CanJumpToReply));
     }
@@ -527,6 +545,17 @@ public sealed class RoomMessages(string currentUserId)
         foreach (var reply in _messagesByEventId.Values.Where(m => m.ReplyToEventId == eventId))
             reply.RefreshReplyPreview();
         return visibilityChanged;
+    }
+
+    internal void RefreshSenders(Room room)
+    {
+        foreach (var message in _messagesByEventId.Values)
+            message.RefreshSender(room);
+        foreach (var target in _loadedTargetsByEventId.Values)
+            target.RefreshSender(room);
+        foreach (var message in _messagesByEventId.Values)
+            if (message.ReplyTo != null)
+                message.RefreshReplyPreview();
     }
 
     /// <summary>Updates sender encryption badges on every loaded message from the user.</summary>

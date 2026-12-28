@@ -22,6 +22,16 @@ public sealed record ChatUser(string UserId, string DisplayName, string? AvatarU
     public static ChatUser From(User user) => new(user.UserId.Full, user.DisplayName, user.AvatarUrl);
     public static ChatUser From(RoomUser user) => new(user.User.UserId.Full, user.DisplayName, user.AvatarUrl);
 
+    internal static ChatUser FromMember(Room room, RoomUser member)
+        => room.IsDirect && room.JoinedMemberCount + room.InvitedMemberCount == 2 && member.Membership is not (Membership.Leave or Membership.Ban)
+            ? FromDirectProfile(member.User.UserId, member.User, member) : From(member);
+
+    internal static ChatUser FromDirectProfile(MatrixId id, User? profile, RoomUser? member)
+    {
+        var name = string.IsNullOrWhiteSpace(profile?.ProfileName) ? member?.RoomName : profile.ProfileName;
+        return new(id.Full, string.IsNullOrWhiteSpace(name) ? id.Full : name, profile?.AvatarUrl ?? member?.AvatarUrl);
+    }
+
     internal MatrixId MatrixId => ToUserId(UserId);
 
     internal static MatrixId ToUserId(string userId)

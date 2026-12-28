@@ -184,7 +184,7 @@ public sealed class PinnedMessageItemViewModel
     {
         EventId = message.Id;
         ThreadRootId = message.ThreadRoot?.Id;
-        Sender = ChatUser.From(message.Sender);
+        Sender = ChatUser.FromMember(message.Room, message.Sender);
         IsDeleted = message.IsDeleted;
         IsEdited = message.EditedAt != null && !message.IsDeleted;
         IsNotice = message.Kind is MessageKind.Notice or MessageKind.ServerNotice;

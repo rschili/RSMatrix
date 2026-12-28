@@ -13,9 +13,19 @@ public class LoginTests
     [Arguments(OptionalUpdates.All, null, false)]
     [Arguments(OptionalUpdates.None, "m.receipt\",\"m.typing", true)]
     [Arguments(OptionalUpdates.Typing, "m.receipt", true)]
-    public async Task OptionalUpdates_LeaveThemOutOfTheFilter(OptionalUpdates optionalUpdates, string? ephemeralNotTypes, bool withoutPresence)
+    public async Task OptionalUpdates_FilterRequestsAndIgnoreUnrequestedEvents(OptionalUpdates optionalUpdates, string? ephemeralNotTypes, bool withoutPresence)
     {
-        using var handler = new LoginHandler(failInitialization: false);
+        using var handler = new LoginHandler(failInitialization: false)
+        {
+            InitialSync = """
+                {"next_batch":"next","presence":{"events":[
+                  {"type":"m.presence","sender":"@bot:example.org","content":{"presence":"online"}}
+                ]},"rooms":{"join":{"!room:example.org":{"ephemeral":{"events":[
+                  {"type":"m.typing","content":{"user_ids":["@alice:example.org"]}},
+                  {"type":"m.receipt","content":{"$message":{"m.read":{"@alice:example.org":{"ts":1}}}}}
+                ]}}}}}
+                """
+        };
         using var lifetime = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         await using var client = await MatrixClient.LoginWithHttpClientAsync("@bot:example.org", "test-password", lifetime.Token,
             "fixed-device", null, null, null, NullLogger.Instance, null, new HttpClient(handler, disposeHandler: false),
@@ -27,6 +37,10 @@ public class LoginTests
         await Assert.That(filter.RootElement.TryGetProperty("presence", out _)).IsEqualTo(withoutPresence);
         await Assert.That(handler.PresenceCount).IsEqualTo(withoutPresence ? 0 : 1);
         await Assert.That(client.MaxUploadSize).IsEqualTo(1000L);
+        var room = client.Rooms.Single();
+        await Assert.That(room.TypingUsers.Any()).IsEqualTo(optionalUpdates.HasFlag(OptionalUpdates.Typing));
+        await Assert.That(room.ReadReceipts.Any()).IsEqualTo(optionalUpdates.HasFlag(OptionalUpdates.Receipts));
+        await Assert.That(client.CurrentUser.Presence == Presence.Online).IsEqualTo(!withoutPresence);
     }
 
     [Test]
@@ -202,6 +216,7 @@ public class LoginTests
         public List<(string Host, string? Token)> VersionsRequests { get; } = [];
         public List<string> SyncQueries { get; } = [];
         public string? FilterBody { get; private set; }
+        public string InitialSync { get; init; } = """{"next_batch":"cursor&one"}""";
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
@@ -260,7 +275,7 @@ public class LoginTests
             {
                 SyncQueries.Add(request.RequestUri.Query);
                 if (SyncQueries.Count == 1)
-                    return Json("""{"next_batch":"cursor&one"}""");
+                    return Json(InitialSync);
                 if (lockAfterFirstSync)
                     return Json("""{"errcode":"M_USER_LOCKED","error":"Spam reports","soft_logout":true}""", HttpStatusCode.Unauthorized);
                 if (failInitialization && SyncQueries.Count == 2)

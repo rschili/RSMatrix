@@ -2,8 +2,9 @@
 
 MATRIX_PORT ?= 8008
 MATRIX_OAUTH_PORT ?= 8009
+MATRIX_CONTINUWUITY_PORT ?= 8010
 MATRIX_MAS_PORT ?= 8089
-export MATRIX_PORT MATRIX_OAUTH_PORT MATRIX_MAS_PORT
+export MATRIX_PORT MATRIX_OAUTH_PORT MATRIX_CONTINUWUITY_PORT MATRIX_MAS_PORT
 
 INTEGRATION_PROJECT := src/RSMatrix.IntegrationTests/RSMatrix.IntegrationTests.csproj
 HOMESERVER_DIR := src/RSMatrix.IntegrationTests/Homeserver
@@ -11,9 +12,18 @@ RUST_PEER_DIR := src/RSMatrix.IntegrationTests/RustPeer
 RUST_PEER := $(RUST_PEER_DIR)/target/release/rust-peer
 DESKTOP_PROJECT := src/RSMatrix.Desktop/RSMatrix.Desktop.csproj
 DESKTOP_USER ?= alice
+DESKTOP_SERVER ?= synapse
+ifeq ($(DESKTOP_SERVER),synapse)
+DESKTOP_PORT := $(MATRIX_PORT)
 DESKTOP_DATA := temp/desktop-data/$(DESKTOP_USER)
+else ifeq ($(DESKTOP_SERVER),continuwuity)
+DESKTOP_PORT := $(MATRIX_CONTINUWUITY_PORT)
+DESKTOP_DATA := temp/desktop-data-continuwuity/$(DESKTOP_USER)
+else
+DESKTOP_DATA = $(error DESKTOP_SERVER must be synapse or continuwuity)
+endif
 # Outside DESKTOP_DATA, so the account's recovery key survives the fresh start of each run.
-DESKTOP_RECOVERY_KEY_FILE := temp/desktop-data/$(DESKTOP_USER).recovery-key
+DESKTOP_RECOVERY_KEY_FILE = $(DESKTOP_DATA).recovery-key
 # The SDK and the desktop app share this version.
 VERSION := $(shell sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' src/Directory.Build.props)
 APPIMAGE_DIR := artifacts/appimage
@@ -43,12 +53,14 @@ build:
 test:
 	dotnet run --configuration Release --project src/RSMatrix.Tests/RSMatrix.Tests.csproj --coverage --report-trx
 
-# Start fresh test servers and populate the legacy server for Desktop.
+# Start fresh test servers and populate legacy Synapse and Continuwuity for Desktop.
 matrix-up:
 	@command -v python3 >/dev/null || { echo "Python 3 is required to seed the local rooms." >&2; exit 1; }
 	bash $(HOMESERVER_DIR)/matrix-test-server.sh up
-	python3 $(HOMESERVER_DIR)/seed-rooms.py
-	python3 $(HOMESERVER_DIR)/seed-showcase.py
+	SEED_SERVER=synapse python3 $(HOMESERVER_DIR)/seed-rooms.py
+	SEED_SERVER=synapse python3 $(HOMESERVER_DIR)/seed-showcase.py
+	SEED_SERVER=continuwuity python3 $(HOMESERVER_DIR)/seed-rooms.py
+	SEED_SERVER=continuwuity python3 $(HOMESERVER_DIR)/seed-showcase.py
 
 matrix-down:
 	bash $(HOMESERVER_DIR)/matrix-test-server.sh down
@@ -68,7 +80,7 @@ screenshots:
 desktop:
 	rm -rf $(DESKTOP_DATA)
 	dotnet run --project $(DESKTOP_PROJECT) -- --data-dir $(DESKTOP_DATA) \
-		--homeserver http://127.0.0.1:$(MATRIX_PORT) --user @$(DESKTOP_USER):localhost --password rsmatrix-test-password \
+		--homeserver http://127.0.0.1:$(DESKTOP_PORT) --user @$(DESKTOP_USER):localhost --password rsmatrix-test-password \
 		--recovery-key-file $(DESKTOP_RECOVERY_KEY_FILE)
 
 desktop-bob:
@@ -149,6 +161,7 @@ rust-peer:
 test-integration: rust-peer
 	RSMATRIX_INTEGRATION_URL="http://127.0.0.1:$(MATRIX_PORT)" \
 		RSMATRIX_OAUTH_INTEGRATION_URL="http://127.0.0.1:$(MATRIX_OAUTH_PORT)" \
+		RSMATRIX_CONTINUWUITY_INTEGRATION_URL="http://127.0.0.1:$(MATRIX_CONTINUWUITY_PORT)" \
 		RSMATRIX_RUST_PEER="$$(test -x $(RUST_PEER) && realpath $(RUST_PEER))" \
 		dotnet run --configuration Release --project $(INTEGRATION_PROJECT) -- --report-trx
 

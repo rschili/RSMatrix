@@ -54,8 +54,8 @@ public enum MessageChange
 public sealed record RoomChanged(Room Room, RoomChange Change);
 
 /// <summary>
-/// The presence, status text or <see cref="User.CurrentlyActive"/> of a user changed. <see cref="User"/> already holds the
-/// new values. Comes for the current user too, with what others see. Only with <see cref="OptionalUpdates.Presence"/>.
+/// A presence event changed the user's presence, status text, activity, profile name or avatar. <see cref="User"/> already
+/// holds the new values. Comes for the current user too, with what others see. Only with <see cref="OptionalUpdates.Presence"/>.
 /// </summary>
 public sealed record PresenceChanged(User User);
 
@@ -118,7 +118,7 @@ public enum RoomChange
     Children,
     /// <summary>The user moved a space to another position in <see cref="MatrixClient.Spaces"/>, in another client.</summary>
     Order,
-    /// <summary><see cref="Room.IsDirect"/> changed.</summary>
+    /// <summary><see cref="Room.IsDirect"/> or <see cref="Room.DirectUserId"/> changed.</summary>
     Direct,
     /// <summary><see cref="Room.Priority"/> changed: the user marked the room as favourite or low priority, or took that back.</summary>
     Priority,
