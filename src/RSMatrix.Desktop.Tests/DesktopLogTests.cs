@@ -44,6 +44,36 @@ public class DesktopLogTests
     }
 
     [Test]
+    public async Task Malformed_Event_Diagnostics_Only_Log_Field_Types_And_Only_In_Debug_Mode()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            using var files = new DesktopLog(directory.FullName, debug: false);
+            using var context = new RSMatrix.Tests.MatrixTestContext(files.CreateLogger("Test"));
+            const string sync = """
+                {"next_batch":"next","rooms":{"join":{"!private:example.org":{"timeline":{"events":[
+                  {"type":"m.room.message","sender":"@private:example.org","event_id":"$private",
+                   "origin_server_ts":"private","content":{"body":"private"}}]}}}}}
+                """;
+            await context.Process(sync);
+            var path = directory.GetFiles().Single().FullName;
+            var first = File.ReadAllText(path);
+            await Assert.That(first).Contains("Skipped a malformed Matrix event");
+            await Assert.That(first).DoesNotContain("origin_server_ts");
+            files.SetDebugLogging(true);
+            await context.Process(sync);
+            var log = File.ReadAllText(path);
+            await Assert.That(log).Contains("origin_server_ts: String");
+            await Assert.That(log).DoesNotContain("private");
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Test]
     public async Task Restarts_Append_And_Rotation_Only_Replaces_The_Oldest_Desktop_Log()
     {
         var directory = Directory.CreateTempSubdirectory();

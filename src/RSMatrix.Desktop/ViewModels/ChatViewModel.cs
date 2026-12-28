@@ -337,6 +337,12 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     private void OnChatVisibilityChanged()
     {
         var visible = IsSelected && IsWindowActive && SecurityScreen == null && !HasChatDialog;
+        if (visible && _hasMalformedEvents && !_malformedEventWarningShown && CreateMalformedEventWarning != null)
+        {
+            _malformedEventWarningShown = true;
+            OpenDialog(() => MalformedEventWarning, value => MalformedEventWarning = value, CreateMalformedEventWarning);
+            return;
+        }
         if (CanSeeChat == visible)
             return;
         CanSeeChat = visible;

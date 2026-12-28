@@ -295,6 +295,7 @@
               <StackPanel Spacing="4">
                 <CheckBox IsChecked="{Binding DebugLogging}" Content="Enable debug logging" />
                 <TextBlock Classes="secondary" TextWrapping="Wrap" Text="Debug logs include request timings." />
+                <TextBlock Classes="secondary" TextWrapping="Wrap" Text="{Binding DebugLoggingDuration}" />
                 <controls:NoteView IsVisible="{Binding Verbose}"
                                    Text="You started RSMatrix with --verbose. Debug logging stays on for this session regardless of this setting." />
               </StackPanel>

@@ -110,8 +110,20 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     public bool Verbose { get; init; }
 
+    public int? DebugLoggingStartsRemaining { get; init; }
+
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DebugLoggingDuration))]
     public partial bool DebugLogging { get; set; }
+
+    public string DebugLoggingDuration => (DebugLogging, DebugLoggingStartsRemaining) switch
+    {
+        (false, not null) when Verbose => "Debug logging will turn off the next time you start RSMatrix.",
+        (false, not null) => "Debug logging will turn off when you save changes.",
+        (true, 0) => "Debug logging turns off when you close RSMatrix.",
+        (true, 1) => "Debug logging stays on for this run and the next time you start RSMatrix.",
+        _ => "When enabled, debug logging stays on for this run and the next two times you start RSMatrix.",
+    };
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsCollapseFilterMode), nameof(IsHideFilterMode), nameof(IsOffFilterMode))]

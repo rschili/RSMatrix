@@ -37,7 +37,7 @@ internal sealed class MatrixTestContext : IDisposable
         return Client.GetOrAddRoom(parsed!);
     }
 
-    public Task Process(string json) => Client.HandleSyncResponseForTestingAsync(JsonSerializer.Deserialize<SyncResponse>(json)!);
+    public Task Process(string json) => Client.HandleSyncResponseForTestingAsync(JsonSerializer.Deserialize<SyncResponse>(json, Client.HttpClientParameters.ResponseJson)!);
 
     public List<Update> ReadUpdates(MatrixClient? client = null)
     {

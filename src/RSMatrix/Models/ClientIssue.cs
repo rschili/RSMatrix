@@ -6,7 +6,10 @@ public enum ClientIssueKind
     DecryptionFailed,
 
     /// <summary>A device in the room did not receive the key for our encrypted messages and cannot read them.</summary>
-    RoomKeyNotShared
+    RoomKeyNotShared,
+
+    /// <summary>The client skipped an event it couldn't read. Messages or room information may be missing.</summary>
+    MalformedEvent
 }
 
 /// <summary>Something went wrong that callers may want to know about. The client keeps running.</summary>

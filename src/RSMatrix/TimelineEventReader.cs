@@ -25,7 +25,7 @@ internal sealed class TimelineEventReader(MatrixClient client)
             }
             catch (Exception ex) when (MatrixClient.IsEventError(ex))
             {
-                client.Logger.LogWarning(ex, "Could not interpret event {Type} in the history of room {RoomId}.", e.Type, room.RoomId.Full);
+                client.ReportMalformedEvent(room, e.EventId, ex);
             }
         }
         return entries;
@@ -39,7 +39,7 @@ internal sealed class TimelineEventReader(MatrixClient client)
     {
         if (string.IsNullOrEmpty(e.EventId))
         {
-            client.Logger.LogWarning("Skipping event {Type} without an event ID in room {RoomId}.", e.Type, room.RoomId.Full);
+            client.ReportMalformedEvent(room);
             return null;
         }
         // The server stops sending events of ignored users, but a sync or page may have started before.
@@ -63,7 +63,7 @@ internal sealed class TimelineEventReader(MatrixClient client)
 
         if (e.Content is not { ValueKind: JsonValueKind.Object } content)
         {
-            client.Logger.LogWarning("Received event {Type} without object content in room {RoomId}.", e.Type, room.RoomId.Full);
+            client.ReportMalformedEvent(room, e.EventId);
             return null;
         }
 
@@ -203,7 +203,7 @@ internal sealed class TimelineEventReader(MatrixClient client)
     {
         if (content.RelatesTo?.EventId is not { } targetId || content.NewContent is not { } newContent)
         {
-            client.Logger.LogDebug("Ignoring edit {EventId} in room {RoomId}: it has no target or no new content.", e.EventId, room.RoomId.Full);
+            client.ReportMalformedEvent(room, e.EventId);
             return null;
         }
         return new EditEntry(e.EventId, targetId, e.Sender, new MessageEdit(e.EventId, DateTimeOffset.FromUnixTimeMilliseconds(e.OriginServerTs),
@@ -224,7 +224,7 @@ internal sealed class TimelineEventReader(MatrixClient client)
     {
         if ((content?.Redacts ?? e.Redacts) is not { } redactedId)
         {
-            client.Logger.LogWarning("Received redaction {EventId} without a target in room {RoomId}.", e.EventId, room.RoomId.Full);
+            client.ReportMalformedEvent(room, e.EventId);
             return null;
         }
         return GetRoomUser(room, e.Sender) is { } redactedBy ? new RedactionEntry(e.EventId, redactedId, redactedBy) : null;

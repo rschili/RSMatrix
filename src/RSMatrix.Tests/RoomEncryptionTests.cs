@@ -38,19 +38,37 @@ public class RoomEncryptionTests
     }
 
     [Test]
-    [Arguments("{\"algorithm\":\"com.example.unknown\"}")]
+    public async Task UnknownAlgorithmAndRedactedEncryption_PreventPlaintextWithoutReportingMalformedEvents()
+    {
+        using var context = new MatrixTestContext();
+        await SetEncryption(context, """{"algorithm":"com.example.unknown"}""");
+        await context.Process("""
+            {"next_batch":"next","rooms":{"join":{"!redacted:example.org":{"state":{"events":[
+              {"type":"m.room.encryption","state_key":"","sender":"@admin:example.org","event_id":"$redacted",
+               "origin_server_ts":1700000000000,"content":{},"unsigned":{"redacted_because":{"type":"m.room.redaction"}}}]}}}}}
+            """);
+        foreach (var room in new[] { context.Room(), context.Room("!redacted:example.org") })
+        {
+            await Assert.That(room.IsEncrypted).IsTrue();
+            await Assert.ThrowsAsync<NotSupportedException>(() => room.SendMessageAsync("secret"));
+        }
+        await Assert.That(context.Requests.Count).IsEqualTo(0);
+        await Assert.That(context.ReadUpdates().Any(u => u.Value is ClientIssue)).IsFalse();
+    }
+
+    [Test]
     [Arguments("{}")]
     [Arguments("{\"algorithm\":null}")]
     [Arguments("{\"algorithm\":42}")]
     [Arguments("[]")]
     [Arguments("null")]
-    public async Task UninterpretableEncryptionState_StillPreventsPlaintext(string content)
+    public async Task MalformedEncryption_DoesNotEstablishRoomState(string content)
     {
         using var context = new MatrixTestContext();
         await SetEncryption(context, content);
-        await Assert.That(context.Room().IsEncrypted).IsTrue();
-        await Assert.ThrowsAsync<NotSupportedException>(() => context.Room().SendMessageAsync("secret"));
-        await Assert.That(context.Requests.Count).IsEqualTo(0);
+        await Assert.That(context.Room().IsEncrypted).IsFalse();
+        await Assert.That(context.Room().StateEvents.ContainsKey(("m.room.encryption", ""))).IsFalse();
+        await Assert.That(context.ReadUpdates().Single().Value is ClientIssue { Kind: ClientIssueKind.MalformedEvent }).IsTrue();
     }
 
     [Test]
@@ -58,7 +76,7 @@ public class RoomEncryptionTests
     [Arguments(true)]
     public async Task InviteEncryption_IsRecordedBeforeJoining(bool accept)
     {
-        foreach (var content in new[] { "{\"algorithm\":\"m.megolm.v1.aes-sha2\"}", "{\"algorithm\":\"unknown\"}", "{}", "[]" })
+        foreach (var content in new[] { "{\"algorithm\":\"m.megolm.v1.aes-sha2\"}", "{\"algorithm\":\"unknown\"}" })
         {
             using var context = new MatrixTestContext();
             context.Send = async (_, _) =>
@@ -87,6 +105,7 @@ public class RoomEncryptionTests
         await SetEncryption(context, """{"algorithm":"m.megolm.v1.aes-sha2"}""");
         await SetEncryption(context, "{}", timeline: true);
         await Assert.That(context.Room().IsEncrypted).IsTrue();
+        await Assert.That(context.Room().StateEvents[("m.room.encryption", "")].Content.GetProperty("algorithm").GetString()).IsEqualTo("m.megolm.v1.aes-sha2");
         await Assert.ThrowsAsync<NotSupportedException>(() => context.Room().SendMessageAsync("secret", notice: true));
     }
 

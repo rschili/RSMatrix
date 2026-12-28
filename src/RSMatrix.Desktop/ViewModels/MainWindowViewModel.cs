@@ -417,6 +417,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
             UserColors = _settings.UserColors,
             ShowSpacesAtTopLevel = account.Settings.ShowSpacesAtTopLevel,
             RoomIdToOpenAtStart = account.Settings.LastRoomId,
+            CreateMalformedEventWarning = close => new MalformedEventViewModel(account.UserId, _localData, close,
+                () => account.Chat?.Client == client ? DisconnectAccountAsync(account) : Task.CompletedTask),
         };
         chat.ApplyMessageFilters(_settings.Filters);
         chat.Presence.Start(_settings.Presence with { Mode = account.Settings.PresenceMode });
@@ -568,6 +570,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         {
             LogDirectory = Path.GetFullPath(_localData.LogDirectory),
             DebugLogging = settings.DebugLogging,
+            DebugLoggingStartsRemaining = _localData.DebugLoggingStartsRemaining,
             Verbose = _verbose,
         };
     }
@@ -603,9 +606,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     private void CloseSettings(SettingsDialogResult? result)
     {
-        Settings = null;
         if (result == null)
         {
+            Settings = null;
             Login?.RequestInputFocus();
             Chat?.RequestComposerFocus();
             return;
@@ -619,6 +622,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         if (result.Filters != null)
             settings.Filters = result.Filters;
         SaveSettings();
+        Settings = null;
         Appearance.Apply(Application.Current!, result.Appearance);
         foreach (var chat in Chats)
         {

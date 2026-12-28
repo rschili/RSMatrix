@@ -133,7 +133,11 @@ internal class FilterResponse
 internal class SyncResponse
 {
     [JsonPropertyName("next_batch")]
-    public required string NextBatch { get; set; }
+    public required string NextBatch
+    {
+        get;
+        set => field = !string.IsNullOrEmpty(value) ? value : throw new JsonException("Missing sync position.");
+    }
 
     [JsonPropertyName("account_data")]
     public BasicEventList? AccountData { get; set; }

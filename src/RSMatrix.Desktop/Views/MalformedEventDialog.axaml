@@ -1,0 +1,39 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="using:RSMatrix.Desktop.Controls"
+             xmlns:vm="using:RSMatrix.Desktop.ViewModels"
+             x:Class="RSMatrix.Desktop.Views.MalformedEventDialog"
+             x:DataType="vm:MalformedEventViewModel" Focusable="True">
+  <Panel Classes="dialogBackdrop">
+    <Border Classes="dialog" Width="560">
+      <DockPanel>
+        <Border DockPanel.Dock="Bottom" Classes="dialogButtons">
+          <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+            <Button Content="Ignore further warnings" Command="{Binding CloseCommand}" ToolTip.Tip="Esc" />
+            <Button Content="Disconnect" Command="{Binding DisconnectCommand}" />
+            <Button Classes="accent" Content="Enable debug logging" IsVisible="{Binding !IsDebugLoggingEnabled}"
+                    Command="{Binding EnableDebugLoggingCommand}" />
+            <Button Classes="accent" Content="Open log folder" IsVisible="{Binding IsDebugLoggingEnabled}" Click="OnOpenLogFolderClick" />
+          </StackPanel>
+        </Border>
+        <ScrollViewer>
+          <StackPanel Classes="dialogContent" Spacing="12">
+            <Grid ColumnDefinitions="*,Auto" HorizontalAlignment="Left" ColumnSpacing="2">
+              <SelectableTextBlock Text="{Binding UserId}" TextWrapping="Wrap" VerticalAlignment="Center" />
+              <controls:CopyButton Grid.Column="1" Text="{Binding UserId}" ToolTip.Tip="Copy Matrix ID" />
+            </Grid>
+            <TextBlock Classes="title" Text="RSMatrix skipped an unreadable event" TextWrapping="Wrap" />
+            <TextBlock Classes="secondary" TextWrapping="Wrap"
+                       Text="Some messages or room information may be missing. Sync continues unless you disconnect this account." />
+            <TextBlock Classes="secondary" TextWrapping="Wrap" IsVisible="{Binding !IsDebugLoggingEnabled}"
+                       Text="To help diagnose the problem, enable debug logging for all accounts now and for the next two starts. Try to reproduce the problem, then open the log folder in Settings → Log." />
+            <TextBlock Classes="secondary" TextWrapping="Wrap" IsVisible="{Binding IsDebugLoggingEnabled}"
+                       Text="Debug logging is on. The logs may help diagnose the problem." />
+            <controls:NoteView IsWarning="True" Text="Logs may contain private information. Please review them before sharing them with a maintainer. RSMatrix never uploads logs automatically." />
+            <TextBlock Classes="error" TextWrapping="Wrap" Text="{Binding ErrorText}" IsVisible="{Binding ErrorText, Converter={x:Static ObjectConverters.IsNotNull}}" />
+          </StackPanel>
+        </ScrollViewer>
+      </DockPanel>
+    </Border>
+  </Panel>
+</UserControl>

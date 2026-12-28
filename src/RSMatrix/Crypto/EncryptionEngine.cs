@@ -369,7 +369,10 @@ internal sealed partial class EncryptionEngine
                 {
                     // An Olm session may have advanced before the failure, so the store is saved either way.
                     changed = true;
-                    Logger.LogWarning(ex, "Could not handle the to-device event {Type} from {Sender}.", ev.Type, ev.Sender);
+                    if (ex is JsonException)
+                        _client.ReportMalformedEvent(exception: ex);
+                    else
+                        Logger.LogWarning(ex, "Could not handle the to-device event {Type} from {Sender}.", ev.Type, ev.Sender);
                 }
             }
             if (changedOtherUsers.Count > 0 && State == EncryptionState.Operational)

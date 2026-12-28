@@ -24,10 +24,10 @@ public sealed class App : Application
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
-            var localData = new LocalData(Options.DataDirectory ?? LocalData.DefaultDirectory);
+            var localData = new LocalData(Options.DataDirectory ?? LocalData.DefaultDirectory, Options.Verbose);
             var settings = localData.LoadSettings();
-            var files = new DesktopLog(localData.LogDirectory, Options.Verbose || settings.DebugLogging);
-            localData.DebugLoggingChanged += enabled => files.SetDebugLogging(Options.Verbose || enabled);
+            var files = new DesktopLog(localData.LogDirectory, localData.IsDebugLoggingEnabled);
+            localData.DebugLoggingChanged += files.SetDebugLogging;
             var loggerFactory = CreateLoggerFactory(files, Options.Verbose);
             Appearance.Apply(this, settings.Appearance);
             var mainWindow = new MainWindow();

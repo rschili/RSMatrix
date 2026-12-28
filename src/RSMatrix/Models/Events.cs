@@ -164,11 +164,9 @@ internal class RoomMemberContent
     [JsonPropertyName("reason")]
     public string? Reason { get; set; }
 
-    /// <summary>
-    /// Specifies if this is a direct message chat.
-    /// </summary>
+    /// <summary>Only JSON true marks a direct invite. A bad optional flag doesn't invalidate membership.</summary>
     [JsonPropertyName("is_direct")]
-    public bool? IsDirect { get; set; }
+    public JsonElement? IsDirect { get; set; }
 }
 
 internal class UnsignedData

@@ -33,6 +33,19 @@ public class HistoryTests
     private static string Ids(IEnumerable<Message> messages) => string.Join(",", messages.Select(m => m.Id));
 
     [Test]
+    public async Task MalformedEvents_DoNotHideTheRestOfThePageOrOlderHistory()
+    {
+        using var context = new MatrixTestContext();
+        Serve(context, ("from=older", Page(null, Text("$1", "one"))),
+            ("/messages", Page("older", Text("$3", "three"), """{"type":"m.room.message"}""", Text("$2", "two"))));
+
+        var history = await context.Room().GetMessagesAsync(3);
+
+        await Assert.That(Ids(history)).IsEqualTo("$1,$2,$3");
+        await Assert.That(context.ReadUpdates().Single().Value is ClientIssue { Kind: ClientIssueKind.MalformedEvent }).IsTrue();
+    }
+
+    [Test]
     public async Task Page_FillsInTheSendersNamesAndPictures_ButNotTheirMembership()
     {
         using var context = new MatrixTestContext();

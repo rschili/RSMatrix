@@ -103,6 +103,21 @@ public class MessagesAroundTests
     }
 
     [Test]
+    public async Task Newer_SkipsAnUnreadablePageWhileTheTokenAdvances()
+    {
+        using var context = new MatrixTestContext();
+        Serve(context,
+            ("context/%24old?limit=0", ContextEnd("end")),
+            ("dir=f&from=end", MessagesPage("next", "{}")),
+            ("dir=f&from=next", MessagesPage("next", Text("$new", "new"))));
+
+        var messages = await context.Room().GetNewerMessagesAsync(3, "$old");
+
+        await Assert.That(Ids(messages)).IsEqualTo("$new");
+        await Assert.That(context.Requests.Count).IsEqualTo(3);
+    }
+
+    [Test]
     public async Task Newer_FromAnUnknownId_StopsWhenTheServerReturnsFewerMessages()
     {
         using var context = new MatrixTestContext();

@@ -623,6 +623,94 @@ public sealed class WindowAccountTests : IDisposable
     }
 
     [Test]
+    public async Task MalformedEventsWaitForOtherDialogsAndUpdatesContinueUntilAndAfterDismissal()
+    {
+        using var alice = new DesktopTestContext { UserId = Alice };
+        using var bob = new DesktopTestContext { UserId = Bob };
+        var window = await StartPairAsync(alice, bob);
+        var chat = window.Chat!;
+        chat.OpenManageRoomsCommand.Execute(null);
+        window.OpenAboutCommand.Execute(null);
+        alice.Client.ReportIssue(Models.ClientIssueKind.MalformedEvent, "Skipped event");
+        alice.Client.UpdateWriter.TryWrite(new Models.ConnectionChanged(false, null));
+        await Wait.UntilAsync(() => !chat.IsOnline);
+        await Assert.That(chat.MalformedEventWarning).IsNull();
+        chat.ManageRooms!.CloseCommand.Execute(null);
+        await Assert.That(chat.MalformedEventWarning).IsNull();
+        window.About!.CloseCommand.Execute(null);
+        var warning = chat.MalformedEventWarning!;
+        await Assert.That(warning.UserId).IsEqualTo(Alice);
+        await Assert.That(chat.CanSeeChat).IsFalse();
+
+        alice.Client.ReportIssue(Models.ClientIssueKind.MalformedEvent, "Another skipped event");
+        alice.Client.UpdateWriter.TryWrite(new Models.ConnectionChanged(true, null));
+        await Wait.UntilAsync(() => chat.IsOnline);
+        await Assert.That(chat.MalformedEventWarning).IsSameReferenceAs(warning);
+        warning.CloseCommand.Execute(null);
+        alice.Client.ReportIssue(Models.ClientIssueKind.MalformedEvent, "Skipped again");
+        alice.Client.UpdateWriter.TryWrite(new Models.ConnectionChanged(false, null));
+        await Wait.UntilAsync(() => !chat.IsOnline);
+        await Assert.That(chat.MalformedEventWarning).IsNull();
+        await Assert.That(chat.CanSeeChat).IsTrue();
+        await Assert.That(_data.IsDebugLoggingEnabled).IsFalse();
+        await window.CloseAsync();
+    }
+
+    [Test]
+    public async Task HiddenAccountWaitsForSelectionAndOffersLogsEnabledFromAnotherAccount()
+    {
+        using var alice = new DesktopTestContext { UserId = Alice };
+        using var bob = new DesktopTestContext { UserId = Bob };
+        var window = await StartPairAsync(alice, bob);
+        var selected = window.Chat!;
+        var hidden = window.Accounts[1].Chat!;
+        var issue = new Models.ClientIssue(Models.ClientIssueKind.MalformedEvent, "Skipped event", null, null, null, null, null);
+        hidden.Apply(issue);
+        await Assert.That(hidden.MalformedEventWarning).IsNull();
+        await Assert.That(window.Chat).IsSameReferenceAs(selected);
+        await Assert.That(selected.CanSeeChat).IsTrue();
+        selected.Apply(issue);
+        await Assert.That(selected.MalformedEventWarning!.IsDebugLoggingEnabled).IsFalse();
+        selected.MalformedEventWarning.EnableDebugLoggingCommand.Execute(null);
+        await Assert.That(selected.MalformedEventWarning).IsNull();
+        await Assert.That(_data.IsDebugLoggingEnabled).IsTrue();
+
+        window.ActivateChat(hidden);
+        var warning = hidden.MalformedEventWarning!;
+        await Assert.That(warning.UserId).IsEqualTo(Bob);
+        await Assert.That(warning.IsDebugLoggingEnabled).IsTrue();
+        await warning.DisconnectCommand.ExecuteAsync(null);
+        await Assert.That(window.Accounts[1].Chat).IsNull();
+        await Assert.That(window.Chat).IsSameReferenceAs(selected);
+        await Assert.That(selected.IsOnline).IsTrue();
+        await window.CloseAsync();
+    }
+
+    [Test]
+    public async Task ReconnectingAnAccountAllowsAnotherWarningAndAnOldDialogCannotDisconnectIt()
+    {
+        using var first = new DesktopTestContext { UserId = Alice };
+        using var second = new DesktopTestContext { UserId = Alice };
+        _data.SaveSettings(new AppSettings { Accounts = [new(Alice)] });
+        var clients = new Queue<MatrixClient>([first.Client, second.Client]);
+        var window = new MainWindowViewModel(_data, NullLoggerFactory.Instance)
+        {
+            ConnectLegacy = (_, _) => Task.FromResult(clients.Dequeue()),
+        };
+        first.Client.ReportIssue(Models.ClientIssueKind.MalformedEvent, "Skipped event");
+        window.Start(_startup);
+        await Wait.UntilAsync(() => window.Chat?.MalformedEventWarning != null);
+        var warning = window.Chat!.MalformedEventWarning!;
+        await warning.DisconnectCommand.ExecuteAsync(null);
+        second.Client.ReportIssue(Models.ClientIssueKind.MalformedEvent, "Skipped event");
+        window.ManageAccounts!.RecoverCommand.Execute(window.Accounts.Single());
+        await Wait.UntilAsync(() => window.Chat?.MalformedEventWarning != null);
+        await warning.DisconnectCommand.ExecuteAsync(null);
+        await Assert.That(window.Chat?.Client).IsSameReferenceAs(second.Client);
+        await window.CloseAsync();
+    }
+
+    [Test]
     public async Task ActivityKeepsBothAccountsOnlineAndRespectsManualPresence()
     {
         using var alice = new DesktopTestContext { UserId = Alice };
