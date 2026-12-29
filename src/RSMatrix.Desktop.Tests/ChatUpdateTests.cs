@@ -15,7 +15,7 @@ public class ChatUpdateTests
         using var context = new MatrixTestContext();
         await context.Process("""{"next_batch":"start"}""");
         var sounds = 0;
-        await using var chat = new ChatViewModel(context.Client, _ => { }, playNotificationSound: () => sounds++) { IsWindowActive = false };
+        await using var chat = new ChatViewModel(context.Client, _ => { }, onAlert: () => sounds++) { IsWindowActive = false };
         if (!buffered)
             await chat.ApplyPendingUpdatesAsync();
         await context.Process("""
@@ -34,7 +34,6 @@ public class ChatUpdateTests
         await Assert.That(room.LastMessagePreview).Contains("Second");
         await Assert.That(chat.IsOnline).IsTrue();
         await Assert.That(sounds).IsEqualTo(buffered ? 0 : 1);
-        await Assert.That(chat.HasMessagesWhileAway).IsEqualTo(!buffered);
         await Assert.That(chat.SidebarEntries.Any(row => row.IsOpenRoom)).IsEqualTo(!buffered);
         await Assert.That(chat.SelectedConversation).IsNull();
     }

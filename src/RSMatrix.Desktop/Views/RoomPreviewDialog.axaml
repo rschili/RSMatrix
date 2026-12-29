@@ -25,6 +25,7 @@
         </Border>
 
         <StackPanel Classes="dialogContent" Spacing="16">
+          <controls:AccountIdView DataContext="{Binding AccountId}" />
           <StackPanel Spacing="16" IsVisible="{Binding !HasPreview}">
             <Grid ColumnDefinitions="*,Auto" HorizontalAlignment="Left" ColumnSpacing="4"
                   IsVisible="{Binding TargetAddress, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">

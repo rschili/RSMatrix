@@ -33,6 +33,8 @@ public sealed partial class RoomPreviewViewModel : ObservableObject, IDisposable
         IsLoading = entry == null;
     }
 
+    public string AccountId => _chat.CurrentUser.UserId;
+
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasPreview), nameof(DisplayName), nameof(Address), nameof(HasAddress),
         nameof(Topic), nameof(HasTopic), nameof(AvatarUrl), nameof(ColorSeed), nameof(HasMemberCount), nameof(MemberCountText),

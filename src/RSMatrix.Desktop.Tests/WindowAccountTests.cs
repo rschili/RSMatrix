@@ -941,6 +941,31 @@ public sealed class WindowAccountTests : IDisposable
     }
 
     [Test]
+    public async Task VerificationKeepsTheCurrentRoomUntilDeferred()
+    {
+        using var alice = new DesktopTestContext { UserId = Alice };
+        using var bob = new DesktopTestContext { UserId = Bob };
+        var window = await StartPairAsync(alice, bob);
+        var previous = OpenSharedRoom(window.Accounts[1].Chat!);
+        var chat = window.Accounts[0].Chat!;
+        var room = OpenSharedRoom(chat);
+
+        chat.Apply(new Models.EncryptionChanged(Models.EncryptionState.IdentityChanged));
+        await Assert.That(window.SecurityScreen!.UserId).IsEqualTo(Alice);
+        await Assert.That(room.IsSeen).IsFalse();
+        await Assert.That(previous.IsSeen).IsFalse();
+        await Assert.That(_data.LoadSettings().Accounts![0].LastRoomId).IsEqualTo(room.RoomId);
+        chat.Apply(new Models.EncryptionChanged(Models.EncryptionState.Operational));
+        await Assert.That(window.Chat?.SelectedConversation).IsSameReferenceAs(room);
+        await Assert.That(room.IsSeen).IsTrue();
+
+        chat.Apply(new Models.EncryptionChanged(Models.EncryptionState.IdentityChanged));
+        window.SecurityScreen!.DeferCommand.Execute(null);
+        await Assert.That(window.Chat?.SelectedConversation).IsSameReferenceAs(previous);
+        await window.CloseAsync();
+    }
+
+    [Test]
     public async Task VerificationOpensAutomaticallyWhenTheLastUsableAccountDisconnects()
     {
         using var alice = new DesktopTestContext { UserId = Alice };
@@ -1243,13 +1268,31 @@ public sealed class WindowAccountTests : IDisposable
         window.OpenEntry(Entry(first, "Shared"));
         await Assert.That(window.Chat!.SelectedConversation?.Draft).IsEqualTo("From Alice");
         second.Receive(shared, second.Message(shared, "$alert", first.CurrentUser, "Hello", mentionsMe: true));
-        await Assert.That(window.WindowTitle).IsEqualTo("* Shared");
-        window.IsWindowActive = false;
-        window.IsWindowActive = true;
-        await Assert.That(window.WindowTitle).IsEqualTo("* Shared");
+        await Assert.That(window.WindowTitle).IsEqualTo("Shared");
         window.OpenEntry(Entry(second, "Shared"));
         await Assert.That(window.WindowTitle).IsEqualTo("Shared");
         await Assert.That(window.Chat!.SelectedConversation?.Draft).IsEqualTo("From Bob");
+        await window.CloseAsync();
+    }
+
+    [Test]
+    public async Task RefocusingClearsTheTitleAlertEvenWithoutASelectedRoom()
+    {
+        using var alice = new DesktopTestContext { UserId = Alice };
+        using var bob = new DesktopTestContext { UserId = Bob };
+        var window = await StartPairAsync(alice, bob);
+        var chat = window.Accounts[1].Chat!;
+        var room = new TestRoom(LastRoom, "Project");
+        chat.Join(room);
+        window.IsWindowActive = false;
+        chat.Receive(room, chat.Message(room, "$quiet", window.Accounts[0].Chat!.CurrentUser, "Hello"));
+        await Assert.That(window.WindowTitle).IsEqualTo("Matrix");
+        chat.Receive(room, chat.Message(room, "$mention", window.Accounts[0].Chat!.CurrentUser, "Hi Bob", mentionsMe: true));
+        await Assert.That(window.WindowTitle).IsEqualTo("* Matrix");
+        window.IsWindowActive = true;
+        await Assert.That(window.WindowTitle).IsEqualTo("Matrix");
+        await Assert.That(window.Chat).IsNull();
+        await Assert.That(chat.Rooms.Single().IsSeen).IsFalse();
         await window.CloseAsync();
     }
 
@@ -1304,12 +1347,11 @@ public sealed class WindowAccountTests : IDisposable
         chat.Client.CacheMessage(project, "$alert", "Hello");
         room.Model.ReadState.Add("$alert", isOwn: false, isMessage: true, isThreadReply: false);
         chat.Receive(project, chat.Message(project, "$alert", window.Accounts[1].Chat!.CurrentUser, "Hello", mentionsMe: true));
-        await Assert.That(chat.HasMessagesWhileAway).IsTrue();
+        await Assert.That(window.WindowTitle).IsEqualTo("Project");
         await Assert.That(room.Model.ReadState.ReceiptEventId).IsNull();
         await question.AnswerCommand.ExecuteAsync(question.Choices.Single(c => c.Text == "Later"));
         await Wait.UntilAsync(() => room.Model.ReadState.ReceiptEventId == "$alert");
         await Assert.That(bob.Context.Requests.Any(r => r.Path.Contains("/receipt/"))).IsFalse();
-        await Assert.That(chat.HasMessagesWhileAway).IsFalse();
         await window.CloseAsync();
     }
 

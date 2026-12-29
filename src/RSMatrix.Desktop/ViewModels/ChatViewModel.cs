@@ -18,7 +18,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     private static readonly TimeSpan VerificationCancelTimeout = TimeSpan.FromSeconds(1);
     private readonly Action<string?> _onSessionEnded;
     private readonly Func<DateTimeOffset> _getNow;
-    private readonly Action _playNotificationSound;
+    private readonly Action _onAlert;
     private readonly Action<Uri>? _openBrowser;
     private readonly Dictionary<string, RoomViewModel> _roomsById = new(StringComparer.Ordinal);
     private readonly CancellationTokenSource _lifetime = new();
@@ -31,11 +31,11 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
 
     /// <param name="onSessionEnded">Called with an error message, or null when the user signed out.</param>
     public ChatViewModel(MatrixClient client, Action<string?> onSessionEnded, Func<DateTimeOffset>? getNow = null,
-        AvatarCache? avatarCache = null, Action? playNotificationSound = null, Action<Uri>? openBrowser = null,
+        AvatarCache? avatarCache = null, Action? onAlert = null, Action<Uri>? openBrowser = null,
         string? recoveryKeyFile = null, ILogger? logger = null, bool isWindowActive = true,
         IReadOnlyDictionary<string, bool>? collapsedGroups = null)
     {
-        _playNotificationSound = playNotificationSound ?? (() => { });
+        _onAlert = onAlert ?? (() => { });
         _openBrowser = openBrowser;
         Client = client;
         CollapsedGroups = collapsedGroups;
@@ -220,10 +220,6 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     public string WindowTitle => SelectedConversation?.Room.Name is { Length: > 0 } roomName ? roomName
         : string.IsNullOrEmpty(ServerName) ? MainWindowViewModel.DefaultWindowTitle : ServerName;
 
-    /// <summary>An alert arrived while this account was hidden or the window was in the background.</summary>
-    [ObservableProperty]
-    public partial bool HasMessagesWhileAway { get; private set; }
-
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ConnectionText), nameof(IsOnline), nameof(IsStopped), nameof(ShowAccountWarning), nameof(ShowPresence))]
     public partial ConnectionState ConnectionState { get; private set; } = ConnectionState.Connecting;
@@ -248,9 +244,6 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         _ => ConnectionDetail == null ? "Disconnected" : $"Disconnected: {ConnectionDetail}",
     };
 
-    /// <summary>Plays a sound for messages that notify, from the app settings.</summary>
-    public bool PlaySound { get; set; } = true;
-
     /// <summary>Opens rooms at the "New" line instead of the newest message, from the app settings.</summary>
     public bool OpenRoomsAtFirstUnread { get; set; }
 
@@ -269,8 +262,10 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     /// Whether a new message from someone else alerts the user (sound and the "*" in the window title). Follows the
     /// account's and room's notification settings, leaving out muted users and filtered messages.
     /// </summary>
-    internal bool ShouldAlert(RoomViewModel room, Models.Message message)
+    private bool ShouldAlert(RoomViewModel room, Models.Message message)
     {
+        if (CanSeeChat && IsShowing(room, message.ThreadRoot?.Id))
+            return false;
         var settings = Client.NotificationSettings;
         if (!settings.Enabled)
             return false;
@@ -296,13 +291,6 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             || !message.IsDeleted && MessageFilters.Matches(MessageDocument.DisplayBody(message), senderId.Full);
     }
 
-    /// <summary>
-    /// Whether a new message from someone else gets a sound. Like Element: the user's notification settings decide, the
-    /// same ones their other apps use, and nothing sounds for the room or thread the user is looking at.
-    /// </summary>
-    internal bool ShouldPlaySound(RoomViewModel room, Models.Message message)
-        => PlaySound && !(CanSeeChat && IsShowing(room, message.ThreadRoot?.Id)) && ShouldAlert(room, message);
-
     private bool IsShowing(RoomViewModel room, string? threadRootId) => threadRootId == null
         ? SelectedConversation == room
         : SelectedConversation is ThreadViewModel thread && thread.Room == room && thread.ThreadRootId == threadRootId;
@@ -325,13 +313,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     [ObservableProperty]
     public partial bool IsWindowActive { get; set; } = true;
 
-    partial void OnIsWindowActiveChanged(bool value)
-    {
-        // The security screen or a room dialog may still cover the chat.
-        if (value)
-            HasMessagesWhileAway = false;
-        OnChatVisibilityChanged();
-    }
+    partial void OnIsWindowActiveChanged(bool value) => OnChatVisibilityChanged();
 
     private void OnChatVisibilityChanged()
     {
@@ -349,7 +331,6 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             _ = LoadDirectProfileAsync(SelectedConversation.Room);
             _ = LoadSmallRoomMembersAsync(SelectedConversation.Room);
         }
-        HasMessagesWhileAway = false;
         if (SelectedConversation is not RoomViewModel room)
         {
             MarkSelectedRoomAsReadIfSeen();
@@ -611,12 +592,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     private void NotifyRequest(Models.RoomUser from)
     {
         if (IsInitialSyncDone && Client.NotificationSettings.Enabled && !Client.NotificationSettings.MutedUsers.Contains(from.User.UserId))
-        {
-            if (!CanSeeChat)
-                HasMessagesWhileAway = true;
-            if (PlaySound)
-                _playNotificationSound();
-        }
+            _onAlert();
     }
 
     private async Task AnswerInviteAsync(string roomId, bool? accept)
@@ -1618,10 +1594,8 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         {
             if (!room.IsMuted && !IsMutedOrFiltered(message))
                 OpenRoom(room);
-            if (!CanSeeChat && ShouldAlert(room, message))
-                HasMessagesWhileAway = true;
-            if (ShouldPlaySound(room, message))
-                _playNotificationSound();
+            if (ShouldAlert(room, message))
+                _onAlert();
         }
         RefreshSidebar();
     }

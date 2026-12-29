@@ -1,0 +1,10 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="using:RSMatrix.Desktop.Controls"
+             x:Class="RSMatrix.Desktop.Controls.AccountIdView"
+             x:DataType="x:String">
+  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="2" HorizontalAlignment="Left">
+    <SelectableTextBlock Classes="caption secondary" Text="{Binding}" TextWrapping="Wrap" VerticalAlignment="Center" />
+    <controls:CopyButton Grid.Column="1" Text="{Binding}" ToolTip.Tip="Copy Matrix ID" />
+  </Grid>
+</UserControl>

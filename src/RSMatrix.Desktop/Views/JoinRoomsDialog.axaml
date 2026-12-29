@@ -53,10 +53,7 @@
           <StackPanel Classes="dialogContent" Spacing="16">
             <StackPanel Spacing="2">
               <TextBlock Classes="title" Text="Join rooms" />
-              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="2" HorizontalAlignment="Left">
-                <SelectableTextBlock Classes="caption secondary" Text="{Binding AccountId}" TextWrapping="Wrap" VerticalAlignment="Center" />
-                <controls:CopyButton Grid.Column="1" Text="{Binding AccountId}" ToolTip.Tip="Copy Matrix ID" />
-              </Grid>
+              <controls:AccountIdView DataContext="{Binding AccountId}" />
             </StackPanel>
 
             <!-- Join by address or ID -->

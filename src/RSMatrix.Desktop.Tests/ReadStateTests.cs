@@ -210,48 +210,6 @@ public class ReadStateTests
     }
 
     [Test]
-    public async Task Only_Alerting_Messages_Flag_The_Background_Account()
-    {
-        await using var chat = CreateChat();
-        chat.PlaySound = false;
-        chat.SetConnection(ConnectionState.Online);
-        chat.SelectedConversation = chat.Rooms.Single(r => r.RoomId == Lounge.RoomId);
-
-        chat.Receive(Lounge, Message(chat, Lounge, "$1", "seen"));
-        chat.IsWindowActive = false;
-        chat.Receive(Lounge, Message(chat, Lounge, "$2", "mine", sender: new ChatUser("@me:example.org", "Me")));
-        await Assert.That(chat.HasMessagesWhileAway).IsFalse();
-
-        // A default group room message without a mention stays quiet in the title bar too.
-        chat.Receive(Builds, Message(chat, Builds, "$3", "quiet"));
-        await Assert.That(chat.HasMessagesWhileAway).IsFalse();
-
-        // A room set to All messages (or a direct chat / mention) marks the title bar even when sound is off.
-        chat.UpdateRoom(Builds with { NotificationMode = RoomNotificationMode.AllMessages });
-        chat.Receive(Builds, Message(chat, Builds, "$4", "elsewhere"));
-        await Assert.That(chat.HasMessagesWhileAway).IsTrue();
-
-        chat.IsWindowActive = true;
-        await Assert.That(chat.HasMessagesWhileAway).IsFalse();
-    }
-
-    [Test]
-    public async Task Activating_The_Window_Clears_The_Alert_While_The_Security_Screen_Covers_The_Chat()
-    {
-        await using var chat = CreateChat();
-        chat.SetConnection(ConnectionState.Online);
-        chat.UpdateRoom(Builds with { NotificationMode = RoomNotificationMode.AllMessages });
-        chat.ApplyEncryption(Models.EncryptionState.DeviceNotVerified, Models.KeyBackupState.None);
-        chat.IsWindowActive = false;
-        chat.Receive(Builds, Message(chat, Builds, "$1", "elsewhere"));
-        await Assert.That(chat.HasMessagesWhileAway).IsTrue();
-
-        chat.IsWindowActive = true;
-        await Assert.That(chat.SecurityScreen).IsNotNull();
-        await Assert.That(chat.HasMessagesWhileAway).IsFalse();
-    }
-
-    [Test]
     public async Task MarkAsRead_Menu_Clears_Rooms_Threads_And_Spaces_And_Muted_Rooms_Do_Not_Light_Up_Space_Dot()
     {
         using var session = new DesktopTestContext();

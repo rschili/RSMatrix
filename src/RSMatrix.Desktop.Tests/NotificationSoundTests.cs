@@ -88,14 +88,11 @@ public class NotificationSoundTests
     }
 
     [Test]
-    public async Task Nothing_Sounds_With_Notifications_Or_The_Sound_Off()
+    public async Task Nothing_Sounds_With_Notifications_Off()
     {
         using var session = new DesktopTestContext();
         await using var chat = CreateChat(session);
 
-        chat.PlaySound = false;
-        Receive(chat, AliceChat, "$1");
-        chat.PlaySound = true;
         session.SetPushRules(new { @override = new[] { new { rule_id = ".m.rule.master", enabled = true } } });
         Receive(chat, AliceChat, "$2");
 
@@ -121,7 +118,7 @@ public class NotificationSoundTests
     [Test]
     public async Task Messages_Of_The_First_Sync_And_Own_Messages_Stay_Silent()
     {
-        var chat = new ChatViewModel(new DesktopTestContext().Client, _ => { }, getNow: () => _now, playNotificationSound: () => _sounds++);
+        var chat = new ChatViewModel(new DesktopTestContext().Client, _ => { }, getNow: () => _now, onAlert: () => _sounds++);
         await using var _ = chat;
         chat.Join(AliceChat);
 
@@ -144,12 +141,10 @@ public class NotificationSoundTests
         Receive(chat, Lounge, "$2", mentionsMe: true);
 
         await Assert.That(_sounds).IsEqualTo(0);
-        await Assert.That(chat.HasMessagesWhileAway).IsFalse();
 
         session.Client.PushRules = Models.PushRules.Empty;
         Receive(chat, AliceChat, "$3");
         await Assert.That(_sounds).IsEqualTo(1);
-        await Assert.That(chat.HasMessagesWhileAway).IsTrue();
     }
 
     [Test]
@@ -161,25 +156,20 @@ public class NotificationSoundTests
 
         Receive(chat, AliceChat, "$1", body: "Wordle 🟩🟩🟩");
         await Assert.That(_sounds).IsEqualTo(0);
-        await Assert.That(chat.HasMessagesWhileAway).IsFalse();
 
         // A filter scoped to a different user doesn't silence Alice.
         chat.ApplyMessageFilters(new MessageFilterSettings { Mode = MessageFilterMode.Collapse, Rules = [new("🟩", "@bob:example.org")] });
         Receive(chat, AliceChat, "$2", body: "Wordle 🟩🟩🟩");
         await Assert.That(_sounds).IsEqualTo(1);
-        await Assert.That(chat.HasMessagesWhileAway).IsTrue();
 
-        chat.IsWindowActive = true;
-        chat.IsWindowActive = false;
         chat.ApplyMessageFilters(new MessageFilterSettings { Mode = MessageFilterMode.Off, Rules = [new("🟩")] });
         Receive(chat, AliceChat, "$3", body: "Wordle 🟩🟩🟩");
         await Assert.That(_sounds).IsEqualTo(2);
-        await Assert.That(chat.HasMessagesWhileAway).IsTrue();
     }
 
     private ChatViewModel CreateChat(DesktopTestContext session, Action? play = null)
     {
-        var chat = new ChatViewModel(session.Client, _ => { }, getNow: () => _now, playNotificationSound: play ?? (() => _sounds++));
+        var chat = new ChatViewModel(session.Client, _ => { }, getNow: () => _now, onAlert: play ?? (() => _sounds++));
         chat.Join(Lounge);
         chat.Join(AliceChat);
         chat.SetConnection(ConnectionState.Online);

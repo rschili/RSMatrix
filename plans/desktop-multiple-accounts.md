@@ -34,7 +34,7 @@ If both accounts join the same room, show it independently under each. Each room
 
 Show setup, recovery and verification as dialogs over an existing workspace. Use a screen when there is no workspace yet. Always show the full Matrix ID. If several accounts need setup, handle them one at a time. Allow the user to defer setup and resume it from the account header. Keep that account’s rooms unavailable until setup is complete.
 
-Only start setup when presenting it to the user. Preserve any generated recovery key until acknowledged, including across sync updates and work on other accounts. Keep incoming verification requests and identity resets attached to the right account too.
+Only start setup when presenting it to the user. Preserve any generated recovery key until acknowledged, including across sync updates and work on other accounts. If another app resets encryption for the selected account, show verification and keep the current conversation selected until the user chooses **Later**. A reset on another account flags its header.
 
 ### Background activity
 
@@ -42,7 +42,7 @@ Only start setup when presenting it to the user. Preserve any generated recovery
 - During a sync interruption keep the chat, selection and drafts intact while that account reconnects. Distinguish a temporary outage from a locked account or a session that requires a new sign-in. Report connection status independently of presence: an invisible user can still be connected.
 - Activity anywhere in Desktop keeps all connected accounts set to Online active. Away and Invisible stay in effect independently until changed.
 - Only a visible conversation in the active window can mark newly arrived messages read. This includes threads. Switching away can finish marking what was already seen. Opening a room under one identity must leave the other’s unread state alone.
-- Use the existing sound and window title indicator across accounts. An unread message on a hidden account still matters while the window is focused. Switching to a different account must not clear its indicator. Keep explicit actions such as **Mark as read** scoped to the selected group’s owner.
+- An alert from any account while the window is in the background adds `*` to the title. Focusing the window clears it, even with no conversation selected. Sounds still apply to other conversations while the window has focus. Keep explicit actions such as **Mark as read** scoped to the selected group’s owner.
 
 ## Where to resume
 
@@ -56,6 +56,9 @@ Only start setup when presenting it to the user. Preserve any generated recovery
 - [x] Test with two identities in the same room, a delayed invite acceptance, a failed join and closing the last room. Check which client acts, which conversation opens and which receipts are sent.
 
 ### Sidebar review
+
+- [x] Share the account ID and copy button across room dialogs and questions. The room preview identifies the account even when the summary fails to load.
+- [x] Checked in headless Avalonia with simulated accounts: verification after an identity change kept the draft and restored composer focus with one and two accounts.
 
 - [x] Sort favourites once at startup by latest activity, then name. Refresh Joined rooms when members or direct profiles change a room’s display name. Close search when the last room closes.
 - [x] Pending dialogs use the avatar, name, topic, room type and address from sync so actions remain available even when a [room preview fails](join-public-rooms.md). Checked in headless Avalonia with two accounts: reopening invitations, copying a request address, Esc and opening both dialogs with no conversation selected.

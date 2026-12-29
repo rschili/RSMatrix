@@ -65,7 +65,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
             Dialogs.CanShowIncoming = value && !HasWindowDialog;
             Chat?.IsWindowActive = CanSeeConversation;
             if (value)
+            {
+                HasAlertsWhileAway = false;
                 ReportActivity();
+            }
         }
     } = true;
 
@@ -107,12 +110,24 @@ public sealed partial class MainWindowViewModel : ObservableObject
     partial void OnAboutChanged(AboutViewModel? value) => OnWindowDialogChanged();
     partial void OnForgotPasswordChanged(ForgotPasswordViewModel? value) => OnWindowDialogChanged();
 
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(WindowTitle))]
+    private partial bool HasAlertsWhileAway { get; set; }
+
+    private void OnAlert()
+    {
+        if (!IsWindowActive)
+            HasAlertsWhileAway = true;
+        if (_settings.PlaySound)
+            _playNotificationSound();
+    }
+
     public string WindowTitle
     {
         get
         {
             var title = Chat?.WindowTitle ?? DefaultWindowTitle;
-            return Chats.Any(chat => chat.HasMessagesWhileAway) ? $"* {title}" : title;
+            return HasAlertsWhileAway ? $"* {title}" : title;
         }
     }
 
@@ -429,8 +444,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
         screen.IsDialog = IsWorkspaceVisible;
         screen.Dismiss = screen.IsDialog ? () =>
         {
-            if (SecurityScreen == screen && screen.CanSignOut)
-                SecurityScreen = null;
+            if (SecurityScreen != screen || !screen.CanSignOut)
+                return;
+            if (Chat?.SecurityScreen == screen)
+                _navigationState.RemoveAccount(Chat);
+            SecurityScreen = null;
         } : null;
     }
 
@@ -438,11 +456,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
     {
         var chat = new ChatViewModel(client, error => OnSessionEnded(account, client, error), getNow: GetNow,
             avatarCache: new AvatarCache(_localData.AvatarCacheDirectory),
-            playNotificationSound: _playNotificationSound, openBrowser: _openBrowser,
+            onAlert: OnAlert, openBrowser: _openBrowser,
             recoveryKeyFile: recoveryKeyFile, logger: logs.CreateLogger<ChatViewModel>(), isWindowActive: false,
             collapsedGroups: account.Settings.CollapsedGroups)
         {
-            PlaySound = _settings.PlaySound,
             OpenRoomsAtFirstUnread = _settings.OpenRoomsAtFirstUnread,
             MemberSort = _settings.MemberSort,
             MemberListWidth = _settings.MemberListWidth,
@@ -697,7 +714,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
         foreach (var chat in Chats)
         {
             chat.Presence.IdleMinutes = result.IdleMinutes;
-            chat.PlaySound = result.PlaySound;
             chat.OpenRoomsAtFirstUnread = result.OpenRoomsAtFirstUnread;
             if (result.Filters != null)
                 chat.ApplyMessageFilters(result.Filters);
@@ -712,7 +728,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
             return;
         switch (e.PropertyName)
         {
-            case nameof(ChatViewModel.HasMessagesWhileAway):
             case nameof(ChatViewModel.WindowTitle) when chat == Chat:
                 OnPropertyChanged(nameof(WindowTitle));
                 return;
@@ -737,9 +752,13 @@ public sealed partial class MainWindowViewModel : ObservableObject
                     other.MemberListWidth = chat.MemberListWidth;
                 break;
             case nameof(ChatViewModel.SecurityScreen):
-                if (chat.SecurityScreen != null)
-                    _navigationState.RemoveAccount(chat);
                 RefreshWorkspace();
+                if (chat == Chat && chat.SecurityScreen != null)
+                {
+                    ShowSecurity(chat);
+                    if (SecurityScreen != chat.SecurityScreen)
+                        _navigationState.RemoveAccount(chat);
+                }
                 return;
             case nameof(ChatViewModel.SidebarEntries):
                 RefreshNavigation();

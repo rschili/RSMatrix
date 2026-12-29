@@ -24,11 +24,7 @@
         </Border>
         <ScrollViewer>
           <StackPanel Classes="dialogContent" Spacing="12">
-            <Grid ColumnDefinitions="*,Auto" HorizontalAlignment="Left" ColumnSpacing="2"
-                  IsVisible="{Binding AccountId, Converter={x:Static ObjectConverters.IsNotNull}}">
-              <SelectableTextBlock Text="{Binding AccountId}" TextWrapping="Wrap" VerticalAlignment="Center" />
-              <controls:CopyButton Grid.Column="1" Text="{Binding AccountId}" ToolTip.Tip="Copy Matrix ID" />
-            </Grid>
+            <controls:AccountIdView DataContext="{Binding AccountId}" IsVisible="{Binding Converter={x:Static ObjectConverters.IsNotNull}}" />
             <TextBlock Classes="title" Text="{Binding Title}" TextWrapping="Wrap" />
             <Border CornerRadius="6" Padding="12,8" Background="{DynamicResource CodeBackgroundBrush}" IsVisible="{Binding HasQuote}">
               <TextBlock Text="{Binding Quote}" TextWrapping="Wrap" MaxLines="3" TextTrimming="CharacterEllipsis" />
