@@ -49,10 +49,10 @@ In `src/RSMatrix.Desktop`. Keep visual interpretation in the desktop app, and ma
 ### Screens and dialogs
 
 The desktop app should never open a second OS window.
-Which form a view takes depends on whether the chat is visible behind it:
+Which form a view takes depends on whether the workspace (sidebar and conversation) is visible behind it:
 
-- **No chat yet: a screen.** It fills the main window with a centered column (`StackPanel.screen`) on the window background. Sign in, connecting, and setting up or confirming encryption are screens.
-- **Chat visible: a dialog inside the window.** A card (`Border.dialog`) on a dimmed backdrop (`Panel.dialogBackdrop`) over the chat. Settings, questions and upload are dialogs. A dialog can also open over a screen, like settings from the sign-in screen.
+- **No workspace yet: a screen.** It fills the main window with a centered column (`StackPanel.screen`) on the window background. Connecting is a screen. Signing in and setting up or confirming encryption are screens until there is a workspace, then dialogs.
+- **Workspace visible: a dialog inside the window.** A card (`Border.dialog`) on a dimmed backdrop (`Panel.dialogBackdrop`) over the workspace. Settings, questions and upload are dialogs. A dialog can also open over a screen, like settings from the sign-in screen.
 
 Dialogs close with Esc, take the keyboard focus when they open, and are only in the visual tree while their view model is set.
 
