@@ -35,7 +35,6 @@ public class RustInteropTests
             }
         });
         var roomId = created.GetProperty("room_id").GetString()!;
-        var roomPath = $"/_matrix/client/v3/rooms/{Uri.EscapeDataString(roomId)}";
         await AcceptInviteAsync(bob, roomId, server.CancellationToken);
 
         var marker = Guid.NewGuid().ToString("N");
@@ -50,12 +49,13 @@ public class RustInteropTests
         var errors = process.StandardError.ReadToEndAsync();
         try
         {
-            await WaitForJoinedMembersAsync(alice, roomPath, 3, server.CancellationToken);
-
             if (mode == "bob-first")
             {
-                var room = await ReceiveJoinedRoomAsync(bob, roomId, server.CancellationToken);
-                await room.SendMessageAsync($"bob says {marker}");
+                // Bob can have an empty device list for the invited peer until he syncs its join.
+                var peerId = UserId.Parse($"@{peerUser}:localhost");
+                var joined = await ReceiveUpdateAsync<RoomChanged>(bob, c => c.Room.RoomId.Full == roomId &&
+                    c.Room.Users.TryGetValue(peerId, out var member) && member.Membership == Membership.Join, server.CancellationToken);
+                await joined.Room.SendMessageAsync($"bob says {marker}");
                 var echo = await ReceiveAsync(bob, fromPeer, server.CancellationToken);
                 await Assert.That(echo.Body).IsEqualTo($"rust echo: bob says {marker}");
                 await echo.ReplyAsync($"bob ack {marker}", quote: false);
@@ -190,17 +190,4 @@ public class RustInteropTests
             _process.Dispose();
         }
     }
-
-    private static async Task WaitForJoinedMembersAsync(RSMatrix.Http.HttpClientParameters user, string roomPath, int count,
-        CancellationToken cancellationToken)
-    {
-        while (true)
-        {
-            var members = await LocalHomeserver.RequestAsync(user, $"{roomPath}/joined_members", HttpMethod.Get);
-            if (members.GetProperty("joined").EnumerateObject().Count() >= count)
-                return;
-            await Task.Delay(200, cancellationToken);
-        }
-    }
-
 }
