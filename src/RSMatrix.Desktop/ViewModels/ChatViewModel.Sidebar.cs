@@ -1,13 +1,14 @@
 using CommunityToolkit.Mvvm.ComponentModel;
+using RSMatrix.Desktop.Chat;
 
 namespace RSMatrix.Desktop.ViewModels;
 
 public sealed partial class ChatViewModel
 {
-    private const int ThreadsShownPerRoom = 3;
     private Dictionary<string, RoomGroupViewModel> _spaceGroups = [];
     private IReadOnlyList<RoomGroupViewModel> _rootGroups = [];
-    private (RoomViewModel Room, RoomGroupViewModel? Parent)? _selectedOccurrence;
+    private readonly List<RoomViewModel> _openRooms = [];
+    private readonly List<RoomViewModel> _visitedRooms = [];
     private SidebarEntry? _selectedEntry;
     private bool _applyingUpdates;
     private bool _sidebarChanged;
@@ -27,39 +28,49 @@ public sealed partial class ChatViewModel
         RefreshSidebar();
     }
 
-    public RoomGroupViewModel AllRoomsGroup { get; }
-    public RoomGroupViewModel RoomsGroup { get; }
-
-    [ObservableProperty]
-    public partial bool ShowSpacesAtTopLevel { get; set; }
-
-    partial void OnShowSpacesAtTopLevelChanged(bool value) => RefreshSidebar();
+    public RoomGroupViewModel OpenRoomsGroup { get; }
+    public RoomGroupViewModel PendingGroup { get; }
+    public RoomGroupViewModel JoinedRoomsGroup { get; }
 
     [ObservableProperty]
     public partial IReadOnlyList<SidebarEntry> SidebarEntries { get; private set; } = [];
 
-    internal void SelectEntry(SidebarEntry entry, ThreadViewModel? thread = null)
+    internal void SelectEntry(SidebarEntry entry)
     {
-        ConversationViewModel? conversation = entry.Item is MoreThreadsViewModel more && thread?.Room == more.Room
-            ? thread : entry.Item as ConversationViewModel;
-        if (conversation == null || !SidebarEntries.Contains(entry))
+        if (entry.Item is not ConversationViewModel conversation || !SidebarEntries.Contains(entry))
             return;
-        _selectedOccurrence = (conversation.Room, entry.Parent);
-        if (SelectedConversation == conversation)
-            UpdateSelection(SidebarEntries);
+        if (OpenRoomsGroup.IsCollapsed)
+            OpenRoomsGroup.ToggleCollapseCommand.Execute(null);
+        SelectedConversation = conversation;
+    }
+
+    private void OpenRoom(RoomViewModel room)
+    {
+        if (!_openRooms.Contains(room))
+            _openRooms.Add(room);
+    }
+
+    private void VisitRoom(RoomViewModel room)
+    {
+        OpenRoom(room);
+        _visitedRooms.Remove(room);
+        _visitedRooms.Add(room);
+    }
+
+    internal void CloseRoom(RoomViewModel room)
+    {
+        _openRooms.Remove(room);
+        _visitedRooms.Remove(room);
+        // Never mark a background arrival read just because its neighbour was closed.
+        if (SelectedConversation?.Room == room)
+            SelectedConversation = _visitedRooms.LastOrDefault();
         else
-            SelectedConversation = conversation;
+            RefreshSidebar();
     }
 
     private void UpdateSelection(IReadOnlyList<SidebarEntry> entries)
     {
-        // Collapsing a branch hides its highlight. Only losing that occurrence moves it to another branch.
-        if (_selectedOccurrence is { } occurrence && (occurrence.Room != SelectedConversation?.Room || !StillListed(occurrence.Room, occurrence.Parent)))
-            _selectedOccurrence = null;
-        var selected = entries.FirstOrDefault(e => e.Item == SelectedConversation &&
-            (_selectedOccurrence == null || e.Parent == _selectedOccurrence.Value.Parent));
-        if (selected != null)
-            _selectedOccurrence = (SelectedConversation!.Room, selected.Parent);
+        var selected = entries.FirstOrDefault(e => e.Parent == OpenRoomsGroup && e.Item == SelectedConversation);
         if (_selectedEntry != selected)
         {
             _selectedEntry?.IsSelected = false;
@@ -68,30 +79,43 @@ public sealed partial class ChatViewModel
         }
     }
 
-    private bool StillListed(RoomViewModel room, RoomGroupViewModel? parent) => parent == null ? room.IsFavourite
-        : parent == RoomsGroup ? IsOutsideSpacesOrDirect(room)
-        : _spaceGroups.ContainsKey(parent.Key) && parent.Space!.RoomIds.Contains(room.RoomId);
-
     private bool IsOutsideSpacesOrDirect(RoomViewModel room) => room.IsDirect || !_roomIdsInSpaces.Contains(room.RoomId);
 
-    internal IEnumerable<RoomViewModel> RoomsOf(RoomGroupViewModel group) => group == AllRoomsGroup ? Rooms
-        : group == RoomsGroup ? Rooms.Where(IsOutsideSpacesOrDirect)
+    internal IEnumerable<RoomViewModel> RoomsOf(RoomGroupViewModel group) => group == JoinedRoomsGroup ? Rooms
+        : group == OpenRoomsGroup ? _openRooms
         : group.SubtreeRoomIds.Select(FindRoom).OfType<RoomViewModel>();
 
     private void UpdateSpaceGroups()
     {
         var previous = _spaceGroups;
         _spaceGroups = [];
-        RoomGroupViewModel Visit(SpaceBranch branch)
+        var path = new HashSet<string>();
+        var visited = new HashSet<string>();
+        _rootGroups = RootSpaces.Select(root =>
         {
-            var group = previous.GetValueOrDefault(branch.Key)
-                ?? new RoomGroupViewModel(this, branch.Key, branch.Space.Name, branch.Space.SpaceId);
-            _spaceGroups.Add(branch.Key, group);
-            group.UpdateSpace(branch, branch.Children.Select(Visit).ToList());
+            visited.Clear();
+            return Visit(root, root.SpaceId);
+        }).ToList();
+
+        RoomGroupViewModel Visit(ChatSpaceInfo space, string key)
+        {
+            var group = previous.GetValueOrDefault(key) ?? new RoomGroupViewModel(this, key, space.Name, space.SpaceId);
+            _spaceGroups.Add(key, group);
+            var repeated = !visited.Add(space.SpaceId);
+            var collapsed = CollapsedGroups?.GetValueOrDefault(key, repeated) ?? repeated;
+            path.Add(space.SpaceId);
+            // Keep the first path per root. Build other copies on demand to bound large, interconnected trees.
+            List<RoomGroupViewModel> children = [];
+            if (!repeated || !collapsed)
+            {
+                foreach (var id in space.Subspaces)
+                    if (!path.Contains(id) && FindSpace(id) is { } child)
+                        children.Add(Visit(child, $"{key} {id}"));
+            }
+            group.UpdateSpace(space, collapsed, children, path);
+            path.Remove(space.SpaceId);
             return group;
         }
-        var selectedPath = _selectedOccurrence?.Parent?.Key;
-        _rootGroups = RootSpaces.Select(root => Visit(SpaceBranch.Build(this, root, CollapsedGroups, selectedPath))).ToList();
     }
 
     private void RefreshSidebarUnread()
@@ -104,10 +128,11 @@ public sealed partial class ChatViewModel
         _unreadChanged = false;
         foreach (var room in Rooms)
             room.RefreshCanMarkAsRead();
-        AllRoomsGroup.RefreshUnread();
-        RoomsGroup.RefreshUnread();
+        var open = _openRooms.ToHashSet();
+        OpenRoomsGroup.RefreshUnread(open);
+        JoinedRoomsGroup.RefreshUnread(open);
         foreach (var group in _spaceGroups.Values)
-            group.RefreshUnread();
+            group.RefreshUnread(open);
     }
 
     internal void RefreshSidebar()
@@ -121,19 +146,26 @@ public sealed partial class ChatViewModel
         RefreshSidebarUnread();
         var previous = SidebarEntries.ToDictionary(e => (e.Item, e.Parent));
         var entries = new List<SidebarEntry>();
-        foreach (var room in Rooms.Where(room => room.IsFavourite))
-            AppendRoom(room, null, 0);
-        var showAll = !ShowSpacesAtTopLevel && entries.Count > 0;
-        if (showAll)
-            Append(AllRoomsGroup, null, 0);
-        if (!showAll || !AllRoomsGroup.IsCollapsed)
+        if (_openRooms.Count > 0 && AppendGroup(OpenRoomsGroup))
         {
-            if (ShowSpacesAtTopLevel)
-                AppendRooms();
+            foreach (var room in _openRooms.OrderByDescending(room => room.IsFavourite))
+            {
+                Append(room, OpenRoomsGroup, 0);
+                foreach (var thread in room.SidebarThreads)
+                    Append(thread, OpenRoomsGroup, 0);
+            }
+        }
+        if ((_pendingInvites.Count > 0 || _sentRequests.Count > 0) && AppendGroup(PendingGroup))
+        {
+            foreach (var pending in _pendingInvites.Concat(_sentRequests))
+                Append(pending, PendingGroup, 0);
+        }
+        if (AppendGroup(JoinedRoomsGroup))
+        {
             foreach (var space in _rootGroups)
-                AppendSpace(space, null, showAll ? 1 : 0);
-            if (!ShowSpacesAtTopLevel)
-                AppendRooms();
+                AppendSpace(space, JoinedRoomsGroup, 1);
+            foreach (var room in Rooms.Where(IsOutsideSpacesOrDirect).OrderBy(r => r.Name, StringComparer.CurrentCultureIgnoreCase))
+                Append(room, JoinedRoomsGroup, 1);
         }
         UpdateSelection(entries);
         if (!SidebarEntries.SequenceEqual(entries))
@@ -143,55 +175,26 @@ public sealed partial class ChatViewModel
         {
             var entry = previous.GetValueOrDefault((item, parent)) ?? new SidebarEntry(this, item, parent);
             entry.Depth = depth;
-            entry.CanRemoveFromParent = item is RoomViewModel or RoomGroupViewModel && parent?.Space?.Permissions.ManageSpaceChildren == true;
-            entry.ShowFavouriteStar = item is RoomViewModel { IsFavourite: true } && !entry.IsFavouriteShortcut;
+            entry.CanRemoveFromParent = item is RoomViewModel or RoomGroupViewModel && parent?.CanManageChildren == true;
+            entry.CanCloseRoom = entry.IsOpenRoom && item is RoomViewModel { IsFavourite: false };
             entries.Add(entry);
         }
 
-        void AppendRooms()
-        {
-            if (ShowSpacesAtTopLevel)
-            {
-                if (!Rooms.Any(IsOutsideSpacesOrDirect))
-                    return;
-                Append(RoomsGroup, null, 0);
-                if (RoomsGroup.IsCollapsed)
-                    return;
-            }
-            foreach (var room in RoomsOf(RoomsGroup))
-                AppendRoom(room, RoomsGroup, showAll || ShowSpacesAtTopLevel ? 1 : 0);
-        }
-
-        void AppendSpace(RoomGroupViewModel group, RoomGroupViewModel? parent, int depth)
+        bool AppendGroup(RoomGroupViewModel group, RoomGroupViewModel? parent = null, int depth = 0)
         {
             Append(group, parent, depth);
-            if (group.IsCollapsed)
+            return !group.IsCollapsed;
+        }
+
+        void AppendSpace(RoomGroupViewModel group, RoomGroupViewModel parent, int depth)
+        {
+            if (!AppendGroup(group, parent, depth))
                 return;
             foreach (var id in group.Space!.RoomIds)
                 if (FindRoom(id) is { } room)
-                    AppendRoom(room, group, depth + 1);
+                    Append(room, group, depth + 1);
             foreach (var child in group.Children)
                 AppendSpace(child, group, depth + 1);
-        }
-
-        void AppendRoom(RoomViewModel room, RoomGroupViewModel? parent, int depth)
-        {
-            Append(room, parent, depth);
-            if (!room.HasThreads)
-                return;
-            var active = room.ActiveThreads.ToList();
-            var shown = active.Take(ThreadsShownPerRoom).ToList();
-            if (SelectedConversation is ThreadViewModel selected && selected.Room == room && !shown.Contains(selected))
-                shown.Add(selected);
-            if (shown.Count == 0 && room.MoreThreads.Threads.Count == 0)
-                return;
-            foreach (var thread in shown)
-                Append(thread, parent, depth);
-            var more = active.Except(shown).ToList();
-            if (!room.MoreThreads.Threads.SequenceEqual(more))
-                room.MoreThreads.Threads = more;
-            if (more.Count > 0)
-                Append(room.MoreThreads, parent, depth);
         }
     }
 }

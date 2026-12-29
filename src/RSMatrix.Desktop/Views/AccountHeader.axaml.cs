@@ -24,16 +24,9 @@ public partial class AccountHeader : UserControl
         PresenceButton.Flyout?.Hide();
     }
 
-    private void OnActivateChat(object? sender, RoutedEventArgs e) => ActivateChat();
-
-    private void OnJoinRoom(object? sender, RoutedEventArgs e) => ActivateChat(joinRoom: true);
-
-    private void ActivateChat(bool joinRoom = false)
+    private void OnActivateChat(object? sender, RoutedEventArgs e)
     {
-        if (DataContext is not AccountEntry { Chat: { } chat } || TopLevel.GetTopLevel(this)?.DataContext is not MainWindowViewModel window)
-            return;
-        if (joinRoom)
-            chat.OpenJoinRoomsCommand.Execute(null);
-        window.ActivateChat(chat);
+        if (DataContext is AccountEntry { Chat: { } chat } && TopLevel.GetTopLevel(this)?.DataContext is MainWindowViewModel window)
+            window.ActivateChat(chat);
     }
 }

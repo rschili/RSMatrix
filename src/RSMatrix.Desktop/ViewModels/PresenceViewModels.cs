@@ -64,7 +64,7 @@ public sealed partial class OwnPresenceViewModel : ObservableObject
     /// online.
     /// </summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(LineText), nameof(LineToolTip))]
+    [NotifyPropertyChangedFor(nameof(LineText), nameof(DeviceNote))]
     public partial Presence? OthersSee { get; private set; }
 
     public Presence RequestedState => Mode switch
@@ -92,9 +92,9 @@ public sealed partial class OwnPresenceViewModel : ObservableObject
         ? $"{StateText} · others see you {PresenceText.StateName(othersSee)}"
         : StatusMessage is { } status ? $"{StateText} · {status}" : StateText;
 
-    public string? LineToolTip => OthersSee is { } othersSee
+    public string? DeviceNote => OthersSee is { } othersSee
         ? $"Another of your devices is {PresenceText.StateName(othersSee)}, so others see you {PresenceText.StateName(othersSee)}."
-        : StatusMessage;
+        : null;
 
     // For the radio buttons in the presence menu: checking one selects its mode, unchecking does nothing.
     public bool IsOnlineMode

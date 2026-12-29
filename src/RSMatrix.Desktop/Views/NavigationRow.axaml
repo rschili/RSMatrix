@@ -15,7 +15,38 @@
       <Setter Property="Fill" Value="{DynamicResource MentionBadgeBrush}" />
     </Style>
     <Style Selector="Panel.root TextBlock.groupName">
+      <Setter Property="FontSize" Value="{DynamicResource FontSizeCaption}" />
       <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+    <Style Selector="Button.group, Button.room">
+      <Setter Property="MinHeight" Value="30" />
+    </Style>
+    <Style Selector="Panel.root Button.group">
+      <Setter Property="MinHeight" Value="35" />
+    </Style>
+    <Style Selector="Panel.openRoom Button.room">
+      <Setter Property="Padding" Value="0,6" />
+    </Style>
+    <Style Selector="controls|AvatarView.roomAvatar">
+      <Setter Property="Grid.Column" Value="1" />
+      <Setter Property="Width" Value="18" />
+      <Setter Property="Height" Value="18" />
+      <Setter Property="Margin" Value="0,0,8,0" />
+    </Style>
+    <Style Selector="Panel.openRoom controls|AvatarView.roomAvatar">
+      <Setter Property="Grid.Column" Value="4" />
+      <Setter Property="Width" Value="36" />
+      <Setter Property="Height" Value="36" />
+      <Setter Property="Margin" Value="8,0,0,0" />
+    </Style>
+    <Style Selector="Button.closeRoom, Grid.preview, Path.favouriteStar">
+      <Setter Property="IsVisible" Value="False" />
+    </Style>
+    <Style Selector="Panel.openRoom Grid.preview">
+      <Setter Property="IsVisible" Value="{DynamicResource ShowRoomPreviews}" />
+    </Style>
+    <Style Selector="Panel.openRoom Path.favouriteStar.favourite, Panel.openRoom:pointerover Button.closeRoom.closable">
+      <Setter Property="IsVisible" Value="True" />
     </Style>
     <Style Selector="Panel.selected TextBlock.roomName, Panel.selected TextBlock.threadTitle">
       <Setter Property="FontWeight" Value="Bold" />
@@ -24,12 +55,15 @@
   </UserControl.Styles>
   <UserControl.DataTemplates>
     <DataTemplate DataType="vm:RoomGroupViewModel">
-      <Button Classes="navigation" Command="{Binding ToggleCollapseCommand}" MinHeight="35">
-        <Button.ContextMenu>
-          <ContextMenu>
-            <MenuItem Header="{Binding MarkAsReadLabel}" Command="{Binding MarkAsReadCommand}" IsEnabled="{Binding CanMarkAsRead}" />
-            <Separator />
-            <views:RoomActionMenuItem Header="Manage rooms…" Command="{Binding Chat.OpenManageRoomsCommand}" />
+      <Grid RowDefinitions="Auto,Auto" ColumnDefinitions="*,Auto">
+        <Grid.ContextMenu>
+          <ContextMenu Opening="OnGroupMenuOpening">
+            <MenuItem Header="Mark as read" Command="{Binding MarkAsReadCommand}" IsEnabled="{Binding CanMarkAsRead}" />
+            <Separator IsVisible="{Binding IsSpace}" />
+            <views:RoomActionMenuItem Header="Create room…" Command="{Binding CreateRoomCommand}" IsVisible="{Binding IsSpace}" IsEnabled="{Binding CanManageChildren}" />
+            <views:RoomActionMenuItem Header="Create subspace…" Command="{Binding CreateSubspaceCommand}" IsVisible="{Binding IsSpace}" IsEnabled="{Binding CanManageChildren}" />
+            <views:RoomActionMenuItem Header="Add existing room…" Command="{Binding AddExistingRoomCommand}" IsVisible="{Binding IsSpace}" IsEnabled="{Binding CanManageChildren}" />
+            <Separator IsVisible="{Binding IsSpace}" />
             <views:RoomActionMenuItem Header="Invite…" Command="{Binding InviteCommand}" IsVisible="{Binding IsSpace}" IsEnabled="{Binding CanInvite}" />
             <views:RoomActionMenuItem Header="Space settings…" Command="{Binding OpenSettingsCommand}" IsVisible="{Binding IsSpace}" />
             <views:RoomActionMenuItem Header="Remove from space…"
@@ -38,20 +72,37 @@
                       IsEnabled="{Binding $parent[views:NavigationRow].((vm:SidebarEntry)DataContext).CanRemoveFromParent}" />
             <views:RoomActionMenuItem Header="Leave space…" Command="{Binding LeaveCommand}" IsVisible="{Binding IsSpace}" />
           </ContextMenu>
-        </Button.ContextMenu>
-        <Grid ColumnDefinitions="26,*,Auto" Margin="0,4,24,4">
-          <Path Classes="icon" Width="11" Height="6" Data="{StaticResource ChevronDownIcon}" IsVisible="{Binding !IsCollapsed}" />
-          <Path Classes="icon" Width="6" Height="11" Data="{StaticResource ChevronRightIcon}" IsVisible="{Binding IsCollapsed}" />
-          <TextBlock Grid.Column="1" Classes="groupName" VerticalAlignment="Center" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
-          <Ellipse Grid.Column="2" Width="9" Height="9" VerticalAlignment="Center" Classes="activity" Classes.mention="{Binding HasHiddenMention}" IsVisible="{Binding ShowCollapsedUnreadDot}" />
-        </Grid>
-      </Button>
+        </Grid.ContextMenu>
+        <Border Grid.ColumnSpan="2" Height="1" Margin="8,8,14,3" Background="{DynamicResource DividerBrush}" IsVisible="{Binding IsJoinedRooms}" />
+        <Button Grid.Row="1" Classes="navigation group" Command="{Binding ToggleCollapseCommand}">
+          <Grid ColumnDefinitions="26,Auto,*,Auto" Margin="0,0,14,0">
+            <Path Classes="icon" Width="11" Height="6" Data="{StaticResource ChevronDownIcon}" IsVisible="{Binding !IsCollapsed}" />
+            <Path Classes="icon" Width="6" Height="11" Data="{StaticResource ChevronRightIcon}" IsVisible="{Binding IsCollapsed}" />
+            <Path Grid.Column="1" Classes="icon" Width="16" Height="14" Margin="1,0,9,0" Data="{StaticResource FolderIcon}" IsVisible="{Binding IsSpace}" />
+            <TextBlock Grid.Column="2" Classes="groupName" VerticalAlignment="Center" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+            <Ellipse Grid.Column="3" Width="9" Height="9" VerticalAlignment="Center" Classes="activity" Classes.mention="{Binding HasHiddenMention}" IsVisible="{Binding ShowCollapsedUnreadDot}" />
+          </Grid>
+        </Button>
+        <Button Grid.Row="1" Grid.Column="1" Classes="icon" Width="32" Height="32" Margin="0,0,6,0" ToolTip.Tip="Join or create a room" IsVisible="{Binding IsJoinedRooms}">
+          <Path Classes="icon" Width="12" Height="12" Data="{StaticResource AddIcon}" />
+          <Button.Flyout>
+            <MenuFlyout Placement="BottomEdgeAlignedRight">
+              <views:RoomActionMenuItem Header="Join room…" Command="{Binding Chat.OpenJoinRoomsCommand}" />
+              <views:RoomActionMenuItem Header="Direct message…" Command="{Binding Chat.AskToOpenDirectChatCommand}" />
+              <Separator />
+              <views:RoomActionMenuItem Header="Create room…" Command="{Binding Chat.OpenCreateRoomDialogCommand}" />
+              <views:RoomActionMenuItem Header="Create space…" Command="{Binding Chat.CreateSpaceCommand}" />
+            </MenuFlyout>
+          </Button.Flyout>
+        </Button>
+      </Grid>
     </DataTemplate>
     <DataTemplate DataType="vm:RoomViewModel">
-      <Button Classes="navigation" Click="OnOpenEntry" MinHeight="36" controls:HoverCard.Content="{Binding}"
-              controls:HoverCard.PlacementMode="RightEdgeAlignedTop" controls:HoverCard.OpensOnClick="False">
-        <Button.ContextMenu>
+      <Panel Classes.openRoom="{Binding $parent[views:NavigationRow].((vm:SidebarEntry)DataContext).IsOpenRoom, FallbackValue=False}">
+        <Panel.ContextMenu>
           <ContextMenu>
+            <MenuItem Header="Close" Command="{Binding $parent[views:NavigationRow].((vm:SidebarEntry)DataContext).CloseRoomCommand}"
+                      IsVisible="{Binding $parent[views:NavigationRow].((vm:SidebarEntry)DataContext).CanCloseRoom}" />
             <MenuItem Header="Mark as read" Command="{Binding MarkAsReadCommand}" IsEnabled="{Binding CanMarkAsRead}" />
             <Separator />
             <MenuItem Header="Favourite" ToggleType="CheckBox" IsChecked="{Binding IsFavourite, Mode=OneWay}"
@@ -88,44 +139,44 @@
                       IsEnabled="{Binding $parent[views:NavigationRow].((vm:SidebarEntry)DataContext).CanRemoveFromParent}" />
             <views:RoomActionMenuItem Header="Leave room…" Command="{Binding AskToLeaveCommand}" />
           </ContextMenu>
-        </Button.ContextMenu>
-        <Grid ColumnDefinitions="*,Auto,Auto" Margin="26,6,14,6">
-          <StackPanel VerticalAlignment="Center" Spacing="2">
-            <Grid ColumnDefinitions="*,Auto,Auto" HorizontalAlignment="Left">
-              <TextBlock Classes="roomName" Classes.unread="{Binding HasUnread}" Text="{Binding Name}"
-                         controls:NameColor.UserId="{Binding DirectPartnerUserId}" TextTrimming="CharacterEllipsis" />
-              <Panel Grid.Column="1" Margin="5,0,0,0" VerticalAlignment="Center" IsVisible="{Binding IsEncrypted}">
-                <Path Classes="icon encrypted" Width="12" Height="12" Data="{StaticResource EncryptedIcon}" IsVisible="{Binding ShowNormalEncryptedShield}" ToolTip.Tip="End-to-end encrypted" />
-                <Path Classes="icon shieldWarning" Classes.severe="{Binding HasSevereEncryptionNotice}" Width="12" Height="12"
-                      Data="{StaticResource ShieldWarningIcon}" IsVisible="{Binding HasEncryptionWarning}" ToolTip.Tip="{Binding EncryptionShieldToolTip}" />
-              </Panel>
-              <Path Grid.Column="2" Classes="favouriteStar" Data="{StaticResource StarIcon}" ToolTip.Tip="Favourite"
-                    IsVisible="{Binding $parent[views:NavigationRow].((vm:SidebarEntry)DataContext).ShowFavouriteStar}" />
-            </Grid>
-            <Panel IsVisible="{DynamicResource ShowRoomPreviews}">
-              <Grid ColumnDefinitions="Auto,*" Margin="0,1,0,2">
-                <Grid.IsVisible>
-                  <MultiBinding Converter="{x:Static BoolConverters.And}">
-                    <Binding Path="$parent[views:NavigationRow].((vm:SidebarEntry)DataContext).ShowPreview" />
-                    <Binding Path="LastMessagePreview" Converter="{x:Static StringConverters.IsNotNullOrEmpty}" />
-                  </MultiBinding>
-                </Grid.IsVisible>
+        </Panel.ContextMenu>
+        <Button Classes="navigation room" Click="OnOpenEntry" controls:HoverCard.Content="{Binding}"
+                controls:HoverCard.PlacementMode="RightEdgeAlignedTop" controls:HoverCard.OpensOnClick="False">
+          <Grid ColumnDefinitions="26,Auto,*,Auto,Auto" Margin="0,0,14,0">
+            <Path Classes="favouriteStar" Classes.favourite="{Binding IsFavourite}" Data="{StaticResource StarIcon}" ToolTip.Tip="Favourite" />
+            <controls:AvatarView Classes="roomAvatar" VerticalAlignment="Center" IsVisible="{DynamicResource ShowRoomIcons}"
+                                 IsSquare="{Binding !IsDirect}" DisplayName="{Binding Name}" ColorSeed="{Binding RoomId}" AvatarUrl="{Binding AvatarUrl}" />
+            <StackPanel Grid.Column="2" VerticalAlignment="Center" Spacing="2">
+              <Grid ColumnDefinitions="*,Auto" HorizontalAlignment="Left">
+                <TextBlock Classes="roomName" Classes.unread="{Binding HasUnread}" Text="{Binding Name}"
+                           controls:NameColor.UserId="{Binding DirectPartnerUserId}" TextTrimming="CharacterEllipsis" />
+                <Panel Grid.Column="1" Margin="5,0,0,0" VerticalAlignment="Center" IsVisible="{Binding IsEncrypted}">
+                  <Path Classes="icon encrypted" Width="12" Height="12" Data="{StaticResource EncryptedIcon}" IsVisible="{Binding ShowNormalEncryptedShield}" ToolTip.Tip="End-to-end encrypted" />
+                  <Path Classes="icon shieldWarning" Classes.severe="{Binding HasSevereEncryptionNotice}" Width="12" Height="12"
+                        Data="{StaticResource ShieldWarningIcon}" IsVisible="{Binding HasEncryptionWarning}" ToolTip.Tip="{Binding EncryptionShieldToolTip}" />
+                </Panel>
+              </Grid>
+              <Grid Classes="preview" ColumnDefinitions="Auto,*" MinHeight="18">
                 <Panel IsVisible="{DynamicResource ShowRoomIcons}">
                   <controls:AvatarView Width="15" Height="15" Margin="0,0,5,0" VerticalAlignment="Center"
                                        IsVisible="{Binding PreviewSender, Converter={x:Static ObjectConverters.IsNotNull}}"
-                                       DisplayName="{Binding PreviewSender.DisplayName}" ColorSeed="{Binding PreviewSender.UserId}" AvatarUrl="{Binding PreviewSender.AvatarUrl}" />
+                                       DisplayName="{Binding PreviewSender.DisplayName, FallbackValue={x:Null}}" ColorSeed="{Binding PreviewSender.UserId, FallbackValue={x:Null}}"
+                                       AvatarUrl="{Binding PreviewSender.AvatarUrl, FallbackValue={x:Null}}" />
                 </Panel>
                 <TextBlock Grid.Column="1" Classes="caption secondary" Text="{Binding LastMessagePreview}" TextTrimming="CharacterEllipsis" MaxLines="1" />
               </Grid>
-            </Panel>
-          </StackPanel>
-          <Border Grid.Column="1" Classes="badge" Margin="6,0,0,0" VerticalAlignment="Center" Classes.mention="{Binding HasMention}" IsVisible="{Binding HasBadge}">
-            <TextBlock Text="{Binding UnreadCount}" />
-          </Border>
-          <controls:AvatarView Grid.Column="2" Width="26" Height="26" Margin="8,0,0,0" VerticalAlignment="Center" IsVisible="{DynamicResource ShowRoomIcons}"
-                               IsSquare="{Binding !IsDirect}" DisplayName="{Binding Name}" ColorSeed="{Binding RoomId}" AvatarUrl="{Binding AvatarUrl}" />
-        </Grid>
-      </Button>
+            </StackPanel>
+            <Border Grid.Column="3" Classes="badge" Margin="6,0,0,0" VerticalAlignment="Center" Classes.mention="{Binding HasMention}" IsVisible="{Binding HasBadge}">
+              <TextBlock Text="{Binding UnreadCount}" />
+            </Border>
+          </Grid>
+        </Button>
+        <Button Classes="icon closeRoom" Classes.closable="{Binding $parent[views:NavigationRow].((vm:SidebarEntry)DataContext).CanCloseRoom, FallbackValue=False}"
+                Command="{Binding $parent[views:NavigationRow].((vm:SidebarEntry)DataContext).CloseRoomCommand, FallbackValue={x:Null}}"
+                HorizontalAlignment="Left" Width="26" Height="26" ToolTip.Tip="Close room">
+          <Path Classes="icon" Width="11" Height="11" Data="{StaticResource CloseIcon}" />
+        </Button>
+      </Panel>
     </DataTemplate>
     <DataTemplate DataType="vm:ThreadViewModel">
       <Button Classes="navigation" Click="OnOpenEntry" ToolTip.Tip="{Binding Title}" MinHeight="32">
@@ -139,8 +190,23 @@
         </Grid>
       </Button>
     </DataTemplate>
-    <DataTemplate DataType="vm:MoreThreadsViewModel">
-      <Button Classes="moreThreads" Margin="60,4,14,4" Content="{Binding Text}" Click="OnMoreThreadsClick" />
+    <DataTemplate DataType="vm:PendingRoomViewModel">
+      <Button Classes="navigation" Click="OnPendingRoomClick" IsEnabled="{Binding !IsBusy}">
+        <Button.ContextMenu>
+          <ContextMenu Placement="BottomEdgeAlignedRight">
+            <views:RoomActionMenuItem Header="Accept" Command="{Binding AcceptCommand}" IsVisible="{Binding IsInvite}" />
+            <MenuItem Header="Decline" Command="{Binding DeclineCommand}" IsVisible="{Binding IsInvite}" />
+            <MenuItem Header="Cancel request" Command="{Binding CancelRequestCommand}" IsVisible="{Binding !IsInvite}" />
+          </ContextMenu>
+        </Button.ContextMenu>
+        <Grid ColumnDefinitions="*,Auto" Margin="26,6,14,6" ColumnSpacing="8">
+          <StackPanel Spacing="2">
+            <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+            <TextBlock Classes="caption secondary" Text="{Binding Detail}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Detail}" />
+          </StackPanel>
+          <Path Grid.Column="1" Classes="icon" Data="{StaticResource MoreIcon}" />
+        </Grid>
+      </Button>
     </DataTemplate>
   </UserControl.DataTemplates>
   <Grid ColumnDefinitions="Auto,*" Margin="8,0,0,0">

@@ -372,14 +372,6 @@
               <Button Classes="wide" HorizontalAlignment="Stretch" Content="Create room…" Command="{Binding OpenCreateRoomDialogCommand}" />
               <Button Classes="wide" HorizontalAlignment="Stretch" Content="Direct message…" Command="{Binding AskToOpenDirectChatCommand}" />
             </StackPanel>
-            <Button Classes="link" HorizontalAlignment="Center" Command="{Binding OpenManageRoomsCommand}" IsVisible="{Binding HasPendingInvites}">
-              <StackPanel Orientation="Horizontal" Spacing="8">
-                <TextBlock Text="Invitations…" VerticalAlignment="Center" />
-                <Border Classes="badge mention">
-                  <TextBlock Text="{Binding PendingInviteCount}" />
-                </Border>
-              </StackPanel>
-            </Button>
           </StackPanel>
         </ScrollViewer>
       </Panel>
@@ -641,7 +633,8 @@
     <views:ImageViewer x:Name="Viewer" Grid.ColumnSpan="3" />
     <!-- Below the question dialog, which asks for confirmations from these -->
     <Panel x:Name="DialogHosts" Grid.ColumnSpan="3">
-      <ContentControl Content="{Binding ManageRooms}" />
+      <ContentControl Content="{Binding JoinRooms}" />
+      <ContentControl Content="{Binding AddToSpace}" />
       <ContentControl Content="{Binding RoomSettings}" />
       <ContentControl Content="{Binding RoomPreview}" />
       <ContentControl Content="{Binding LeaveSpace}" />

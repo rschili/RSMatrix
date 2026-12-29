@@ -30,7 +30,6 @@ public sealed partial class RoomViewModel : ConversationViewModel
     {
         Model = model;
         HasMoreHistory = true;
-        MoreThreads = new MoreThreadsViewModel(this);
         Refresh();
         Timeline.Messages.ReplyTargetMissing += eventId => _ = LoadReplyTargetAsync(eventId);
     }
@@ -421,14 +420,10 @@ public sealed partial class RoomViewModel : ConversationViewModel
     [ObservableProperty]
     public partial DateTimeOffset LastActivity { get; private set; }
 
-    internal bool HasThreads => _threadsByRootId.Count > 0;
-
-    /// <summary>Threads with at least one reply, most recently active first.</summary>
-    public IEnumerable<ThreadViewModel> ActiveThreads
-        => _threadsByRootId.Values.Where(t => t.HasReplies).OrderByDescending(t => t.LastActivity);
-
-    /// <summary>The sidebar entry for threads that don't fit below the room.</summary>
-    public MoreThreadsViewModel MoreThreads { get; }
+    // A live reply can be unread locally even when the server didn't notify us about the thread.
+    internal IEnumerable<ThreadViewModel> SidebarThreads => _threadsByRootId.Values
+        .Where(t => t == Chat.SelectedConversation || t.HasUnread && ThreadUnreadCounts.ContainsKey(t.RootEventId))
+        .OrderByDescending(t => t.LastActivity);
 
     internal void Refresh(RoomChange? change = null)
     {

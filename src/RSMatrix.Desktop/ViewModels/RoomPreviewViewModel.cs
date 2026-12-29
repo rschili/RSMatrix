@@ -157,7 +157,7 @@ public sealed partial class RoomPreviewViewModel : ObservableObject, IDisposable
     private void OpenRoom(MatrixId roomId, bool isSpace)
     {
         if (!isSpace)
-            _chat.CloseManageRooms();
+            _chat.CloseJoinRooms();
         _chat.OpenWhenJoined(roomId.Full);
         Close();
     }

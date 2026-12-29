@@ -375,7 +375,7 @@
     <Setter Property="Stretch" Value="Uniform" />
     <Setter Property="Width" Value="12" />
     <Setter Property="Height" Value="12" />
-    <Setter Property="Margin" Value="5,0,0,0" />
+    <Setter Property="HorizontalAlignment" Value="Center" />
     <Setter Property="VerticalAlignment" Value="Center" />
   </Style>
   <Style Selector="Border.badge TextBlock">
@@ -587,19 +587,6 @@
   <Style Selector="TextBlock.threadTitle.unread">
     <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
     <Setter Property="FontWeight" Value="SemiBold" />
-  </Style>
-  <Style Selector="Button.moreThreads">
-    <Setter Property="Background" Value="Transparent" />
-    <Setter Property="BorderThickness" Value="0" />
-    <Setter Property="Padding" Value="0" />
-    <Setter Property="FontSize" Value="{DynamicResource FontSizeCaption}" />
-    <Setter Property="Foreground" Value="{DynamicResource TextTertiaryBrush}" />
-    <Setter Property="HorizontalAlignment" Value="Stretch" />
-    <Setter Property="HorizontalContentAlignment" Value="Left" />
-  </Style>
-  <Style Selector="Button.moreThreads:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Background" Value="Transparent" />
-    <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
   </Style>
   <Style Selector="Button.headerRoom">
     <Setter Property="FontSize" Value="{DynamicResource FontSizeTitle}" />

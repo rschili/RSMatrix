@@ -3,7 +3,7 @@ using CommunityToolkit.Mvvm.Input;
 namespace RSMatrix.Desktop.ViewModels;
 
 public sealed partial class ManageAccountsViewModel(IReadOnlyList<AccountEntry> accounts, Action<AccountEntry> select,
-    Action addAccount, Action<AccountEntry> recoverAccount, Func<AccountEntry, Task> disconnectAccount, Action close)
+    Action addAccount, Action<AccountEntry> recoverAccount, Action close)
 {
     public IReadOnlyList<AccountEntry> Accounts { get; } = accounts;
 
@@ -30,9 +30,6 @@ public sealed partial class ManageAccountsViewModel(IReadOnlyList<AccountEntry> 
         chat.OpenAccountSettingsCommand.Execute(null);
         close();
     }
-
-    [RelayCommand]
-    private Task DisconnectAsync(AccountEntry account) => disconnectAccount(account);
 
     [RelayCommand]
     private void SignOut(AccountEntry account)

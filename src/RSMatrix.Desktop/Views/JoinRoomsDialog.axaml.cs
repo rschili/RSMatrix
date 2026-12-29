@@ -6,10 +6,9 @@ using RSMatrix.Desktop.ViewModels;
 
 namespace RSMatrix.Desktop.Views;
 
-/// <summary>Manage rooms dialog: joined tree, invites &amp; sent requests, and room discovery. Esc closes.</summary>
-public partial class ManageRoomsDialog : UserControl
+public partial class JoinRoomsDialog : UserControl
 {
-    public ManageRoomsDialog()
+    public JoinRoomsDialog()
     {
         InitializeComponent();
     }
@@ -17,13 +16,13 @@ public partial class ManageRoomsDialog : UserControl
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
-        Dispatcher.UIThread.Post(() => Focus());
+        Dispatcher.UIThread.Post(() => AddressBox.Focus());
     }
 
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
-        if (DataContext is not ManageRoomsViewModel dialog)
+        if (DataContext is not JoinRoomsViewModel dialog)
             return;
         if (e.Key == Key.Escape)
         {

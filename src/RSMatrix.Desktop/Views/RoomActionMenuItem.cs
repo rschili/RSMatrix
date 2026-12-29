@@ -17,6 +17,7 @@ public sealed class RoomActionMenuItem : MenuItem
             ChatViewModel account => account,
             RoomGroupViewModel group => group.Chat,
             RoomViewModel room => room.Chat,
+            PendingRoomViewModel pending => pending.Chat,
             _ => null,
         };
         if (chat is not { SecurityScreen: null } || this.FindLogicalAncestorOfType<NavigationView>()?.DataContext is not MainWindowViewModel window

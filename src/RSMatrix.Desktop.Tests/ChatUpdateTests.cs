@@ -35,6 +35,8 @@ public class ChatUpdateTests
         await Assert.That(chat.IsOnline).IsTrue();
         await Assert.That(sounds).IsEqualTo(buffered ? 0 : 1);
         await Assert.That(chat.HasMessagesWhileAway).IsEqualTo(!buffered);
+        await Assert.That(chat.SidebarEntries.Any(row => row.IsOpenRoom)).IsEqualTo(!buffered);
+        await Assert.That(chat.SelectedConversation).IsNull();
     }
 
     [Test]

@@ -24,23 +24,23 @@ public class SpaceAndThreadTests
         ]);
         chat.SetConnection(ConnectionState.Online);
 
-        var root = (RoomGroupViewModel)chat.SidebarEntries[0].Item;
+        var root = (RoomGroupViewModel)chat.SidebarEntries[1].Item;
         await Assert.That(root.SpaceId).IsEqualTo("!nein:example.org");
         await Assert.That(root.HasUnread).IsTrue();
-        await Assert.That(chat.SidebarEntries.Count).IsEqualTo(4);
-        await Assert.That(((RoomViewModel)chat.SidebarEntries[1].Item).RoomId).IsEqualTo("!welcome:example.org");
-        var header = (RoomGroupViewModel)chat.SidebarEntries[2].Item;
+        await Assert.That(chat.SidebarEntries.Count).IsEqualTo(5);
+        await Assert.That(((RoomViewModel)chat.SidebarEntries[2].Item).RoomId).IsEqualTo("!welcome:example.org");
+        var header = (RoomGroupViewModel)chat.SidebarEntries[3].Item;
         await Assert.That(header.Name).IsEqualTo("Piratenbucht");
         await Assert.That(header.IsCollapsed).IsFalse();
-        await Assert.That(((RoomViewModel)chat.SidebarEntries[3].Item).RoomId).IsEqualTo("!bruecke:example.org");
+        await Assert.That(((RoomViewModel)chat.SidebarEntries[4].Item).RoomId).IsEqualTo("!bruecke:example.org");
 
         // Collapsing the subspace hides its rooms and shows the unread dot on the header.
         header.ToggleCollapseCommand.Execute(null);
         await Assert.That(header.IsCollapsed).IsTrue();
         await Assert.That(header.ShowCollapsedUnreadDot).IsTrue();
-        await Assert.That(chat.SidebarEntries.Count).IsEqualTo(3);
+        await Assert.That(chat.SidebarEntries.Count).IsEqualTo(4);
         root.ToggleCollapseCommand.Execute(null);
-        await Assert.That(chat.SidebarEntries.Single().Item).IsEqualTo(root);
+        await Assert.That(chat.SidebarEntries.Last().Item).IsEqualTo(root);
         await Assert.That(root.ShowCollapsedUnreadDot).IsTrue();
         root.ToggleCollapseCommand.Execute(null);
         await Assert.That(chat.SidebarEntries.Last().Item).IsEqualTo(header);
@@ -48,7 +48,7 @@ public class SpaceAndThreadTests
     }
 
     [Test]
-    public async Task NestedBranches_KeepThreadsWithTheirRoom_AndTargetTheSelectedParentOfASharedRoom()
+    public async Task NestedBranches_ShareOneOpenThread_AndRemoveFromTheClickedParent()
     {
         using var session = new DesktopTestContext();
         await using var chat = new ChatViewModel(session.Client, _ => { });
@@ -61,22 +61,20 @@ public class SpaceAndThreadTests
             chat.Space(team, "Team", [shared.RoomId], subspaces: [project], parentSpaces: [root]),
             chat.Space(project, "Project", [shared.RoomId], parentSpaces: [team]),
         ]);
-        // Root, Team, Shared and its thread, Project, Shared and its thread again.
         await Assert.That(chat.SidebarEntries.Select(e => e.Depth))
-            .IsEquivalentTo([0, 1, 2, 2, 2, 3, 3], TUnit.Assertions.Enums.CollectionOrdering.Matching);
-        var projectRoom = chat.SidebarEntries[5];
-        chat.SelectEntry(chat.SidebarEntries[6]);
-        chat.RefreshSidebar();
-        await Assert.That(chat.SelectedConversation is ThreadViewModel).IsTrue();
-        await Assert.That(chat.SidebarEntries.Single(e => e.IsSelected).ParentSpaceId).IsEqualTo(project);
-        chat.SelectedConversation = chat.SelectedConversation!.Room;
-        await Assert.That(chat.SidebarEntries.Single(e => e.IsSelected)).IsSameReferenceAs(projectRoom);
+            .IsEquivalentTo([0, 1, 2, 3, 3, 4], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        var projectRoom = chat.SidebarEntries.Single(e => e.ParentSpaceId == project);
+        chat.SelectEntry(projectRoom);
+        chat.SelectedConversation = chat.SelectedConversation!.Room.GetOrCreateThread("$root");
+        var thread = chat.SidebarEntries.Single(e => e.Item is ThreadViewModel);
+        await Assert.That(thread.IsSelected).IsTrue();
+        await Assert.That(thread.Parent).IsSameReferenceAs(chat.OpenRoomsGroup);
         projectRoom.RemoveFromParentCommand.Execute(null);
         await Assert.That(chat.Question?.Title).IsEqualTo("Remove Shared from Project?");
     }
 
     [Test]
-    public async Task SharedSubspace_CollapsesIndependently_AndKeepsSelectionOnTheSamePath()
+    public async Task SharedSubspace_CollapsesIndependently_WithoutMovingSelection()
     {
         using var session = new DesktopTestContext();
         await using var chat = new ChatViewModel(session.Client, _ => { });
@@ -89,20 +87,20 @@ public class SpaceAndThreadTests
         chat.ApplySpaces([first, second, child]);
         var teams = chat.SidebarEntries.Where(e => e.Item is RoomGroupViewModel { SpaceId: team }).ToList();
         var teamInB = (RoomGroupViewModel)teams.Single(e => e.ParentSpaceId == b).Item;
-        var listings = chat.SidebarEntries.Where(e => e.Item is RoomViewModel && !e.IsFavouriteShortcut).ToList();
+        var listings = chat.SidebarEntries.Where(e => e.Item is RoomViewModel && !e.IsOpenRoom).ToList();
         await Assert.That(listings.Count).IsEqualTo(2);
-        await Assert.That(listings.All(e => e.ShowFavouriteStar)).IsTrue();
+        var open = chat.SidebarEntries.Single(e => e.IsOpenRoom);
         chat.SelectEntry(listings[1]);
 
         chat.ApplySpaces([second, first, child]);
-        await Assert.That(chat.SidebarEntries.Single(e => e.IsSelected)).IsSameReferenceAs(listings[1]);
+        await Assert.That(chat.SidebarEntries.Single(e => e.IsSelected)).IsSameReferenceAs(open);
         teamInB.ToggleCollapseCommand.Execute(null);
-        await Assert.That(chat.SidebarEntries.Any(e => e.IsSelected)).IsFalse();
+        await Assert.That(chat.SidebarEntries.Contains(listings[1])).IsFalse();
         await Assert.That(chat.SidebarEntries.Contains(listings[0])).IsTrue();
         await Assert.That(chat.SelectedConversation).IsSameReferenceAs(chat.Rooms.Single());
         teamInB.ToggleCollapseCommand.Execute(null);
         var selected = chat.SidebarEntries.Single(e => e.IsSelected);
-        await Assert.That(chat.SidebarEntries.First(e => e.ParentSpaceId == team)).IsSameReferenceAs(selected);
+        await Assert.That(selected).IsSameReferenceAs(open);
 
         teams.Single(e => e.ParentSpaceId == a).RemoveFromParentCommand.Execute(null);
         await Assert.That(chat.Question?.Title).IsEqualTo("Remove Team from A?");
@@ -132,9 +130,9 @@ public class SpaceAndThreadTests
         chat.SelectEntry(chat.SidebarEntries.Single(row => row.Parent == secondChild));
         branches[1].ToggleCollapseCommand.Execute(null);
         chat.ApplySpaces(chat.AllSpaces);
-        await Assert.That(chat.SidebarEntries.Any(row => row.IsSelected)).IsFalse();
+        await Assert.That(chat.SidebarEntries.Single(row => row.IsSelected).IsOpenRoom).IsTrue();
         branches[1].ToggleCollapseCommand.Execute(null);
-        await Assert.That(chat.SidebarEntries.Single(row => row.IsSelected).Parent).IsSameReferenceAs(secondChild);
+        await Assert.That(chat.SidebarEntries.Any(row => row.Parent == branches[1] && row.Item is RoomGroupViewModel { SpaceId: child })).IsTrue();
     }
 
     [Test]
@@ -178,41 +176,6 @@ public class SpaceAndThreadTests
     }
 
     [Test]
-    public async Task ManageRoomsBuildsSharedBranchesOnMyRoomsAndFoldsEachPathIndependently()
-    {
-        using var session = new DesktopTestContext();
-        await using var chat = new ChatViewModel(session.Client, _ => { });
-        const string root = "!root:example.org", a = "!a:example.org", b = "!b:example.org";
-        const string team = "!team:example.org", project = "!project:example.org", room = "!room:example.org";
-        chat.Join(new TestRoom(room, "Room"));
-        chat.ApplySpaces([
-            chat.Space(root, "Root", [], subspaces: [a, b]),
-            chat.Space(a, "A", [], subspaces: [team], parentSpaces: [root]),
-            chat.Space(b, "B", [], subspaces: [team], parentSpaces: [root]),
-            chat.Space(team, "Team", [], subspaces: [project], parentSpaces: [a, b]),
-            chat.Space(project, "Project", [room], parentSpaces: [team]),
-        ]);
-        chat.OpenManageRooms(ManageRoomsPage.Invites);
-        var manage = chat.ManageRooms!;
-        await Assert.That(manage.SpaceTreeEntries).IsEmpty();
-        chat.Join(new TestRoom("!loose:example.org", "Standalone"));
-        await Assert.That(manage.SpaceTreeEntries).IsEmpty();
-        manage.SelectedPageIndex = (int)ManageRoomsPage.MyRooms;
-        await Assert.That(manage.StandaloneRooms.Single().Name).IsEqualTo("Standalone");
-        var rows = manage.SpaceTreeEntries;
-        await Assert.That(rows.Select(row => row.RoomId)).IsEquivalentTo([root, a, team, project, room, b, team], TUnit.Assertions.Enums.CollectionOrdering.Matching);
-        await Assert.That(rows.Last().HasChildren).IsTrue();
-        rows.Last().ToggleExpandCommand.Execute(null);
-        var secondProject = rows.Last();
-        await Assert.That(secondProject.RoomId).IsEqualTo(project);
-        secondProject.ToggleExpandCommand.Execute(null);
-        await Assert.That(rows.Count(row => row.RoomId == room)).IsEqualTo(2);
-        rows.First(row => row.RoomId == project).ToggleExpandCommand.Execute(null);
-        await Assert.That(rows.Select(row => row.RoomId)).IsEquivalentTo([root, a, team, project, b, team, project, room], TUnit.Assertions.Enums.CollectionOrdering.Matching);
-        await Assert.That(chat.SidebarEntries.Single(row => row.Item is RoomViewModel { RoomId: room }).ParentSpaceId).IsEqualTo(project);
-    }
-
-    [Test]
     public async Task CyclicSpaces_RenderOncePerPathAndExcludeAncestorsFromThePicker()
     {
         const string a = "!a:example.org", b = "!b:example.org", c = "!c:example.org";
@@ -223,13 +186,12 @@ public class SpaceAndThreadTests
             chat.Space(b, "B", [], subspaces: [a], parentSpaces: [a]),
             chat.Space(c, "C", []),
         ]);
-        await Assert.That(chat.SidebarEntries.Select(e => ((RoomGroupViewModel)e.Item).SpaceId!)).IsEquivalentTo([a, b, c]);
-        chat.OpenManageRoomsCommand.Execute(null);
-        var manage = chat.ManageRooms!;
-        await Assert.That(manage.SpaceTreeEntries.Select(e => (e.RoomId, e.Depth)))
-            .IsEquivalentTo([(a, 0), (b, 1), (c, 0)], TUnit.Assertions.Enums.CollectionOrdering.Matching);
-        manage.SpaceTreeEntries[1].AddExistingRoomCommand.Execute(null);
-        await Assert.That(manage.AvailableRoomsToAdd.Single().RoomId.Full).IsEqualTo(c);
+        var spaces = chat.SidebarEntries.Where(e => e.Item is RoomGroupViewModel { IsSpace: true }).ToList();
+        await Assert.That(spaces.Select(e => (((RoomGroupViewModel)e.Item).SpaceId!, e.Depth)))
+            .IsEquivalentTo([(a, 1), (b, 2), (c, 1)]);
+        spaces.Select(e => e.Item).OfType<RoomGroupViewModel>().Single(g => g.SpaceId == b).AddExistingRoomCommand.Execute(null);
+        var picker = chat.AddToSpace!;
+        await Assert.That(picker.AvailableRoomsToAdd.Single().RoomId.Full).IsEqualTo(c);
 
         // A is both a child and a parent of B. Its new parent must stay out of B's picker too.
         const string root = "!root:example.org";
@@ -239,7 +201,7 @@ public class SpaceAndThreadTests
             chat.Space(b, "B", [], subspaces: [a], parentSpaces: [a]),
             chat.Space(c, "C", []),
         ]);
-        await Assert.That(manage.AvailableRoomsToAdd.Single().RoomId.Full).IsEqualTo(c);
+        await Assert.That(picker.AvailableRoomsToAdd.Single().RoomId.Full).IsEqualTo(c);
     }
 
     [Test]
@@ -282,7 +244,7 @@ public class SpaceAndThreadTests
     }
 
     [Test]
-    public async Task ManageRooms_MyRooms_RefreshesTreeAndChildPickerAndExcludesDms()
+    public async Task AddToSpace_RefreshesCandidatesAndExcludesDms()
     {
         using var session = new DesktopTestContext();
         await using var chat = new ChatViewModel(session.Client, _ => { });
@@ -294,39 +256,20 @@ public class SpaceAndThreadTests
         ]);
         chat.SetConnection(ConnectionState.Online);
 
-        chat.OpenManageRoomsCommand.Execute(null);
-        var manage = chat.ManageRooms!;
-        await Assert.That(manage.SpaceTreeEntries.Select(e => (e.RoomId, e.Depth, e.IsSpace)))
-            .IsEquivalentTo([("!space:example.org", 0, true), ("!a:example.org", 1, false)],
-                TUnit.Assertions.Enums.CollectionOrdering.Matching);
-        // Standalone rooms list omits direct messages and rooms already in spaces.
-        await Assert.That(manage.StandaloneRooms.Select(e => e.RoomId)).IsEquivalentTo(["!b:example.org"]);
+        var space = chat.SidebarEntries.Select(e => e.Item).OfType<RoomGroupViewModel>().Single(g => g.IsSpace);
+        space.AddExistingRoomCommand.Execute(null);
+        var picker = chat.AddToSpace!;
+        await Assert.That(picker.AvailableRoomsToAdd.Select(c => c.RoomId.Full)).IsEquivalentTo(["!b:example.org"]);
 
-        // Collapsing the space hides its child row without moving the child to StandaloneRooms.
-        manage.SpaceTreeEntries[0].ToggleExpandCommand.Execute(null);
-        await Assert.That(manage.SpaceTreeEntries.Select(e => e.RoomId)).IsEquivalentTo(["!space:example.org"]);
-        await Assert.That(manage.StandaloneRooms.Select(e => e.RoomId)).IsEquivalentTo(["!b:example.org"]);
-        manage.SpaceTreeEntries[0].ToggleExpandCommand.Execute(null);
-
-        // Adding an existing room to the space uses the inline picker.
-        manage.SpaceTreeEntries[0].AddExistingRoomCommand.Execute(null);
-        await Assert.That(manage.IsAddingToSpace).IsTrue();
-        await Assert.That(manage.AvailableRoomsToAdd.Select(c => c.RoomId.Full)).IsEquivalentTo(["!b:example.org"]);
-
-        // Live sync update refreshes the open Manage rooms tree.
         chat.ApplySpaces([
             chat.Space("!space:example.org", "Team", ["!a:example.org", "!b:example.org"]),
         ]);
-        await Assert.That(manage.SpaceTreeEntries.Select(e => e.RoomId))
-            .IsEquivalentTo(["!space:example.org", "!a:example.org", "!b:example.org"],
-                TUnit.Assertions.Enums.CollectionOrdering.Matching);
-        await Assert.That(manage.StandaloneRooms).IsEmpty();
-        await Assert.That(manage.AvailableRoomsToAdd).IsEmpty();
-        await Assert.That(manage.ConfirmAddToSpaceCommand.CanExecute(null)).IsFalse();
+        await Assert.That(picker.AvailableRoomsToAdd).IsEmpty();
+        await Assert.That(picker.ConfirmAddToSpaceCommand.CanExecute(null)).IsFalse();
     }
 
     [Test]
-    public async Task ManageRooms_Discover_LoadsSpacePagesAndJoinsSuggestedRooms()
+    public async Task JoinRooms_LoadsSpacePagesAndJoinsSuggestedRooms()
     {
         using var session = new DesktopTestContext();
         var content = new { via = new[] { "example.org" }, suggested = true };
@@ -347,25 +290,25 @@ public class SpaceAndThreadTests
         chat.ApplySpaces([chat.Space("!space:example.org", "Team", [])]);
         chat.SetConnection(ConnectionState.Online);
 
-        chat.OpenManageRooms(ManageRoomsPage.JoinRooms);
-        var manage = chat.ManageRooms!;
-        await Wait.UntilAsync(() => !manage.IsLoadingSpaceRooms);
+        chat.OpenJoinRooms();
+        var join = chat.JoinRooms!;
+        await Wait.UntilAsync(() => !join.IsLoadingSpaceRooms);
 
-        await Assert.That(manage.SpaceEntries.Single().SpaceLabel).IsEqualTo("In Team");
-        await Assert.That(manage.CanJoinSuggested).IsTrue();
-        await Assert.That(manage.CanLoadMoreSpaceRooms).IsTrue();
+        await Assert.That(join.SpaceEntries.Single().SpaceLabel).IsEqualTo("In Team");
+        await Assert.That(join.CanJoinSuggested).IsTrue();
+        await Assert.That(join.CanLoadMoreSpaceRooms).IsTrue();
 
-        await manage.LoadMoreSpaceRoomsAsync();
-        await Assert.That(manage.SpaceEntries.Count).IsEqualTo(2);
-        await Assert.That(manage.CanLoadMoreSpaceRooms).IsFalse();
+        await join.LoadMoreSpaceRoomsAsync();
+        await Assert.That(join.SpaceEntries.Count).IsEqualTo(2);
+        await Assert.That(join.CanLoadMoreSpaceRooms).IsFalse();
 
-        var joining = manage.JoinSuggestedAsync();
-        await Assert.That(manage.SpaceEntries[0].IsJoined).IsFalse();
+        var joining = join.JoinSuggestedAsync();
+        await Assert.That(join.SpaceEntries[0].IsJoined).IsFalse();
         await session.Context.Process("""{"next_batch":"joined","rooms":{"join":{"!r1:example.org":{}}}}""");
         await joining.WaitAsync(TimeSpan.FromSeconds(5));
-        await Assert.That(manage.SpaceEntries[0].ActionText).IsEqualTo("Open");
-        await Assert.That(manage.SpaceEntries[1].ActionText).IsEqualTo("Join");
-        await Assert.That(manage.CanJoinSuggested).IsFalse();
+        await Assert.That(join.SpaceEntries[0].ActionText).IsEqualTo("Open");
+        await Assert.That(join.SpaceEntries[1].ActionText).IsEqualTo("Join");
+        await Assert.That(join.CanJoinSuggested).IsFalse();
     }
 
     [Test]
@@ -377,28 +320,28 @@ public class SpaceAndThreadTests
         var space = chat.Space(team, "Team", []);
         chat.ApplySpaces([space]);
         session.RespondOnce("/hierarchy", new { rooms = new[] { new { room_id = team } }, next_batch = "old" });
-        chat.OpenManageRooms(ManageRoomsPage.JoinRooms);
-        var manage = chat.ManageRooms!;
+        chat.OpenJoinRooms();
+        var join = chat.JoinRooms!;
         var stale = session.DelayResponse("/hierarchy");
-        var loading = manage.LoadMoreSpaceRoomsAsync();
+        var loading = join.LoadMoreSpaceRoomsAsync();
         var club = new { room_id = "!club:example.org", join_rule = "knock_restricted", allowed_room_ids = new[] { team } };
         session.RespondOnce("/hierarchy", new { rooms = new[] { club }, next_batch = "new" });
         chat.ApplySpaces([space]);
-        await Assert.That(manage.CanLoadMoreSpaceRooms).IsTrue();
+        await Assert.That(join.CanLoadMoreSpaceRooms).IsTrue();
         stale.SetException(new InvalidOperationException("Stale failure"));
         await loading;
-        await Assert.That(manage.SpaceRoomsError).IsNull();
-        var entry = manage.SpaceEntries.Single();
+        await Assert.That(join.SpaceRoomsError).IsNull();
+        var entry = join.SpaceEntries.Single();
         await Assert.That(entry.ActionText).IsEqualTo("Join");
         entry.PreviewRoomCommand.Execute(null);
         await Assert.That(chat.RoomPreview!.CanJoin).IsTrue();
         chat.ApplySpaces([]);
         await Assert.That(chat.RoomPreview.CanKnock).IsTrue();
-        await Assert.That(manage.CanLoadMoreSpaceRooms).IsFalse();
+        await Assert.That(join.CanLoadMoreSpaceRooms).IsFalse();
     }
 
     [Test]
-    public async Task ManageRooms_Discover_FiltersJoinedAndReplacedRooms_AndMarksUpgradedAndPending()
+    public async Task JoinRooms_FiltersJoinedAndReplacedRooms_AndMarksUpgradedAndPending()
     {
         using var session = new DesktopTestContext();
         session.Context.Room("!old:example.org").IsReplaced = true;
@@ -419,11 +362,11 @@ public class SpaceAndThreadTests
         chat.ApplySpaces([chat.Space("!space:example.org", "Team", [])]);
         chat.SetConnection(ConnectionState.Online);
 
-        chat.OpenManageRooms(ManageRoomsPage.JoinRooms);
-        var manage = chat.ManageRooms!;
-        await Wait.UntilAsync(() => !manage.IsLoadingSpaceRooms);
+        chat.OpenJoinRooms();
+        var join = chat.JoinRooms!;
+        await Wait.UntilAsync(() => !join.IsLoadingSpaceRooms);
 
-        var entries = manage.SpaceEntries;
+        var entries = join.SpaceEntries;
         await Assert.That(entries.Select(e => e.RoomId))
             .IsEquivalentTo(["!up:example.org", "!knock:example.org"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
 
@@ -482,6 +425,7 @@ public class SpaceAndThreadTests
         chat.SetConnection(ConnectionState.Online);
 
         var room = chat.Rooms.Single();
+        chat.SelectedConversation = room;
         await Assert.That(room.HasUnreadThreads).IsTrue();
         await Assert.That(room.UnreadThreadCount).IsEqualTo(1);
 

@@ -2,6 +2,11 @@
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
+## [Unreleased]
+
+### Changed
+- Desktop app: Reorganized the room list into Open/Joined/Pending rooms.
+
 ## [4.4.0] - 2026-12-29
 
 This release was driven by real-world testing in rooms on `matrix.org` and `continuwuity.rocks`. Joining public rooms, browsing large member lists and reading federated message history uncovered a number of interoperability and usability issues.

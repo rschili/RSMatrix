@@ -1,0 +1,7 @@
+# Desktop room navigation
+
+[Multiple accounts](../plans/desktop-multiple-accounts.md) describes the sidebar. The design follows Open Editors and Explorer in VS Code. Keeping the full directory visible makes a space predictable even when all its rooms are favourites. Closing a room changes only navigation. In particular, the very next message can bring it back. No cooldown or special case for recently closed rooms.
+
+We separate opening order from visit order. A background arrival appends without moving the rooms the user is working in. Closing the current room goes back through visits so a conversation the user hasn't opened won't be marked read by accident. Startup restores favourites and the last selection. Replaying buffered sync messages doesn't open those rooms. Leave restoring the whole working set and custom activity triggers for later.
+
+[Room previews](room-previews.md) can be blank after a restart. Reserve the line in Open rooms so messages don't move the rows. For threads, use the server's unread thread notifications for loaded threads plus the selected thread. Desktop also counts live replies locally, including replies that didn't trigger a notification. Showing all those would crowd the sidebar again. The thread browser still offers All and My threads.

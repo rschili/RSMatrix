@@ -7,7 +7,7 @@ namespace RSMatrix.Desktop.ViewModels;
 /// <summary>The dialogs over the chat. Each is open while its property is set.</summary>
 public sealed partial class ChatViewModel
 {
-    private bool HasChatDialog => ManageRooms != null || RoomSettings != null || RoomPreview != null || LeaveSpace != null
+    private bool HasChatDialog => JoinRooms != null || AddToSpace != null || RoomSettings != null || RoomPreview != null || LeaveSpace != null
         || MessageSource != null || DeviceVerificationRequest != null || UserColorDialog != null || UserVerification != null
         || CreateRoom != null || Question != null || Upload != null;
 
@@ -161,24 +161,28 @@ public sealed partial class ChatViewModel
         _ = preview.LoadAsync();
     }
 
-    /// <summary>The open Manage rooms dialog, if any.</summary>
     [ObservableProperty]
-    public partial ManageRoomsViewModel? ManageRooms { get; private set; }
+    public partial JoinRoomsViewModel? JoinRooms { get; private set; }
 
-    partial void OnManageRoomsChanged(ManageRoomsViewModel? oldValue, ManageRoomsViewModel? newValue) => oldValue?.Dispose();
-
-    [RelayCommand]
-    private void OpenManageRooms() => OpenManageRooms(HasPendingInvites ? ManageRoomsPage.Invites : ManageRoomsPage.MyRooms);
+    partial void OnJoinRoomsChanged(JoinRoomsViewModel? oldValue, JoinRoomsViewModel? newValue) => oldValue?.Dispose();
 
     [RelayCommand]
-    private void OpenJoinRooms() => OpenManageRooms(ManageRoomsPage.JoinRooms);
-
-    internal void OpenManageRooms(ManageRoomsPage initialPage)
+    internal void OpenJoinRooms()
     {
-        if (ManageRooms is { } existing)
-            existing.SelectedPageIndex = (int)initialPage;
-        else
-            OpenDialog(() => ManageRooms, value => ManageRooms = value, close => new ManageRoomsViewModel(this, close, initialPage));
+        if (JoinRooms != null)
+            return;
+        var dialog = OpenDialog(() => JoinRooms, value => JoinRooms = value, close => new JoinRoomsViewModel(this, close));
+        _ = dialog.LoadAsync();
+    }
+
+    [ObservableProperty]
+    public partial AddToSpaceViewModel? AddToSpace { get; private set; }
+
+    internal void OpenAddToSpace(string spaceId)
+    {
+        if (FindSpace(spaceId) is not { Permissions.ManageSpaceChildren: true } space)
+            return;
+        OpenDialog(() => AddToSpace, value => AddToSpace = value, close => new AddToSpaceViewModel(this, space, close));
     }
 
     /// <summary>The open dialog for leaving a space and optionally its rooms, if any.</summary>
@@ -229,6 +233,9 @@ public sealed partial class ChatViewModel
 
     internal void AskToCreateRoomInSpace(string spaceId)
         => OpenCreateDialog(isSpace: false, parentSpaceId: spaceId);
+
+    [RelayCommand]
+    private void CreateSpace() => AskToCreateSpace();
 
     internal void AskToCreateSpace(string? parentSpaceId = null)
         => OpenCreateDialog(isSpace: true, parentSpaceId: parentSpaceId);

@@ -77,6 +77,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
         AccountDialogOwner = Chats.FirstOrDefault(chat => chat.AccountSettings != null || chat.AccountQuestion != null || chat.RecoveryKey != null);
     }
 
+    public bool IsWorkspaceVisible => Chat is { SecurityScreen: null };
+
     public bool IsWorkspaceEnabled => AccountLogin == null && ManageAccounts == null && AccountDialogOwner == null
         && Settings == null && About == null && ForgotPassword == null;
 
@@ -365,12 +367,12 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
     }
 
-    internal void OpenEntry(SidebarEntry entry, ThreadViewModel? thread = null)
+    internal void OpenEntry(SidebarEntry entry)
     {
         if (!Navigation.Contains(entry))
             return;
         // Choose the destination before activating the account so its previous room stays unread.
-        entry.Chat.SelectEntry(entry, thread);
+        entry.Chat.SelectEntry(entry);
         if (entry.Chat == Chat)
             entry.Chat.RequestComposerFocus();
         else
@@ -397,6 +399,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         OnPropertyChanged(nameof(AllAccountsDisconnected));
         RefreshLoginScreen();
         OnPropertyChanged(nameof(Chat));
+        OnPropertyChanged(nameof(IsWorkspaceVisible));
         OnPropertyChanged(nameof(WindowTitle));
         Chat?.SetSelected(true, CanSeeConversation);
         Chat?.RequestComposerFocus();
@@ -416,7 +419,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
             MemberListWidth = _settings.MemberListWidth,
             IsMemberListOpen = _settings.IsMemberListOpen,
             UserColors = _settings.UserColors,
-            ShowSpacesAtTopLevel = account.Settings.ShowSpacesAtTopLevel,
             RoomIdToOpenAtStart = account.Settings.LastRoomId,
             RecordIssue = issue => RecordIssue(account, issue),
         };
@@ -444,7 +446,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
         account.Chat = null;
         RefreshNavigation();
         if (account == SelectedAccount)
+        {
             OnPropertyChanged(nameof(Chat));
+            OnPropertyChanged(nameof(IsWorkspaceVisible));
+        }
         if (account == SelectedAccount || chat.HasMessagesWhileAway)
             OnPropertyChanged(nameof(WindowTitle));
         if (AccountDialogOwner == chat)
@@ -471,7 +476,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [RelayCommand]
     private void OpenManageAccounts()
     {
-        ManageAccounts ??= new ManageAccountsViewModel(Accounts, SelectAccount, () => OpenAccountLogin(null), RecoverAccount, DisconnectAccountAsync, () =>
+        ManageAccounts ??= new ManageAccountsViewModel(Accounts, SelectAccount, () => OpenAccountLogin(null), RecoverAccount, () =>
         {
             ManageAccounts = null;
             Login?.RequestInputFocus();
@@ -479,6 +484,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         });
     }
 
+    [RelayCommand]
     private async Task DisconnectAccountAsync(AccountEntry account)
     {
         var chat = account.Chat;
@@ -717,8 +723,12 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 foreach (var other in Chats)
                     other.MemberListWidth = chat.MemberListWidth;
                 break;
-            case nameof(ChatViewModel.SidebarEntries):
             case nameof(ChatViewModel.SecurityScreen):
+                if (chat == Chat)
+                    OnPropertyChanged(nameof(IsWorkspaceVisible));
+                RefreshNavigation();
+                return;
+            case nameof(ChatViewModel.SidebarEntries):
                 RefreshNavigation();
                 return;
             default:

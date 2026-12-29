@@ -265,8 +265,8 @@ public sealed partial class ChatViewModel
         if (!IsInitialSyncDone && state is ConnectionState.Online or ConnectionState.Reconnecting)
         {
             IsInitialSyncDone = true;
-            SelectedConversation ??= (RoomIdToOpenAtStart is { } roomId ? _roomsById.GetValueOrDefault(roomId) : null)
-                ?? Rooms.FirstOrDefault();
+            if (RoomIdToOpenAtStart is { } roomId)
+                SelectedConversation ??= FindRoom(roomId);
         }
     }
 

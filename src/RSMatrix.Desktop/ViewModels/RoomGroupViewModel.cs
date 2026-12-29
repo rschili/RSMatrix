@@ -4,7 +4,7 @@ using RSMatrix.Desktop.Chat;
 
 namespace RSMatrix.Desktop.ViewModels;
 
-/// <summary>A collapsible heading for all rooms, DMs and ungrouped rooms, or one occurrence of a space.</summary>
+/// <summary>A collapsible sidebar section or one occurrence of a space.</summary>
 public sealed partial class RoomGroupViewModel : ObservableObject
 {
     internal RoomGroupViewModel(ChatViewModel chat, string key, string name, string? spaceId = null)
@@ -20,7 +20,12 @@ public sealed partial class RoomGroupViewModel : ObservableObject
     internal string Key { get; }
     public string? SpaceId { get; }
     public bool IsSpace => SpaceId != null;
-    public string MarkAsReadLabel => this == Chat.RoomsGroup ? "Mark DMs and rooms outside spaces as read" : "Mark as read";
+    public bool IsJoinedRooms => this == Chat.JoinedRoomsGroup;
+    public bool IsPending => this == Chat.PendingGroup;
+
+    [ObservableProperty]
+    public partial bool CanManageChildren { get; private set; }
+
 
     [ObservableProperty]
     public partial string Name { get; private set; }
@@ -54,41 +59,35 @@ public sealed partial class RoomGroupViewModel : ObservableObject
     internal IReadOnlyList<RoomGroupViewModel> Children { get; private set; } = [];
     internal HashSet<string> SubtreeRoomIds { get; } = new(StringComparer.Ordinal);
 
-    internal void UpdateSpace(SpaceBranch branch, IReadOnlyList<RoomGroupViewModel> children)
+    internal void UpdateSpace(ChatSpaceInfo space, bool collapsed, IReadOnlyList<RoomGroupViewModel> children, HashSet<string> path)
     {
-        Space = branch.Space;
-        Name = Space.Name;
-        CanInvite = Space.Permissions.Invite;
-        IsCollapsed = branch.IsCollapsed;
+        Space = space;
+        Name = space.Name;
+        CanInvite = space.Permissions.Invite;
+        CanManageChildren = space.Permissions.ManageSpaceChildren;
+        IsCollapsed = collapsed;
         Children = children;
         SubtreeRoomIds.Clear();
-        SubtreeRoomIds.UnionWith(Space.RoomIds);
+        SubtreeRoomIds.UnionWith(space.RoomIds);
         foreach (var child in children)
             SubtreeRoomIds.UnionWith(child.SubtreeRoomIds);
-        if (branch.HasSubspaces && children.Count == 0)
-            CollectFoldedRooms(branch);
+        if (collapsed && children.Count == 0 && space.Subspaces.Count > 0)
+            CollectFoldedRooms(space, new HashSet<string>(path));
     }
 
-    private void CollectFoldedRooms(SpaceBranch branch)
+    private void CollectFoldedRooms(ChatSpaceInfo space, HashSet<string> visited)
     {
         // A repeated branch may have different ancestors from its first occurrence.
-        var visited = new HashSet<string>();
-        for (var current = branch; current != null; current = current.Parent)
-            visited.Add(current.Space.SpaceId);
-        void Visit(ChatSpaceInfo space)
+        foreach (var id in space.Subspaces)
         {
-            foreach (var id in space.Subspaces)
-            {
-                if (!visited.Add(id) || Chat.FindSpace(id) is not { } child)
-                    continue;
-                SubtreeRoomIds.UnionWith(child.RoomIds);
-                Visit(child);
-            }
+            if (!visited.Add(id) || Chat.FindSpace(id) is not { } child)
+                continue;
+            SubtreeRoomIds.UnionWith(child.RoomIds);
+            CollectFoldedRooms(child, visited);
         }
-        Visit(branch.Space);
     }
 
-    internal void RefreshUnread()
+    internal void RefreshUnread(HashSet<RoomViewModel> openRooms)
     {
         var unread = 0;
         var canMark = false;
@@ -102,7 +101,7 @@ public sealed partial class RoomGroupViewModel : ObservableObject
             if (room.IsMuted)
                 continue;
             unread++;
-            if (room.IsFavourite)
+            if (this != Chat.OpenRoomsGroup && openRooms.Contains(room))
                 continue;
             hiddenUnread = true;
             hiddenMention |= room.HasMention || room.ThreadUnreadCounts.Values.Any(count => count.MentionCount > 0);
@@ -122,6 +121,27 @@ public sealed partial class RoomGroupViewModel : ObservableObject
 
     [RelayCommand]
     private Task MarkAsReadAsync() => Chat.MarkRoomsAsReadAsync(Chat.RoomsOf(this).Where(room => room.CanMarkAsRead));
+
+    [RelayCommand]
+    private void CreateRoom()
+    {
+        if (CanManageChildren && SpaceId != null)
+            Chat.AskToCreateRoomInSpace(SpaceId);
+    }
+
+    [RelayCommand]
+    private void CreateSubspace()
+    {
+        if (CanManageChildren && SpaceId != null)
+            Chat.AskToCreateSpace(parentSpaceId: SpaceId);
+    }
+
+    [RelayCommand]
+    private void AddExistingRoom()
+    {
+        if (CanManageChildren && SpaceId != null)
+            Chat.OpenAddToSpace(SpaceId);
+    }
 
     [RelayCommand]
     private void Invite()
@@ -159,11 +179,17 @@ public sealed partial class SidebarEntry : ObservableObject
     public object Item { get; }
     internal RoomGroupViewModel? Parent { get; }
     public string? ParentSpaceId => Parent?.SpaceId;
-    public bool IsFavouriteShortcut => Parent == null && Item is ConversationViewModel or MoreThreadsViewModel;
-    public bool ShowPreview => Item is RoomViewModel && ParentSpaceId == null;
+    public bool IsOpenRoom => Parent == Chat.OpenRoomsGroup && Item is RoomViewModel;
 
     [ObservableProperty]
-    public partial bool ShowFavouriteStar { get; internal set; }
+    public partial bool CanCloseRoom { get; internal set; }
+
+    [RelayCommand]
+    private void CloseRoom()
+    {
+        if (IsOpenRoom && Item is RoomViewModel { IsFavourite: false } room)
+            Chat.CloseRoom(room);
+    }
 
     [ObservableProperty]
     public partial int Depth { get; internal set; }

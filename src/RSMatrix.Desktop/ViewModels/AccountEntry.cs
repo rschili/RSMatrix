@@ -107,14 +107,11 @@ public sealed partial class AccountEntry(AccountSettings settings, Action? saveS
             case nameof(ChatViewModel.SecurityReminder):
                 OnPropertyChanged(nameof(ConnectionText));
                 return;
-            case nameof(ChatViewModel.SelectedConversation) when chat.SelectedConversation?.Room.RoomId is { } roomId:
-                Settings.LastRoomId = roomId;
+            case nameof(ChatViewModel.SelectedConversation):
+                Settings.LastRoomId = chat.SelectedConversation?.Room.RoomId;
                 break;
             case nameof(ChatViewModel.CollapsedGroups):
                 Settings.CollapsedGroups = chat.CollapsedGroups;
-                break;
-            case nameof(ChatViewModel.ShowSpacesAtTopLevel):
-                Settings.ShowSpacesAtTopLevel = chat.ShowSpacesAtTopLevel;
                 break;
             default:
                 return;

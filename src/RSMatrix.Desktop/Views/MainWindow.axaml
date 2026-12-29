@@ -14,7 +14,7 @@
   <Panel x:Name="Root" Grid.IsSharedSizeScope="True">
     <!-- Until this device is verified, the security screen covers the chats. -->
     <Grid x:Name="Workspace" IsEnabled="{Binding IsWorkspaceEnabled}"
-          IsVisible="{Binding Chat.SecurityScreen, Converter={x:Static ObjectConverters.IsNull}, FallbackValue=False}">
+          IsVisible="{Binding IsWorkspaceVisible}">
       <Grid.ColumnDefinitions>
         <ColumnDefinition Width="{DynamicResource SidebarWidth}" MinWidth="180" MaxWidth="500" SharedSizeGroup="Navigation" />
         <ColumnDefinition Width="*" />

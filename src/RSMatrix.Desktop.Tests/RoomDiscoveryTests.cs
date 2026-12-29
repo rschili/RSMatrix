@@ -93,14 +93,15 @@ public class RoomDiscoveryTests
     {
         using var session = new DesktopTestContext();
         await using var chat = new ChatViewModel(session.Client, _ => { });
-        using var manage = new ManageRoomsViewModel(chat, () => { });
-        manage.AddressInput = "club:example.org";
-        manage.PreviewAddressCommand.Execute(null);
+        chat.OpenJoinRooms();
+        var join = chat.JoinRooms!;
+        join.AddressInput = "club:example.org";
+        join.PreviewAddressCommand.Execute(null);
         var preview = chat.RoomPreview!;
         await Assert.That(preview.HasError).IsTrue();
         await Assert.That(preview.CanTryJoinFallback).IsFalse();
         preview.CloseCommand.Execute(null);
-        await Assert.That(manage.AddressInput).IsEqualTo("club:example.org");
+        await Assert.That(chat.JoinRooms?.AddressInput).IsEqualTo("club:example.org");
     }
 
     [Test]
@@ -141,26 +142,25 @@ public class RoomDiscoveryTests
     }
 
     [Test]
-    public async Task KnockedRooms_StayOutOfSidebar_ShowInManageRoomsInvites_AndCanBeCancelled()
+    public async Task KnockedRooms_AppearBetweenOpenAndJoinedRooms_AndCanBeCancelled()
     {
         using var session = new DesktopTestContext();
         await using var chat = new ChatViewModel(session.Client, _ => { });
         chat.Join(Lounge);
         chat.SelectedConversation = chat.Rooms.Single();
-        chat.OpenManageRooms(ManageRoomsPage.Invites);
-        var manage = chat.ManageRooms!;
 
         await session.Context.Process(ClubKnock);
         chat.Apply(new Models.KnockedRoomsChanged());
-        await Assert.That(chat.SidebarEntries.Single().Item).IsEqualTo(chat.Rooms.Single());
-        var sent = manage.SentRequests.Single();
+        await Assert.That(chat.SidebarEntries.Select(e => e.Item).OfType<RoomGroupViewModel>().Select(g => g.Name))
+            .IsEquivalentTo(["Open rooms", "Pending", "Joined rooms"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        var sent = chat.SidebarEntries.Select(e => e.Item).OfType<PendingRoomViewModel>().Single();
         await Assert.That(sent.Name).IsEqualTo("Club");
-        await Assert.That(sent.Address).IsEqualTo("#club:example.org");
+        await Assert.That(sent.Detail).Contains("#club:example.org");
 
         var withdrawing = sent.CancelRequestCommand.ExecuteAsync(null);
         await session.Context.Process(ClubWithdrawal);
         await withdrawing;
-        await Assert.That(manage.SentRequests).IsEmpty();
+        await Assert.That(chat.SidebarEntries.Any(e => e.Item == chat.PendingGroup)).IsFalse();
     }
 
     [Test]
@@ -169,15 +169,13 @@ public class RoomDiscoveryTests
         using var session = new DesktopTestContext();
         await session.Context.Process(ClubKnock);
         await using var chat = new ChatViewModel(session.Client, _ => { });
-        chat.OpenManageRooms(ManageRoomsPage.Invites);
-        var manage = chat.ManageRooms!;
-        var sent = manage.SentRequests.Single();
+        var sent = chat.SidebarEntries.Select(e => e.Item).OfType<PendingRoomViewModel>().Single();
 
         await session.Context.Process("""{"next_batch":"joined","rooms":{"join":{"!club:example.org":{}}}}""");
         await sent.CancelRequestCommand.ExecuteAsync(null);
 
         await Assert.That(session.Context.Requests.Any(r => r.Path.EndsWith("/leave", StringComparison.Ordinal))).IsFalse();
-        await Assert.That(manage.SentRequests).IsEmpty();
+        await Assert.That(chat.SidebarEntries.Any(e => e.Item == chat.PendingGroup)).IsFalse();
     }
 
     private static Models.Request Knock(DesktopTestContext session, ChatUser user, string? reason = null)
@@ -240,10 +238,10 @@ public class RoomDiscoveryTests
         using var session = new DesktopTestContext();
         session.RespondOnce("/publicRooms", new { chunk = new[] { new { room_id = "!club:example.org", name = "Club", join_rule = "knock" } } });
         await using var chat = new ChatViewModel(session.Client, _ => { });
-        chat.OpenManageRooms(ManageRoomsPage.JoinRooms);
-        var manage = chat.ManageRooms!;
-        await Wait.UntilAsync(() => !manage.IsLoadingPublicRooms);
-        var entry = manage.PublicEntries.Single();
+        chat.OpenJoinRooms();
+        var join = chat.JoinRooms!;
+        await Wait.UntilAsync(() => !join.IsLoadingPublicRooms);
+        var entry = join.PublicEntries.Single();
 
         await session.Context.Process(ClubKnock);
         chat.Apply(new Models.KnockedRoomsChanged());
@@ -257,7 +255,7 @@ public class RoomDiscoveryTests
 
         chat.Apply(new Models.KnockedRoomsChanged());
         await entry.ActCommand.ExecuteAsync(null);
-        await Assert.That(chat.ManageRooms).IsNotNull();
+        await Assert.That(chat.JoinRooms).IsNotNull();
         await Assert.That(chat.RoomPreview?.DisplayName).IsEqualTo("Club");
         await Assert.That(chat.RoomPreview?.CanKnock).IsTrue();
     }
@@ -296,33 +294,33 @@ public class RoomDiscoveryTests
 
         using var session = new DesktopTestContext();
         await using var chat = new ChatViewModel(session.Client, _ => { });
-        using var manage = new ManageRoomsViewModel(chat, () => { });
+        using var join = new JoinRoomsViewModel(chat, () => { });
         var staleSearch = session.DelayResponse("/publicRooms");
-        var searching = manage.SearchPublicRoomsAsync();
+        var searching = join.LoadAsync();
         session.RespondOnce("/publicRooms", Page("New", "more"));
-        await manage.SearchPublicRoomsAsync();
+        await join.SearchPublicRoomsAsync();
         staleSearch.SetResult(DesktopTestContext.Json(Page("Old")));
         await searching;
-        await Assert.That(manage.PublicEntries.Single().DisplayName).IsEqualTo("New");
-        await Assert.That(manage.PublicEntries.Single().ActionText).IsEqualTo("Join");
-        await Assert.That(manage.PublicSummaryText).IsEqualTo("About 2 rooms");
-        await Assert.That(manage.PublicRoomsError).IsNull();
+        await Assert.That(join.PublicEntries.Single().DisplayName).IsEqualTo("New");
+        await Assert.That(join.PublicEntries.Single().ActionText).IsEqualTo("Join");
+        await Assert.That(join.PublicSummaryText).IsEqualTo("About 2 rooms");
+        await Assert.That(join.PublicRoomsError).IsNull();
 
         var stalePage = session.DelayResponse("/publicRooms");
-        var loadingMore = manage.LoadMorePublicRoomsCommand.ExecuteAsync(null);
-        await Assert.That(manage.IsLoadingMorePublicRooms).IsTrue();
+        var loadingMore = join.LoadMorePublicRoomsCommand.ExecuteAsync(null);
+        await Assert.That(join.IsLoadingMorePublicRooms).IsTrue();
         session.RespondOnce("/publicRooms", Page("Third", "next"));
         session.RespondOnce("/publicRooms", Page("Fourth"));
-        await manage.SearchPublicRoomsAsync();
-        await Assert.That(manage.CanLoadMorePublicRooms).IsTrue();
-        await Assert.That(manage.LoadMorePublicRoomsCommand.CanExecute(null)).IsTrue();
-        await manage.LoadMorePublicRoomsCommand.ExecuteAsync(null);
+        await join.SearchPublicRoomsAsync();
+        await Assert.That(join.CanLoadMorePublicRooms).IsTrue();
+        await Assert.That(join.LoadMorePublicRoomsCommand.CanExecute(null)).IsTrue();
+        await join.LoadMorePublicRoomsCommand.ExecuteAsync(null);
         stalePage.SetException(new InvalidOperationException("Stale failure"));
         await loadingMore;
 
-        await Assert.That(manage.PublicEntries.Select(e => e.DisplayName))
+        await Assert.That(join.PublicEntries.Select(e => e.DisplayName))
             .IsEquivalentTo(["Third", "Fourth"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
-        await Assert.That(manage.HasMorePublicRooms).IsFalse();
-        await Assert.That(manage.PublicRoomsError).IsNull();
+        await Assert.That(join.HasMorePublicRooms).IsFalse();
+        await Assert.That(join.PublicRoomsError).IsNull();
     }
 }

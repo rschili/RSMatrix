@@ -39,8 +39,9 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         _openBrowser = openBrowser;
         Client = client;
         CollapsedGroups = collapsedGroups;
-        AllRoomsGroup = new RoomGroupViewModel(this, "all", "All rooms");
-        RoomsGroup = new RoomGroupViewModel(this, "rooms", "Rooms");
+        OpenRoomsGroup = new RoomGroupViewModel(this, "open", "Open rooms");
+        PendingGroup = new RoomGroupViewModel(this, "pending", "Pending");
+        JoinedRoomsGroup = new RoomGroupViewModel(this, "all", "Joined rooms");
         _recoveryKeyFile = recoveryKeyFile;
         _logger = logger;
         ServerName = Client.CurrentUser.UserId.Domain.ToString();
@@ -52,7 +53,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         Search = new SearchViewModel(this);
         PinnedMessages = new PinnedMessagesViewModel(this);
         Threads = new ThreadsPopupViewModel(this);
-        KnockedRooms = Client.KnockedRooms;
+        RefreshKnockedRooms();
         IsSelected = isSelected;
         IsWindowActive = isSelected;
         _security = client.EncryptionState;
@@ -209,13 +210,12 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
 
     public MediaLoader Media { get; }
 
-    /// <summary>Most recent activity first.</summary>
     public ObservableCollection<RoomViewModel> Rooms { get; } = [];
 
     [ObservableProperty]
     public partial bool IsInitialSyncDone { get; private set; }
 
-    /// <summary>Opened once the first sync is done, if the user is still in it. Otherwise the room with the newest message is.</summary>
+    /// <summary>Reopen the last selected room after the first sync if it is still joined.</summary>
     public string? RoomIdToOpenAtStart { get; init; }
 
     /// <summary>The room or thread shown on the right.</summary>
@@ -280,12 +280,9 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         var settings = Client.NotificationSettings;
         if (!settings.Enabled)
             return false;
-        var senderId = message.Sender.User.UserId;
-        if (settings.MutedUsers.Contains(senderId))
+        if (IsMutedOrFiltered(message))
             return false;
         if (MessageDocument.DisplayKind(message) == Models.MessageKind.Notice && !settings.BotMessagesNotify)
-            return false;
-        if (!message.IsDeleted && MessageFilters.Matches(MessageDocument.DisplayBody(message), senderId.Full))
             return false;
         var mentionsCurrentUser = message.Mentions.Any(user => user.User.UserId == Client.CurrentUser.UserId);
         return room.NotificationMode switch
@@ -296,6 +293,13 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             // The server's defaults ask for a sound in direct chats and for mentions, not for other messages.
             _ => mentionsCurrentUser || (room.Model.IsDirect && room.DefaultNotificationMode == RoomNotificationMode.AllMessages),
         };
+    }
+
+    private bool IsMutedOrFiltered(Models.Message message)
+    {
+        var senderId = message.Sender.User.UserId;
+        return Client.NotificationSettings.MutedUsers.Contains(senderId)
+            || !message.IsDeleted && MessageFilters.Matches(MessageDocument.DisplayBody(message), senderId.Full);
     }
 
     /// <summary>
@@ -413,7 +417,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     internal async Task MarkRoomsAsReadAsync(IEnumerable<RoomViewModel> rooms)
     {
         var targets = rooms.Select(room => (Room: room, Threads: room.ClearThreadsUnread())).ToList();
-        RefreshSidebarUnread();
+        RefreshSidebar();
         foreach (var (room, threads) in targets)
         {
             await MarkAsReadAsync(room);
@@ -496,7 +500,6 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     internal ChatSpaceInfo? FindSpace(string spaceId) => _spacesById.GetValueOrDefault(spaceId);
     internal IReadOnlyList<ChatSpaceInfo> AllSpaces { get; private set; } = [];
     internal IReadOnlyList<ChatSpaceInfo> RootSpaces { get; private set; } = [];
-    internal IEnumerable<RoomViewModel> StandaloneRooms => Rooms.Where(room => !room.IsDirect && !_roomIdsInSpaces.Contains(room.RoomId));
 
     internal IReadOnlyList<string> GetRestrictionSpaceIdsForRoom(string roomId)
     {
@@ -554,8 +557,8 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         }
     }
 
-    // Pending invites kept even when the user clicks "Later" on the popup, shown in Manage rooms → Invites.
-    private readonly List<Models.RoomInvite> _pendingInvites = [];
+    private readonly List<PendingRoomViewModel> _pendingInvites = [];
+    private IReadOnlyList<PendingRoomViewModel> _sentRequests = [];
     // Open invite questions by room ID. One answered here or in another app goes away when handled or joined.
     private readonly Dictionary<string, QuestionViewModel> _inviteQuestions = new(StringComparer.Ordinal);
     // Pending incoming join requests by (roomId, userId), also kept when the user clicks "Later".
@@ -565,22 +568,17 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     // The SDK may finish a join before Desktop receives the room or space.
     private string? _roomToOpenOnJoin;
 
-    public IReadOnlyList<Models.RoomInvite> PendingInvites => _pendingInvites;
     public int PendingInviteCount => _pendingInvites.Count;
-    public bool HasPendingInvites => _pendingInvites.Count > 0;
-    internal IReadOnlyList<Models.KnockedRoom> KnockedRooms { get; private set; }
-
-    private Models.KnockedRoom? FindKnock(Models.MatrixId roomId) => KnockedRooms.FirstOrDefault(k => k.RoomId == roomId);
+    public bool HasPendingInvites => PendingInviteCount > 0;
 
     internal IReadOnlyList<Models.JoinRequest> GetPendingJoinRequests(string roomId)
         => _pendingJoinRequests.Values.Where(r => r.Room.RoomId.Full == roomId).ToList();
 
     private void NotifyPendingInvitesChanged()
     {
-        OnPropertyChanged(nameof(PendingInvites));
         OnPropertyChanged(nameof(PendingInviteCount));
         OnPropertyChanged(nameof(HasPendingInvites));
-        ManageRooms?.RefreshInvites();
+        RefreshSidebar();
     }
 
     private void RemovePendingInvite(string roomId)
@@ -598,10 +596,11 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         if (_roomsById.ContainsKey(roomId) || _spacesById.ContainsKey(roomId))
             return;
         var existingIndex = _pendingInvites.FindIndex(i => i.RoomId == invite.RoomId);
+        var row = new PendingRoomViewModel(this, invite);
         if (existingIndex >= 0)
-            _pendingInvites[existingIndex] = invite;
+            _pendingInvites[existingIndex] = row;
         else
-            _pendingInvites.Add(invite);
+            _pendingInvites.Add(row);
         NotifyPendingInvitesChanged();
 
         if (_inviteQuestions.ContainsKey(roomId))
@@ -631,45 +630,38 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         }
     }
 
-    /// <param name="accept">Null to answer later; the invite stays in Manage rooms → Invites.</param>
-    private async Task AnswerInviteAsync(string roomId, bool? accept)
+    internal async Task AnswerInviteAsync(string roomId, bool? accept)
     {
-        _inviteQuestions.Remove(roomId);
-        if (accept == null || _pendingInvites.Find(i => i.RoomId.Full == roomId) is not { } invite)
+        if (_inviteQuestions.Remove(roomId, out var question))
+            Withdraw(question);
+        if (accept == null || _pendingInvites.Find(i => i.RoomId.Full == roomId) is not { Invite: { } invite, IsBusy: false } row)
             return;
+        row.IsBusy = true;
         try
         {
-            if (accept == false)
-                await DeclinePendingInviteAsync(invite);
+            if (accept.Value)
+                await invite.AcceptAsync(_lifetimeToken);
             else
-                await AcceptPendingInviteAsync(invite, openDiscoverForSpace: true);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            ReportIssue(accept == true ? $"Joining {invite.DisplayName} failed: {ex.Message}" : $"Declining the invite failed: {ex.Message}");
-        }
-    }
-
-    internal async Task AcceptPendingInviteAsync(Models.RoomInvite invite, bool openDiscoverForSpace)
-    {
-        await invite.AcceptAsync(_lifetimeToken);
-        var roomId = invite.RoomId.Full;
-        RemovePendingInvite(roomId);
-        if (!invite.IsSpace || openDiscoverForSpace)
-            OpenWhenJoined(roomId);
-    }
-
-    internal async Task DeclinePendingInviteAsync(Models.RoomInvite invite)
-    {
-        try
-        {
-            await invite.DeclineAsync(cancellationToken: _lifetimeToken);
+                await invite.DeclineAsync(cancellationToken: _lifetimeToken);
+            RemovePendingInvite(roomId);
+            if (accept.Value)
+                OpenWhenJoined(roomId);
         }
         catch (MatrixResponseException ex) when (ex.ErrorCode == "M_CANNOT_LEAVE_SERVER_NOTICE_ROOM")
         {
-            throw new InvalidOperationException("You can't decline the invite to the server notices room.", ex);
+            ReportIssue("You can't decline the invite to the server notices room.");
         }
-        RemovePendingInvite(invite.RoomId.Full);
+        catch (OperationCanceledException) when (_lifetimeToken.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            ReportIssue(accept.Value ? $"Joining {invite.DisplayName} failed: {ex.Message}" : $"Declining the invite failed: {ex.Message}");
+        }
+        finally
+        {
+            row.IsBusy = false;
+        }
     }
 
     private void OnRoomJoined(string roomId)
@@ -677,7 +669,8 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         RemovePendingInvite(roomId);
         if (_roomToOpenOnJoin == roomId)
             OpenWhenJoined(roomId);
-        ManageRooms?.OnMembershipChanged();
+        JoinRooms?.OnMembershipChanged();
+        AddToSpace?.Refresh();
         RoomPreview?.RefreshAccess();
     }
 
@@ -772,13 +765,13 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         }
     }
 
-    internal void CloseManageRooms() => ManageRooms?.CloseCommand.Execute(null);
+    internal void CloseJoinRooms() => JoinRooms?.CloseCommand.Execute(null);
 
     internal RoomAccess GetRoomAccess(Models.RoomPreview preview, bool? pendingKnock = null)
     {
         if (preview.Membership == Models.Membership.Join || Joined(preview.RoomId))
             return RoomAccess.Open;
-        if ((pendingKnock ?? preview.Membership == Models.Membership.Knock) || FindKnock(preview.RoomId) != null)
+        if ((pendingKnock ?? preview.Membership == Models.Membership.Knock) || _sentRequests.Any(request => request.RoomId == preview.RoomId))
             return RoomAccess.Withdraw;
         return preview.JoinRule switch
         {
@@ -1261,6 +1254,8 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
 
     partial void OnSelectedConversationChanged(ConversationViewModel? value)
     {
+        if (value != null)
+            VisitRoom(value.Room);
         UpdateSeenRoom();
         if (value is ThreadViewModel)
         {
@@ -1339,7 +1334,8 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             RemovePendingInvite(info.SpaceId);
 
         RefreshSidebar();
-        ManageRooms?.OnSpacesChanged();
+        JoinRooms?.OnSpacesChanged();
+        AddToSpace?.Refresh();
         RoomPreview?.RefreshAccess();
 
         if (_roomToOpenOnJoin is { } id && _spacesById.ContainsKey(id))
@@ -1355,8 +1351,9 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
 
     internal void RefreshKnockedRooms()
     {
-        KnockedRooms = Client.KnockedRooms;
-        ManageRooms?.RefreshSentRequests();
+        _sentRequests = Client.KnockedRooms.Select(request => new PendingRoomViewModel(this, request)).ToList();
+        RefreshSidebar();
+        JoinRooms?.RefreshSentRequests();
         RoomPreview?.RefreshAccess(knocksChanged: true);
     }
 
@@ -1522,7 +1519,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         _disposed = true;
         RoomSettings?.Dispose();
         RoomPreview?.Dispose();
-        ManageRooms?.Dispose();
+        JoinRooms?.Dispose();
         LeaveSpace?.Dispose();
         await _lifetime.CancelAsync();
         if (SecurityScreen is { } screen)
@@ -1542,14 +1539,17 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         var pendingRequests = room.PendingJoinRequestCount;
         var wasEncrypted = room.IsEncrypted;
         room.Refresh(change);
-        if (!ReferenceEquals(threadCounts, room.ThreadUnreadCounts))
+        var threadsChanged = !ReferenceEquals(threadCounts, room.ThreadUnreadCounts);
+        if (threadsChanged)
             Threads.OnRoomUpdated(room);
-        if (change == RoomChange.Unread)
+        if (change == RoomChange.Unread && !threadsChanged)
         {
             RefreshSidebarUnread();
             return;
         }
-        if (change is null or RoomChange.Direct or RoomChange.Priority)
+        if (room.IsFavourite && change is (null or RoomChange.Priority))
+            OpenRoom(room);
+        if (threadsChanged || change is null or RoomChange.Direct or RoomChange.Priority or RoomChange.Name or RoomChange.CanonicalAlias)
             RefreshSidebar();
         if (room == SelectedConversation?.Room)
         {
@@ -1568,8 +1568,8 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             if (RoomSettings?.Room == room && room.PendingJoinRequestCount != pendingRequests)
                 _ = RoomSettings.RefreshJoinRequestsAsync();
         }
-        if (change is null or RoomChange.Name or RoomChange.Topic or RoomChange.Encryption or RoomChange.Replaced or RoomChange.Direct or RoomChange.Avatar)
-            ManageRooms?.RefreshMyRooms();
+        if (change is null or RoomChange.Name or RoomChange.CanonicalAlias or RoomChange.Direct)
+            AddToSpace?.Refresh();
         if (change is null or RoomChange.PinnedMessages or RoomChange.PowerLevels or RoomChange.ServerNotice)
             PinnedMessages.OnRoomUpdated(room);
         if (change is null or RoomChange.ServerNotice || change == RoomChange.PinnedMessages && room.IsServerNoticeRoom)
@@ -1592,7 +1592,8 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             room.AddReceivedMessage(latestMessage);
         else if (restorePreview)
             room.RefreshPreview();
-        MoveToSortedPosition(room);
+        if (room.IsFavourite)
+            OpenRoom(room);
         RefreshSidebar();
         if (room.IsServerNoticeRoom && room.PinnedMessageIds.Count > 0)
             _ = RefreshServerNoticesAsync(room);
@@ -1613,14 +1614,9 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         _roomsById.Remove(room.RoomId);
         Rooms.Remove(room);
         SyncRoomJoinRequestCountFromServer(room, 0);
-        if (SelectedConversation?.Room == room)
-        {
-            var neighbour = _selectedOccurrence is { } occurrence
-                ? Rooms.FirstOrDefault(candidate => StillListed(candidate, occurrence.Parent)) : null;
-            SelectedConversation = neighbour ?? Rooms.FirstOrDefault();
-        }
-        RefreshSidebar();
-        ManageRooms?.OnMembershipChanged();
+        CloseRoom(room);
+        JoinRooms?.OnMembershipChanged();
+        AddToSpace?.Refresh();
         RoomPreview?.RefreshAccess();
     }
 
@@ -1640,21 +1636,14 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             MarkSelectedRoomAsReadIfSeen();
         if (IsInitialSyncDone && !message.IsOwn)
         {
+            if (!room.IsMuted && !IsMutedOrFiltered(message))
+                OpenRoom(room);
             if (!CanSeeChat && ShouldAlert(room, message))
                 HasMessagesWhileAway = true;
             if (ShouldPlaySound(room, message))
                 _playNotificationSound();
         }
-        MoveToSortedPosition(room);
         RefreshSidebar();
-    }
-
-    private void MoveToSortedPosition(RoomViewModel room)
-    {
-        var oldIndex = Rooms.IndexOf(room);
-        var newIndex = Rooms.Count(r => r != room && r.LastActivity >= room.LastActivity);
-        if (newIndex != oldIndex)
-            Rooms.Move(oldIndex, newIndex);
     }
 
     private async Task RefreshTimesAsync(PeriodicTimer clock)
