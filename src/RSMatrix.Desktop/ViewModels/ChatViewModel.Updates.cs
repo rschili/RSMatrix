@@ -264,6 +264,7 @@ public sealed partial class ChatViewModel
             _ = ReturnToLoginAsync();
         if (!IsInitialSyncDone && state is ConnectionState.Online or ConnectionState.Reconnecting)
         {
+            SortInitialFavourites();
             IsInitialSyncDone = true;
             RestoreConversation();
         }

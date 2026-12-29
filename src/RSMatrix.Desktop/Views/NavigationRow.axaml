@@ -194,7 +194,7 @@
             <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
             <TextBlock Classes="caption secondary" Text="{Binding Detail}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Detail}" />
           </StackPanel>
-          <Path Grid.Column="1" Classes="icon" Data="{StaticResource MoreIcon}" />
+          <Path Grid.Column="1" Classes="icon more" />
         </Grid>
       </Button>
     </DataTemplate>
@@ -202,7 +202,7 @@
   <Grid ColumnDefinitions="Auto,*">
     <controls:SidebarBranches Depth="{Binding Depth}" Opacity="0.55" Stroke="{DynamicResource QuoteBarBrush}" />
     <Panel Grid.Column="1" Classes.root="{Binding !Depth}" Classes.selected="{Binding IsSelected}">
-      <Border IsVisible="{Binding IsSelected}" CornerRadius="5" Background="{DynamicResource SidebarItemSelectedBrush}" />
+      <Border Classes="navigationSelection" IsVisible="{Binding IsSelected}" />
       <ContentControl Content="{Binding Item}" HorizontalContentAlignment="Stretch" />
     </Panel>
   </Grid>

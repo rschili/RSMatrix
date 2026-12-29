@@ -71,6 +71,20 @@ public sealed partial class ChatViewModel
             _openRooms.Add(room);
     }
 
+    private void SortInitialFavourites()
+    {
+        var favourites = _openRooms.Where(room => room.IsFavourite)
+            .OrderByDescending(room => room.LastActivity)
+            .ThenBy(room => room.Name, StringComparer.CurrentCultureIgnoreCase)
+            .ThenBy(room => room.RoomId, StringComparer.Ordinal)
+            .ToList();
+        if (favourites.Count < 2)
+            return;
+        _openRooms.RemoveAll(room => room.IsFavourite);
+        _openRooms.InsertRange(0, favourites);
+        RefreshSidebar();
+    }
+
     internal void CloseRoom(RoomViewModel room)
     {
         _openRooms.Remove(room);

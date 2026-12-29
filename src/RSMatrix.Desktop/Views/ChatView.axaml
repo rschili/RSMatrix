@@ -57,7 +57,7 @@
       <ColumnDefinition Width="*" />
     </Grid.ColumnDefinitions>
 
-    <Border Grid.Column="1" Margin="0,8,8,8" Background="{DynamicResource WindowBackgroundBrush}" CornerRadius="11" ClipToBounds="True">
+    <Border Grid.Column="1" Classes="conversationCard">
       <Grid x:Name="ChatLayout" ColumnDefinitions="*,Auto">
         <!-- Selected room -->
         <Grid x:Name="ConversationArea" RowDefinitions="Auto,Auto,*,Auto,Auto" DragDrop.AllowDrop="True"
@@ -594,9 +594,8 @@
                                         Width="13" Height="13" Data="{StaticResource ShieldWarningIcon}" />
                                 </Button>
                               </Panel>
-                              <Border Grid.Column="2" Background="{DynamicResource SidebarItemHoverBrush}" CornerRadius="4" Padding="5,1" VerticalAlignment="Center"
-                                      IsVisible="{Binding RoleText, Converter={x:Static ObjectConverters.IsNotNull}}">
-                                <TextBlock Classes="secondary" FontSize="{DynamicResource FontSizeSmall}" Text="{Binding RoleText}" />
+                              <Border Grid.Column="2" Classes="labelBadge" IsVisible="{Binding RoleText, Converter={x:Static ObjectConverters.IsNotNull}}">
+                                <TextBlock Text="{Binding RoleText}" />
                               </Border>
                             </Grid>
                             <TextBlock Classes="caption secondary" Text="Invited" IsVisible="{Binding IsInvited}" />

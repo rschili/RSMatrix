@@ -476,8 +476,6 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
                 room.RefreshMembers();
                 if (room.DirectPartner == previous)
                     continue;
-                if (room == SelectedConversation?.Room)
-                    OnPropertyChanged(nameof(WindowTitle));
             }
             if (room == _membersRoom)
                 RefreshMemberList();
@@ -1502,6 +1500,16 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         _lifetime.Dispose();
     }
 
+    internal void OnRoomNameChanged(RoomViewModel room)
+    {
+        if (FindRoom(room.RoomId) != room)
+            return;
+        RefreshSidebar();
+        AddToSpace?.Refresh();
+        if (room == SelectedConversation?.Room)
+            OnPropertyChanged(nameof(WindowTitle));
+    }
+
     internal void RefreshRoom(RoomViewModel room, RoomChange? change)
     {
         var threadCounts = room.ThreadUnreadCounts;
@@ -1518,14 +1526,12 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         }
         if (room.IsFavourite && change is (null or RoomChange.Priority))
             OpenRoom(room);
-        if (threadsChanged || change is null or RoomChange.Direct or RoomChange.Priority or RoomChange.Name or RoomChange.CanonicalAlias)
+        if (threadsChanged || change is null or RoomChange.Direct or RoomChange.Priority)
             RefreshSidebar();
         if (room == SelectedConversation?.Room)
         {
             if (!wasEncrypted && room.IsEncrypted)
                 Search.Close();
-            if (change is null or RoomChange.Name or RoomChange.Members or RoomChange.CanonicalAlias or RoomChange.Direct)
-                OnPropertyChanged(nameof(WindowTitle));
             if (change is RoomChange.Direct or RoomChange.Members)
                 _ = LoadDirectProfileAsync(room);
         }
@@ -1537,7 +1543,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             if (RoomSettings?.Room == room && room.PendingJoinRequestCount != pendingRequests)
                 _ = RoomSettings.RefreshJoinRequestsAsync();
         }
-        if (change is null or RoomChange.Name or RoomChange.CanonicalAlias or RoomChange.Direct)
+        if (change is null or RoomChange.Direct)
             AddToSpace?.Refresh();
         if (change is null or RoomChange.PinnedMessages or RoomChange.PowerLevels or RoomChange.ServerNotice)
             PinnedMessages.OnRoomUpdated(room);

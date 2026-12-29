@@ -52,6 +52,8 @@ public sealed partial class RoomViewModel : ConversationViewModel
     [NotifyPropertyChangedFor(nameof(Title), nameof(DirectChatNote), nameof(ComposerPlaceholder))]
     public partial string Name { get; private set; } = "";
 
+    partial void OnNameChanged(string value) => Chat.OnRoomNameChanged(this);
+
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CardDetailText), nameof(CanEnableEncryption), nameof(ShowEnableEncryption),
         nameof(HasEncryptionWarning), nameof(ShowNormalEncryptedShield), nameof(EncryptionShieldToolTip))]

@@ -13,7 +13,7 @@
         <Panel>
           <StackPanel VerticalAlignment="Center" IsVisible="{Binding Chat, Converter={x:Static ObjectConverters.IsNull}}"
                       ToolTip.Tip="{Binding UserId}" ToolTip.Placement="Right">
-            <TextBlock FontWeight="SemiBold" Text="{Binding UserId}" TextTrimming="CharacterEllipsis" />
+            <TextBlock Classes="title" Text="{Binding UserId}" TextTrimming="CharacterEllipsis" />
             <TextBlock Classes="caption secondary" Text="{Binding ConnectionText}" TextTrimming="CharacterEllipsis" />
           </StackPanel>
           <Grid ColumnDefinitions="32,*,Auto,Auto" IsVisible="{Binding Chat, Converter={x:Static ObjectConverters.IsNotNull}}">
@@ -110,8 +110,9 @@
             </MenuFlyout>
           </FlyoutBase.AttachedFlyout>
         </Button>
-        <Button Classes="icon headerAction" AutomationProperties.Name="Account menu" Width="36" Height="36" IsVisible="{Binding SecurityScreen, Converter={x:Static ObjectConverters.IsNull}}">
-          <Path Classes="icon" Height="2" Data="{StaticResource MoreIcon}" />
+        <Button Classes="icon headerAction" AutomationProperties.Name="Account menu" ToolTip.Tip="Account menu" Width="36" Height="36"
+                IsVisible="{Binding SecurityScreen, Converter={x:Static ObjectConverters.IsNull}}">
+          <Path Classes="icon more" />
           <Button.Flyout>
             <MenuFlyout Placement="BottomEdgeAlignedRight">
               <MenuItem IsEnabled="False">

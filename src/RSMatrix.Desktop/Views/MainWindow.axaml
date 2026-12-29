@@ -22,8 +22,7 @@
       <views:NavigationView x:Name="Navigation" />
       <GridSplitter Width="5" HorizontalAlignment="Right" ResizeDirection="Columns" ResizeBehavior="CurrentAndNext"
                     Background="Transparent" DragCompleted="OnNavigationResized" />
-      <Border Grid.Column="1" Background="{DynamicResource WindowBackgroundBrush}" CornerRadius="11" Margin="0,8,8,8"
-              IsVisible="{Binding ChatContent, Converter={x:Static ObjectConverters.IsNull}}">
+      <Border Grid.Column="1" Classes="conversationCard" IsVisible="{Binding ChatContent, Converter={x:Static ObjectConverters.IsNull}}">
         <TextBlock Classes="secondary" HorizontalAlignment="Center" VerticalAlignment="Center" Text="Select a room" />
       </Border>
       <ContentControl x:Name="ChatHost" Grid.ColumnSpan="2" Content="{Binding ChatContent}">

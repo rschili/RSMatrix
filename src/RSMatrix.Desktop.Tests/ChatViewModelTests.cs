@@ -337,6 +337,26 @@ public class ChatViewModelTests
     }
 
     [Test]
+    public async Task Favourites_Start_By_Recent_Activity_Then_Name_And_Stay_Put_Afterwards()
+    {
+        await using var chat = CreateChat();
+        var a = SpaceRoomA with { IsFavourite = true };
+        var b = SpaceRoomB with { IsFavourite = true };
+        var lounge = Lounge with { IsFavourite = true };
+        chat.Join(b);
+        chat.Join(a);
+        chat.Join(lounge, Message(chat, lounge, "$latest", Noon, "Latest"));
+        chat.SetConnection(ConnectionState.Online);
+        const string expected = "Open rooms | Lounge | A | B | Joined rooms | A | B | Lounge";
+        await Assert.That(SidebarTitles(chat)).IsEqualTo(expected);
+
+        chat.Receive(b, Message(chat, b, "$new", Noon.AddMinutes(1), "New"));
+        chat.SetConnection(ConnectionState.Reconnecting);
+        chat.SetConnection(ConnectionState.Online);
+        await Assert.That(SidebarTitles(chat)).IsEqualTo(expected);
+    }
+
+    [Test]
     public async Task Muted_Rooms_Stay_Closed_And_Favourites_Stay_Open_Until_Unstarred_And_Closed()
     {
         await using var chat = CreateChatWithSpace(Lounge.RoomId);

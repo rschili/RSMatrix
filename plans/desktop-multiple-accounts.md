@@ -55,13 +55,13 @@ Only start setup when presenting it to the user. Preserve any generated recovery
 - [x] Keep the workspace in place through add account, registration and encryption setup. Check deferral and recovery key acknowledgement with two accounts needing setup.
 - [x] Test with two identities in the same room, a delayed invite acceptance, a failed join and closing the last room. Check which client acts, which conversation opens and which receipts are sent.
 
-### Deferred sidebar review
+### Sidebar review
 
-- [ ] Sort favourites once at startup by name or recent activity. Refresh Joined rooms when members or direct profiles change a room’s display name. Close search when the last room closes.
+- [x] Sort favourites once at startup by latest activity, then name. Refresh Joined rooms when members or direct profiles change a room’s display name. Close search when the last room closes.
 - [ ] Pending hover cards: show invite topic, avatar and kind (room, space or DM) after **Later**. Let users copy the address of a room they asked to join. Check errors from Decline and Cancel request with another account’s room visible.
 - [ ] Restore the Upgraded label on joined spaces or remove unused `ChatSpaceInfo.IsUpgraded` and `Topic`. Make **Mark all as read** easier to discover.
-- [ ] Match the invite dot ring to the account card. Share card styles with radius 10, review row corner radii and share the member role badge style where appropriate.
-- [ ] Restore the account menu tooltip, remove the one-off icon height and align connected and disconnected name styles. Use Cancel and support Enter in Add to space.
+- [x] Match the invite dot ring to the account card. Use radius 10 for cards and 6 for rows. Member roles and the active theme share a label badge style. Checked in Light, Light Grey, Dark and Warm Grey.
+- [x] Restore the account menu tooltip, center the shared menu icon and align connected and disconnected name styles. Add to space uses Cancel and supports Enter. Checked in headless Avalonia that Enter selects an option in the open picker and submits when it’s closed.
 
 ### Sidebar: try the current layout for a few days
 

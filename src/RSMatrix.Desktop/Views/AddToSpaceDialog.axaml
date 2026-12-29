@@ -9,9 +9,9 @@
       <DockPanel>
         <Border DockPanel.Dock="Bottom" Classes="dialogButtons">
           <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
-            <Button Classes="wide" Content="Close" Command="{Binding CloseCommand}" ToolTip.Tip="Esc" />
+            <Button Classes="wide" Content="Cancel" Command="{Binding CloseCommand}" ToolTip.Tip="Esc" />
             <Button Classes="wide accent" Content="Add" Command="{Binding ConfirmAddToSpaceCommand}"
-                    IsVisible="{Binding HasAvailableRoomsToAdd}" />
+                    IsVisible="{Binding HasAvailableRoomsToAdd}" ToolTip.Tip="Enter" />
           </StackPanel>
         </Border>
         <ScrollViewer>
@@ -23,7 +23,7 @@
                 <controls:CopyButton Grid.Column="1" Text="{Binding AccountId}" ToolTip.Tip="Copy Matrix ID" />
               </Grid>
             </StackPanel>
-            <ComboBox ItemsSource="{Binding AvailableRoomsToAdd}" SelectedItem="{Binding SelectedRoomToAdd}"
+            <ComboBox x:Name="RoomPicker" ItemsSource="{Binding AvailableRoomsToAdd}" SelectedItem="{Binding SelectedRoomToAdd}"
                       HorizontalAlignment="Stretch" IsVisible="{Binding HasAvailableRoomsToAdd}"
                       IsEnabled="{Binding !ConfirmAddToSpaceCommand.IsRunning}" />
             <TextBlock Classes="secondary" Text="There are no rooms or spaces you can add." TextWrapping="Wrap"

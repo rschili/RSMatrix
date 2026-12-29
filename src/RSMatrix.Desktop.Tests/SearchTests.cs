@@ -92,6 +92,26 @@ public class SearchTests
     }
 
     [Test]
+    public async Task ClosingTheLastRoomClosesSearchAndDiscardsLateResults()
+    {
+        using var session = new DesktopTestContext();
+        var pending = session.DelayResponse("/search");
+        await using var chat = CreateChat(session);
+        chat.Search.Query = "result";
+        var searching = chat.Search.SearchCommand.ExecuteAsync(null);
+        await Assert.That(chat.Search.IsOpen).IsTrue();
+
+        chat.SidebarEntries.Single(row => row.IsOpenRoom).CloseRoomCommand.Execute(null);
+        pending.SetResult(Json(SearchPage("$late")));
+        await searching;
+
+        await Assert.That(chat.SelectedConversation).IsNull();
+        await Assert.That(chat.Search.IsOpen).IsFalse();
+        await Assert.That(chat.Search.Query).IsEmpty();
+        await Assert.That(chat.Search.Results).IsEmpty();
+    }
+
+    [Test]
     public async Task OpeningAThreadReplyJumpsToItsThreadRoot()
     {
         using var session = new DesktopTestContext();

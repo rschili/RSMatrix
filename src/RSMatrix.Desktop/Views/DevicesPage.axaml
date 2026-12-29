@@ -22,7 +22,7 @@
             </Grid>
           </StackPanel>
           <Button Grid.Column="1" Classes="icon" ToolTip.Tip="More">
-            <Path Classes="icon" Data="{StaticResource MoreIcon}" />
+            <Path Classes="icon more" />
             <Button.Flyout>
               <MenuFlyout Placement="BottomEdgeAlignedRight">
                 <MenuItem Header="Rename…" Command="{Binding RenameCommand}" />
