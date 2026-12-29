@@ -14,46 +14,49 @@
                     Command="{Binding CreateCommand}" ToolTip.Tip="Enter" />
           </StackPanel>
         </Border>
-        <StackPanel Classes="dialogContent" Spacing="12">
-          <StackPanel Spacing="2">
-            <TextBlock Classes="title" Text="{Binding DialogTitle}" />
-            <TextBlock Classes="caption secondary" Text="{Binding ParentSpaceNote}" IsVisible="{Binding HasParentSpace}" />
-          </StackPanel>
-          <StackPanel Spacing="6" IsEnabled="{Binding !IsCreating}">
-            <TextBlock Text="Name" />
-            <TextBox x:Name="NameBox" Text="{Binding Name}" PlaceholderText="{Binding NamePlaceholder}" />
-            <TextBlock Text="Topic" Margin="0,6,0,0" />
-            <TextBox Text="{Binding Topic}" PlaceholderText="Optional" />
-
-            <TextBlock Text="Access" Margin="0,8,0,0" />
-            <RadioButton GroupName="CreateRoomAccess" IsChecked="{Binding IsSpaceMembers}"
-                         Content="{Binding SpaceMembersLabel}" IsVisible="{Binding HasSpaceMembersOption}" />
-            <RadioButton GroupName="CreateRoomAccess" IsChecked="{Binding IsPrivate}" Content="Private (invite only)" />
-            <RadioButton GroupName="CreateRoomAccess" IsChecked="{Binding IsPublic}" Content="Public (anyone can join)" />
-
-            <StackPanel Spacing="2" Margin="0,6,0,0" IsVisible="{Binding ShowEncryptionOption}">
-              <CheckBox IsChecked="{Binding IsEncrypted}" Content="Enable end-to-end encryption" />
-              <TextBlock Classes="caption secondary" Margin="28,0,0,0" TextWrapping="Wrap"
-                         Text="Can't be turned off later. Search won't work in encrypted rooms." />
+        <ScrollViewer>
+          <StackPanel Classes="dialogContent" Spacing="12">
+            <StackPanel Spacing="2">
+              <TextBlock Classes="title" Text="{Binding DialogTitle}" />
+              <TextBlock Classes="caption secondary" Text="{Binding ParentSpaceNote}" IsVisible="{Binding HasParentSpace}" />
             </StackPanel>
+            <StackPanel Spacing="6" IsEnabled="{Binding !IsCreating}">
+              <TextBlock Text="Name" />
+              <TextBox x:Name="NameBox" Text="{Binding Name}" PlaceholderText="{Binding NamePlaceholder}" />
+              <TextBlock Text="Topic" Margin="0,6,0,0" />
+              <TextBox Text="{Binding Topic}" PlaceholderText="Optional" />
 
-            <StackPanel Spacing="6" Margin="0,6,0,0" IsVisible="{Binding IsPublic}">
-              <TextBlock Text="{Binding AddressLabel}" />
-              <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="4">
-                <TextBlock Grid.Column="0" Text="#" Classes="secondary" VerticalAlignment="Center" />
-                <TextBox Grid.Column="1" Text="{Binding AliasLocalpart}" PlaceholderText="Optional" />
-                <TextBlock Grid.Column="2" Classes="secondary" VerticalAlignment="Center"
-                           Text="{Binding ServerDomain, StringFormat=':{0}'}" />
-              </Grid>
-              <CheckBox Margin="0,4,0,0" IsChecked="{Binding ListInDirectory}" Content="List in public room directory" />
+              <TextBlock Text="Access" Margin="0,8,0,0" />
+              <RadioButton GroupName="CreateRoomAccess" IsChecked="{Binding IsPrivate}" Content="Invite only" />
+              <RadioButton GroupName="CreateRoomAccess" IsChecked="{Binding IsSpaceMembers}"
+                           Content="{Binding SpaceMembersLabel}" IsVisible="{Binding HasSpaceMembersOption}" />
+              <RadioButton GroupName="CreateRoomAccess" IsChecked="{Binding IsKnock}" Content="Ask to join" />
+              <RadioButton GroupName="CreateRoomAccess" IsChecked="{Binding IsPublic}" Content="Public (anyone can join)" />
+
+              <StackPanel Spacing="2" Margin="0,6,0,0" IsVisible="{Binding ShowEncryptionOption}">
+                <CheckBox IsChecked="{Binding IsEncrypted}" Content="Enable end-to-end encryption" />
+                <TextBlock Classes="caption secondary" Margin="28,0,0,0" TextWrapping="Wrap"
+                           Text="Can't be turned off later. Search won't work in encrypted rooms." />
+              </StackPanel>
+
+              <StackPanel Spacing="6" Margin="0,6,0,0" IsVisible="{Binding ShowAddressOptions}">
+                <TextBlock Text="{Binding AddressLabel}" />
+                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="4">
+                  <TextBlock Grid.Column="0" Text="#" Classes="secondary" VerticalAlignment="Center" />
+                  <TextBox Grid.Column="1" Text="{Binding AliasLocalpart}" PlaceholderText="Optional" />
+                  <TextBlock Grid.Column="2" Classes="secondary" VerticalAlignment="Center"
+                             Text="{Binding ServerDomain, StringFormat=':{0}'}" />
+                </Grid>
+                <CheckBox Margin="0,4,0,0" IsChecked="{Binding ListInDirectory}" Content="List in public room directory" />
+              </StackPanel>
+
+              <TextBlock Text="Invite people" Margin="0,8,0,0" />
+              <TextBox Text="{Binding InviteUsersText}" PlaceholderText="@alice:example.org, @bob:example.org" />
             </StackPanel>
-
-            <TextBlock Text="Invite people" Margin="0,8,0,0" />
-            <TextBox Text="{Binding InviteUsersText}" PlaceholderText="@alice:example.org, @bob:example.org" />
+            <TextBlock Classes="error" TextWrapping="Wrap" Text="{Binding ErrorText}"
+                       IsVisible="{Binding ErrorText, Converter={x:Static ObjectConverters.IsNotNull}}" />
           </StackPanel>
-          <TextBlock Classes="error" TextWrapping="Wrap" Text="{Binding ErrorText}"
-                     IsVisible="{Binding ErrorText, Converter={x:Static ObjectConverters.IsNotNull}}" />
-        </StackPanel>
+        </ScrollViewer>
       </DockPanel>
     </Border>
   </Panel>

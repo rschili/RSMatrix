@@ -25,6 +25,9 @@ public sealed class MatrixClient : IAsyncDisposable
     /// </summary>
     public User CurrentUser { get; }
 
+    /// <summary>True if the server refused to return our own presence at startup and sync hasn't supplied it since.</summary>
+    public bool IsOwnPresenceUnavailable => _ownPresenceForbidden && CurrentUser.Presence == null;
+
     /// <summary>
     /// The user if this client has seen them, otherwise null. Doesn't contact the server. For the name and avatar
     /// in a particular room, use <see cref="Room.Users"/>.
@@ -940,6 +943,7 @@ public sealed class MatrixClient : IAsyncDisposable
     // What we ask the server to show for us. The presence goes with every sync, since each sync sets it again; both go
     // with each PUT, since the server drops a status text the PUT leaves out.
     private volatile Presence _requestedPresence = Presence.Online;
+    private bool _ownPresenceForbidden;
     private volatile string? _requestedStatusMessage;
     internal string? RequestedStatusMessage { get => _requestedStatusMessage; set => _requestedStatusMessage = value; }
     private readonly SemaphoreSlim _presenceRequests = new(1, 1);
@@ -1405,7 +1409,7 @@ public sealed class MatrixClient : IAsyncDisposable
     }
 
     // Fills in our own presence before the first sync, which may not include it on a resumed session.
-    private async Task FetchOwnPresenceAsync()
+    internal async Task FetchOwnPresenceAsync()
     {
         if (!RequestedUpdates.HasFlag(OptionalUpdates.Presence))
             return;
@@ -1413,6 +1417,11 @@ public sealed class MatrixClient : IAsyncDisposable
         try
         {
             response = await MatrixHelper.GetPresenceAsync(HttpClientParameters, CurrentUser.UserId).ConfigureAwait(false);
+        }
+        catch (MatrixResponseException ex) when (ex.StatusCode == HttpStatusCode.Forbidden)
+        {
+            _ownPresenceForbidden = true;
+            return;
         }
         catch (MatrixResponseException ex)
         {
@@ -1869,7 +1878,10 @@ public sealed class MatrixClient : IAsyncDisposable
     {
         if (!RoomLink.TryParse(roomIdAliasOrLink, out var link))
             throw new ArgumentException($"\"{roomIdAliasOrLink}\" is neither a room ID, an alias nor a link to a room.", nameof(roomIdAliasOrLink));
-        var summary = await MatrixHelper.GetRoomSummaryAsync(HttpClientParameters, link!.RoomIdOrAlias, link.Via, cancellationToken)
+        var target = link!.RoomIdOrAlias;
+        // Some homeservers resolve the alias but need an explicit route to fetch a remote summary.
+        var via = link.Via.Count == 0 && target.Kind == IdKind.RoomAlias ? [target.Domain.ToString()] : link.Via;
+        var summary = await MatrixHelper.GetRoomSummaryAsync(HttpClientParameters, target, via, cancellationToken)
             .ConfigureAwait(false);
         return RoomPreview.FromSummary(summary)
             ?? throw new InvalidOperationException($"The server returned a room summary with an invalid room ID: {summary.RoomId}");

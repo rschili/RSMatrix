@@ -174,7 +174,11 @@ public sealed partial class ChatViewModel
                 break;
             case PresenceChanged(var user) when ChatPresence.From(user) is { } presence:
                 if (user == Client.CurrentUser)
+                {
                     Presence.ApplyReported(presence);
+                    OnPropertyChanged(nameof(ShowPresence));
+                    OnPropertyChanged(nameof(ConnectionText));
+                }
                 else
                     RefreshDirectProfiles(user);
                 foreach (var member in Members.Where(m => m.User.UserId == user.UserId.Full))

@@ -84,6 +84,37 @@ public class MessageTests
     }
 
     [Test, MatrixDataSource]
+    public async Task JoiningAfterModeration_LoadsHistoryWithoutReportingRedactedEvents(HomeserverKind kind)
+    {
+        await using var server = new LocalHomeserver(kind);
+        var ct = server.CancellationToken;
+        var alice = await server.LoginClientAsync(await server.RegisterUserAsync("alice"));
+        var bob = await server.LoginClientAsync(await server.RegisterUserAsync("bob"));
+        var carol = await server.LoginClientAsync(await server.RegisterUserAsync("carol"));
+        var alias = $"public-{Guid.NewGuid():N}";
+        var room = await alice.CreateRoomAsync("Public discussion", alias: alias, joinRule: JoinRule.Public, cancellationToken: ct);
+        var address = $"#{alias}:localhost";
+        var bobRoom = await bob.JoinRoomAsync(address, ct);
+        var first = await room.SendMessageAsync("Before");
+        var message = await ReceiveAsync(bob, first, ct);
+        await message.SendReactionAsync("👍", ct);
+        var reacted = await ReceiveUpdateAsync<MessageChanged>(bob, u => u.Reference.Id == first && u.Change == MessageChange.Reactions, ct);
+        await reacted.Message!.RemoveReactionAsync("👍", ct);
+        var removed = await bobRoom.SendMessageAsync("Spam");
+        await (await ReceiveAsync(alice, removed, ct)).RedactAsync("Moderation");
+        var last = await room.SendMessageAsync("After");
+
+        var preview = await carol.GetRoomPreviewAsync(address, ct);
+        await Assert.That(preview.JoinRule).IsEqualTo(JoinRule.Public);
+        var joined = await carol.JoinRoomAsync(address, ct);
+        var history = await joined.GetMessagesAsync(50, cancellationToken: ct);
+        await Assert.That(history.Select(m => m.Id)).IsEquivalentTo([first, removed, last], CollectionOrdering.Matching);
+        await Assert.That(history[0].Reactions).IsEmpty();
+        await Assert.That(history[1].IsDeleted).IsTrue();
+        await Assert.That(ReadIssues(carol)).IsEmpty();
+    }
+
+    [Test, MatrixDataSource]
     public async Task TransactionId_ComesBack_ToTheSender_ButNotToOtherUsers(HomeserverKind kind)
     {
         await using var server = new LocalHomeserver(kind);

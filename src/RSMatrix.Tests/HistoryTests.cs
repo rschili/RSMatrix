@@ -46,6 +46,27 @@ public class HistoryTests
     }
 
     [Test]
+    public async Task EmptyFederatedEvents_AreSkippedWithoutHidingKnownDeletionsOrTextReactions()
+    {
+        using var context = new MatrixTestContext();
+        const string ageOnly = ""","unsigned":{"age":12000}""";
+        Serve(context, ("/messages", Page(null,
+            Text("$last", "after"),
+            Event("$empty", "m.room.message", "{}", extra: ageOnly),
+            Event("$reaction", "m.reaction", "{}", extra: ageOnly),
+            Event("$deleted", "m.room.message", "{}", extra: ""","unsigned":{"redacted_because":{"type":"m.room.redaction"}}"""),
+            Reaction("$text", "$first", "Dendrite ?"),
+            Text("$first", "before"))));
+
+        var history = await context.Room().GetMessagesAsync(10);
+
+        await Assert.That(Ids(history)).IsEqualTo("$first,$deleted,$last");
+        await Assert.That(history[0].Reactions.Single().Key).IsEqualTo("Dendrite ?");
+        await Assert.That(history[1].IsDeleted).IsTrue();
+        await Assert.That(context.ReadUpdates()).IsEmpty();
+    }
+
+    [Test]
     public async Task Page_FillsInTheSendersNamesAndPictures_ButNotTheirMembership()
     {
         using var context = new MatrixTestContext();

@@ -169,7 +169,7 @@ public class RoomDiscoveryTests
     }
 
     [Test]
-    public async Task GetRoomPreview_UnencryptedRoom_HasIsEncryptedFalse_AndFallbackDisplayName()
+    public async Task GetRoomPreview_OmittedJoinRuleDefaultsToPublic()
     {
         using var context = new MatrixTestContext();
         context.Send = (_, _) => Task.FromResult(MatrixTestContext.Json("""
@@ -178,17 +178,31 @@ public class RoomDiscoveryTests
                 "canonical_alias": "#plain:example.org",
                 "num_joined_members": 5,
                 "world_readable": false,
-                "guest_can_join": false,
-                "join_rule": "public"
+                "guest_can_join": false
             }
             """));
 
         var preview = await context.Client.GetRoomPreviewAsync("#plain:example.org");
 
+        await Assert.That(preview.JoinRule).IsEqualTo(JoinRule.Public);
         await Assert.That(preview.DisplayName).IsEqualTo("#plain:example.org");
         await Assert.That(preview.IsEncrypted).IsFalse();
         await Assert.That(preview.Membership).IsNull();
         await Assert.That(preview.IsSpace).IsFalse();
+    }
+
+    [Test]
+    [Arguments("#club:remote.org:8448", "%23club%3Aremote.org%3A8448?via=remote.org%3A8448")]
+    [Arguments("!club:remote.org", "%21club%3Aremote.org")]
+    [Arguments("https://matrix.to/#/!club?via=other.org", "%21club?via=other.org")]
+    public async Task GetRoomPreview_InfersRouteOnlyFromAliasesWithoutExplicitServers(string target, string expected)
+    {
+        using var context = new MatrixTestContext();
+        context.Send = (_, _) => Task.FromResult(MatrixTestContext.Json("""{"room_id":"!club:remote.org"}"""));
+
+        await context.Client.GetRoomPreviewAsync(target);
+
+        await Assert.That(context.Requests.Single().Path).IsEqualTo($"/_matrix/client/v1/room_summary/{expected}");
     }
 
     [Test]

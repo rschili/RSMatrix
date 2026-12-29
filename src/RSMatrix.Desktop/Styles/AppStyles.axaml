@@ -508,6 +508,12 @@
     <Setter Property="Background" Value="{DynamicResource ReactionMineBackgroundBrush}" />
     <Setter Property="BorderBrush" Value="{DynamicResource ReactionMineBorderBrush}" />
   </Style>
+  <Style Selector="Button.reaction TextBlock.emoji">
+    <Setter Property="FontSize" Value="{DynamicResource FontSizeEmoji}" />
+  </Style>
+  <Style Selector="TextBlock.reactionPreview.emoji">
+    <Setter Property="FontSize" Value="{DynamicResource FontSizeEmojiLarge}" />
+  </Style>
   <Style Selector="Button.reaction TextBlock.count">
     <Setter Property="FontSize" Value="{DynamicResource FontSizeCompact}" />
     <Setter Property="FontWeight" Value="SemiBold" />

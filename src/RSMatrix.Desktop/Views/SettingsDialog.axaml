@@ -283,7 +283,7 @@
               <TextBlock Classes="title" Text="Troubleshooting" />
               <StackPanel Spacing="6">
                 <CheckBox IsChecked="{Binding ShowIssueWarnings}">
-                  <TextBlock TextWrapping="Wrap" Text="Show warnings about problems communicating with the server" />
+                  <TextBlock TextWrapping="Wrap" Text="Show warnings about unreadable events and invalid sync responses" />
                 </CheckBox>
                 <TextBlock Classes="secondary" TextWrapping="Wrap"
                            Text="RSMatrix keeps the 10 most recent reports in memory even when warnings are off." />

@@ -77,8 +77,7 @@ public class RoomDiscoveryTests
         var bob = await server.LoginClientAsync(bobName);
         var ct = server.CancellationToken;
 
-        var room = await alice.CreateRoomAsync("Offline Knock Room", cancellationToken: ct);
-        await room.SetJoinRuleAsync(JoinRule.Knock, ct);
+        var room = await alice.CreateRoomAsync("Offline Knock Room", joinRule: JoinRule.Knock, cancellationToken: ct);
         await bob.KnockAsync(room.RoomId.Full, reason: "Hello while you were away", cancellationToken: ct);
         await ReceiveRequestAsync<JoinRequest>(alice, r => r.Room.RoomId.Equals(room.RoomId), ct);
 

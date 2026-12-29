@@ -233,7 +233,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     public partial bool HasMessagesWhileAway { get; private set; }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ConnectionText), nameof(IsOnline), nameof(IsStopped), nameof(ShowAccountWarning))]
+    [NotifyPropertyChangedFor(nameof(ConnectionText), nameof(IsOnline), nameof(IsStopped), nameof(ShowAccountWarning), nameof(ShowPresence))]
     public partial ConnectionState ConnectionState { get; private set; } = ConnectionState.Connecting;
 
     [ObservableProperty]
@@ -242,11 +242,14 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
 
     public bool IsOnline => ConnectionState == ConnectionState.Online;
 
+    public bool ShowPresence => IsOnline && !Client.IsOwnPresenceUnavailable;
+
     public bool IsStopped => ConnectionState == ConnectionState.Stopped;
 
     public string ConnectionText => ConnectionState switch
     {
         ConnectionState.Connecting => "Connecting…",
+        ConnectionState.Online when Client.IsOwnPresenceUnavailable => "Connected · Presence unavailable",
         ConnectionState.Online => "Connected",
         ConnectionState.Reconnecting => "Reconnecting…",
         ConnectionState.Locked => "Account locked",

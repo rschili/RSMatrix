@@ -1,0 +1,9 @@
+# Text reactions
+
+[Matrix annotations](https://spec.matrix.org/v1.20/client-server-api/#event-annotations) allow any string in `m.relates_to.key`. A text reaction, several emoji and a single emoji all use the same event type. Keep the exact key for grouping and toggling. Desktop uses the emoji font for a single emoji grapheme; forcing it on text made spaces nearly five times as wide on Linux with Noto Color Emoji and Inter.
+
+The [reaction schema](https://spec.matrix.org/v1.20/client-server-api/#mreaction) sets no length or line limit. The [64 KiB limit](https://spec.matrix.org/v1.20/client-server-api/#size-limits) covers the entire signed event. Desktop limits typed reactions to one line of 16 grapheme clusters so a combined emoji counts as one character. Clicking an existing reaction uses its full key regardless of length. The SDK imposes no character limit.
+
+[Relationships](https://spec.matrix.org/v1.20/client-server-api/#forming-relationships-between-events) are visible to homeservers even in end-to-end encrypted rooms. That includes the entire reaction text. The picker warns about this in encrypted rooms because people may expect typed text to have the same privacy as messages.
+
+[Cinny added text reactions](https://github.com/cinnyapp/cinny/pull/1462) to its emoji board. [Element Web’s request](https://github.com/element-hq/element-web/issues/19409) is open. Its [reaction buttons](https://github.com/element-hq/element-web/blob/483f34012c05/apps/web/src/viewmodels/room/timeline/event-tile/reactions/ReactionsRowButtonViewModel.ts#L211-L228) let users repeat someone else’s key.

@@ -23,14 +23,14 @@ public class DesktopLogTests
             logger.LogDebug("First {Kind} {Name}: {Json}", "event", "private", "private text");
             files.SetDebugLogging(false);
             logger.LogDebug("After disabling");
-            logger.LogInformation("{Path} failed (HTTP {Status}): {ErrorCode}, {ErrorMessage}", request, 403, "M_FORBIDDEN", "private reason");
+            logger.LogInformation("{Path} failed (HTTP {Status}): {ErrorCode}, {ErrorMessage}", request, 403, "M_FORBIDDEN", "Presence is disabled\r\non this server");
             logger.LogError(new IOException("private path", new Exception("private data")),
                 "Failed for {UserId} at {Url}", "@private:example", "https://example.org/?code=private");
 
             var text = File.ReadAllText(directory.GetFiles().Single().FullName);
             await Assert.That(text).Contains("GET /_matrix/client/v3/rooms/…/messages -> 200 in 15 ms");
             await Assert.That(text).Contains("HTTP 403");
-            await Assert.That(text).Contains("M_FORBIDDEN");
+            await Assert.That(text).Contains("M_FORBIDDEN, Presence is disabled\\non this server");
             await Assert.That(text).Contains("IOException");
             await Assert.That(text).DoesNotContain("private");
             await Assert.That(text).DoesNotContain("Before enabling");

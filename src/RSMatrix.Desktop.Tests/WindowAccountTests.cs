@@ -641,6 +641,7 @@ public sealed class WindowAccountTests : IDisposable
         window.About!.CloseCommand.Execute(null);
         var warning = chat.Question!;
         await Assert.That(warning.AccountId).IsEqualTo(Alice);
+        await Assert.That(warning.Title).Contains("unreadable event");
         await Assert.That(warning.EnterChoice).IsNull();
         await Assert.That(chat.CanSeeChat).IsFalse();
 
@@ -657,7 +658,8 @@ public sealed class WindowAccountTests : IDisposable
         await Assert.That(chat.CanSeeChat).IsTrue();
         alice.Client.ReportIssue(Models.ClientIssueKind.MalformedResponse, "Invalid response");
         await Wait.UntilAsync(() => chat.Question != null);
-        await Assert.That(chat.Question!.Report!.Summary).IsEqualTo("Invalid response");
+        await Assert.That(chat.Question!.Title).Contains("sync response");
+        await Assert.That(chat.Question.Report!.Summary).IsEqualTo("Invalid response");
         await window.CloseAsync();
     }
 

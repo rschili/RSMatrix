@@ -318,7 +318,7 @@ public sealed class Room
         => StateEvents.GetValueOrDefault(("m.room.join_rules", "")) is { } e &&
             e.Content.ValueKind == JsonValueKind.Object &&
             e.Content.TryGetProperty("join_rule", out var value) && value.ValueKind == JsonValueKind.String
-            ? JoinRuleHelper.Parse(value.GetString(), JoinRule.Invite)
+            ? JoinRuleHelper.Parse(value.GetString())
             : JoinRule.Invite;
 
     /// <summary>

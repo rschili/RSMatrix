@@ -375,7 +375,7 @@ public partial class TimelineView : UserControl
     {
         if (sender is not Button { DataContext: MessageViewModel message } button)
             return;
-        var picker = new ReactionPicker();
+        var picker = new ReactionPicker { DataContext = DataContext };
         var flyout = new Flyout { Content = picker, Placement = PlacementMode.BottomEdgeAlignedRight };
         picker.Picked += key =>
         {

@@ -259,7 +259,7 @@ public class SpaceAndThreadTests
         await Assert.That(dialog.HasSpaceMembersOption).IsTrue();
         await Assert.That(dialog.IsSpaceMembers).IsTrue();
         dialog.Name = "bruecke";
-        dialog.IsEncrypted = false;
+        await Assert.That(dialog.IsEncrypted).IsFalse();
         var creating = dialog.CreateCommand.ExecuteAsync(null);
         await session.Context.Process("""
             {"next_batch":"created","rooms":{"join":{

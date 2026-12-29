@@ -1,0 +1,19 @@
+# Member lists in large rooms
+
+[Matrix v1.20 `/members`](https://spec.matrix.org/v1.20/client-server-api/#get_matrixclientv3roomsroomidmembers) filters by membership. `at` selects a snapshot in time. There is no page size, continuation token or name filter. [User directory search](https://spec.matrix.org/v1.20/client-server-api/#post_matrixclientv3user_directorysearch) can't be scoped to a room. A list drawn from lazy-loaded members can show people already encountered, but a missing match says nothing about the rest of the room.
+
+[`/joined_members`](https://spec.matrix.org/v1.20/client-server-api/#get_matrixclientv3roomsroomidjoined_members) is a standard endpoint available to ordinary joined users. It returns a smaller shape (user ID, display name and avatar) for all joined users at once. Roles come from room creation and power levels independently. Invite counts come from sync, but the invitees' identities need membership events. Knocks, bans and event metadata are absent too.
+
+- [Synapse](https://github.com/element-hq/synapse/blob/e0e45bdcd5a195a4d031b789b29e522940311b3b/synapse/storage/databases/main/roommember.py#L264-L299) reads the profile fields from current room membership in one query. Its [regular `/members` handler](https://github.com/element-hq/synapse/blob/e0e45bdcd5a195a4d031b789b29e522940311b3b/synapse/rest/client/room.py#L854-L905) fetches membership events before applying the requested membership filters. Even a separate invite-only request can involve work for the whole room.
+- [Continuwuity reads global profiles](continuwuity-session-resume.md#direct-chats). Treat a compact result as a fallback scoped to the room. It must never overwrite a known room profile or become someone's global profile. A [lazy-loaded membership event](https://spec.matrix.org/v1.20/client-server-api/#lazy-loading-room-members) may later supply the room profile. The server can omit redundant events, and some members never speak.
+
+## Other clients
+
+- [Matrix Rust SDK](https://github.com/matrix-org/matrix-rust-sdk/blob/760b18645c2f97d95d2c878ecf7e2cdea8ce04bc/crates/matrix-sdk/src/room/mod.rs#L1298-L1318) separates `members_no_sync` from `members`, which ensures the store is complete using an [unfiltered `/members` request](https://github.com/matrix-org/matrix-rust-sdk/blob/760b18645c2f97d95d2c878ecf7e2cdea8ce04bc/crates/matrix-sdk/src/room/mod.rs#L1107). [Element X Android](https://github.com/element-hq/element-x-android/blob/1ebe7245889333f1d26cffc7458fe8624fdbe4ac/libraries/matrix/impl/src/main/kotlin/io/element/android/libraries/matrix/impl/room/member/RoomMemberListFetcher.kt#L81-L130) can show the cached list first, then fetches the rest automatically. Its iterator chunks are local.
+- [Element Web](https://github.com/element-hq/element-web/blob/483f34012c0506e551b944bea85fb8b6656fe015/apps/web/src/stores/MemberListStore.ts#L73-L100) excludes leaves, directly or through [matrix-js-sdk](https://github.com/matrix-org/matrix-js-sdk/blob/dc96b8814c2216a54b7937447ffc43d11446acbe/src/models/room.ts#L1092-L1118). Both clients filter locally and virtualize the rows.
+
+## Cache and notifications
+
+`Room.Users` includes people seen in history with unknown current membership, as well as users who left or were banned. Only current joins and invites belong in the panel. An ordinary sender learned for the first time through lazy-loaded sync state deliberately doesn't trigger `RoomChange.Members` today. A live partial panel needs to hear about those additions too, even when counts are unchanged. Hover cards and mention completion currently call `GetMembersAsync()` independently of the panel. Opening either can trigger the full download.
+
+Design for slow responses and large local lists independently. Known rows and filtering should stay usable during a request. Virtualization should limit visual controls and avatar requests to the visible area even when all members are already cached.

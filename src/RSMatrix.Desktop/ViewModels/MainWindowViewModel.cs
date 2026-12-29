@@ -565,8 +565,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
         if (!_settings.ShowIssueWarnings || account.Chat is not { } chat || Chats.Any(c => c.Question?.Report != null))
             return;
 
-        chat.ShowIssueWarning(new QuestionViewModel("There was an issue communicating with the server",
-            "Some messages or room information may be missing. RSMatrix will continue trying to sync.",
+        var skippedEvent = issue.Kind == Models.ClientIssueKind.MalformedEvent;
+        chat.ShowIssueWarning(new QuestionViewModel(
+            skippedEvent ? "RSMatrix skipped an unreadable event" : "RSMatrix couldn't read a sync response",
+            skippedEvent ? "A message or room update may be missing. You can keep using chat."
+                : "New messages and room updates may be delayed. RSMatrix retries up to three times.",
             [
                 QuestionChoice.Cancel("Dismiss"),
                 new("Turn off warnings", TurnOffWarningsAsync, RequiresClick: true),

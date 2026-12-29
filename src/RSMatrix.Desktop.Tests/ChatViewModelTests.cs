@@ -543,9 +543,22 @@ public class ChatViewModelTests
 
         recent.Use("🍪");
         recent.Use("❤️");
-        recent.Use("🚀");
+        recent.Use("👍🏽");
+        recent.Use("Dendrite ?");
 
-        await Assert.That(string.Join(",", recent.Keys)).IsEqualTo("🚀,❤️,🍪");
+        await Assert.That(string.Join(",", recent.Keys)).IsEqualTo("👍🏽,❤️,🍪");
+    }
+
+    [Test]
+    public async Task CustomReactions_AcceptOneShortLineAndCountCombinedEmojiOnce()
+    {
+        var key = new string('x', 15) + "👍🏽";
+        await Assert.That(ReactionChoices.CustomKey(" well played! ")).IsEqualTo("well played!");
+        await Assert.That(ReactionChoices.CustomKey(key)).IsEqualTo(key);
+        await Assert.That(ReactionChoices.CustomKey(key + "!")).IsNull();
+        await Assert.That(ReactionChoices.CustomKey("one\r\ntwo")).IsNull();
+        await Assert.That(ReactionChoices.CustomKey("one\u2028two")).IsNull();
+        await Assert.That(ReactionChoices.CustomKey("  ")).IsNull();
     }
 
     [Test]

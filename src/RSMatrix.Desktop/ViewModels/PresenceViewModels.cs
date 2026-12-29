@@ -158,7 +158,7 @@ public sealed partial class OwnPresenceViewModel : ObservableObject
     /// <summary>Makes the user idle once the idle time has passed. Called regularly.</summary>
     public void CheckIdle()
     {
-        if (Mode != PresenceMode.Online || IsIdle || IdleMinutes <= 0 || _getNow() - _lastActivity < TimeSpan.FromMinutes(IdleMinutes))
+        if (_client.IsOwnPresenceUnavailable || Mode != PresenceMode.Online || IsIdle || IdleMinutes <= 0 || _getNow() - _lastActivity < TimeSpan.FromMinutes(IdleMinutes))
             return;
         IsIdle = true;
         Send();
@@ -195,6 +195,8 @@ public sealed partial class OwnPresenceViewModel : ObservableObject
 
     private void Send()
     {
+        if (_client.IsOwnPresenceUnavailable)
+            return;
         var state = RequestedState;
         UpdateOthersSee();
         _ = RunAsync(() => _client.SetPresenceAsync(state, _lifetime), "Couldn't set your presence");

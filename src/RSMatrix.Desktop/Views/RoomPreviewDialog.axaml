@@ -25,7 +25,19 @@
         </Border>
 
         <StackPanel Classes="dialogContent" Spacing="16">
-          <TextBlock Classes="secondary" Text="Loading room preview…" IsVisible="{Binding IsLoading}" />
+          <StackPanel Spacing="16" IsVisible="{Binding !HasPreview}">
+            <Grid ColumnDefinitions="*,Auto" HorizontalAlignment="Left" ColumnSpacing="4"
+                  IsVisible="{Binding TargetAddress, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+              <SelectableTextBlock Classes="title" Text="{Binding TargetAddress}" TextWrapping="Wrap" />
+              <controls:CopyButton Grid.Column="1" Text="{Binding TargetAddress}" ToolTip.Tip="Copy address" />
+            </Grid>
+            <TextBlock Classes="secondary" Text="Loading room preview…" IsVisible="{Binding IsLoading}" />
+            <Panel IsVisible="{Binding CanTryJoinFallback}">
+              <controls:NoteView IsWarning="True" IsVisible="{Binding !HasError}"
+                                 Text="Your homeserver couldn't load a preview of this room. You can still try to join it." />
+            </Panel>
+          </StackPanel>
+          <TextBlock Classes="secondary" Text="Joining…" IsVisible="{Binding JoinCommand.IsRunning}" />
 
           <StackPanel Spacing="16" IsVisible="{Binding HasPreview}">
             <!-- Room header -->

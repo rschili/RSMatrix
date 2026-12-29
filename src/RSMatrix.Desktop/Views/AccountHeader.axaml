@@ -23,7 +23,7 @@
             <Panel Grid.Column="1" VerticalAlignment="Center">
               <controls:AvatarView Width="32" Height="32" DisplayName="{Binding DisplayName}"
                                    ColorSeed="{Binding UserId}" AvatarUrl="{Binding Chat.CurrentUser.AvatarUrl, FallbackValue={x:Null}}" />
-              <Ellipse Classes="presenceDot" IsVisible="{Binding Chat.IsOnline, FallbackValue=False}"
+              <Ellipse Classes="presenceDot" IsVisible="{Binding Chat.ShowPresence, FallbackValue=False}"
                        Classes.online="{Binding Chat.Presence.IsOnline, FallbackValue=False}" Classes.away="{Binding Chat.Presence.IsAway, FallbackValue=False}" />
               <Ellipse Classes="unreadDot" IsVisible="{Binding Chat.HasPendingInvites, FallbackValue=False}"
                        ToolTip.Tip="{Binding Chat.PendingInviteCount, StringFormat='Pending invitations: {0}', FallbackValue={x:Null}}" />
@@ -32,8 +32,9 @@
               <TextBlock Text="{Binding CurrentUser.DisplayName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
                          controls:NameColor.Overrides="{Binding UserColors}" controls:NameColor.UserId="{Binding CurrentUser.UserId}"
                          controls:HoverCard.Content="{Binding}" controls:HoverCard.OpensOnClick="False" controls:HoverCard.PlacementMode="RightEdgeAlignedTop" />
-              <TextBlock Classes="caption secondary" Text="{Binding ConnectionText}" IsVisible="{Binding !IsOnline}" TextTrimming="CharacterEllipsis" />
-              <Button x:Name="PresenceButton" Classes="presenceLine" IsVisible="{Binding IsOnline}" ToolTip.Tip="{Binding Presence.LineToolTip}">
+              <TextBlock Classes="caption secondary" Text="{Binding ConnectionText}" IsVisible="{Binding !ShowPresence}"
+                         TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding ConnectionText}" />
+              <Button x:Name="PresenceButton" Classes="presenceLine" IsVisible="{Binding ShowPresence}" ToolTip.Tip="{Binding Presence.LineToolTip}">
                 <TextBlock Classes="caption secondary" Text="{Binding Presence.LineText}" TextTrimming="CharacterEllipsis" />
                 <Button.Flyout>
                   <Flyout Placement="BottomEdgeAlignedLeft" Opening="OnPresenceMenuOpening">

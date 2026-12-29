@@ -5,14 +5,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Added
+- Desktop app: offers **Ask to join** when creating a room or space.
+- Desktop app: text reactions in the emoji picker.
 - Desktop app: inspect recent problems and enable optional warnings in App settings → Troubleshooting.
 - SDK: fetch a user's global profile with `GetUserAsync` and look up the user listed for a direct chat with `Room.DirectUserId`.
 
 ### Changed
 - Desktop app: one-to-one direct chats prefer global names and avatars in the room list, header and messages.
-- Desktop app: debug logging turns off automatically after two more app starts.
+- Desktop app: Debug logging turns off automatically after two more app starts.
 
 ### Fixed
+- Desktop app: show “Connected · Presence unavailable” when the homeserver denies access to your presence. The SDK exposes this through `MatrixClient.IsOwnPresenceUnavailable`.
+- Desktop app: show the room address and join progress when a preview is unavailable.
+- Desktop app: better display for text reactions.
+- SDK: use the server in a room alias to help preview remote rooms and treat an omitted join rule in previews as public.
+- SDK: skip empty messages, stickers and reactions in federated history without triggering warnings.
 - SDK: skip unreadable events and retry malformed sync responses. `ClientIssue.Details` provides diagnostic information for both.
 - SDK: resuming a session on Continuwuity restores room names, spaces and other room state.
 - SDK: leaving a room waits for sync before forgetting it, so the client can't miss the leave.

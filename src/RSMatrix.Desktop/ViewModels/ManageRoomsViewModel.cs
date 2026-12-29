@@ -395,7 +395,6 @@ public sealed partial class ManageRoomsViewModel : ObservableObject, IDisposable
         var target = AddressInput.Trim();
         if (target.Length == 0)
             return;
-        AddressInput = "";
         if (RoomLink.TryParse(target, out var link) && _chat.TryOpenJoinedRoom(link!.RoomIdOrAlias))
         {
             Close();

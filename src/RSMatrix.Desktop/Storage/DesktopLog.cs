@@ -32,8 +32,7 @@ internal sealed class DesktopLog(string directory, bool debug, int fileSizeLimit
                 fields[^1] is not { Key: "{OriginalFormat}", Value: string template })
                 return;
 
-            // SDK URLs, response bodies, exception messages and even server errors can contain private data.
-            // Start from the static message template and fill in only diagnostic values we recognize.
+            // Only include known diagnostic fields. Server error text can contain private data.
             for (var i = 0; i < fields.Count - 1; i++)
             {
                 var (name, value) = fields[i];
@@ -56,6 +55,7 @@ internal sealed class DesktopLog(string directory, bool debug, int fileSizeLimit
     {
         int or long or double or bool or TimeSpan or Enum or Version => Convert.ToString(value, CultureInfo.InvariantCulture)!,
         string code when name == "ErrorCode" && Regex.IsMatch(code, @"\AM_[A-Z_0-9]{1,64}\z") => code,
+        string message when name == "ErrorMessage" => message.ReplaceLineEndings("\\n"),
         "Matrix sync" when name == "Operation" => "Matrix sync",
         string when name == "Operation" => "Request",
         string path when name == "Path" => RequestOperation(path),
