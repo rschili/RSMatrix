@@ -9,7 +9,7 @@ I want to keep personal and project conversations open in one window, notice act
 
 ## Using two accounts
 
-Each account has a straight header with an avatar, display name, status and menu. The account and space headers expand independently in a single tree. Opening a branch does not switch accounts or mark messages read. Select a room or thread to switch. If the account header scrolls out of view or a branch hides the current selection, the conversation header shows who will send the next message.
+Each account has a neutral card with its avatar, display name and status on the left and a collapse arrow and menu on the right. Collapsing the card leaves the header visible. The account and space headers expand independently in a single tree. Opening a branch does not switch accounts or mark messages read. Select a room or thread to switch. If the account header scrolls out of view or a branch hides the current selection, the conversation header shows who will send the next message.
 
 **Open rooms** shows favourites first, followed by rooms opened manually or by incoming messages. Only this section shows message previews, thread rows and the current selection. Closing a room keeps its draft and unread state. Closing the selected room returns to the previously visited open room or an empty conversation area. Desktop remembers the last selection per account.
 
@@ -48,7 +48,7 @@ Only begin a new setup when the user is on that account. Keep an already generat
 
 ### Sidebar: try the current layout for a few days
 
-The sidebar redesign is implemented. Open rooms uses larger avatars on the right and reserves the preview line even when a preview is missing. Joined rooms uses compact rows with small avatars on the left. Section headings and the **+** icon are smaller. Pending appears only when needed. Room management now lives in the tree and the join and space picker dialogs. There is one hierarchy and one layout. See [room tree notes](../notes/desktop-room-tree.md) for opening order, unread state and startup behaviour.
+Account cards share one scrollbar on the right. Room avatars sit on the left in both sections. Open rooms uses larger room avatars and text-only previews. It reserves the preview line even when a preview is missing. The selected row uses a subtle tint of the system accent color. Joined rooms uses compact rows with small avatars. Section headings and the **+** icon are smaller. Pending appears only when needed. Room management now lives in the tree and the join and space picker dialogs. There is one hierarchy and one layout. See [room tree notes](../notes/desktop-room-tree.md) for opening order, unread state and startup behaviour.
 
 Leave the current icons and threads in place during the trial. Start with a busy room that has unread thread replies but no unread main timeline messages. Can you tell where the activity is, especially after closing the room or folding Open rooms?
 

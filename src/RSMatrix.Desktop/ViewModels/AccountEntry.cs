@@ -13,7 +13,7 @@ public sealed partial class AccountEntry(AccountSettings settings, Action? saveS
     public string DisplayName => Chat?.CurrentUser.DisplayName ?? UserId;
 
     [ObservableProperty]
-    public partial bool ShowDivider { get; internal set; }
+    public partial bool HasVisibleRows { get; internal set; }
 
     public bool IsExpanded
     {

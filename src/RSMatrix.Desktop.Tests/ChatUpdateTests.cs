@@ -306,7 +306,6 @@ public class ChatUpdateTests
         await chat.ApplyPendingUpdatesAsync();
         var room = chat.Rooms.Single();
         await Assert.That(room.LastMessagePreview).Contains("Latest from Alice");
-        await Assert.That(room.PreviewSender?.UserId).IsEqualTo("@alice:example.org");
 
         await context.Process("""
             {"next_batch":"s2","account_data":{"events":[
@@ -316,7 +315,6 @@ public class ChatUpdateTests
         await chat.ApplyPendingUpdatesAsync();
 
         await Assert.That(room.LastMessagePreview).Contains("Earlier from Bob");
-        await Assert.That(room.PreviewSender?.UserId).IsEqualTo("@bob:example.org");
     }
 
     private static async Task<(Message Original, Message Edited)> ReceiveAndEditAsync(MatrixTestContext context,

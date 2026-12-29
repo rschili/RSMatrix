@@ -76,7 +76,6 @@ public class MessageFilterTests
 
         chat.Receive(Games, Message(chat, "$1", "🟩🟩🟩", Alice));
         await Assert.That(room.LastMessagePreview).IsEqualTo("Alice: Message hidden by filter");
-        await Assert.That(room.PreviewSender?.UserId).IsEqualTo(Alice.UserId);
 
         chat.Receive(Games, Message(chat, "$2", "Nice score!", Bob, minutes: 1, replyToEventId: "$1"));
         var reply = room.Timeline.Messages.Find("$2")!;
@@ -86,12 +85,10 @@ public class MessageFilterTests
         chat.Receive(Games, Message(chat, "$3", "Another 🟩", Alice, minutes: 2));
         chat.ApplyMessageFilters(new MessageFilterSettings { Mode = MessageFilterMode.Hide, Rules = [new("🟩")] });
         await Assert.That(room.LastMessagePreview).IsEqualTo("");
-        await Assert.That(room.PreviewSender).IsNull();
 
         // Turning filters Off restores both previews.
         chat.ApplyMessageFilters(new MessageFilterSettings { Mode = MessageFilterMode.Off, Rules = [new("🟩")] });
         await Assert.That(room.LastMessagePreview).IsEqualTo("Alice: Another 🟩");
-        await Assert.That(room.PreviewSender?.UserId).IsEqualTo(Alice.UserId);
         await Assert.That(reply.ReplyToPreview).IsEqualTo("🟩🟩🟩");
     }
 

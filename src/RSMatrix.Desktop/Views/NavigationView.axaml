@@ -5,17 +5,40 @@
              x:Class="RSMatrix.Desktop.Views.NavigationView"
              x:DataType="vm:MainWindowViewModel">
   <UserControl.Styles>
+    <Style Selector="Border.accountCard">
+      <Setter Property="Margin" Value="7,0,8,0" />
+      <Setter Property="Padding" Value="6,0" />
+      <Setter Property="Background" Value="{DynamicResource WindowBackgroundBrush}" />
+    </Style>
+    <Style Selector="Border.accountCard.header">
+      <Setter Property="Margin" Value="7,8,8,0" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="CornerRadius" Value="11,11,0,0" />
+    </Style>
+    <Style Selector="Border.accountCard.header.closed">
+      <Setter Property="CornerRadius" Value="11" />
+    </Style>
+    <Style Selector="Border.accountCard.last">
+      <Setter Property="Padding" Value="6,0,6,6" />
+      <Setter Property="CornerRadius" Value="0,0,11,11" />
+    </Style>
     <Style Selector="Button.navigation">
       <Setter Property="Padding" Value="0" />
       <Setter Property="Background" Value="Transparent" />
       <Setter Property="BorderThickness" Value="0" />
-      <Setter Property="CornerRadius" Value="8" />
+      <Setter Property="CornerRadius" Value="5" />
       <Setter Property="HorizontalAlignment" Value="Stretch" />
       <Setter Property="HorizontalContentAlignment" Value="Stretch" />
     </Style>
     <Style Selector="Button.navigation:pointerover /template/ ContentPresenter#PART_ContentPresenter,
                      Button.navigation:pressed /template/ ContentPresenter#PART_ContentPresenter">
       <Setter Property="Background" Value="{DynamicResource SidebarItemHoverBrush}" />
+    </Style>
+    <Style Selector="Button.headerAction:pointerover:not(:pressed) /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="Transparent" />
+    </Style>
+    <Style Selector="Button.headerAction:pointerover Path.icon">
+      <Setter Property="Stroke" Value="{DynamicResource TextPrimaryBrush}" />
     </Style>
     <!-- Rows are disabled behind a dialog. -->
     <Style Selector="Button.navigation:disabled /template/ ContentPresenter#PART_ContentPresenter">
@@ -44,12 +67,12 @@
         </Button>
       </Grid>
     </Border>
-    <ItemsControl x:Name="Rows" Classes="accounts" ItemsSource="{Binding Navigation}">
+    <!-- Leave room for the sidebar resize handle beside the scrollbar. -->
+    <ItemsControl x:Name="Rows" Classes="accounts" Margin="0,0,5,8" ItemsSource="{Binding Navigation}">
       <ItemsControl.Template>
         <ControlTemplate>
-          <!-- Scroll along the outside edge, away from the selected room and resize handle. -->
-          <ScrollViewer FlowDirection="RightToLeft" HorizontalScrollBarVisibility="Disabled">
-            <ItemsPresenter Name="PART_ItemsPresenter" FlowDirection="LeftToRight" ItemsPanel="{TemplateBinding ItemsPanel}" />
+          <ScrollViewer HorizontalScrollBarVisibility="Disabled">
+            <ItemsPresenter Name="PART_ItemsPresenter" ItemsPanel="{TemplateBinding ItemsPanel}" />
           </ScrollViewer>
         </ControlTemplate>
       </ItemsControl.Template>
@@ -63,7 +86,9 @@
           <views:AccountHeader />
         </DataTemplate>
         <DataTemplate DataType="vm:SidebarEntry">
-          <views:NavigationRow />
+          <Border Classes="accountCard" Classes.last="{Binding IsLastInAccount}">
+            <views:NavigationRow />
+          </Border>
         </DataTemplate>
       </ItemsControl.DataTemplates>
     </ItemsControl>

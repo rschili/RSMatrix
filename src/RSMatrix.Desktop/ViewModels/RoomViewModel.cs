@@ -437,9 +437,6 @@ public sealed partial class RoomViewModel : ConversationViewModel
     public partial string? TypingText { get; internal set; }
 
     [ObservableProperty]
-    public partial ChatUser? PreviewSender { get; private set; }
-
-    [ObservableProperty]
     public partial string LastMessagePreview { get; private set; } = "";
 
     [ObservableProperty]
@@ -1016,11 +1013,9 @@ public sealed partial class RoomViewModel : ConversationViewModel
         var filtered = !isMine && !message.Content.IsDeleted && Chat.MessageFilters.Matches(message.Content.Body, message.Sender.UserId);
         if (filtered && Chat.MessageFilters.Mode == MessageFilterMode.Hide)
         {
-            PreviewSender = null;
             LastMessagePreview = "";
             return;
         }
-        PreviewSender = IsDirect && !isMine ? null : message.Sender;
         var preview = MessageViewModel.FormatPreview(message.Content, filtered);
         LastMessagePreview = IsDirect && !isMine ? preview : $"{(isMine ? "You" : message.Sender.DisplayName)}: {preview}";
     }

@@ -1115,13 +1115,11 @@ public sealed class WindowAccountTests : IDisposable
     }
 
     [Test]
-    public async Task AccountDividersAndDisplayNamesFollowAccountState()
+    public async Task AccountDisplayNamesFollowAccountState()
     {
         using var alice = new DesktopTestContext { UserId = Alice };
         using var bob = new DesktopTestContext { UserId = Bob };
         var window = await StartPairAsync(alice, bob);
-        await Assert.That(window.Accounts[0].ShowDivider).IsFalse();
-        await Assert.That(window.Accounts[1].ShowDivider).IsTrue();
         await Assert.That(window.Accounts[0].DisplayName).IsEqualTo(alice.Client.CurrentUser.DisplayName);
 
         await window.DisconnectAccountCommand.ExecuteAsync(window.Accounts[0]);

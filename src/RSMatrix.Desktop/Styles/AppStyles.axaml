@@ -501,11 +501,11 @@
     <Setter Property="BorderBrush" Value="{DynamicResource TextTertiaryBrush}" />
   </Style>
   <Style Selector="Button.reaction.mine">
-    <Setter Property="Background" Value="{DynamicResource ReactionMineBackgroundBrush}" />
+    <Setter Property="Background" Value="{DynamicResource SubtleAccentBrush}" />
     <Setter Property="BorderBrush" Value="{DynamicResource ReactionMineBorderBrush}" />
   </Style>
   <Style Selector="Button.reaction.mine:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Background" Value="{DynamicResource ReactionMineBackgroundBrush}" />
+    <Setter Property="Background" Value="{DynamicResource SubtleAccentBrush}" />
     <Setter Property="BorderBrush" Value="{DynamicResource ReactionMineBorderBrush}" />
   </Style>
   <Style Selector="Button.reaction TextBlock.emoji">

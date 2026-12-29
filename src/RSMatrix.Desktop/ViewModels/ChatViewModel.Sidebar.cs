@@ -168,6 +168,9 @@ public sealed partial class ChatViewModel
                 Append(room, JoinedRoomsGroup, 1);
         }
         UpdateSelection(entries);
+        if (SidebarEntries.LastOrDefault() is { } last && last != entries[^1])
+            last.IsLastInAccount = false;
+        entries[^1].IsLastInAccount = true;
         if (!SidebarEntries.SequenceEqual(entries))
             SidebarEntries = entries;
 

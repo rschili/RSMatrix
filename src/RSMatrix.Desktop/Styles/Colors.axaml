@@ -27,7 +27,7 @@
       <StaticResource x:Key="QuoteBarBrush" ResourceKey="ControlStrongStrokeColorDisabledBrush" />
       <StaticResource x:Key="LinkBrush" ResourceKey="AccentTextFillColorPrimaryBrush" />
       <StaticResource x:Key="MentionForegroundBrush" ResourceKey="AccentTextFillColorPrimaryBrush" />
-      <SolidColorBrush x:Key="MentionBackgroundBrush" Color="{DynamicResource SystemAccentColor}" Opacity="0.14" />
+      <SolidColorBrush x:Key="SubtleAccentBrush" Color="{DynamicResource SystemAccentColor}" Opacity="0.14" />
       <StaticResource x:Key="ComposerBackgroundBrush" ResourceKey="ControlFillColorDefaultBrush" />
       <StaticResource x:Key="ComposerBorderBrush" ResourceKey="ControlStrokeColorDefaultBrush" />
       <StaticResource x:Key="UnreadBadgeBrush" ResourceKey="AccentFillColorDefaultBrush" />
@@ -36,7 +36,6 @@
       <StaticResource x:Key="WarningBackgroundBrush" ResourceKey="SystemFillColorCautionBackgroundBrush" />
       <StaticResource x:Key="ErrorBrush" ResourceKey="SystemFillColorCriticalBrush" />
       <StaticResource x:Key="ReactionBackgroundBrush" ResourceKey="ControlFillColorDefaultBrush" />
-      <SolidColorBrush x:Key="ReactionMineBackgroundBrush" Color="{DynamicResource SystemAccentColor}" Opacity="0.14" />
       <SolidColorBrush x:Key="ReactionMineBorderBrush" Color="{DynamicResource SystemAccentColor}" Opacity="0.45" />
       <SolidColorBrush x:Key="SearchMatchBrush" Color="#FCE6A4" />
       <SolidColorBrush x:Key="SpoilerBrush" Color="#C9CDD4" />
@@ -64,7 +63,7 @@
       <StaticResource x:Key="QuoteBarBrush" ResourceKey="ControlStrongStrokeColorDisabledBrush" />
       <StaticResource x:Key="LinkBrush" ResourceKey="AccentTextFillColorPrimaryBrush" />
       <StaticResource x:Key="MentionForegroundBrush" ResourceKey="AccentTextFillColorPrimaryBrush" />
-      <SolidColorBrush x:Key="MentionBackgroundBrush" Color="{DynamicResource SystemAccentColor}" Opacity="0.22" />
+      <SolidColorBrush x:Key="SubtleAccentBrush" Color="{DynamicResource SystemAccentColor}" Opacity="0.22" />
       <StaticResource x:Key="ComposerBackgroundBrush" ResourceKey="ControlFillColorDefaultBrush" />
       <StaticResource x:Key="ComposerBorderBrush" ResourceKey="ControlStrokeColorDefaultBrush" />
       <StaticResource x:Key="UnreadBadgeBrush" ResourceKey="AccentFillColorDefaultBrush" />
@@ -73,7 +72,6 @@
       <StaticResource x:Key="WarningBackgroundBrush" ResourceKey="SystemFillColorCautionBackgroundBrush" />
       <StaticResource x:Key="ErrorBrush" ResourceKey="SystemFillColorCriticalBrush" />
       <StaticResource x:Key="ReactionBackgroundBrush" ResourceKey="ControlFillColorDefaultBrush" />
-      <SolidColorBrush x:Key="ReactionMineBackgroundBrush" Color="{DynamicResource SystemAccentColor}" Opacity="0.22" />
       <SolidColorBrush x:Key="ReactionMineBorderBrush" Color="{DynamicResource SystemAccentColor}" Opacity="0.55" />
       <SolidColorBrush x:Key="SearchMatchBrush" Color="#5A4A1A" />
       <SolidColorBrush x:Key="SpoilerBrush" Color="#3A3E45" />

@@ -195,6 +195,9 @@ public sealed partial class SidebarEntry : ObservableObject
     public partial int Depth { get; internal set; }
 
     [ObservableProperty]
+    public partial bool IsLastInAccount { get; internal set; }
+
+    [ObservableProperty]
     public partial bool CanRemoveFromParent { get; internal set; }
 
     [ObservableProperty]

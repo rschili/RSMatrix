@@ -121,7 +121,7 @@ public sealed class RichTextBlock : SelectableTextBlock
         if (style.HasFlag(InlineStyle.Mention))
         {
             run.Bind(Run.ForegroundProperty, this.GetResourceObservable("MentionForegroundBrush"));
-            run.Bind(Run.BackgroundProperty, this.GetResourceObservable("MentionBackgroundBrush"));
+            run.Bind(Run.BackgroundProperty, this.GetResourceObservable("SubtleAccentBrush"));
         }
         else if (text.Link != null)
         {

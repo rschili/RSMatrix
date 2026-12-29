@@ -63,7 +63,8 @@ Reuse the existing controls and styles:
 - **"…" after labels that open something**: a menu entry or text button that opens a dialog, question or file picker ends with "…" ("Unban…", "Delete…", "Settings…"). Actions that happen right away ("Stop ignoring", "Edit"), the buttons inside a question, and tooltips of icon buttons don't get one.
 - **IDs and addresses get a `CopyButton`** right after the text (`Controls/CopyButton`, small copy icon that turns into a check mark for a moment).
 - **Notes use `NoteView`** (`Controls/NoteView`): a tinted box with an icon, grey with an info icon, or amber with a warning icon (`IsWarning`) for consequences the user should notice before acting. Errors stay plain red text; descriptions of a page stay plain secondary text.
-- **Colors and icons come from resources**: brushes in `Styles/Colors.axaml` (with light and dark values), line icons in `Styles/Icons.axaml` drawn with `Path.icon`. No hard-coded colors in views, except white text on an accent fill.
+- **Reuse theme colors.** Look for an existing brush in `Styles/Colors.axaml` first. For a new role, prefer a Fluent theme resource or a tint of the system accent color. Use `DynamicResource` in views. No hard-coded colors in views, except white text on an accent fill. Avoid fixed color values in `Colors.axaml` too, along with special cases for individual themes. Check color changes in Light, Light Grey, Dark and Warm Grey.
+- **Icons** come from `Styles/Icons.axaml` and are drawn with `Path.icon`.
 - Dialogs about one thing (About RSMatrix) may have a header with an icon in a tinted circle; settings dialogs with a page list and short questions don't.
 - When you design new UI look for existing similar design patterns - we don't want patchwork.
 

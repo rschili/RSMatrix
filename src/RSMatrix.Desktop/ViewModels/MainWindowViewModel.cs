@@ -327,13 +327,12 @@ public sealed partial class MainWindowViewModel : ObservableObject
         if (_closing)
             return;
         var rows = new List<object>();
-        for (var i = 0; i < _accounts.Count; i++)
+        foreach (var account in _accounts)
         {
-            var account = _accounts[i];
-            account.ShowDivider = i > 0;
             rows.Add(account);
-            if (account.IsExpanded && account.Chat is { SecurityScreen: null } chat)
-                rows.AddRange(chat.SidebarEntries);
+            var entries = account.IsExpanded && account.Chat is { SecurityScreen: null } chat ? chat.SidebarEntries : [];
+            account.HasVisibleRows = entries.Count > 0;
+            rows.AddRange(entries);
         }
         CollectionSync.Apply(Navigation, rows);
     }

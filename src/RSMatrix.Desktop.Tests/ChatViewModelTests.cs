@@ -248,7 +248,6 @@ public class ChatViewModelTests
         await Assert.That(SidebarTitles(chat)).IsEqualTo("Joined rooms | Older | Quiet | Room");
         var room = chat.FindRoom(Room.RoomId)!;
         await Assert.That(room.LastMessagePreview).IsEqualTo("Alice: Fresh");
-        await Assert.That(room.PreviewSender?.UserId).IsEqualTo(Alice.UserId);
         await Assert.That(chat.Rooms.All(r => r.UnreadCount == 0)).IsTrue();
 
         chat.SelectedConversation = room;

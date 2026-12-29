@@ -82,7 +82,7 @@
       <Setter Property="BorderBrush" Value="{DynamicResource AccentFillColorDefaultBrush}" />
     </Style>
     <Style Selector="Border.activeThemeBadge">
-      <Setter Property="Background" Value="{DynamicResource MentionBackgroundBrush}" />
+      <Setter Property="Background" Value="{DynamicResource SubtleAccentBrush}" />
       <Setter Property="CornerRadius" Value="12" />
       <Setter Property="Padding" Value="10,3" />
     </Style>
