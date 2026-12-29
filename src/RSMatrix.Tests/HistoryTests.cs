@@ -79,6 +79,7 @@ public class HistoryTests
         await Assert.That(history.Single().Sender.DisplayName).IsEqualTo("Bob");
         await Assert.That(history.Single().Sender.AvatarUrl).IsEqualTo("mxc://example.org/bob");
         await Assert.That(context.Room().Users[UserId.Parse("@bob:example.org")].Membership).IsNull();
+        await Assert.That(context.Room().KnownMembers).IsEmpty();
     }
 
     [Test]

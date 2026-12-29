@@ -195,6 +195,16 @@ public sealed class AppSettings
 
     public bool IsMemberListOpen { get; set; }
 
+    [JsonConverter(typeof(LenientEnumConverter<MemberSort>))]
+    public MemberSort MemberSort { get; set; } = MemberSort.Name;
+
     /// <summary>The room list's width the user picked by dragging its edge. Null uses the default.</summary>
     public double? RoomListWidth { get; set; }
+}
+
+public enum MemberSort
+{
+    Name,
+    Presence,
+    LastActive,
 }

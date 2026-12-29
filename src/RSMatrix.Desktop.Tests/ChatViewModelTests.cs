@@ -698,9 +698,13 @@ public class ChatViewModelTests
 
         // Switch rooms while the first room's members are loading.
         chat.ToggleMemberListCommand.Execute(null);
+        var loading = chat.LoadAllMembersCommand.ExecuteAsync(null);
+        await Assert.That(chat.IsLoadingMembers).IsTrue();
         chat.Join(Room with { RoomId = "!other:example.org", Members = [User("Carol")] });
         chat.SelectedConversation = chat.Rooms.Single(r => r != room);
+        await Assert.That(chat.IsLoadingMembers).IsFalse();
         members.SetResult(Json(new { chunk = Array.Empty<object>() }));
+        await loading;
         await Assert.That(chat.Members.Single().User.DisplayName).IsEqualTo("Carol");
         chat.SelectedConversation = room;
 

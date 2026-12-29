@@ -24,8 +24,6 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     private readonly CancellationTokenSource _lifetime = new();
     private readonly CancellationToken _lifetimeToken;
     private bool _disposed;
-    private RoomViewModel? _membersRoom;
-    private int _membersLoadGeneration;
     // A room selected while the conversation was hidden, opened once visible.
     private RoomViewModel? _roomToOpen;
     private Dictionary<string, ChatSpaceInfo> _spacesById = new(StringComparer.Ordinal);
@@ -441,10 +439,6 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     [ObservableProperty]
     public partial bool IsMemberListOpen { get; set; }
 
-    /// <summary>Members of the selected room while the member list is open: joined by name, then invited.</summary>
-    [ObservableProperty]
-    public partial IReadOnlyList<MemberViewModel> Members { get; private set; } = [];
-
     internal void OnProfileSaved()
     {
         OnPropertyChanged(nameof(CurrentUser));
@@ -490,8 +484,8 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
                 if (room == SelectedConversation?.Room)
                     OnPropertyChanged(nameof(WindowTitle));
             }
-            if (room == _membersRoom && room.Model.Users.TryGetValue(user.UserId, out var member))
-                Members.FirstOrDefault(m => m.User.UserId == user.UserId.Full)?.Update(ToMember(member, room.Model, room.Model.Permissions));
+            if (room == _membersRoom)
+                RefreshMemberList();
         }
     }
 
@@ -983,7 +977,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     partial void OnUserColorsChanged(Dictionary<string, string> oldValue, Dictionary<string, string> newValue)
     {
         bool HasOverrideChanged(string id) => oldValue.ContainsKey(id) != newValue.ContainsKey(id);
-        foreach (var member in Members)
+        foreach (var member in _memberRows.Values)
             if (HasOverrideChanged(member.User.UserId))
                 member.RefreshColor();
         foreach (var room in Rooms)
@@ -1012,8 +1006,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         foreach (var room in Rooms)
             room.RefreshNotificationMode();
         RefreshSidebarUnread();
-        if (IsMemberListOpen)
-            _ = LoadMembersAsync();
+        RefreshMemberList();
         AccountSettings?.RefreshNotifications();
     }
 
@@ -1048,8 +1041,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             if (room.IsDirect)
                 room.RefreshDirectPartnerVerification();
         }
-        if (IsMemberListOpen)
-            _ = LoadMembersAsync();
+        RefreshMemberList();
         AccountSettings?.RefreshIgnoredUsers();
     }
 
@@ -1235,9 +1227,10 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
 
     private void ApplyUserEncryption(Models.User user)
     {
+        _usersChangedDuringRead?.Add(user);
         var userId = user.UserId.Full;
         var encryption = ChatUserEncryption.From(user);
-        foreach (var member in Members.Where(m => m.User.UserId == userId))
+        if (_memberRows.TryGetValue(userId, out var member))
             member.Encryption = encryption;
         if (_standaloneUserCard?.TryGetTarget(out var card) == true && card.User.UserId == userId)
             card.Encryption = encryption;
@@ -1292,7 +1285,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         PinnedMessages.OnRoomSelected(value?.Room);
         Threads.OnRoomSelected(value?.Room);
         if (IsMemberListOpen && value?.Room != _membersRoom)
-            _ = LoadMembersAsync();
+            ShowMembers(value?.Room);
         if (value == null)
             return;
         _ = LoadDirectProfileAsync(value.Room);
@@ -1441,14 +1434,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     [RelayCommand]
     private void ToggleMemberList() => IsMemberListOpen = !IsMemberListOpen;
 
-    partial void OnIsMemberListOpenChanged(bool value)
-    {
-        // Load again on every opening, since the list doesn't follow membership changes.
-        _membersRoom = null;
-        Members = [];
-        if (value)
-            _ = LoadMembersAsync();
-    }
+    partial void OnIsMemberListOpenChanged(bool value) => ShowMembers(value ? SelectedConversation?.Room : null);
 
     private async Task ReloadMessageAsync(RoomViewModel room, MessageViewModel target, bool reactionsOnly)
     {
@@ -1482,52 +1468,17 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         }
     }
 
-    private async Task LoadMembersAsync()
-    {
-        var generation = ++_membersLoadGeneration;
-        var room = SelectedConversation?.Room;
-        // A reload for the same room keeps the old list until the new one is there.
-        if (room != _membersRoom)
-        {
-            _membersRoom = room;
-            Members = [];
-        }
-        if (room == null)
-            return;
-        try
-        {
-            var members = await room.Model.GetMembersAsync(_lifetimeToken);
-            if (generation != _membersLoadGeneration || _membersRoom != room)
-                return;
-            var permissions = room.Model.Permissions;
-            Members = members.Select(m => ToMember(m, room.Model, permissions)).OrderBy(m => m.IsInvited)
-                .ThenBy(m => m.User.DisplayName, StringComparer.CurrentCultureIgnoreCase)
-                .Select(m => new MemberViewModel(m, _getNow, this, room))
-                .ToList();
-        }
-        catch (OperationCanceledException) when (_lifetimeToken.IsCancellationRequested)
-        {
-        }
-        catch (Exception ex)
-        {
-            if (generation == _membersLoadGeneration && _membersRoom == room)
-                ReportIssue($"Couldn't load the members of this room: {ex.Message}", room);
-        }
-    }
-
-    /// <summary>
-    /// The card for a user of the open conversation: their entry in the member list when it is loaded, else one that
-    /// fills in once the room's members are.
-    /// </summary>
+    /// <summary>Reuse the member row when available, otherwise show what we know about this sender.</summary>
     internal MemberViewModel? GetUserCard(ChatUser user)
     {
         if (SelectedConversation?.Room is not { } room)
             return null;
-        if (room == _membersRoom && Members.FirstOrDefault(m => m.User.UserId == user.UserId) is { } listed)
+        if (room == _membersRoom && _memberRows.TryGetValue(user.UserId, out var listed))
             return listed;
-        var card = new MemberViewModel(new ChatMember(user, IsInvited: false), _getNow, this, room);
+        var details = room.Model.Users.TryGetValue(user.MatrixId, out var member) && member.Membership is Models.Membership.Join or Models.Membership.Invite
+            ? ToMember(member, room.Model, room.Model.Permissions) : new ChatMember(user, IsInvited: false);
+        var card = new MemberViewModel(details, _getNow, this, room);
         _standaloneUserCard = new WeakReference<MemberViewModel>(card);
-        _ = LoadUserCardAsync(card, room);
         return card;
     }
 
@@ -1549,20 +1500,6 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         return new(ChatUser.FromMember(room, member), member.Membership == Models.Membership.Invite, ChatPresence.From(member.User),
             member.Role, Client.IgnoredUsers.Contains(id), permissions.CanKick(id), permissions.CanBan(id),
             Client.NotificationSettings.MutedUsers.Contains(id), ChatUserEncryption.From(member.User));
-    }
-
-    private async Task LoadUserCardAsync(MemberViewModel card, RoomViewModel room)
-    {
-        try
-        {
-            var members = await room.Model.GetMembersAsync(_lifetimeToken);
-            if (members.FirstOrDefault(m => m.User.UserId.Full == card.User.UserId) is { } member)
-                card.Update(ToMember(member, room.Model, room.Model.Permissions));
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            // The card keeps showing what the message told about the sender.
-        }
     }
 
     [RelayCommand]
@@ -1617,8 +1554,8 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             if (change is RoomChange.Direct or RoomChange.Members)
                 _ = LoadDirectProfileAsync(room);
         }
-        if (room == _membersRoom && change is (null or RoomChange.Members or RoomChange.PowerLevels))
-            _ = LoadMembersAsync();
+        if (room == _membersRoom && change is (null or RoomChange.Members or RoomChange.PowerLevels or RoomChange.Direct))
+            RefreshMemberList();
         if (change is null or RoomChange.Members)
         {
             SyncRoomJoinRequestCountFromServer(room, room.PendingJoinRequestCount);

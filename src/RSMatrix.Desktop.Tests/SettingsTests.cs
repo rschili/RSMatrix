@@ -15,6 +15,7 @@ public class SettingsTests
             File.WriteAllText(Path.Combine(directory, "settings.json"), """{ "LastUserId": "@alice:example.org" }""");
             var settings = localData.LoadSettings();
             await Assert.That(settings.Appearance).IsEqualTo(new AppearanceSettings());
+            await Assert.That(settings.MemberSort).IsEqualTo(MemberSort.Name);
             await Assert.That(settings.ShowIssueWarnings).IsFalse();
 
             settings.ShowIssueWarnings = true;
@@ -227,9 +228,10 @@ public class SettingsTests
         try
         {
             File.WriteAllText(Path.Combine(directory, "settings.json"),
-                """{ "Appearance": { "Theme": "Sepia", "MessageLayout": "Bubbles", "FontSize": 16 }, "Presence": { "Mode": "Busy", "IdleMinutes": 7 }, "Filters": { "Mode": "Destroy", "Terms": ["  Wordle ", "", "wordle", "🟩"] } }""");
+                """{ "MemberSort": "Role", "Appearance": { "Theme": "Sepia", "MessageLayout": "Bubbles", "FontSize": 16 }, "Presence": { "Mode": "Busy", "IdleMinutes": 7 }, "Filters": { "Mode": "Destroy", "Terms": ["  Wordle ", "", "wordle", "🟩"] } }""");
             var settings = new LocalData(directory).LoadSettings();
 
+            await Assert.That(settings.MemberSort).IsEqualTo(MemberSort.Name);
             await Assert.That(settings.Appearance).IsEqualTo(new AppearanceSettings { FontSize = 16 });
             await Assert.That(settings.Presence).IsEqualTo(new PresenceSettings());
             await Assert.That(settings.Filters).IsEqualTo(new MessageFilterSettings

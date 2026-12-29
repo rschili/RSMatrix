@@ -13,7 +13,6 @@ These are ideas I’d pick up as the need arises. See the [feature table](../REA
 | [Joining public rooms](join-public-rooms.md) | Show progress across homeservers and handle missing previews and empty reactions without misleading warnings. |
 | [Encryption responsiveness](#encryption-responsiveness) | Keep sync and sends moving when one server or a large backup is slow. |
 | Encryption | Rotate the outbound Megolm session before the next send when history visibility changes between `joined`/`invited` and `shared`/`world_readable`. This applies even without invite-time history sharing. |
-| [Room members](large-room-members.md) | Show known members immediately, load the rest on request and filter or sort large lists. |
 | People | Search the user directory when starting a DM or inviting people. Fetch profiles on demand. |
 | Profiles | Set a room-specific name and avatar in Room settings via membership events. Keep the account badge global. Check `m.profile_fields` for optional fields like timezone (`m.tz`). |
 | [Sending videos](#sending-videos) | Send videos as `m.video`, with a preview when available. |

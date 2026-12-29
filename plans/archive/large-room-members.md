@@ -1,6 +1,6 @@
 ---
 description: Show known room members immediately, load the rest on request and keep large lists easy to browse.
-status: active
+status: completed
 ---
 
 # Member lists in large rooms
@@ -19,7 +19,7 @@ if (loadAll && !room.HasAllMembers)
 
 `HasAllMembers` describes completeness for joined and invited members. A small room can already be complete through sync when reliable counts for both groups match. Missing counts must not be mistaken for zero. Keep this separate from whether we loaded bans and join requests.
 
-Keep the shared `/members?not_membership=leave` request. It preserves room-specific profiles and invitations and supplies moderation data in one pass. Merge into existing room users, preserving newer sync data. Notify callers when lazy loading adds members even if the total stays the same. Group changes per room so a single response doesn't trigger thousands of refreshes. See [endpoint and client comparisons](../notes/large-room-members.md).
+Keep the shared `/members?not_membership=leave` request. It preserves room-specific profiles and invitations and supplies moderation data in one pass. Merge into existing room users, preserving newer sync data. Notify callers when lazy loading adds members even if the total stays the same. Group changes per room so a single response doesn't trigger thousands of refreshes. See [endpoint and client comparisons](../../notes/large-room-members.md).
 
 ## Desktop
 
@@ -32,11 +32,7 @@ Keep the shared `/members?not_membership=leave` request. It preserves room-speci
 
 ## Implementation
 
-- [ ] SDK: known members, completeness and batched updates. Cover missing counts, lazy senders, history-only users, concurrent sync during loading and independent moderation needs. Update SDK documentation.
-- [ ] Desktop: partial and loading states, stale room guards, virtualized rows and live updates. Check that slow requests and large cached lists both leave the panel usable.
-- [ ] Share filtering with mentions. Add sort options and persist the global preference. Test ranking, missing presence, preference restoration and updates while filtering.
-- [ ] Remove incidental full loads from hover cards and mentions. Check both interactions before and after loading all members. Update the changelog.
-
-## Open
-
-How should mention suggestions offer access to someone outside the known list without interrupting typing?
+- [x] SDK: known members, completeness, batched updates and documentation. Tests cover missing counts, lazy senders, history-only users, concurrent sync during loading and independent moderation needs.
+- [x] Desktop: partial and loading states, stale room guards, virtualized rows and live updates. Checked filtering, scrolling and preserving position across updates in a headless Avalonia window with 7,500 members.
+- [x] Shared filtering with mentions and persisted the global sort preference. Tests cover ranking, missing presence, preference restoration and updates while filtering.
+- [x] Hover cards and mentions use known members. To reach someone outside the known list, use **Load all** in Members. The next mention query uses the expanded list.

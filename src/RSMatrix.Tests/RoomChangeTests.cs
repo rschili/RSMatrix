@@ -91,17 +91,46 @@ public class RoomChangeTests
     }
 
     [Test]
-    public async Task MembershipInTimeline_IsAChange_LazyLoadedMemberIsNot()
+    public async Task LazyLoadedMembers_NotifyOncePerRoom_AndCompleteTheList()
     {
         using var context = await SyncedAsync();
 
-        // The state section brings members the client didn't know yet, like the sender of a new message.
-        await context.Process(RoomSync(state: [Member("$m1", "@carol:example.org", "join", "Carol")], timeline: [Text("$1", "hi", "@carol:example.org")]));
-        await Assert.That(Changes(context.ReadUpdates())).IsEquivalentTo([RoomChange.Unread]);
+        var room = context.Room();
+        await Assert.That(room.HasAllMembers).IsFalse();
+        await context.Process(RoomSync(state: [Member("$m1", "@carol:example.org", "join", "Carol"), Member("$me", "@bot:example.org", "join")],
+            timeline: [Text("$1", "hi", "@carol:example.org")]));
+        await Assert.That(Changes(context.ReadUpdates())).IsEquivalentTo([RoomChange.Members, RoomChange.Unread]);
+        await Assert.That(room.HasAllMembers).IsTrue();
+        await Assert.That(await room.GetMembersAsync()).Count().IsEqualTo(2);
+        await Assert.That(context.Requests).IsEmpty();
 
         await context.Process(RoomSync(timeline: [Member("$m2", "@dave:example.org", "join", "Dave")]));
         await Assert.That(Changes(context.ReadUpdates())).IsEquivalentTo([RoomChange.Members]);
         await Assert.That(context.Room().Users[UserId.Parse("@dave:example.org")].Membership).IsEqualTo(Membership.Join);
+    }
+
+    [Test]
+    public async Task KnownMembers_RequireBothCounts_AndExcludeFormerAndBannedUsers()
+    {
+        using var context = new MatrixTestContext();
+        await context.Process(RoomSync(state: [Member("$a", "@a:example.org", "join"), Member("$b", "@b:example.org", "leave"),
+            Member("$c", "@c:example.org", "ban")], summary: """{"m.joined_member_count":1}"""));
+        var room = context.Room();
+        await Assert.That(room.KnownMembers.Single().User.UserId.Full).IsEqualTo("@a:example.org");
+        await Assert.That(room.HasAllMembers).IsFalse();
+        await context.Process(RoomSync(summary: """{"m.invited_member_count":0}"""));
+        await Assert.That(room.HasAllMembers).IsTrue();
+        await Assert.That(Changes(context.ReadUpdates())).IsEquivalentTo([RoomChange.Members]);
+        await context.Process(RoomSync(summary: """{"m.invited_member_count":1}"""));
+        await Assert.That(room.HasAllMembers).IsFalse();
+        await context.Process(RoomSync(state: [Member("$d", "@d:example.org", "invite")]));
+        await Assert.That(room.HasAllMembers).IsTrue();
+        await Assert.That(room.KnownMembers.Select(u => u.Membership!.Value)).IsEquivalentTo([Membership.Join, Membership.Invite]);
+        await Assert.That(context.Requests).IsEmpty();
+
+        context.Send = (_, _) => Task.FromResult(MatrixTestContext.Json($$"""{"chunk":[{{Member("$e", "@e:example.org", "ban")}}]}"""));
+        await Assert.That(await room.GetBannedUsersAsync()).Count().IsEqualTo(2);
+        await Assert.That(context.Requests).Count().IsEqualTo(1);
     }
 
     [Test]
@@ -246,13 +275,19 @@ public class RoomChangeTests
     [Test]
     public async Task GetMembersAsync_LoadsOnce_AndKeepsWhatTheSyncDelivered()
     {
-        using var context = await SyncedAsync(Member("$m1", "@carol:example.org", "join", "Carol"));
-        context.Send = (_, _) => Task.FromResult(MatrixTestContext.Json($$"""
+        using var context = await SyncedAsync();
+        var response = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        context.Send = (_, _) => response.Task;
+        var loading = context.Room().GetMembersAsync();
+        await context.Process(RoomSync(state: [Member("$m1", "@carol:example.org", "join", "Carol")]));
+        context.ReadUpdates();
+        response.SetResult(MatrixTestContext.Json($$"""
             {"chunk":[{{Member("$old", "@carol:example.org", "join", "Old Carol")}},{{Member("$d", "@dave:example.org", "invite", "Dave", "@carol:example.org")}},
              {{Member("$e", "@erin:example.org", "ban", "Erin", "@carol:example.org")}}]}
             """));
 
-        var members = await context.Room().GetMembersAsync();
+        var members = await loading;
+        await Assert.That(context.Room().HasAllMembers).IsTrue();
         await context.Room().GetMembersAsync();
 
         await Assert.That(Changes(context.ReadUpdates())).IsEquivalentTo([RoomChange.Members]);

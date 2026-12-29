@@ -330,9 +330,10 @@ public sealed partial class MemberViewModel(ChatMember member, Func<DateTimeOffs
 
     public string KickText => IsInvited ? "Cancel invite…" : "Remove from room…";
 
-    /// <summary>Replaces what is known about the member, for a card that opened before the room's members were loaded.</summary>
     internal void Update(ChatMember member)
     {
+        if (_member == member && Presence == member.Presence && Encryption == member.Encryption)
+            return;
         _member = member;
         Presence = member.Presence;
         Encryption = member.Encryption ?? chat?.GetUserEncryption(member.User);

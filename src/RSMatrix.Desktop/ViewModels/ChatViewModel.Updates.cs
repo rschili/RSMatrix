@@ -72,6 +72,11 @@ public sealed partial class ChatViewModel
         finally
         {
             _applyingUpdates = false;
+            if (_refreshMembers)
+                RefreshMemberList();
+            else if (_sortMembers)
+                SortMembers();
+            _refreshMembers = _sortMembers = false;
             if (_sidebarChanged)
                 RefreshSidebar();
             else if (_unreadChanged)
@@ -181,8 +186,7 @@ public sealed partial class ChatViewModel
                 }
                 else
                     RefreshDirectProfiles(user);
-                foreach (var member in Members.Where(m => m.User.UserId == user.UserId.Full))
-                    member.Presence = presence;
+                ApplyMemberPresence(user, presence);
                 break;
             case ProfileChanged:
                 OnProfileSaved();

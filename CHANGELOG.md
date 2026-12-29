@@ -5,12 +5,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Added
+- Desktop app: filter room members and sort by name, presence or last activity. **Load all** fetches members missing from the local list.
+- SDK: `Room.KnownMembers` and `Room.HasAllMembers` expose a cheap locally known members list with what's available.
 - Desktop app: offers **Ask to join** when creating a room or space.
 - Desktop app: text reactions in the emoji picker.
 - Desktop app: inspect recent problems and enable optional warnings in App settings → Troubleshooting.
 - SDK: fetch a user's global profile with `GetUserAsync` and look up the user listed for a direct chat with `Room.DirectUserId`.
 
 ### Changed
+- Desktop app: opening Members, viewing a user card and typing a mention use known members without downloading the whole list.
+- SDK: `RoomChange.Members` also reports members learned through lazy loading.
 - Desktop app: one-to-one direct chats prefer global names and avatars in the room list, header and messages.
 - Desktop app: Debug logging turns off automatically after two more app starts.
 

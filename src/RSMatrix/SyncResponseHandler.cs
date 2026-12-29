@@ -207,12 +207,12 @@ internal sealed class SyncResponseHandler(MatrixClient client)
             var countsChanged = false;
             if (summary.Heroes is { } heroes)
                 room.Heroes = [.. heroes.Where(id => UserId.TryParse(id, out _))];
-            if (summary.JoinedMemberCount is { } joined && joined != room.JoinedMemberCount)
+            if (summary.JoinedMemberCount is { } joined && joined != room.ReportedJoinedCount)
             {
                 room.JoinedMemberCount = joined;
                 countsChanged = true;
             }
-            if (summary.InvitedMemberCount is { } invited && invited != room.InvitedMemberCount)
+            if (summary.InvitedMemberCount is { } invited && invited != room.ReportedInvitedCount)
             {
                 room.InvitedMemberCount = invited;
                 countsChanged = true;
@@ -938,9 +938,7 @@ internal sealed class SyncResponseHandler(MatrixClient client)
             _deliveredJoinRequests.Remove((room.RoomId.Full, userId.Full));
         }
 
-        // A lazy-loaded sender usually just fills a gap. A direct partner, pending request or encryption
-        // warning matters to the room even when this is the first member event we've seen for that user.
-        return fromTimeline || changed && (wasKnown || room.IsDirect || roomMember.Membership == Membership.Knock || user.EncryptionNotice != null);
+        return fromTimeline || changed;
     }
 
     /// <summary>

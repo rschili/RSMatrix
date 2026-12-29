@@ -111,7 +111,7 @@ public class ModerationTests
     }
 
     [Test]
-    public async Task A_User_Card_Is_The_Member_List_Entry_Or_Fills_In_Once_The_Members_Are_Loaded()
+    public async Task UserCards_UseKnownRolesAndReuseMemberRowsWhenOpen()
     {
         using var session = new DesktopTestContext();
         await using var chat = new ChatViewModel(session.Client, _ => { });
@@ -121,7 +121,7 @@ public class ModerationTests
 
         var card = chat.GetUserCard(dave)!;
         var alice = chat.GetUserCard(new ChatUser("@alice:example.org", "Alice"))!;
-        await Wait.UntilAsync(() => card.CanKick && alice.RoleText != null);
+        await Assert.That(card.CanKick).IsTrue();
         await Assert.That(alice.CardDetailText).IsEqualTo("Admin");
 
         chat.ToggleMemberListCommand.Execute(null);

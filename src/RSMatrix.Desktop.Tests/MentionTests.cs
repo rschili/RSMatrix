@@ -94,6 +94,47 @@ public class MentionTests
     }
 
     [Test]
+    public async Task Suggestions_Use_Only_Known_Joined_Members_Until_The_List_Is_Loaded()
+    {
+        using var session = new DesktopTestContext();
+        await using var chat = new ChatViewModel(session.Client, _ => { });
+        chat.Join(Room with { JoinedMemberCount = 3, InvitedMemberCount = 1, Members = [Me, Sikk], InvitedMembers = [Sidus] });
+        var room = chat.Rooms.Single();
+        room.Draft = "@";
+        await room.UpdateMentionSuggestionsAsync(1);
+
+        await Assert.That(room.MentionSuggestions.Single()).IsEqualTo(Sikk);
+        await Assert.That(session.Context.Requests.Any(r => r.Path.Contains("/members"))).IsFalse();
+
+        var join = new
+        {
+            type = "m.room.member", state_key = Carol.UserId, sender = Carol.UserId, event_id = "$carol", origin_server_ts = 1,
+            content = new { membership = "join", displayname = Carol.DisplayName },
+        };
+        session.RespondOnce("/members", new { chunk = new[] { join } });
+        await room.Model.GetMembersAsync();
+        room.Draft = "@crs";
+        await room.UpdateMentionSuggestionsAsync(room.Draft.Length);
+
+        await Assert.That(room.MentionSuggestions.Single()).IsEqualTo(Carol);
+    }
+
+    [Test]
+    public async Task Suggestions_Rank_Before_Limiting_The_List()
+    {
+        using var session = new DesktopTestContext();
+        await using var chat = new ChatViewModel(session.Client, _ => { });
+        var users = Enumerable.Range(1, 10).Select(i => new ChatUser($"@user{i}:example.org", $"A Sikk {i}"));
+        chat.Join(Room with { Members = [.. users, Sikk] });
+        var room = chat.Rooms.Single();
+        room.Draft = "@si";
+        await room.UpdateMentionSuggestionsAsync(3);
+
+        await Assert.That(room.MentionSuggestions).Count().IsEqualTo(8);
+        await Assert.That(room.SelectedMentionSuggestion).IsEqualTo(Sikk);
+    }
+
+    [Test]
     public async Task Escape_Hides_The_Suggestions_Until_The_Next_Mention()
     {
         await using var chat = Chat(new DesktopTestContext());

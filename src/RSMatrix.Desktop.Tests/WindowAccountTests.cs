@@ -610,9 +610,16 @@ public sealed class WindowAccountTests : IDisposable
     }
 
     private async Task<MainWindowViewModel> StartPairAsync(DesktopTestContext alice, DesktopTestContext bob, Func<DateTimeOffset>? getNow = null,
-        bool showIssueWarnings = false)
+        bool showIssueWarnings = false, MemberSort memberSort = MemberSort.Name)
     {
-        _data.SaveSettings(new AppSettings { Accounts = [new(Alice), new(Bob)], LastUserId = Alice, PlaySound = false, ShowIssueWarnings = showIssueWarnings });
+        _data.SaveSettings(new AppSettings
+        {
+            Accounts = [new(Alice), new(Bob)],
+            LastUserId = Alice,
+            PlaySound = false,
+            ShowIssueWarnings = showIssueWarnings,
+            MemberSort = memberSort,
+        });
         var window = new MainWindowViewModel(_data, NullLoggerFactory.Instance)
         {
             GetNow = getNow,
@@ -741,6 +748,23 @@ public sealed class WindowAccountTests : IDisposable
         window.ReportActivity();
         await Assert.That(selected.IsAway).IsTrue();
         await Assert.That(hidden.IsOffline).IsTrue();
+        await window.CloseAsync();
+    }
+
+    [Test]
+    public async Task MemberSortIsRestoredAndSharedAcrossAccounts()
+    {
+        using var alice = new DesktopTestContext { UserId = Alice };
+        using var bob = new DesktopTestContext { UserId = Bob };
+        var window = await StartPairAsync(alice, bob, memberSort: MemberSort.Presence);
+        var selected = window.Chat!;
+        var hidden = window.Accounts[1].Chat!;
+        await Assert.That(selected.MemberSort).IsEqualTo(MemberSort.Presence);
+        await Assert.That(hidden.MemberSort).IsEqualTo(MemberSort.Presence);
+
+        selected.MemberSort = MemberSort.LastActive;
+        await Assert.That(hidden.MemberSort).IsEqualTo(MemberSort.LastActive);
+        await Assert.That(_data.LoadSettings().MemberSort).IsEqualTo(MemberSort.LastActive);
         await window.CloseAsync();
     }
 

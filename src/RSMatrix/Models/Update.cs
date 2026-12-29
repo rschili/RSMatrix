@@ -100,8 +100,8 @@ public enum RoomChange
     CanonicalAlias,
     /// <summary>
     /// Someone joined, left, was invited or changed their name or avatar in the room. Also comes when the current
-    /// user joined or left the room, see <see cref="Room.IsJoined"/>, and when loading the full member list
-    /// adds memberships. Learning an ordinary message sender through lazy loading doesn't trigger it.
+    /// user joined or left the room, see <see cref="Room.IsJoined"/>, or when lazy loading or a full member
+    /// request fills gaps in <see cref="Room.KnownMembers"/>.
     /// </summary>
     Members,
     /// <summary>The room was encrypted.</summary>

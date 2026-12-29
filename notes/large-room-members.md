@@ -14,6 +14,6 @@
 
 ## Cache and notifications
 
-`Room.Users` includes people seen in history with unknown current membership, as well as users who left or were banned. Only current joins and invites belong in the panel. An ordinary sender learned for the first time through lazy-loaded sync state deliberately doesn't trigger `RoomChange.Members` today. A live partial panel needs to hear about those additions too, even when counts are unchanged. Hover cards and mention completion currently call `GetMembersAsync()` independently of the panel. Opening either can trigger the full download.
+`Room.Users` includes people seen in history with unknown current membership, as well as users who left or were banned. Only current joins and invites belong in the panel. `Room.KnownMembers` filters for those memberships. Sync reports `RoomChange.Members` when lazy loading adds a current member even if the room counts haven't changed. Matching both reported counts can establish completeness for the panel without telling us anything about bans or knocks. The SDK therefore tracks the full `/members` load separately for moderation.
 
-Design for slow responses and large local lists independently. Known rows and filtering should stay usable during a request. Virtualization should limit visual controls and avatar requests to the visible area even when all members are already cached.
+We kept `/members?not_membership=leave` for **Load all** so room profiles, invitations and moderation share one response. Hover cards and mention suggestions use the local cache. Keep slow downloads and large lists independent: known rows and filtering remain usable during a request, and virtualization limits the controls and avatar requests even when all members are already cached.
