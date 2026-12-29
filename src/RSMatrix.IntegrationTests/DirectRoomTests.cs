@@ -9,10 +9,8 @@ public class DirectRoomTests
     public async Task AcceptingADirectInvite_RecordsItInMDirect_ForEveryDevice(HomeserverKind kind)
     {
         await using var server = new LocalHomeserver(kind);
-        var aliceName = await server.RegisterUserAsync("alice");
-        var bobName = await server.RegisterUserAsync("bob");
-        var alice = await server.LoginAsync(aliceName, displayName: "Alice");
-        var bob = await server.LoginClientAsync(bobName);
+        var (aliceName, alice) = await server.RegisterUserAsync("alice", displayName: "Alice");
+        var (bobName, bob) = await server.RegisterClientAsync("bob");
 
         var created = await LocalHomeserver.RequestAsync(alice, "/_matrix/client/v3/createRoom", HttpMethod.Post,
             new { preset = "trusted_private_chat", is_direct = true, invite = new[] { $"@{bobName}:localhost" } });
@@ -22,9 +20,8 @@ public class DirectRoomTests
         var room = (await ReceiveUpdateAsync<RoomChanged>(bob, c => c.Room.RoomId.Full == roomId && c.Room.IsDirect,
             server.CancellationToken)).Room;
 
-        var bobRaw = await server.LoginAsync(bobName);
-        var directPath = $"/_matrix/client/v3/user/{Uri.EscapeDataString($"@{bobName}:localhost")}/account_data/m.direct";
-        var direct = await LocalHomeserver.RequestAsync(bobRaw, directPath, HttpMethod.Get);
+        var directPath = $"/_matrix/client/v3/user/{Uri.EscapeDataString(bob.CurrentUser.UserId.Full)}/account_data/m.direct";
+        var direct = await LocalHomeserver.RequestAsync(bob.HttpClientParameters, directPath, HttpMethod.Get);
         await Assert.That(direct.GetProperty($"@{aliceName}:localhost")[0].GetString()).IsEqualTo(roomId);
 
         var secondDevice = await server.LoginClientAsync(bobName, server.StoreRoot, crossSign: false);
@@ -37,7 +34,7 @@ public class DirectRoomTests
         var partner = await resumed.GetUserAsync(partnerId!, server.CancellationToken);
         await Assert.That(partner?.ProfileName).IsEqualTo("Alice");
 
-        await LocalHomeserver.RequestAsync(bobRaw, directPath, HttpMethod.Put, new { });
+        await LocalHomeserver.RequestAsync(resumed.HttpClientParameters, directPath, HttpMethod.Put, new { });
         await ReceiveUpdateAsync<RoomChanged>(bob, c => c.Room == room && c.Change == RoomChange.Direct, server.CancellationToken);
         await Assert.That(room.IsDirect).IsFalse();
     }
@@ -46,13 +43,11 @@ public class DirectRoomTests
     public async Task GetOrCreate_StartsAPlainDirectChat_AndFindsItAgain(HomeserverKind kind)
     {
         await using var server = new LocalHomeserver(kind);
-        var aliceName = await server.RegisterUserAsync("alice");
-        var bobName = await server.RegisterUserAsync("bob");
-        var alice = await server.LoginClientAsync(aliceName);
-        var bob = await server.LoginClientAsync(bobName);
-        UserId.TryParse($"@{bobName}:localhost", out var bobId);
+        var (_, alice) = await server.RegisterClientAsync("alice");
+        var (_, bob) = await server.RegisterClientAsync("bob");
+        var bobId = bob.CurrentUser.UserId;
 
-        var room = await alice.GetOrCreateDirectRoomAsync(bobId!, server.CancellationToken);
+        var room = await alice.GetOrCreateDirectRoomAsync(bobId, server.CancellationToken);
         await Assert.That(room.IsDirect).IsTrue();
         await Assert.That(room.IsEncrypted).IsFalse();
         await Assert.That(alice.Rooms).Contains(room);
@@ -60,20 +55,18 @@ public class DirectRoomTests
         var invite = await ReceiveUpdateAsync<Request>(bob, r => r.Value is RoomInvite i && i.RoomId.Full == room.RoomId.Full, server.CancellationToken);
         await Assert.That(((RoomInvite)invite.Value!).IsDirect).IsTrue();
 
-        await Assert.That(await alice.GetOrCreateDirectRoomAsync(bobId!, server.CancellationToken)).IsEqualTo(room);
+        await Assert.That(await alice.GetOrCreateDirectRoomAsync(bobId, server.CancellationToken)).IsEqualTo(room);
     }
 
     [Test, MatrixDataSource]
     public async Task EnableEncryption_TurnsPlainDirectChatEncrypted_AndExchangesEncryptedMessages(HomeserverKind kind)
     {
         await using var server = new LocalHomeserver(kind);
-        var aliceName = await server.RegisterUserAsync("alice");
-        var bobName = await server.RegisterUserAsync("bob");
-        var alice = await server.LoginClientAsync(aliceName, Path.Combine(server.StoreRoot, "alice"));
-        var bob = await server.LoginClientAsync(bobName, Path.Combine(server.StoreRoot, "bob"));
-        UserId.TryParse($"@{bobName}:localhost", out var bobId);
+        var (_, alice) = await server.RegisterClientAsync("alice", Path.Combine(server.StoreRoot, "alice"));
+        var (_, bob) = await server.RegisterClientAsync("bob", Path.Combine(server.StoreRoot, "bob"));
+        var bobId = bob.CurrentUser.UserId;
 
-        var aliceRoom = await alice.GetOrCreateDirectRoomAsync(bobId!, server.CancellationToken);
+        var aliceRoom = await alice.GetOrCreateDirectRoomAsync(bobId, server.CancellationToken);
         await Assert.That(aliceRoom.IsEncrypted).IsFalse();
         await Assert.That(aliceRoom.Permissions.EnableEncryption).IsTrue();
 

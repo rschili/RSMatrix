@@ -12,10 +12,8 @@ public class UserVerificationIntegrationTests
     public async Task TwoUsers_VerifyEachOther_AcrossFreshDm_AndSignatureVisibleOnSecondDevice(HomeserverKind kind)
     {
         await using var server = new LocalHomeserver(kind);
-        var aliceUser = await server.RegisterUserAsync("alice");
-        var bobUser = await server.RegisterUserAsync("bob");
-        var alice = await server.LoginClientAsync(aliceUser, Path.Combine(server.StoreRoot, "alice"));
-        var bob = await server.LoginClientAsync(bobUser, Path.Combine(server.StoreRoot, "bob"));
+        var (aliceUser, alice) = await server.RegisterClientAsync("alice", Path.Combine(server.StoreRoot, "alice"));
+        var (_, bob) = await server.RegisterClientAsync("bob", Path.Combine(server.StoreRoot, "bob"));
         var ct = server.CancellationToken;
 
         // No prior DM exists: Alice initiates verification, which creates a DM and invites Bob.
@@ -51,10 +49,8 @@ public class UserVerificationIntegrationTests
     public async Task TwoUsers_VerifyEachOther_InAnEncryptedDirectRoom(HomeserverKind kind)
     {
         await using var server = new LocalHomeserver(kind);
-        var aliceUser = await server.RegisterUserAsync("alice");
-        var bobUser = await server.RegisterUserAsync("bob");
-        var alice = await server.LoginClientAsync(aliceUser, Path.Combine(server.StoreRoot, "alice"));
-        var bob = await server.LoginClientAsync(bobUser, Path.Combine(server.StoreRoot, "bob"));
+        var (_, alice) = await server.RegisterClientAsync("alice", Path.Combine(server.StoreRoot, "alice"));
+        var (_, bob) = await server.RegisterClientAsync("bob", Path.Combine(server.StoreRoot, "bob"));
         var ct = server.CancellationToken;
 
         // Establish an encrypted DM first.

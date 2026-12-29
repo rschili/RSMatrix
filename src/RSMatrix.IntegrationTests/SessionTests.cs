@@ -12,10 +12,8 @@ public class SessionTests
     {
         await using var server = new LocalHomeserver(kind);
         var ct = server.CancellationToken;
-        var aliceName = await server.RegisterUserAsync("alice");
-        var bobName = await server.RegisterUserAsync("bob");
-        var first = await server.LoginClientAsync(aliceName, server.StoreRoot, crossSign: false);
-        var bob = await server.LoginClientAsync(bobName, server.StoreRoot, crossSign: false);
+        var (aliceName, first) = await server.RegisterClientAsync("alice", server.StoreRoot, crossSign: false);
+        var (_, bob) = await server.RegisterClientAsync("bob", server.StoreRoot, crossSign: false);
         var aliceId = first.CurrentUser.UserId;
 
         var quiet = await first.CreateRoomAsync("Initial", cancellationToken: ct);
@@ -55,8 +53,7 @@ public class SessionTests
     {
         await using var server = new LocalHomeserver(kind);
         var store = server.StoreRoot;
-        var aliceName = await server.RegisterUserAsync("alice");
-        var first = await server.LoginClientAsync(aliceName, store, crossSign: false);
+        var (aliceName, first) = await server.RegisterClientAsync("alice", store, crossSign: false);
         await first.DisposeAsync();
 
         using (var session = SessionStore.Open(store, first.CurrentUser.UserId.Full))
@@ -84,13 +81,11 @@ public class SessionTests
     {
         await using var server = new LocalHomeserver(kind);
         var store = server.StoreRoot;
-        var aliceName = await server.RegisterUserAsync("alice");
-        var bobName = await server.RegisterUserAsync("bob");
-        var alice = await server.LoginAsync(aliceName, displayName: "Alice");
+        var (aliceName, alice) = await server.RegisterUserAsync("alice", displayName: "Alice");
+        var (bobName, bobRaw) = await server.RegisterUserAsync("bob");
         var created = await LocalHomeserver.RequestAsync(alice, "/_matrix/client/v3/createRoom", HttpMethod.Post,
             new { preset = "private_chat", invite = new[] { $"@{bobName}:localhost" } });
         var roomId = created.GetProperty("room_id").GetString()!;
-        var bobRaw = await server.LoginAsync(bobName);
         await LocalHomeserver.RequestAsync(bobRaw, $"/_matrix/client/v3/rooms/{Uri.EscapeDataString(roomId)}/join", HttpMethod.Post, new { });
 
         var first = await server.LoginClientAsync(bobName, store, crossSign: false);
@@ -114,13 +109,11 @@ public class SessionTests
     {
         await using var server = new LocalHomeserver(kind);
         var store = server.StoreRoot;
-        var aliceName = await server.RegisterUserAsync("alice");
-        var bobName = await server.RegisterUserAsync("bob");
-        var alice = await server.LoginAsync(aliceName);
+        var (aliceName, alice) = await server.RegisterUserAsync("alice");
+        var (bobName, bob) = await server.RegisterUserAsync("bob");
         var created = await LocalHomeserver.RequestAsync(alice, "/_matrix/client/v3/createRoom", HttpMethod.Post,
             new { preset = "private_chat", invite = new[] { $"@{bobName}:localhost" } });
         var roomPath = $"/_matrix/client/v3/rooms/{Uri.EscapeDataString(created.GetProperty("room_id").GetString()!)}";
-        var bob = await server.LoginAsync(bobName);
         await LocalHomeserver.RequestAsync(bob, $"{roomPath}/join", HttpMethod.Post, new { });
         var messageId = await SendTextAsync(alice, roomPath, "read me");
         await LocalHomeserver.RequestAsync(bob, $"{roomPath}/receipt/m.read/{Uri.EscapeDataString(messageId)}", HttpMethod.Post, new { });
@@ -140,8 +133,8 @@ public class SessionTests
     {
         await using var server = new LocalHomeserver(kind);
         var store = server.StoreRoot;
-        var bob = await server.LoginAsync(await server.RegisterUserAsync("bob"));
-        var client = await server.LoginClientAsync(await server.RegisterUserAsync("alice"), store, crossSign: false);
+        var (_, bob) = await server.RegisterUserAsync("bob");
+        var (_, client) = await server.RegisterClientAsync("alice", store, crossSign: false);
         var aliceId = client.CurrentUser.UserId.Full;
         var token = SessionStore.Read(store, aliceId)!.AccessToken;
 
@@ -167,7 +160,7 @@ public class SessionTests
         await Assert.That(auth.PasswordAccountCreation).IsNotNull();
         await Assert.That(auth.PasswordAccountCreation!.RequiresToken).IsEqualTo(server.RegistrationToken != null);
 
-        var taken = await server.RegisterUserAsync("taken");
+        var (taken, _) = await server.RegisterUserAsync("taken");
         await Assert.ThrowsAsync<ArgumentException>(() =>
             MatrixClient.CreateAccountAsync(baseUrl, taken, LocalHomeserver.Password, server.RegistrationToken, cancellationToken: ct));
         await Assert.ThrowsAsync<ArgumentException>(() =>

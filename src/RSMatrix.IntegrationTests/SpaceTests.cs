@@ -9,10 +9,8 @@ public class SpaceTests
     public async Task SpaceInviteJoinAndChildren_ComeAsUpdates_AndFillTheFirstSync(HomeserverKind kind)
     {
         await using var server = new LocalHomeserver(kind);
-        var aliceName = await server.RegisterUserAsync("alice");
-        var bobName = await server.RegisterUserAsync("bob");
-        var alice = await server.LoginAsync(aliceName);
-        var bob = await server.LoginClientAsync(bobName);
+        var (_, alice) = await server.RegisterUserAsync("alice");
+        var (bobName, bob) = await server.RegisterClientAsync("bob");
         var invite = new[] { $"@{bobName}:localhost" };
 
         var roomCreated = await LocalHomeserver.RequestAsync(alice, "/_matrix/client/v3/createRoom", HttpMethod.Post,
@@ -56,8 +54,8 @@ public class SpaceTests
         await Assert.That(space.ChildRooms).IsEmpty();
         await Assert.That(room.Spaces).IsEmpty();
 
-        var bobRaw = await server.LoginAsync(bobName);
-        await LocalHomeserver.RequestAsync(bobRaw, $"/_matrix/client/v3/rooms/{Uri.EscapeDataString(spaceId)}/leave", HttpMethod.Post, new { });
+        await LocalHomeserver.RequestAsync(secondDevice.HttpClientParameters,
+            $"/_matrix/client/v3/rooms/{Uri.EscapeDataString(spaceId)}/leave", HttpMethod.Post, new { });
         await ReceiveUpdateAsync<RoomChanged>(bob, c => c.Room == space && c.Change == RoomChange.Members, server.CancellationToken);
         await Assert.That(space.IsJoined).IsFalse();
         await Assert.That(bob.Spaces).IsEmpty();
@@ -68,8 +66,8 @@ public class SpaceTests
     {
         await using var server = new LocalHomeserver(kind);
         var ct = server.CancellationToken;
-        var alice = await server.LoginClientAsync(await server.RegisterUserAsync("alice"));
-        var bob = await server.LoginClientAsync(await server.RegisterUserAsync("bob"));
+        var (_, alice) = await server.RegisterClientAsync("alice");
+        var (_, bob) = await server.RegisterClientAsync("bob");
 
         var root = await alice.CreateSpaceAsync("Nein", joinRule: JoinRule.Public, cancellationToken: ct);
         var sub = await alice.CreateSpaceAsync("Piratenbucht", joinRule: JoinRule.Public, cancellationToken: ct);
@@ -107,8 +105,8 @@ public class SpaceTests
     {
         await using var server = new LocalHomeserver(kind);
         var ct = server.CancellationToken;
-        var alice = await server.LoginClientAsync(await server.RegisterUserAsync("alice"));
-        var bob = await server.LoginClientAsync(await server.RegisterUserAsync("bob"));
+        var (_, alice) = await server.RegisterClientAsync("alice");
+        var (_, bob) = await server.RegisterClientAsync("bob");
 
         var root = await alice.CreateSpaceAsync("Root", joinRule: JoinRule.Public, cancellationToken: ct);
         var sub = await alice.CreateSpaceAsync("Sub", joinRule: JoinRule.Public, cancellationToken: ct);

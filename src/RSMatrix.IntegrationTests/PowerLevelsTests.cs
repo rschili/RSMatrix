@@ -10,11 +10,9 @@ public class PowerLevelsTests
     public async Task CreatedRoom_GivesTheCreatorEverything_AndAPromotionReachesTheOtherMember(HomeserverKind kind)
     {
         await using var server = new LocalHomeserver(kind);
-        var aliceName = await server.RegisterUserAsync("alice");
-        var bobName = await server.RegisterUserAsync("bob");
-        var alice = await server.LoginClientAsync(aliceName);
-        var bob = await server.LoginClientAsync(bobName);
-        var bobId = UserId.Parse($"@{bobName}:localhost");
+        var (_, alice) = await server.RegisterClientAsync("alice");
+        var (_, bob) = await server.RegisterClientAsync("bob");
+        var bobId = bob.CurrentUser.UserId;
 
         var room = await alice.CreateRoomAsync("Book club", topic: "Monthly reads", invite: [bobId],
             cancellationToken: server.CancellationToken);
@@ -45,10 +43,8 @@ public class PowerLevelsTests
     public async Task PublicRoom_CanBeJoinedThroughItsAddress_WhichCantBeTakenTwice(HomeserverKind kind)
     {
         await using var server = new LocalHomeserver(kind);
-        var aliceName = await server.RegisterUserAsync("alice");
-        var bobName = await server.RegisterUserAsync("bob");
-        var alice = await server.LoginClientAsync(aliceName);
-        var bob = await server.LoginClientAsync(bobName);
+        var (aliceName, alice) = await server.RegisterClientAsync("alice");
+        var (_, bob) = await server.RegisterClientAsync("bob");
         var alias = $"open-{aliceName}";
 
         var room = await alice.CreateRoomAsync("Open room", alias: alias, joinRule: JoinRule.Public, cancellationToken: server.CancellationToken);

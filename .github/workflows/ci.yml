@@ -119,7 +119,7 @@ jobs:
         RSMATRIX_OAUTH_INTEGRATION_URL: http://127.0.0.1:8009
         RSMATRIX_CONTINUWUITY_INTEGRATION_URL: http://127.0.0.1:8010
         RSMATRIX_RUST_PEER: ${{ github.workspace }}/src/RSMatrix.IntegrationTests/RustPeer/target/release/rust-peer
-      run: dotnet run --no-build --configuration Release --project src/RSMatrix.IntegrationTests/RSMatrix.IntegrationTests.csproj
+      run: dotnet run --no-build --configuration Release --project src/RSMatrix.IntegrationTests/RSMatrix.IntegrationTests.csproj -- --maximum-parallel-tests 12
 
     - name: Homeserver logs on failure
       if: failure() && steps.homeservers.outcome == 'success'

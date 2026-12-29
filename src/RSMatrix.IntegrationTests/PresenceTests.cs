@@ -9,14 +9,14 @@ public class PresenceTests
     public async Task PresenceAndStatus_ReachOthersAndOurselves_AndAwayStaysAcrossSyncs(HomeserverKind kind)
     {
         await using var server = new LocalHomeserver(kind);
-        var aliceName = await server.RegisterUserAsync("alice");
-        var bobName = await server.RegisterUserAsync("bob");
-        var alice = await server.LoginClientAsync(aliceName);
-        var bob = await server.LoginClientAsync(bobName);
+        var (aliceName, alice) = await server.RegisterClientAsync("alice");
+        var (_, bob) = await server.RegisterClientAsync("bob");
         var room = await alice.CreateRoomAsync("Presence", joinRule: JoinRule.Public, cancellationToken: server.CancellationToken);
-        await bob.JoinRoomAsync(room.RoomId.Full, server.CancellationToken);
+        var bobRoom = await bob.JoinRoomAsync(room.RoomId.Full, server.CancellationToken);
 
+        // Bob's messages wake both syncs on Continuwuity, where presence alone can wait for the long poll to expire.
         await alice.SetStatusMessageAsync("lunch", server.CancellationToken);
+        await bobRoom.SendMessageAsync("Lunch break?");
         await ReceiveUpdateAsync<PresenceChanged>(alice, c => c.User == alice.CurrentUser && c.User.StatusMessage == "lunch",
             server.CancellationToken);
         var aliceAtBob = (await ReceiveUpdateAsync<PresenceChanged>(bob,
@@ -25,6 +25,7 @@ public class PresenceTests
 
         // The status text stays when only the presence changes.
         await alice.SetPresenceAsync(Presence.Unavailable, server.CancellationToken);
+        await bobRoom.SendMessageAsync("See you later");
         await ReceiveUpdateAsync<PresenceChanged>(bob, c => c.User == aliceAtBob && c.User.Presence == Presence.Unavailable,
             server.CancellationToken);
         await Assert.That(aliceAtBob.StatusMessage).IsEqualTo("lunch");

@@ -9,6 +9,7 @@ namespace RSMatrix.IntegrationTests;
 /// The peer only trusts cross-signed devices, so this also checks that our device is cross-signed.
 /// Opt-in: set RSMATRIX_RUST_PEER to the built rust-peer binary.
 /// </summary>
+[ExecutionPriority(TUnit.Core.Enums.Priority.High)]
 public class RustInteropTests
 {
     [Test, MatrixDataSource]
@@ -19,11 +20,10 @@ public class RustInteropTests
 
         await using var server = new LocalHomeserver(kind);
         // New users: the peer creates its own cross-signing identity, which only works for a user without one.
-        var bobUser = await server.RegisterUserAsync("bob");
-        var peerUser = await server.RegisterUserAsync("rust");
+        var (peerUser, _) = await server.RegisterUserAsync("rust");
         var storeRoot = server.StoreRoot;
-        var alice = await server.LoginAsync(await server.RegisterUserAsync("alice"));
-        var bob = await server.LoginClientAsync(bobUser, Path.Combine(storeRoot, "bob"));
+        var (_, alice) = await server.RegisterUserAsync("alice");
+        var (bobUser, bob) = await server.RegisterClientAsync("bob", Path.Combine(storeRoot, "bob"));
 
         var created = await LocalHomeserver.RequestAsync(alice, "/_matrix/client/v3/createRoom", HttpMethod.Post, new
         {
@@ -54,10 +54,7 @@ public class RustInteropTests
 
             if (mode == "bob-first")
             {
-                // A plaintext ping hands bob the Room with its synced encryption state.
-                var ping = await LocalHomeserver.RequestAsync(alice, $"{roomPath}/send/m.room.message/{Guid.NewGuid():N}",
-                    HttpMethod.Put, new { msgtype = "m.text", body = "ping" });
-                var room = (await ReceiveAsync(bob, m => m.Id == ping.GetProperty("event_id").GetString(), server.CancellationToken)).Room;
+                var room = await ReceiveJoinedRoomAsync(bob, roomId, server.CancellationToken);
                 await room.SendMessageAsync($"bob says {marker}");
                 var echo = await ReceiveAsync(bob, fromPeer, server.CancellationToken);
                 await Assert.That(echo.Body).IsEqualTo($"rust echo: bob says {marker}");
@@ -96,7 +93,7 @@ public class RustInteropTests
 
         await using var server = new LocalHomeserver(kind);
         // A new user: the peer creates the account's identity and holds its private keys.
-        var user = await server.RegisterUserAsync("verify");
+        var (user, _) = await server.RegisterUserAsync("verify");
         var storeRoot = server.StoreRoot;
         await using var peer = new PeerProcess(peerPath!, ["verify", server.BaseUri.AbsoluteUri.TrimEnd('/'), user, LocalHomeserver.Password]);
         await peer.WaitForLineAsync("cross-signed device", server.CancellationToken);
@@ -126,10 +123,9 @@ public class RustInteropTests
         TUnit.Core.Skip.When(string.IsNullOrEmpty(peerPath), "Set RSMATRIX_RUST_PEER to run the matrix-rust-sdk interop test.");
 
         await using var server = new LocalHomeserver(kind);
-        var user = await server.RegisterUserAsync("approve");
         var storeRoot = server.StoreRoot;
         // Sets up the account's keys and keeps them.
-        var client = await server.LoginClientAsync(user, Path.Combine(storeRoot, "rsmatrix"));
+        var (user, client) = await server.RegisterClientAsync("approve", Path.Combine(storeRoot, "rsmatrix"));
         await Assert.That(client.EncryptionState).IsEqualTo(EncryptionState.Operational);
         await using var peer = new PeerProcess(peerPath!, ["request", server.BaseUri.AbsoluteUri.TrimEnd('/'), user, LocalHomeserver.Password]);
 
@@ -150,7 +146,7 @@ public class RustInteropTests
         await verification.ConfirmAsync(server.CancellationToken);
         await peer.WaitForLineAsync("VERIFIED", server.CancellationToken);
         await peer.WaitForLineAsync("KEYS RECEIVED", server.CancellationToken);
-        var observer = await server.LoginAsync(await server.RegisterUserAsync("observer"));
+        var (_, observer) = await server.RegisterUserAsync("observer");
         await Assert.That(await CrossSigningTests.IsCrossSignedAsync(observer, $"@{user}:localhost", peerDevice)).IsTrue();
     }
 

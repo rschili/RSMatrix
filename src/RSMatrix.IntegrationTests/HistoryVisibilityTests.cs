@@ -9,13 +9,11 @@ public class HistoryVisibilityTests
     public async Task ChangedSetting_ReachesTheOtherMember_AndANewLogin(HomeserverKind kind)
     {
         await using var server = new LocalHomeserver(kind);
-        var aliceName = await server.RegisterUserAsync("alice");
-        var bobName = await server.RegisterUserAsync("bob");
-        var alice = await server.LoginClientAsync(aliceName);
-        var bob = await server.LoginClientAsync(bobName);
-        UserId.TryParse($"@{bobName}:localhost", out var bobId);
+        var (aliceName, alice) = await server.RegisterClientAsync("alice");
+        var (_, bob) = await server.RegisterClientAsync("bob");
+        var bobId = bob.CurrentUser.UserId;
 
-        var room = await alice.CreateRoomAsync("Book club", invite: [bobId!], cancellationToken: server.CancellationToken);
+        var room = await alice.CreateRoomAsync("Book club", invite: [bobId], cancellationToken: server.CancellationToken);
         await Assert.That(room.HistoryVisibility).IsEqualTo(HistoryVisibility.Invited);
         await Assert.That(room.Permissions.ChangeHistoryVisibility).IsTrue();
 

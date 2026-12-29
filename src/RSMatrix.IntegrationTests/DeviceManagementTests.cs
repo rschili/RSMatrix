@@ -9,9 +9,8 @@ public class DeviceManagementTests
     public async Task Devices_AreListedWithTheirState_RenamedAndSignedOutWithThePassword(HomeserverKind kind)
     {
         await using var server = new LocalHomeserver(kind);
-        var user = await server.RegisterUserAsync("frank");
         var storeRoot = server.StoreRoot;
-        var first = await server.LoginClientAsync(user, Path.Combine(storeRoot, "first"), $"FIRST{Guid.NewGuid():N}");
+        var (user, first) = await server.RegisterClientAsync("frank", Path.Combine(storeRoot, "first"));
         var verifiedDevice = $"VERIFIED{Guid.NewGuid():N}";
         await server.LoginClientAsync(user, Path.Combine(storeRoot, "verified"), verifiedDevice);
         var unverifiedDevice = $"UNVERIFIED{Guid.NewGuid():N}";
@@ -40,8 +39,7 @@ public class DeviceManagementTests
     public async Task ChangePassword_ChangesThePassword_AndSignsOutOtherDevices(HomeserverKind kind)
     {
         await using var server = new LocalHomeserver(kind);
-        var user = await server.RegisterUserAsync("pwuser");
-        var first = await server.LoginClientAsync(user, Path.Combine(server.StoreRoot, "first"), $"FIRST{Guid.NewGuid():N}");
+        var (user, first) = await server.RegisterClientAsync("pwuser", Path.Combine(server.StoreRoot, "first"));
         var otherDevice = $"OTHER{Guid.NewGuid():N}";
         await server.LoginClientAsync(user, Path.Combine(server.StoreRoot, "other"), otherDevice);
 
@@ -65,10 +63,8 @@ public class DeviceManagementTests
     public async Task BlockInvites_RejectsInvitesWithMInviteBlocked_UntilUnblocked(HomeserverKind kind)
     {
         await using var server = new LocalHomeserver(kind);
-        var alice = await server.RegisterUserAsync("invblocka");
-        var bob = await server.RegisterUserAsync("invblockb");
-        var aliceClient = await server.LoginClientAsync(alice);
-        var bobClient = await server.LoginClientAsync(bob);
+        var (_, aliceClient) = await server.RegisterClientAsync("invblocka");
+        var (_, bobClient) = await server.RegisterClientAsync("invblockb");
 
         await Assert.That(aliceClient.Capabilities.BlockInvites).IsTrue();
         await Assert.That(aliceClient.InvitesBlocked).IsFalse();

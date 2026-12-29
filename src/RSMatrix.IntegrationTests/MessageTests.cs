@@ -11,13 +11,11 @@ public class MessageTests
     {
         await using var server = new LocalHomeserver(kind);
         var token = server.CancellationToken;
-        var aliceName = await server.RegisterUserAsync("alice");
-        var bobName = await server.RegisterUserAsync("bob");
-        var alice = await server.LoginClientAsync(aliceName);
-        var bob = await server.LoginClientAsync(bobName);
-        UserId.TryParse($"@{bobName}:localhost", out var bobId);
+        var (_, alice) = await server.RegisterClientAsync("alice");
+        var (bobName, bob) = await server.RegisterClientAsync("bob");
+        var bobId = bob.CurrentUser.UserId;
 
-        var room = await alice.CreateRoomAsync("Book club", invite: [bobId!], cancellationToken: token);
+        var room = await alice.CreateRoomAsync("Book club", invite: [bobId], cancellationToken: token);
         await AcceptInviteAsync(bob, room.RoomId.Full, token);
         var rootId = await room.SendMessageAsync("Chapter one");
         var bobRoom = (await ReceiveAsync(bob, rootId, token)).Room;
@@ -66,7 +64,7 @@ public class MessageTests
         await Assert.That(loaded.Thread.LatestReply!.Id).IsEqualTo(threadReplyId);
         var reactions = await loaded.GetReactionsAsync(token);
         await Assert.That(reactions.Select(r => r.Key)).IsEquivalentTo(["👍"]);
-        await Assert.That(reactions.Single().Users.Single().User.UserId).IsEqualTo(bobId!);
+        await Assert.That(reactions.Single().Users.Single().User.UserId).IsEqualTo(bobId);
         var thread = await newRoom.GetThreadMessagesAsync(rootId, limit: 10, cancellationToken: token);
         await Assert.That(thread.Select(m => m.Body)).IsEquivalentTo(["Loved the ending"]);
 
@@ -88,9 +86,9 @@ public class MessageTests
     {
         await using var server = new LocalHomeserver(kind);
         var ct = server.CancellationToken;
-        var alice = await server.LoginClientAsync(await server.RegisterUserAsync("alice"));
-        var bob = await server.LoginClientAsync(await server.RegisterUserAsync("bob"));
-        var carol = await server.LoginClientAsync(await server.RegisterUserAsync("carol"));
+        var (_, alice) = await server.RegisterClientAsync("alice");
+        var (_, bob) = await server.RegisterClientAsync("bob");
+        var (_, carol) = await server.RegisterClientAsync("carol");
         var alias = $"public-{Guid.NewGuid():N}";
         var room = await alice.CreateRoomAsync("Public discussion", alias: alias, joinRule: JoinRule.Public, cancellationToken: ct);
         var address = $"#{alias}:localhost";
@@ -119,13 +117,11 @@ public class MessageTests
     {
         await using var server = new LocalHomeserver(kind);
         var token = server.CancellationToken;
-        var aliceName = await server.RegisterUserAsync("alice");
-        var bobName = await server.RegisterUserAsync("bob");
-        var alice = await server.LoginClientAsync(aliceName);
+        var (aliceName, alice) = await server.RegisterClientAsync("alice");
         var aliceElsewhere = await server.LoginClientAsync(aliceName);
-        var bob = await server.LoginClientAsync(bobName);
-        UserId.TryParse($"@{bobName}:localhost", out var bobId);
-        var room = await alice.CreateRoomAsync("Notes", invite: [bobId!], cancellationToken: token);
+        var (_, bob) = await server.RegisterClientAsync("bob");
+        var bobId = bob.CurrentUser.UserId;
+        var room = await alice.CreateRoomAsync("Notes", invite: [bobId], cancellationToken: token);
         await AcceptInviteAsync(bob, room.RoomId.Full, token);
 
         var eventId = await room.SendMessageAsync("Hello", transactionId: "rsmatrix-test-1", cancellationToken: token);
