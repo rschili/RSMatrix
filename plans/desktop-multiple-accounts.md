@@ -13,7 +13,7 @@ Each account has a neutral card with its avatar, display name and status on the 
 
 **Open rooms** shows favourites first, followed by rooms opened manually or by incoming messages. Only this section shows message previews, thread rows and the current selection. Closing a room keeps its draft and unread state. Closing the selected room returns to the previously visited open room across all accounts or an empty conversation area.
 
-**Pending** appears when an account has invitations or outstanding requests to join. Select or right-click a row to accept or decline an invitation or cancel a request. With multiple accounts, the invitation question identifies the invited Matrix ID. Accept opens the destination once it is available, regardless of which conversation was visible. A failed join leaves the conversation alone and shows the error.
+**Pending** appears when an account has invitations or outstanding requests to join. After **Later**, select the invitation to reopen the same dialog with **Accept** and **Decline**. Select an outgoing request to copy the address or cancel the request. Esc leaves either item pending. With multiple accounts, both dialogs identify the account by its Matrix ID. Accept opens the destination once it is available, regardless of which conversation was visible. A failed join leaves the conversation alone and shows the error.
 
 **Joined rooms** lists the complete hierarchy. The **+** menu offers discovery, direct messages and room and space creation. Right-click a space to create a room or subspace or add an existing room. **Remove from space…** applies to the parent of the clicked row. DMs and rooms outside spaces appear alphabetically after the spaces. **Mark as read** on Joined rooms covers the whole account, including threads and muted rooms. Desktop remembers folded branches separately per account. Shared subspaces can be folded independently under different parents.
 
@@ -23,7 +23,7 @@ If both accounts join the same room, show it independently under each. Each room
 
 ### Account and room management
 
-- The app menu beside **Add account…** contains **Manage accounts…**, **App settings…** and **About RSMatrix…**. Each account menu shows the full Matrix ID, **Account settings…** and **Disconnect**. Hover over the account header for the contact card. Select the status line to change presence. If the server denies presence access, the same popup explains why its controls are disabled. Room discovery, invitations and join requests belong to that account. Show pending invites on its avatar.
+- The app menu beside **Add account…** contains **Manage accounts…**, **App settings…** and **About RSMatrix…**. Each account menu offers **Mark all as read**, **Account settings…** and **Disconnect**. Hover over the account header to see and copy the full Matrix ID. Select the status line to change presence. If the server denies presence access, the same popup explains why its controls are disabled. Room discovery, invitations and join requests belong to that account. Show pending invites on its avatar.
 - **Manage accounts** lists each account with avatar, full ID and connection or setup status. Each connected account’s menu offers **Account settings…**, **Disconnect** and **Sign out…**. Actions on any account leave the visible conversation in place unless they explicitly open a destination.
 - Keep the account name and full ID visible on every **Account settings** page. Include **Server info** there. Two accounts on one homeserver still have separate connections, devices and settings.
 - **Add account…** reuses sign-in, browser authorization, **Create an account** and password recovery. Keep existing chats connected. Cancel returns to the previous selection. Use the existing screen when no account is connected and an in-window dialog over a chat.
@@ -58,8 +58,9 @@ Only start setup when presenting it to the user. Preserve any generated recovery
 ### Sidebar review
 
 - [x] Sort favourites once at startup by latest activity, then name. Refresh Joined rooms when members or direct profiles change a room’s display name. Close search when the last room closes.
-- [ ] Pending hover cards: show invite topic, avatar and kind (room, space or DM) after **Later**. Let users copy the address of a room they asked to join. Check errors from Decline and Cancel request with another account’s room visible.
-- [ ] Restore the Upgraded label on joined spaces or remove unused `ChatSpaceInfo.IsUpgraded` and `Topic`. Make **Mark all as read** easier to discover.
+- [x] Pending dialogs use the avatar, name, topic, room type and address from sync so actions remain available even when a [room preview fails](join-public-rooms.md). Checked in headless Avalonia with two accounts: reopening invitations, copying a request address, Esc and opening both dialogs with no conversation selected.
+- [x] Reviewed error handling for **Decline** and **Cancel request**. Both sidebar actions use the existing account-specific error dialog when another account’s room is visible.
+- [x] Restored **Upgraded** on joined spaces. The account menu now offers **Mark all as read** using the same command as **Joined rooms**.
 - [x] Match the invite dot ring to the account card. Use radius 10 for cards and 6 for rows. Member roles and the active theme share a label badge style. Checked in Light, Light Grey, Dark and Warm Grey.
 - [x] Restore the account menu tooltip, center the shared menu icon and align connected and disconnected name styles. Add to space uses Cancel and supports Enter. Checked in headless Avalonia that Enter selects an option in the open picker and submits when it’s closed.
 

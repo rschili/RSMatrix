@@ -20,10 +20,4 @@ public partial class NavigationRow : UserControl
         if (DataContext is SidebarEntry { Item: RoomGroupViewModel { IsPending: true } })
             e.Cancel = true;
     }
-
-    private void OnPendingRoomClick(object? sender, RoutedEventArgs e)
-    {
-        if (sender is Button button)
-            button.ContextMenu?.Open(button);
-    }
 }

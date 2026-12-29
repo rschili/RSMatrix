@@ -14,6 +14,8 @@ public sealed partial class QuestionViewModel(string title, string text, IReadOn
 
     public IssueReport? Report { get; init; }
 
+    public PendingRoomViewModel? PendingRoom { get; init; }
+
     public string Title { get; } = title;
 
     public string Text { get; } = text;

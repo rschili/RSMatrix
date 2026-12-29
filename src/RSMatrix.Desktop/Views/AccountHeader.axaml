@@ -115,11 +115,7 @@
           <Path Classes="icon more" />
           <Button.Flyout>
             <MenuFlyout Placement="BottomEdgeAlignedRight">
-              <MenuItem IsEnabled="False">
-                <MenuItem.Header>
-                  <TextBlock Classes="caption secondary" FontWeight="SemiBold" Text="{Binding CurrentUser.UserId}" TextWrapping="Wrap" MaxWidth="320" />
-                </MenuItem.Header>
-              </MenuItem>
+              <MenuItem Header="Mark all as read" Command="{Binding JoinedRoomsGroup.MarkAsReadCommand}" IsEnabled="{Binding JoinedRoomsGroup.CanMarkAsRead}" />
               <Separator />
               <MenuItem Header="Account settings…" Command="{Binding OpenAccountSettingsCommand}" />
               <MenuItem Header="Disconnect" CommandParameter="{Binding #Header.DataContext}"

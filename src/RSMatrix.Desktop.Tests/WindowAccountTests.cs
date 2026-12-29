@@ -1082,7 +1082,10 @@ public sealed class WindowAccountTests : IDisposable
         await question.AnswerCommand.ExecuteAsync(question.Choices.Single(c => c.Text == "Later"));
         var pending = window.Navigation.OfType<SidebarEntry>().Select(e => e.Item).OfType<PendingRoomViewModel>().Single();
         var response = bob.DelayResponse($"/join/{destination}");
-        var accepting = pending.AcceptCommand.ExecuteAsync(null);
+        pending.OpenCommand.Execute(null);
+        var reopened = window.Dialogs.Question!;
+        await Assert.That(reopened.AccountId).IsEqualTo(Bob);
+        var accepting = reopened.AnswerCommand.ExecuteAsync(reopened.Choices.Single(c => c.Text == "Accept"));
         await Assert.That(window.Chat?.SelectedConversation).IsSameReferenceAs(visible);
         response.SetResult(DesktopTestContext.Json(new { room_id = destination }));
         await accepting;

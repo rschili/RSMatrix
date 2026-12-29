@@ -589,20 +589,23 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             _pendingInvites.Add(row);
         NotifyPendingInvitesChanged();
 
+        if (ShowInvite(row))
+            NotifyRequest(invite.From);
+    }
+
+    internal bool ShowInvite(PendingRoomViewModel row)
+    {
+        var roomId = row.RoomId.Full;
         if (_inviteQuestions.ContainsKey(roomId))
-            return;
-        var from = invite.From.DisplayName;
-        var title = invite.IsDirect ? $"{from} wants to chat with you"
-            : invite.IsSpace ? $"{from} invited you to the space {invite.DisplayName}"
-            : $"{from} invited you to {invite.DisplayName}";
-        var question = new QuestionViewModel(title, $"Sent by {invite.From.User.UserId.Full}", [
+            return false;
+        var question = new QuestionViewModel(row.Title, "", [
             new("Later", () => AnswerInviteAsync(roomId, null)),
             new("Decline", () => AnswerInviteAsync(roomId, accept: false)),
             new("Accept", () => AnswerInviteAsync(roomId, accept: true), IsAccent: true),
-        ], quote: invite.Topic);
+        ]) { PendingRoom = row };
         _inviteQuestions[roomId] = question;
         AskIncoming(question);
-        NotifyRequest(invite.From);
+        return true;
     }
 
     private void NotifyRequest(Models.RoomUser from)
@@ -616,7 +619,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         }
     }
 
-    internal async Task AnswerInviteAsync(string roomId, bool? accept)
+    private async Task AnswerInviteAsync(string roomId, bool? accept)
     {
         if (_inviteQuestions.Remove(roomId, out var question))
             Withdraw(question);
@@ -1322,6 +1325,8 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     internal void RefreshKnockedRooms()
     {
         _sentRequests = Client.KnockedRooms.Select(request => new PendingRoomViewModel(this, request)).ToList();
+        if (Question is { PendingRoom: { IsInvite: false } pending } question && !_sentRequests.Any(row => row.RoomId == pending.RoomId))
+            Withdraw(question);
         RefreshSidebar();
         JoinRooms?.RefreshSentRequests();
         RoomPreview?.RefreshAccess(knocksChanged: true);

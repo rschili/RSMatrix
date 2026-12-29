@@ -26,6 +26,8 @@ public sealed partial class RoomGroupViewModel : ObservableObject
     [ObservableProperty]
     public partial bool CanManageChildren { get; private set; }
 
+    [ObservableProperty]
+    public partial bool IsUpgraded { get; private set; }
 
     [ObservableProperty]
     public partial string Name { get; private set; }
@@ -63,6 +65,7 @@ public sealed partial class RoomGroupViewModel : ObservableObject
     {
         Space = space;
         Name = space.Name;
+        IsUpgraded = space.IsUpgraded;
         CanInvite = space.Permissions.Invite;
         CanManageChildren = space.Permissions.ManageSpaceChildren;
         IsCollapsed = collapsed;

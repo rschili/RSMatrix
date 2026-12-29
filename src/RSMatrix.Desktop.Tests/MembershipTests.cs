@@ -14,7 +14,7 @@ public class MembershipTests
     {
         var model = session.Context.Room(room.RoomId);
         return new Models.RoomInvite(session.Context.Client, model.RoomId, TestRoomExtensions.ToRoomUser(model, Alice),
-            room.Name, room.Topic, null, null, isDirect, isEncrypted: false, isSpace);
+            room.Name, room.Topic, room.AvatarUrl, null, isDirect, isEncrypted: false, isSpace);
     }
 
     private static QuestionChoice Choice(ChatViewModel chat, string text) => chat.Question!.Choices.Single(c => c.Text == text);
@@ -26,7 +26,7 @@ public class MembershipTests
         await using var chat = new ChatViewModel(session.Client, _ => { });
         chat.Apply(Invite(session, Lounge));
         chat.Apply(Invite(session, Design, isDirect: true));
-        await Assert.That(chat.Question?.Title).IsEqualTo("Alice invited you to Lounge");
+        await Assert.That(chat.Question?.PendingRoom?.Name).IsEqualTo(Lounge.Name);
 
         await chat.Question!.AnswerCommand.ExecuteAsync(Choice(chat, "Accept"));
         await Assert.That(chat.Question?.Title).IsEqualTo("Alice wants to chat with you");
@@ -47,7 +47,7 @@ public class MembershipTests
         chat.Apply(Invite(session, Design));
 
         chat.Join(Lounge);
-        await Assert.That(chat.Question?.Title).IsEqualTo("Alice invited you to Design");
+        await Assert.That(chat.Question?.PendingRoom?.Name).IsEqualTo(Design.Name);
         await Assert.That(chat.SelectedConversation).IsNull();
 
         await chat.Question!.AnswerCommand.ExecuteAsync(chat.Question!.Choices[0]);
@@ -83,7 +83,8 @@ public class MembershipTests
     {
         using var session = new DesktopTestContext();
         await using var chat = new ChatViewModel(session.Client, _ => { });
-        var spaceInvite = Invite(session, new TestRoom("!team:example.org", "Team"), isSpace: true);
+        var team = new TestRoom("!team:example.org", "Team") { Topic = "Our projects", AvatarUrl = "mxc://example.org/team" };
+        var spaceInvite = Invite(session, team, isSpace: true);
 
         chat.Apply(Invite(session, Lounge));
         chat.Apply(spaceInvite);
@@ -99,12 +100,23 @@ public class MembershipTests
         var invites = chat.SidebarEntries.Select(e => e.Item).OfType<PendingRoomViewModel>().ToList();
         await Assert.That(invites.Count).IsEqualTo(2);
 
-        // Declining the room invite removes it from the list.
-        await invites[0].DeclineCommand.ExecuteAsync(null);
+        invites[1].OpenCommand.Execute(null);
+        await Assert.That(chat.Question?.Title).IsEqualTo("Alice invited you to a space");
+        var details = chat.Question!.PendingRoom!;
+        await Assert.That(details.Topic).IsEqualTo(team.Topic);
+        await Assert.That(details.AvatarUrl).IsEqualTo(team.AvatarUrl);
+        await Assert.That(details.Address).IsEqualTo(team.RoomId);
+        await Assert.That(details.InviterId).IsEqualTo(Alice.UserId);
+        await chat.Question.AnswerCommand.ExecuteAsync(Choice(chat, "Later"));
+        await Assert.That(session.Context.Requests).IsEmpty();
+
+        invites[0].OpenCommand.Execute(null);
+        await chat.Question!.AnswerCommand.ExecuteAsync(Choice(chat, "Decline"));
         await Assert.That(chat.PendingInviteCount).IsEqualTo(1);
         await Assert.That(chat.HasPendingInvites).IsTrue();
 
-        await invites[1].AcceptCommand.ExecuteAsync(null);
+        invites[1].OpenCommand.Execute(null);
+        await chat.Question!.AnswerCommand.ExecuteAsync(Choice(chat, "Accept"));
         await Assert.That(chat.HasPendingInvites).IsFalse();
         await Assert.That(chat.SidebarEntries.Any(e => e.Item == chat.PendingGroup)).IsFalse();
         chat.ApplySpaces([chat.Space("!team:example.org", "Team", [])]);

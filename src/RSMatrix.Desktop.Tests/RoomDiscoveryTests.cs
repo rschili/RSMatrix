@@ -157,7 +157,15 @@ public class RoomDiscoveryTests
         await Assert.That(sent.Name).IsEqualTo("Club");
         await Assert.That(sent.Detail).Contains("#club:example.org");
 
-        var withdrawing = sent.CancelRequestCommand.ExecuteAsync(null);
+        sent.OpenCommand.Execute(null);
+        await Assert.That(chat.Question!.PendingRoom?.Address).IsEqualTo("#club:example.org");
+        await Assert.That(chat.Question.EnterChoice).IsNull();
+        await chat.Question.AnswerCommand.ExecuteAsync(Choice(chat, "Close"));
+        await Assert.That(chat.Question).IsNull();
+        await Assert.That(session.Context.Requests.Any(r => r.Path.Contains("/room_summary/") || r.Path.EndsWith("/leave", StringComparison.Ordinal))).IsFalse();
+
+        sent.OpenCommand.Execute(null);
+        var withdrawing = chat.Question!.AnswerCommand.ExecuteAsync(Choice(chat, "Cancel request"));
         await session.Context.Process(ClubWithdrawal);
         await withdrawing;
         await Assert.That(chat.SidebarEntries.Any(e => e.Item == chat.PendingGroup)).IsFalse();
@@ -171,11 +179,28 @@ public class RoomDiscoveryTests
         await using var chat = new ChatViewModel(session.Client, _ => { });
         var sent = chat.SidebarEntries.Select(e => e.Item).OfType<PendingRoomViewModel>().Single();
 
+        sent.OpenCommand.Execute(null);
         await session.Context.Process("""{"next_batch":"joined","rooms":{"join":{"!club:example.org":{}}}}""");
-        await sent.CancelRequestCommand.ExecuteAsync(null);
+        await chat.Question!.AnswerCommand.ExecuteAsync(Choice(chat, "Cancel request"));
 
         await Assert.That(session.Context.Requests.Any(r => r.Path.EndsWith("/leave", StringComparison.Ordinal))).IsFalse();
         await Assert.That(chat.SidebarEntries.Any(e => e.Item == chat.PendingGroup)).IsFalse();
+    }
+
+    [Test]
+    public async Task ARequestWithdrawnElsewhereClosesItsDialog()
+    {
+        using var session = new DesktopTestContext();
+        await session.Context.Process(ClubKnock);
+        await using var chat = new ChatViewModel(session.Client, _ => { });
+        var sent = chat.SidebarEntries.Select(e => e.Item).OfType<PendingRoomViewModel>().Single();
+        sent.OpenCommand.Execute(null);
+        await Assert.That(chat.Question).IsNotNull();
+
+        await session.Context.Process(ClubWithdrawal);
+        chat.Apply(new Models.KnockedRoomsChanged());
+        await Assert.That(chat.Question).IsNull();
+        await Assert.That(session.Context.Requests).IsEmpty();
     }
 
     private static Models.Request Knock(DesktopTestContext session, ChatUser user, string? reason = null)

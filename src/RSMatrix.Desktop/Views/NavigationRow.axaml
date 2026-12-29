@@ -73,12 +73,14 @@
         </Grid.ContextMenu>
         <Border Grid.ColumnSpan="2" Height="1" Margin="8,8,14,3" Background="{DynamicResource DividerBrush}" IsVisible="{Binding IsJoinedRooms}" />
         <Button Grid.Row="1" Classes="navigation group" Classes.headerAction="{Binding !IsSpace}" Command="{Binding ToggleCollapseCommand}">
-          <Grid ColumnDefinitions="26,Auto,*,Auto" Margin="0,0,14,0">
+          <Grid ColumnDefinitions="26,Auto,*,Auto,Auto" Margin="0,0,14,0">
             <Path Classes="icon" Width="11" Height="6" Data="{StaticResource ChevronDownIcon}" IsVisible="{Binding !IsCollapsed}" />
             <Path Classes="icon" Width="6" Height="11" Data="{StaticResource ChevronRightIcon}" IsVisible="{Binding IsCollapsed}" />
             <Path Grid.Column="1" Classes="icon" Width="16" Height="14" Margin="1,0,9,0" Data="{StaticResource FolderIcon}" IsVisible="{Binding IsSpace}" />
             <TextBlock Grid.Column="2" Classes="groupName" VerticalAlignment="Center" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
-            <Ellipse Grid.Column="3" Width="9" Height="9" VerticalAlignment="Center" Classes="activity" Classes.mention="{Binding HasHiddenMention}" IsVisible="{Binding ShowCollapsedUnreadDot}" />
+            <TextBlock Grid.Column="3" Classes="caption" Foreground="{DynamicResource WarningBrush}" VerticalAlignment="Center"
+                       Margin="6,0" Text="Upgraded" IsVisible="{Binding IsUpgraded}" />
+            <Ellipse Grid.Column="4" Width="9" Height="9" VerticalAlignment="Center" Classes="activity" Classes.mention="{Binding HasHiddenMention}" IsVisible="{Binding ShowCollapsedUnreadDot}" />
           </Grid>
         </Button>
         <Button Grid.Row="1" Grid.Column="1" Classes="icon headerAction" Width="32" Height="32" Margin="0,0,6,0" ToolTip.Tip="Join or create a room" IsVisible="{Binding IsJoinedRooms}">
@@ -181,21 +183,11 @@
       </Button>
     </DataTemplate>
     <DataTemplate DataType="vm:PendingRoomViewModel">
-      <Button Classes="navigation" Click="OnPendingRoomClick" IsEnabled="{Binding !IsBusy}">
-        <Button.ContextMenu>
-          <ContextMenu Placement="BottomEdgeAlignedRight">
-            <MenuItem Header="Accept" Command="{Binding AcceptCommand}" IsVisible="{Binding IsInvite}" />
-            <MenuItem Header="Decline" Command="{Binding DeclineCommand}" IsVisible="{Binding IsInvite}" />
-            <MenuItem Header="Cancel request" Command="{Binding CancelRequestCommand}" IsVisible="{Binding !IsInvite}" />
-          </ContextMenu>
-        </Button.ContextMenu>
-        <Grid ColumnDefinitions="*,Auto" Margin="26,6,14,6" ColumnSpacing="8">
-          <StackPanel Spacing="2">
-            <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
-            <TextBlock Classes="caption secondary" Text="{Binding Detail}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Detail}" />
-          </StackPanel>
-          <Path Grid.Column="1" Classes="icon more" />
-        </Grid>
+      <Button Classes="navigation" Command="{Binding OpenCommand}" IsEnabled="{Binding !IsBusy}">
+        <StackPanel Margin="26,6,14,6" Spacing="2">
+          <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+          <TextBlock Classes="caption secondary" Text="{Binding Detail}" TextTrimming="CharacterEllipsis" />
+        </StackPanel>
       </Button>
     </DataTemplate>
   </UserControl.DataTemplates>
