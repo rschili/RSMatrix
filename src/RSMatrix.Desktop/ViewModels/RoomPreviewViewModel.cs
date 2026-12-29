@@ -23,6 +23,7 @@ public sealed partial class RoomPreviewViewModel : ObservableObject, IDisposable
     {
         _chat = chat;
         _target = target;
+        TargetAddress = RoomLink.TryParse(target, out var link) ? link!.RoomIdOrAlias.Full : null;
         _spaceEntry = entry?.SpaceEntry;
         _close = close;
         _lifetime = CancellationTokenSource.CreateLinkedTokenSource(chat.Lifetime);
@@ -57,11 +58,13 @@ public sealed partial class RoomPreviewViewModel : ObservableObject, IDisposable
     public partial bool IsBusy { get; private set; }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasError), nameof(CanTryJoinFallback))]
+    [NotifyPropertyChangedFor(nameof(HasError))]
     public partial string? ErrorText { get; private set; }
 
     [ObservableProperty]
     public partial string KnockReason { get; set; } = "";
+
+    public string? TargetAddress { get; }
 
     public bool HasPreview => Preview != null;
 
@@ -109,7 +112,7 @@ public sealed partial class RoomPreviewViewModel : ObservableObject, IDisposable
     public bool IsInviteOnly => Access == RoomAccess.InviteOnly;
 
     /// <summary>When loading the preview failed (for example on a server without /room_summary), let the user try joining directly.</summary>
-    public bool CanTryJoinFallback => !IsLoading && !IsBusy && Preview == null && ErrorText != null;
+    public bool CanTryJoinFallback => CanAct && Preview == null && TargetAddress != null;
 
     public async Task LoadAsync()
     {
@@ -119,15 +122,24 @@ public sealed partial class RoomPreviewViewModel : ObservableObject, IDisposable
         ErrorText = null;
         try
         {
+            if (TargetAddress == null)
+            {
+                ErrorText = "Enter a room address, room ID or link to a room.";
+                return;
+            }
             Preview = await _chat.Client.GetRoomPreviewAsync(_target, _lifetimeToken);
             Access = _chat.GetRoomAccess(Preview);
         }
         catch (OperationCanceledException) when (_lifetimeToken.IsCancellationRequested)
         {
         }
+        catch (MatrixResponseException ex) when (ex.ErrorCode is "M_NOT_FOUND" or "M_UNRECOGNIZED" || ex.StatusCode == System.Net.HttpStatusCode.NotFound)
+        {
+            // A server can resolve and join a remote room even when it has no summary.
+        }
         catch (Exception ex)
         {
-            ErrorText = $"Couldn't load the room preview: {ex.Message}";
+            ErrorText = $"Couldn't load the room preview: {ErrorMessage(ex)}";
         }
         finally
         {
@@ -192,13 +204,15 @@ public sealed partial class RoomPreviewViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            ErrorText = $"{action} failed: {ex.Message}";
+            ErrorText = $"{action} failed: {ErrorMessage(ex)}";
         }
         finally
         {
             IsBusy = false;
         }
     }
+
+    private static string ErrorMessage(Exception ex) => ex is MatrixResponseException response ? response.ErrorMessage : ex.Message;
 
     [RelayCommand]
     private void Close()

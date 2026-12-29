@@ -17,8 +17,8 @@ public class MediaTests
     public async Task Attachments_Download_Plain_Encrypted_AndAsThumbnails(HomeserverKind kind)
     {
         await using var server = new LocalHomeserver(kind);
-        var alice = await server.LoginAsync(await server.RegisterUserAsync("alice"));
-        var bob = await server.LoginClientAsync(await server.RegisterUserAsync("bob"));
+        var (_, alice) = await server.RegisterUserAsync("alice");
+        var (_, bob) = await server.RegisterClientAsync("bob");
         var created = await LocalHomeserver.RequestAsync(alice, "/_matrix/client/v3/createRoom", HttpMethod.Post,
             new { name = $"RSMatrix media {Guid.NewGuid():N}", preset = "private_chat", invite = new[] { bob.CurrentUser.UserId.Full } });
         var roomId = created.GetProperty("room_id").GetString()!;
@@ -71,7 +71,7 @@ public class MediaTests
             },
         });
         var secret = (await ReceiveAsync(bob, secretId, token)).Attachment!;
-        await Assert.That(await secret.DownloadAsync(token)).IsEquivalentTo(plaintext);
+        await Assert.That((await secret.DownloadAsync(token)).SequenceEqual(plaintext)).IsTrue();
         await Assert.That(await secret.DownloadThumbnailAsync(32, 32, token)).IsNull();
     }
 
@@ -79,32 +79,18 @@ public class MediaTests
     public async Task SentAttachments_Arrive_InPlainAndEncryptedRooms(HomeserverKind kind)
     {
         await using var server = new LocalHomeserver(kind);
-        var bobUser = await server.RegisterUserAsync("bob");
-        var carolUser = await server.RegisterUserAsync("carol");
         var storeRoot = server.StoreRoot;
         var token = server.CancellationToken;
-        var alice = await server.LoginAsync(await server.RegisterUserAsync("alice"));
-        var bob = await server.LoginClientAsync(bobUser, Path.Combine(storeRoot, "bob"));
-        var carol = await server.LoginClientAsync(carolUser, Path.Combine(storeRoot, "carol"));
+        var (_, bob) = await server.RegisterClientAsync("bob", Path.Combine(storeRoot, "bob"));
+        var (_, carol) = await server.RegisterClientAsync("carol", Path.Combine(storeRoot, "carol"));
         await Assert.That(bob.MaxUploadSize).IsNotNull();
 
         foreach (var encrypted in new[] { false, true })
         {
-            var created = await LocalHomeserver.RequestAsync(alice, "/_matrix/client/v3/createRoom", HttpMethod.Post, new
-            {
-                preset = "private_chat",
-                invite = new[] { $"@{bobUser}:localhost", $"@{carolUser}:localhost" },
-                initial_state = encrypted
-                    ? new[] { new { type = "m.room.encryption", state_key = "", content = new { algorithm = "m.megolm.v1.aes-sha2" } } }
-                    : [],
-            });
-            var roomId = created.GetProperty("room_id").GetString()!;
-            await Task.WhenAll(AcceptInviteAsync(bob, roomId, token), AcceptInviteAsync(carol, roomId, token));
-            await EncryptionTests.WaitForJoinedMembersAsync(alice, $"/_matrix/client/v3/rooms/{Uri.EscapeDataString(roomId)}", 3, token);
-            // A ping hands bob his Room, with the encryption state already synced.
-            var pingId = await SendAsync(alice, roomId, new { msgtype = "m.text", body = "ping" });
-            var room = (await ReceiveAsync(bob, pingId, token)).Room;
-            await ReceiveAsync(carol, pingId, token);
+            var room = await bob.CreateRoomAsync("Attachments", invite: [carol.CurrentUser.UserId], encrypted: encrypted,
+                cancellationToken: token);
+            await AcceptInviteAsync(carol, room.RoomId.Full, token);
+            await ReceiveJoinedRoomAsync(carol, room.RoomId.Full, token);
             await Assert.That(room.IsEncrypted).IsEqualTo(encrypted);
 
             var thumbnail = new ThumbnailUpload(Png, "image/png", 64, 48);
@@ -127,7 +113,7 @@ public class MediaTests
             var file = await ReceiveAsync(carol, fileId, token);
             await Assert.That(file.Kind).IsEqualTo(MessageKind.File);
             await Assert.That(file.Body).IsEqualTo("");
-            await Assert.That(await file.Attachment!.DownloadAsync(token)).IsEquivalentTo(data);
+            await Assert.That((await file.Attachment!.DownloadAsync(token)).SequenceEqual(data)).IsTrue();
             // Without the key, the server's copy of an encrypted file is noise.
             var stored = await carol.DownloadAsync(file.Attachment.MxcUri, token);
             await Assert.That(stored!.Content.SequenceEqual(data)).IsEqualTo(!encrypted);

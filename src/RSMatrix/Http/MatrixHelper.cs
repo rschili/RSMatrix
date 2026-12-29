@@ -216,7 +216,8 @@ internal static class MatrixHelper
         ArgumentNullException.ThrowIfNull(parameters);
         ArgumentNullException.ThrowIfNull(user);
         string path = $"/_matrix/client/v3/presence/{Uri.EscapeDataString(user.Full)}/status";
-        return await HttpClientHelper.SendAsync<PresenceResponse>(parameters, path).ConfigureAwait(false);
+        return await HttpClientHelper.SendAsync<PresenceResponse>(parameters, path,
+            isExpectedError: ex => ex.StatusCode == System.Net.HttpStatusCode.Forbidden).ConfigureAwait(false);
     }
 
     public static async Task<ProfileResponse> GetProfileAsync(HttpClientParameters parameters, MatrixId userId,

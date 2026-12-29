@@ -456,6 +456,8 @@ public sealed class ReactionViewModel(string key, IReadOnlyList<ChatUser> sender
 {
     public string Key { get; } = key;
 
+    public bool IsEmoji { get; } = EmojiPresentation.IsSingleEmoji(key);
+
     public IReadOnlyList<ChatUser> Senders { get; } = senders;
 
     public int Count => Senders.Count;
@@ -468,6 +470,14 @@ public sealed class ReactionViewModel(string key, IReadOnlyList<ChatUser> sender
 /// <summary>Reactions offered in the picker. Matrix allows any text as a key.</summary>
 public static class ReactionChoices
 {
+    internal static string? CustomKey(string? input)
+    {
+        var key = input?.Trim();
+        if (string.IsNullOrEmpty(key) || key.AsSpan().ContainsAny("\r\n\v\f\u0085\u2028\u2029"))
+            return null;
+        return new StringInfo(key).LengthInTextElements <= 16 ? key : null;
+    }
+
     public static IReadOnlyList<string> All { get; } =
     [
         "👍", "👎", "❤️", "😂", "😮", "😢", "😡", "🎉",
@@ -483,6 +493,8 @@ public sealed class RecentReactions
 
     public void Use(string key)
     {
+        if (!EmojiPresentation.IsSingleEmoji(key))
+            return;
         var index = Keys.IndexOf(key);
         if (index > 0)
         {

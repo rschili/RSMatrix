@@ -9,13 +9,11 @@ public class PinnedMessagesTests
     public async Task PinAndUnpin_ReachesTheOtherMember_AndANewLogin(HomeserverKind kind)
     {
         await using var server = new LocalHomeserver(kind);
-        var aliceName = await server.RegisterUserAsync("alice");
-        var bobName = await server.RegisterUserAsync("bob");
-        var alice = await server.LoginClientAsync(aliceName);
-        var bob = await server.LoginClientAsync(bobName);
-        UserId.TryParse($"@{bobName}:localhost", out var bobId);
+        var (aliceName, alice) = await server.RegisterClientAsync("alice");
+        var (_, bob) = await server.RegisterClientAsync("bob");
+        var bobId = bob.CurrentUser.UserId;
 
-        var room = await alice.CreateRoomAsync("Pinned room", invite: [bobId!], cancellationToken: server.CancellationToken);
+        var room = await alice.CreateRoomAsync("Pinned room", invite: [bobId], cancellationToken: server.CancellationToken);
         await Assert.That(room.Permissions.PinMessages).IsTrue();
 
         await AcceptInviteAsync(bob, room.RoomId.Full, server.CancellationToken);

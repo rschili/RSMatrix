@@ -97,7 +97,7 @@ public class StateEventTests
     }
 
     [Test]
-    public async Task MalformedStateAndRedactedMessages_DoNotDiscardLaterMessages()
+    public async Task MalformedStateAndMessages_DoNotDiscardLaterMessages()
     {
         var (client, log) = CreateClient();
         await client.HandleSyncResponseForTestingAsync(Sync([
@@ -106,7 +106,7 @@ public class StateEventTests
             Event("com.example.custom", null, "{}"),
             Event("m.room.name", "", """{"name":"Valid name"}""")
         ], [
-            Event("m.room.message", null, "{}"),
+            Event("m.room.message", null, """{"msgtype":"m.text"}"""),
             Event("m.room.message", null, """{"msgtype":"m.text","body":"hello"}""")
         ]));
         await Assert.That(RoomFor(client).Name).IsEqualTo("Valid name");

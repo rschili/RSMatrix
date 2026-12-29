@@ -7,6 +7,7 @@ using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
 using RSMatrix.Desktop.Chat;
 using RSMatrix.Desktop.Controls;
@@ -334,12 +335,60 @@ public partial class ChatView : UserControl
         if (_viewModel != null)
         {
             _viewModel.ComposerFocusRequested -= OnComposerFocusRequested;
+            _viewModel.PropertyChanging -= OnMemberListChanging;
             Card.CloseCard();
             Viewer.Close();
         }
         _viewModel = DataContext as ChatViewModel;
         if (_viewModel != null)
+        {
             _viewModel.ComposerFocusRequested += OnComposerFocusRequested;
+            _viewModel.PropertyChanging += OnMemberListChanging;
+        }
+    }
+
+    private void OnMemberListChanging(object? sender, PropertyChangingEventArgs e)
+    {
+        if (e.PropertyName is nameof(ChatViewModel.MemberFilter) or nameof(ChatViewModel.MemberSort))
+        {
+            MemberScroller.Offset = default;
+            return;
+        }
+        if (e.PropertyName != nameof(ChatViewModel.Members) || MemberScroller.Offset.Y <= 0 ||
+            ScrollAnchor.FirstVisible<MemberViewModel>(MemberRows, MemberScroller) is not { } anchor)
+            return;
+
+        Dispatcher.UIThread.Post(() =>
+        {
+            var index = MemberRows.Items.IndexOf(anchor.Item);
+            if (index < 0)
+                return;
+            if (ScrollAnchor.Restore(MemberRows, MemberScroller, anchor))
+                return;
+            MemberRows.ScrollIntoView(index);
+            Dispatcher.UIThread.Post(() => ScrollAnchor.Restore(MemberRows, MemberScroller, anchor), DispatcherPriority.Loaded);
+        }, DispatcherPriority.Loaded);
+    }
+
+    private void OnMemberListEdgePressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (sender is not Control edge || !e.GetCurrentPoint(edge).Properties.IsLeftButtonPressed)
+            return;
+        e.Pointer.Capture(edge);
+        e.Handled = true;
+    }
+
+    private void OnMemberListEdgeMoved(object? sender, PointerEventArgs e)
+    {
+        if (e.Pointer.Captured == sender)
+            MemberPanel.SetCurrentValue(WidthProperty,
+                Math.Clamp(ChatLayout.Bounds.Width - e.GetPosition(ChatLayout).X, MemberPanel.MinWidth, MemberPanel.MaxWidth));
+    }
+
+    private void OnMemberListEdgeReleased(object? sender, PointerCaptureLostEventArgs e)
+    {
+        if (_viewModel != null)
+            _viewModel.MemberListWidth = Math.Round(MemberPanel.Width);
     }
 
     internal void FocusOnWindowActivated(IInputElement? previousFocus)

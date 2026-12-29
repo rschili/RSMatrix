@@ -163,7 +163,7 @@ test-integration: rust-peer
 		RSMATRIX_OAUTH_INTEGRATION_URL="http://127.0.0.1:$(MATRIX_OAUTH_PORT)" \
 		RSMATRIX_CONTINUWUITY_INTEGRATION_URL="http://127.0.0.1:$(MATRIX_CONTINUWUITY_PORT)" \
 		RSMATRIX_RUST_PEER="$$(test -x $(RUST_PEER) && realpath $(RUST_PEER))" \
-		dotnet run --configuration Release --project $(INTEGRATION_PROJECT) -- --report-trx
+		dotnet run --configuration Release --project $(INTEGRATION_PROJECT) -- --report-trx --maximum-parallel-tests 12
 
 ide:
 	code .

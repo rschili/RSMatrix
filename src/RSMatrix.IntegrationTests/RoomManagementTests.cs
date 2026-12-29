@@ -15,14 +15,12 @@ public class RoomManagementTests
     public async Task RoomDetails_NameTopicAvatar_UpdateAndClear_AndSyncToMembers(HomeserverKind kind)
     {
         await using var server = new LocalHomeserver(kind);
-        var aliceName = await server.RegisterUserAsync("alice");
-        var bobName = await server.RegisterUserAsync("bob");
-        var alice = await server.LoginClientAsync(aliceName);
-        var bob = await server.LoginClientAsync(bobName);
+        var (_, alice) = await server.RegisterClientAsync("alice");
+        var (_, bob) = await server.RegisterClientAsync("bob");
         var ct = server.CancellationToken;
 
-        UserId.TryParse($"@{bobName}:localhost", out var bobId);
-        var room = await alice.CreateRoomAsync("Initial", invite: [bobId!], cancellationToken: ct);
+        var bobId = bob.CurrentUser.UserId;
+        var room = await alice.CreateRoomAsync("Initial", invite: [bobId], cancellationToken: ct);
         await AcceptInviteAsync(bob, room.RoomId.Full, ct);
         var bobsRoom = (await ReceiveUpdateAsync<RoomChanged>(bob, c => c.Room.RoomId.Equals(room.RoomId) && c.Room.IsJoined, ct)).Room;
 
@@ -64,15 +62,13 @@ public class RoomManagementTests
     public async Task RoomAliases_AndDirectoryVisibility(HomeserverKind kind)
     {
         await using var server = new LocalHomeserver(kind);
-        var aliceName = await server.RegisterUserAsync("alice");
-        var bobName = await server.RegisterUserAsync("bob");
-        var alice = await server.LoginClientAsync(aliceName);
-        var bob = await server.LoginClientAsync(bobName);
+        var (_, alice) = await server.RegisterClientAsync("alice");
+        var (_, bob) = await server.RegisterClientAsync("bob");
         var ct = server.CancellationToken;
 
-        UserId.TryParse($"@{bobName}:localhost", out var bobId);
+        var bobId = bob.CurrentUser.UserId;
         var unique = Guid.NewGuid().ToString("N")[..10];
-        var room = await alice.CreateRoomAsync($"DirRoom-{unique}", invite: [bobId!], joinRule: JoinRule.Public, listInDirectory: true, cancellationToken: ct);
+        var room = await alice.CreateRoomAsync($"DirRoom-{unique}", invite: [bobId], joinRule: JoinRule.Public, listInDirectory: true, cancellationToken: ct);
         await AcceptInviteAsync(bob, room.RoomId.Full, ct);
         var bobsRoom = (await ReceiveUpdateAsync<RoomChanged>(bob, c => c.Room.RoomId.Equals(room.RoomId) && c.Room.IsJoined, ct)).Room;
 
@@ -108,8 +104,7 @@ public class RoomManagementTests
     public async Task UpgradeRoom_UpgradesToServerDefaultVersion_AndReplacesOldRoom(HomeserverKind kind)
     {
         await using var server = new LocalHomeserver(kind);
-        var aliceName = await server.RegisterUserAsync("alice");
-        var alice = await server.LoginClientAsync(aliceName);
+        var (_, alice) = await server.RegisterClientAsync("alice");
         var ct = server.CancellationToken;
 
         var defaultVersion = alice.Capabilities.DefaultRoomVersion;

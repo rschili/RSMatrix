@@ -111,7 +111,7 @@ public class ModerationTests
     }
 
     [Test]
-    public async Task A_User_Card_Is_The_Member_List_Entry_Or_Fills_In_Once_The_Members_Are_Loaded()
+    public async Task UserCards_UseKnownRolesAndReuseMemberRowsWhenOpen()
     {
         using var session = new DesktopTestContext();
         await using var chat = new ChatViewModel(session.Client, _ => { });
@@ -121,7 +121,7 @@ public class ModerationTests
 
         var card = chat.GetUserCard(dave)!;
         var alice = chat.GetUserCard(new ChatUser("@alice:example.org", "Alice"))!;
-        await Wait.UntilAsync(() => card.CanKick && alice.RoleText != null);
+        await Assert.That(card.CanKick).IsTrue();
         await Assert.That(alice.CardDetailText).IsEqualTo("Admin");
 
         chat.ToggleMemberListCommand.Execute(null);
@@ -131,6 +131,30 @@ public class ModerationTests
         var own = chat.GetOwnCard();
         await Assert.That(own.User).IsEqualTo(chat.CurrentUser);
         await Assert.That(own.HasCardActions).IsFalse();
+    }
+
+    [Test]
+    public async Task UserCards_ForSendersKnownOnlyFromHistory_ShowRolesAndActions()
+    {
+        using var session = new DesktopTestContext();
+        await using var chat = new ChatViewModel(session.Client, _ => { });
+        chat.Join(General);
+        chat.SelectedConversation = chat.Rooms.Single();
+        var dave = new ChatUser("@dave:example.org", "Dave");
+        var users = chat.Rooms.Single().Model.Users;
+        users[Alice.MatrixId].Membership = null;
+        users[dave.MatrixId].Membership = null;
+        session.SetPushRules(new { sender = new[] { new { rule_id = dave.UserId, @default = false, enabled = true, actions = Array.Empty<object>() } } });
+
+        await Assert.That(chat.GetUserCard(Alice)!.RoleText).IsEqualTo("Admin");
+        var card = chat.GetUserCard(dave)!;
+        await Assert.That((card.IsMuted, card.CanKick, card.CanBan)).IsEqualTo((true, true, true));
+
+        users[dave.MatrixId].Membership = Models.Membership.Leave;
+        card = chat.GetUserCard(dave)!;
+        await Assert.That((card.CanKick, card.CanBan)).IsEqualTo((false, true));
+        users[dave.MatrixId].Membership = Models.Membership.Ban;
+        await Assert.That(chat.GetUserCard(dave)!.CanBan).IsFalse();
     }
 
     [Test]

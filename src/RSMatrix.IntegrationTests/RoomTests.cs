@@ -9,11 +9,9 @@ public class RoomTests
     public async Task FirstSync_FillsRooms_ThenChangesComeAsUpdates(HomeserverKind kind)
     {
         await using var server = new LocalHomeserver(kind);
-        var aliceName = await server.RegisterUserAsync("alice");
-        var bobName = await server.RegisterUserAsync("bob");
-        var carolName = await server.RegisterUserAsync("carol");
-        var alice = await server.LoginAsync(aliceName, displayName: "Alice");
-        var bobRaw = await server.LoginAsync(bobName);
+        var (aliceName, alice) = await server.RegisterUserAsync("alice", displayName: "Alice");
+        var (bobName, bobRaw) = await server.RegisterUserAsync("bob");
+        var (carolName, _) = await server.RegisterUserAsync("carol");
 
         var created = await LocalHomeserver.RequestAsync(alice, "/_matrix/client/v3/createRoom", HttpMethod.Post,
             new { preset = "private_chat", invite = new[] { $"@{bobName}:localhost" } });
@@ -64,10 +62,8 @@ public class RoomTests
     public async Task JoiningLater_ComesAsOneMembersChange(HomeserverKind kind)
     {
         await using var server = new LocalHomeserver(kind);
-        var aliceName = await server.RegisterUserAsync("alice");
-        var bobName = await server.RegisterUserAsync("bob");
-        var alice = await server.LoginAsync(aliceName);
-        var bob = await server.LoginClientAsync(bobName);
+        var (_, alice) = await server.RegisterUserAsync("alice");
+        var (bobName, bob) = await server.RegisterClientAsync("bob");
 
         var created = await LocalHomeserver.RequestAsync(alice, "/_matrix/client/v3/createRoom", HttpMethod.Post,
             new { preset = "private_chat", name = "Workshop", topic = "Tools", invite = new[] { $"@{bobName}:localhost" } });
@@ -87,8 +83,7 @@ public class RoomTests
     public async Task Leaving_ForgetsTheRoom(HomeserverKind kind)
     {
         await using var server = new LocalHomeserver(kind);
-        var aliceName = await server.RegisterUserAsync("alice");
-        var alice = await server.LoginClientAsync(aliceName);
+        var (aliceName, alice) = await server.RegisterClientAsync("alice");
         var aliceRaw = await server.LoginAsync(aliceName);
         var leftOnly = await alice.CreateRoomAsync("Left only", cancellationToken: server.CancellationToken);
         var forgotten = await alice.CreateRoomAsync("Forgotten", cancellationToken: server.CancellationToken);
@@ -109,10 +104,8 @@ public class RoomTests
     public async Task UpgradedRoom_NamesItsReplacement_AndJoiningItHidesTheOldRoom(HomeserverKind kind)
     {
         await using var server = new LocalHomeserver(kind);
-        var aliceName = await server.RegisterUserAsync("alice");
-        var bobName = await server.RegisterUserAsync("bob");
-        var alice = await server.LoginAsync(aliceName);
-        var bob = await server.LoginClientAsync(bobName);
+        var (_, alice) = await server.RegisterUserAsync("alice");
+        var (_, bob) = await server.RegisterClientAsync("bob");
 
         var created = await LocalHomeserver.RequestAsync(alice, "/_matrix/client/v3/createRoom", HttpMethod.Post,
             new { preset = "public_chat", name = "Workshop" });

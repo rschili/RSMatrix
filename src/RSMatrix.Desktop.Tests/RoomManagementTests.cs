@@ -66,6 +66,40 @@ public class RoomManagementTests
     }
 
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task CreateRoomDialog_AskToJoinSupportsAnAddressWithoutRequiringPublicListing(bool isSpace)
+    {
+        using var session = new DesktopTestContext();
+        await using var chat = new ChatViewModel(session.Client, _ => { });
+        if (isSpace)
+            chat.AskToCreateSpace();
+        else
+            chat.OpenCreateRoomDialog();
+        var dialog = chat.CreateRoom!;
+        dialog.IsKnock = true;
+        await Assert.That(dialog.ShowAddressOptions).IsTrue();
+        await Assert.That(dialog.ListInDirectory).IsFalse();
+        await Assert.That(dialog.ShowEncryptionOption).IsEqualTo(!isSpace);
+        await Assert.That(dialog.IsEncrypted).IsFalse();
+        if (isSpace)
+            dialog.ListInDirectory = true;
+
+        dialog.Name = General.Name;
+        dialog.AliasLocalpart = "general";
+        General.Apply(chat).IsSpace = isSpace;
+        session.RespondOnce("/createRoom", new { room_id = General.RoomId });
+        await dialog.CreateCommand.ExecuteAsync(null).WaitAsync(TimeSpan.FromSeconds(5));
+
+        await Assert.That(dialog.ErrorText).IsNull();
+        var body = JsonSerializer.Deserialize<JsonElement>(session.Context.Requests.Single(r => r.Path.EndsWith("/createRoom")).Body);
+        await Assert.That(body.GetProperty("room_alias_name").GetString()).IsEqualTo("general");
+        await Assert.That(body.GetProperty("visibility").GetString()).IsEqualTo(isSpace ? "public" : "private");
+        var rules = body.GetProperty("initial_state").EnumerateArray().Single(e => e.GetProperty("type").GetString() == "m.room.join_rules");
+        await Assert.That(rules.GetProperty("content").GetProperty("join_rule").GetString()).IsEqualTo("knock");
+    }
+
+    [Test]
     public async Task CreateRoomDialog_SwitchingToPrivateAfterAddressConflictIgnoresPublicOptions()
     {
         using var session = new DesktopTestContext();
@@ -74,7 +108,7 @@ public class RoomManagementTests
         chat.OpenCreateRoomDialog();
         var dialog = chat.CreateRoom!;
         await Assert.That(dialog.ShowEncryptionOption).IsTrue();
-        await Assert.That(dialog.IsEncrypted).IsTrue();
+        await Assert.That(dialog.IsEncrypted).IsFalse();
 
         dialog.Name = General.Name;
         dialog.IsPublic = true;
@@ -89,7 +123,7 @@ public class RoomManagementTests
 
         dialog.IsPrivate = true;
         await Assert.That(dialog.ShowEncryptionOption).IsTrue();
-        dialog.IsEncrypted = false;
+        await Assert.That(dialog.IsEncrypted).IsFalse();
         General.Apply(chat);
         session.RespondOnce("/createRoom", new { room_id = General.RoomId });
         await dialog.CreateCommand.ExecuteAsync(null).WaitAsync(TimeSpan.FromSeconds(5));

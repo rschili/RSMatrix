@@ -136,7 +136,6 @@ public abstract partial class ConversationViewModel : ObservableObject
     private const int MaxMentionSuggestions = 8;
     private MentionQuery? _mentionQuery;
     private int? _dismissedMentionStart;
-    private Task<IReadOnlyList<ChatUser>>? _mentionCandidates;
 
     /// <summary>Members whose name matches what the user types after an "@".</summary>
     [ObservableProperty]
@@ -151,24 +150,20 @@ public abstract partial class ConversationViewModel : ObservableObject
     /// <summary>Looks for an "@" before the caret and offers the members that match. Called by the view as the caret moves.</summary>
     internal async Task UpdateMentionSuggestionsAsync(int caretIndex)
     {
-        var query = MentionText.FindQuery(Draft, caretIndex, DraftMentions);
-        _mentionQuery = query;
+        var query = _mentionQuery = MentionText.FindQuery(Draft, caretIndex, DraftMentions);
         if (query == null || query.Start == _dismissedMentionStart)
         {
             if (query == null)
-            {
                 _dismissedMentionStart = null;
-                _mentionCandidates = null;
-            }
             MentionSuggestions = [];
             return;
         }
-        // Loaded once each time the user starts a mention, so members who joined meanwhile show up.
-        var candidates = await (_mentionCandidates ??= LoadMentionCandidatesAsync());
-        if (_mentionQuery != query)
+        var matches = Room.Model.Users.Count > 256
+            ? await Task.Run(() => MatchMentionCandidates(query.Text)) : MatchMentionCandidates(query.Text);
+        if (_mentionQuery != query || query.Start == _dismissedMentionStart)
             return;
-        MentionSuggestions = MatchMentionCandidates(candidates, query.Text);
-        SelectedMentionSuggestion = MentionSuggestions.FirstOrDefault();
+        MentionSuggestions = matches;
+        SelectedMentionSuggestion = matches.FirstOrDefault();
     }
 
     /// <summary>Hides the suggestions until the user starts another mention.</summary>
@@ -192,49 +187,20 @@ public abstract partial class ConversationViewModel : ObservableObject
             ? InsertMention(user, query.Start, query.Length)
             : null;
 
-    private async Task<IReadOnlyList<ChatUser>> LoadMentionCandidatesAsync()
+    private IReadOnlyList<ChatUser> MatchMentionCandidates(string query)
     {
-        try
-        {
-            var members = await Room.Model.GetMembersAsync(Chat.Lifetime);
-            return members.Where(m => m.Membership == Membership.Join && m.User.UserId != Chat.Client.CurrentUser.UserId)
-                .Select(member => ChatUser.FromMember(Room.Model, member)).ToList();
-        }
-        catch (OperationCanceledException)
-        {
-            return [];
-        }
-        catch (Exception ex)
-        {
-            Chat.ReportIssue($"Couldn't load the members of this room: {ex.Message}", Room);
-            return [];
-        }
-    }
-
-    /// <summary>Names that start with the query first, then names that contain it. Matches the user ID's name part too.</summary>
-    private static IReadOnlyList<ChatUser> MatchMentionCandidates(IReadOnlyList<ChatUser> candidates, string query)
-    {
-        return candidates
-            .Select(user => (User: user, Rank: Rank(user)))
+        var room = Room.Model;
+        var me = Chat.Client.CurrentUser.UserId;
+        return room.KnownMembers
+            .Where(member => member.Membership == Membership.Join && member.User.UserId != me)
+            .Select(member => ChatUser.FromMember(room, member))
+            .Select(user => (User: user, Rank: MemberMatcher.Rank(user, query)))
             .Where(match => match.Rank >= 0)
             .OrderBy(match => match.Rank)
             .ThenBy(match => match.User.DisplayName, StringComparer.CurrentCultureIgnoreCase)
             .Take(MaxMentionSuggestions)
             .Select(match => match.User)
             .ToList();
-
-        int Rank(ChatUser user)
-        {
-            var colon = user.UserId.IndexOf(':');
-            var localpart = colon > 1 ? user.UserId[1..colon] : user.UserId;
-            if (user.DisplayName.StartsWith(query, StringComparison.CurrentCultureIgnoreCase)
-                || localpart.StartsWith(query, StringComparison.OrdinalIgnoreCase))
-                return 0;
-            if (user.DisplayName.Contains(query, StringComparison.CurrentCultureIgnoreCase)
-                || localpart.Contains(query, StringComparison.OrdinalIgnoreCase))
-                return 1;
-            return -1;
-        }
     }
 
     [ObservableProperty]

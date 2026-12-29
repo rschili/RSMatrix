@@ -57,6 +57,16 @@ public sealed partial class CreateRoomViewModel(MatrixClient client, Cancellatio
         }
     }
 
+    public bool IsKnock
+    {
+        get => _joinRule == JoinRule.Knock;
+        set
+        {
+            if (value)
+                SetAccess(JoinRule.Knock);
+        }
+    }
+
     public bool IsPublic
     {
         get => _joinRule == JoinRule.Public;
@@ -64,15 +74,14 @@ public sealed partial class CreateRoomViewModel(MatrixClient client, Cancellatio
         {
             if (value)
                 SetAccess(JoinRule.Public);
-            else if (IsPublic)
-                SetAccess(JoinRule.Invite);
         }
     }
 
     public bool ShowEncryptionOption => !IsSpace && !IsPublic;
+    public bool ShowAddressOptions => IsPublic || IsKnock;
 
     [ObservableProperty]
-    public partial bool IsEncrypted { get; set; } = true;
+    public partial bool IsEncrypted { get; set; }
 
     private void SetAccess(JoinRule rule)
     {
@@ -81,8 +90,10 @@ public sealed partial class CreateRoomViewModel(MatrixClient client, Cancellatio
         _joinRule = rule;
         OnPropertyChanged(nameof(IsPrivate));
         OnPropertyChanged(nameof(IsSpaceMembers));
+        OnPropertyChanged(nameof(IsKnock));
         OnPropertyChanged(nameof(IsPublic));
         OnPropertyChanged(nameof(ShowEncryptionOption));
+        OnPropertyChanged(nameof(ShowAddressOptions));
     }
 
     [ObservableProperty]
@@ -107,7 +118,7 @@ public sealed partial class CreateRoomViewModel(MatrixClient client, Cancellatio
     private async Task CreateAsync()
     {
         ErrorText = null;
-        var alias = IsPublic && !string.IsNullOrWhiteSpace(AliasLocalpart) ? AliasLocalpart.Trim() : null;
+        var alias = ShowAddressOptions && !string.IsNullOrWhiteSpace(AliasLocalpart) ? AliasLocalpart.Trim() : null;
         if (alias != null && alias.IndexOfAny(['#', ':']) >= 0)
         {
             ErrorText = "Enter only the address name, without # or server.";
@@ -132,7 +143,7 @@ public sealed partial class CreateRoomViewModel(MatrixClient client, Cancellatio
         {
             var name = Name.Trim();
             var topic = Topic?.Trim();
-            var listed = IsPublic && ListInDirectory;
+            var listed = ShowAddressOptions && ListInDirectory;
             var room = IsSpace
                 ? await client.CreateSpaceAsync(name, topic, invites, alias, _joinRule, listInDirectory: listed,
                     cancellationToken: cancellationToken)

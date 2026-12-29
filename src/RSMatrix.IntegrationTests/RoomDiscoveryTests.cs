@@ -11,10 +11,8 @@ public class RoomDiscoveryTests
     public async Task RoomPreview_AndKnocking_FullFlow(HomeserverKind kind)
     {
         await using var server = new LocalHomeserver(kind);
-        var aliceName = await server.RegisterUserAsync("alice");
-        var bobName = await server.RegisterUserAsync("bob");
-        var alice = await server.LoginClientAsync(aliceName);
-        var bob = await server.LoginClientAsync(bobName);
+        var (_, alice) = await server.RegisterClientAsync("alice");
+        var (bobName, bob) = await server.RegisterClientAsync("bob");
         var ct = server.CancellationToken;
 
         var alias = $"knock-{Guid.NewGuid():N}"[..16];
@@ -71,14 +69,11 @@ public class RoomDiscoveryTests
     public async Task PendingKnock_DeliveredOnFreshLogin(HomeserverKind kind)
     {
         await using var server = new LocalHomeserver(kind);
-        var aliceName = await server.RegisterUserAsync("alice");
-        var bobName = await server.RegisterUserAsync("bob");
-        var alice = await server.LoginClientAsync(aliceName);
-        var bob = await server.LoginClientAsync(bobName);
+        var (aliceName, alice) = await server.RegisterClientAsync("alice");
+        var (bobName, bob) = await server.RegisterClientAsync("bob");
         var ct = server.CancellationToken;
 
-        var room = await alice.CreateRoomAsync("Offline Knock Room", cancellationToken: ct);
-        await room.SetJoinRuleAsync(JoinRule.Knock, ct);
+        var room = await alice.CreateRoomAsync("Offline Knock Room", joinRule: JoinRule.Knock, cancellationToken: ct);
         await bob.KnockAsync(room.RoomId.Full, reason: "Hello while you were away", cancellationToken: ct);
         await ReceiveRequestAsync<JoinRequest>(alice, r => r.Room.RoomId.Equals(room.RoomId), ct);
 
@@ -97,10 +92,8 @@ public class RoomDiscoveryTests
     public async Task PublicRoomDirectory_QueriesRoomsAndSpaces(HomeserverKind kind)
     {
         await using var server = new LocalHomeserver(kind);
-        var aliceName = await server.RegisterUserAsync("alice");
-        var bobName = await server.RegisterUserAsync("bob");
-        var aliceParams = await server.LoginAsync(aliceName);
-        var bob = await server.LoginClientAsync(bobName);
+        var (_, aliceParams) = await server.RegisterUserAsync("alice");
+        var (_, bob) = await server.RegisterClientAsync("bob");
         var ct = server.CancellationToken;
 
         var tag = $"dir{Guid.NewGuid():N}"[..12];

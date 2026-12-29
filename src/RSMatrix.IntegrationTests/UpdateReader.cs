@@ -34,6 +34,9 @@ internal static class UpdateReader
         await ((RoomInvite)request.Value!).AcceptAsync(cancellationToken);
     }
 
+    public static async Task<Room> ReceiveJoinedRoomAsync(MatrixClient client, string roomId, CancellationToken cancellationToken)
+        => (await ReceiveUpdateAsync<RoomChanged>(client, c => c.Room.RoomId.Full == roomId && c.Room.IsJoined, cancellationToken)).Room;
+
     /// <summary>Returns the issues reported so far and not read before.</summary>
     public static List<ClientIssue> ReadIssues(MatrixClient client)
     {

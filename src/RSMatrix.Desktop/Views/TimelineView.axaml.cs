@@ -230,10 +230,8 @@ public partial class TimelineView : UserControl
     private void RestoreAnchorPosition()
     {
         _isRestorePending = false;
-        if (_anchor is not { } anchor || Items.ContainerFromItem(anchor.Item) is not { } container ||
-            container.TranslatePoint(default, Scroller) is not { } position)
+        if (_anchor is not { } anchor || !ScrollAnchor.Restore(Items, Scroller, anchor))
             return;
-        Scroller.Offset = new Vector(Scroller.Offset.X, Math.Max(0, Scroller.Offset.Y + position.Y - anchor.Top));
         // A message close to the end can't move up that far, which leaves the reader at the newest message.
         if (Scroller.Offset.Y >= Scroller.Extent.Height - Scroller.Viewport.Height - BottomTolerance && _conversation?.HasNewerMessages != true)
         {
@@ -375,7 +373,7 @@ public partial class TimelineView : UserControl
     {
         if (sender is not Button { DataContext: MessageViewModel message } button)
             return;
-        var picker = new ReactionPicker();
+        var picker = new ReactionPicker { DataContext = DataContext };
         var flyout = new Flyout { Content = picker, Placement = PlacementMode.BottomEdgeAlignedRight };
         picker.Picked += key =>
         {
@@ -465,16 +463,5 @@ public partial class TimelineView : UserControl
     }
 
     private (MessageViewModel Item, double Top)? FindFirstVisibleMessage()
-    {
-        (MessageViewModel Item, double Top)? first = null;
-        foreach (var container in Items.GetRealizedContainers())
-        {
-            if (container.DataContext is not MessageViewModel message ||
-                container.TranslatePoint(default, Scroller) is not { } position || position.Y + container.Bounds.Height <= 0)
-                continue;
-            if (first == null || position.Y < first.Value.Top)
-                first = (message, position.Y);
-        }
-        return first;
-    }
+        => ScrollAnchor.FirstVisible<MessageViewModel>(Items, Scroller);
 }

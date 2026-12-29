@@ -66,21 +66,78 @@ public class RoomDiscoveryTests
     public async Task RoomPreview_OnLoadFailure_JoinAnywayOpensRoomWhenJoined()
     {
         using var session = new DesktopTestContext();
-        session.DelayResponse("/room_summary/#lounge:example.org").SetException(new InvalidOperationException("Not found."));
+        session.DelayResponse("/room_summary/#lounge:example.org").SetException(
+            new MatrixResponseException("M_NOT_FOUND", "This room does not exist.", System.Net.HttpStatusCode.NotFound));
         session.RespondOnce("/join/#lounge:example.org", new { room_id = Lounge.RoomId });
         await using var chat = new ChatViewModel(session.Client, _ => { });
-        chat.OpenRoomPreview("#lounge:example.org");
+        chat.OpenRoomPreview("https://matrix.to/#/%23lounge:example.org");
         var preview = chat.RoomPreview!;
         await Wait.UntilAsync(() => !preview.IsLoading);
+        await Assert.That(preview.HasError).IsFalse();
         await Assert.That(preview.CanTryJoinFallback).IsTrue();
 
         var joining = preview.JoinCommand.ExecuteAsync(null);
+        await Assert.That(preview.TargetAddress).IsEqualTo("#lounge:example.org");
+        await Assert.That(preview.JoinCommand.IsRunning).IsTrue();
+        await Assert.That(preview.CanTryJoinFallback).IsFalse();
         await session.Context.Process("""{"next_batch":"joined","rooms":{"join":{"!lounge:example.org":{}}}}""");
         await joining.WaitAsync(TimeSpan.FromSeconds(5));
         await Assert.That(chat.RoomPreview).IsNull();
         await Assert.That(chat.SelectedConversation).IsNull();
         chat.Join(Lounge);
         await Assert.That(chat.SelectedConversation?.Room.RoomId).IsEqualTo(Lounge.RoomId);
+    }
+
+    [Test]
+    public async Task InvalidAddress_CanBeCorrectedWithoutAttemptingAJoin()
+    {
+        using var session = new DesktopTestContext();
+        await using var chat = new ChatViewModel(session.Client, _ => { });
+        using var manage = new ManageRoomsViewModel(chat, () => { });
+        manage.AddressInput = "club:example.org";
+        manage.PreviewAddressCommand.Execute(null);
+        var preview = chat.RoomPreview!;
+        await Assert.That(preview.HasError).IsTrue();
+        await Assert.That(preview.CanTryJoinFallback).IsFalse();
+        preview.CloseCommand.Execute(null);
+        await Assert.That(manage.AddressInput).IsEqualTo("club:example.org");
+    }
+
+    [Test]
+    public async Task ClosingWhileWaitingForSync_DoesNotOpenTheRoomLater()
+    {
+        using var session = new DesktopTestContext();
+        session.RespondOnce("/room_summary/#lounge:example.org", new { room_id = Lounge.RoomId, name = "Lounge" });
+        session.RespondOnce("/join/#lounge:example.org", new { room_id = Lounge.RoomId });
+        await using var chat = new ChatViewModel(session.Client, _ => { });
+        chat.OpenRoomPreview("#lounge:example.org");
+        var preview = chat.RoomPreview!;
+        await Wait.UntilAsync(() => !preview.IsLoading);
+        await Assert.That(preview.CanJoin).IsTrue();
+        await Assert.That(preview.IsInviteOnly).IsFalse();
+        var joining = preview.JoinCommand.ExecuteAsync(null);
+        await Wait.UntilAsync(() => session.Context.Requests.Count == 2);
+        preview.CloseCommand.Execute(null);
+        await joining.WaitAsync(TimeSpan.FromSeconds(5));
+        await session.Context.Process("""{"next_batch":"joined","rooms":{"join":{"!lounge:example.org":{}}}}""");
+        chat.Join(Lounge);
+        await Assert.That(chat.RoomPreview).IsNull();
+        await Assert.That(chat.SelectedConversation).IsNull();
+    }
+
+    [Test]
+    public async Task RoomPreview_FailedDirectJoinShowsJoinErrorAndAllowsRetry()
+    {
+        using var session = new DesktopTestContext();
+        session.DelayResponse("/room_summary/#club:example.org").SetException(new MatrixResponseException("M_NOT_FOUND", "No summary."));
+        session.DelayResponse("/join/#club:example.org").SetException(new MatrixResponseException("M_FORBIDDEN", "Invite required."));
+        await using var chat = new ChatViewModel(session.Client, _ => { });
+        chat.OpenRoomPreview("#club:example.org");
+        var preview = chat.RoomPreview!;
+        await Wait.UntilAsync(() => !preview.IsLoading);
+        await preview.JoinCommand.ExecuteAsync(null);
+        await Assert.That(preview.ErrorText).IsEqualTo("Joining failed: Invite required.");
+        await Assert.That(preview.CanTryJoinFallback).IsTrue();
     }
 
     [Test]

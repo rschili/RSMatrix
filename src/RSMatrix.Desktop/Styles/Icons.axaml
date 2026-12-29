@@ -29,6 +29,7 @@
   <StreamGeometry x:Key="ChatsIcon">M12 4 C16.97 4 21 7.36 21 11.5 C21 15.64 16.97 19 12 19 C10.9 19 9.85 18.84 8.88 18.54 L4 20 L5.4 16.2 C3.9 14.9 3 13.27 3 11.5 C3 7.36 7.03 4 12 4 Z M8 11.5 V11.51 M12 11.5 V11.51 M16 11.5 V11.51</StreamGeometry>
   <StreamGeometry x:Key="StarIcon">M12 3.5 L14.6 8.9 L20.5 9.6 L16.1 13.6 L17.3 19.5 L12 16.6 L6.7 19.5 L7.9 13.6 L3.5 9.6 L9.4 8.9 Z</StreamGeometry>
   <StreamGeometry x:Key="MenuIcon">M3 5 H21 M3 12 H21 M3 19 H21</StreamGeometry>
+  <StreamGeometry x:Key="SortIcon">M7 20 V4 M3 8 L7 4 L11 8 M17 4 V20 M13 16 L17 20 L21 16</StreamGeometry>
   <StreamGeometry x:Key="CheckIcon">M5 12.5 L10 17.5 L19 7</StreamGeometry>
   <StreamGeometry x:Key="InfoIcon">M12 3 A9 9 0 1 1 11.99 3 Z M12 11 V16.5 M12 7.8 V8</StreamGeometry>
   <StreamGeometry x:Key="PinIcon">M15 4 L20 9 M19 8 L14.5 12.5 L13.5 16.5 L7.5 10.5 L11.5 9.5 L16 5 M10.5 13.5 L4.5 19.5</StreamGeometry>

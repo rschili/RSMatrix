@@ -10,6 +10,33 @@ public class PresenceTests
     private static readonly DateTimeOffset Noon = new(2026, 11, 24, 12, 0, 0, TimeSpan.Zero);
 
     [Test]
+    public async Task ForbiddenPresence_HidesTheIndicatorWithoutDisconnectingAndRecoversFromSync()
+    {
+        using var context = new MatrixTestContext();
+        context.Send = (_, _) => Task.FromResult(MatrixTestContext.Json(
+            """{"errcode":"M_FORBIDDEN","error":"Presence disabled"}""", System.Net.HttpStatusCode.Forbidden));
+        await context.Client.FetchOwnPresenceAsync();
+        var now = Noon;
+        await using var chat = new ChatViewModel(context.Client, _ => { }, getNow: () => now);
+        chat.Apply(new Models.ConnectionChanged(true, null));
+        chat.Presence.Start(new PresenceSettings { IdleMinutes = 1 });
+        now = Noon.AddMinutes(2);
+        chat.Presence.CheckIdle();
+        await Assert.That(chat.IsOnline).IsTrue();
+        await Assert.That(chat.ShowPresence).IsFalse();
+        await Assert.That(chat.ConnectionText).IsEqualTo("Connected · Presence unavailable");
+        await Assert.That(context.Requests.Count).IsEqualTo(1);
+
+        chat.Apply(new Models.ConnectionChanged(false, null));
+        await Assert.That(chat.ConnectionText).IsEqualTo("Reconnecting…");
+        chat.Apply(new Models.ConnectionChanged(true, null));
+        context.Client.CurrentUser.UpdatePresence(Models.Presence.Online, "lunch", true, 0);
+        chat.Apply(new Models.PresenceChanged(context.Client.CurrentUser));
+        await Assert.That(chat.ShowPresence).IsTrue();
+        await Assert.That(chat.Presence.LineText).IsEqualTo("Online · lunch");
+    }
+
+    [Test]
     public async Task Online_Turns_Idle_Without_Activity_And_Back_With_It()
     {
         using var context = new MatrixTestContext();

@@ -15,10 +15,10 @@ public class CrossSigningTests
     public async Task LoggingInCreatesNoKeys_SetUpOnce_AndEveryDeviceWithTheRecoveryKeyIsVerified(HomeserverKind kind)
     {
         await using var server = new LocalHomeserver(kind);
-        var user = await server.RegisterUserAsync("dana");
+        var (user, _) = await server.RegisterUserAsync("dana");
         var userId = $"@{user}:localhost";
         var storeRoot = server.StoreRoot;
-        var observer = await server.LoginAsync(await server.RegisterUserAsync("observer"));
+        var (_, observer) = await server.RegisterUserAsync("observer");
         var firstDevice = $"FIRST{Guid.NewGuid():N}";
         var firstStore = Path.Combine(storeRoot, "first");
         var first = await server.LoginClientAsync(user, firstStore, firstDevice, crossSign: false);
@@ -68,10 +68,10 @@ public class CrossSigningTests
     public async Task Reset_ReplacesLostRecoveryKey_AndRunningDevicesNoticeAndNeedTheNewOne(HomeserverKind kind)
     {
         await using var server = new LocalHomeserver(kind);
-        var user = await server.RegisterUserAsync("erin");
+        var (user, _) = await server.RegisterUserAsync("erin");
         var userId = $"@{user}:localhost";
         var storeRoot = server.StoreRoot;
-        var observer = await server.LoginAsync(await server.RegisterUserAsync("observer"));
+        var (_, observer) = await server.RegisterUserAsync("observer");
         var firstDevice = $"FIRST{Guid.NewGuid():N}";
         var firstStore = Path.Combine(storeRoot, "first");
         var first = await server.LoginClientAsync(user, firstStore, firstDevice);
@@ -106,12 +106,10 @@ public class CrossSigningTests
     public async Task DeviceNotCrossSigned_CanNeitherReadNorBeRead(HomeserverKind kind)
     {
         await using var server = new LocalHomeserver(kind);
-        var bobUser = await server.RegisterUserAsync("bob");
-        var carolUser = await server.RegisterUserAsync("carol");
         var storeRoot = server.StoreRoot;
-        var alice = await server.LoginAsync(await server.RegisterUserAsync("alice"));
-        var bob = await server.LoginClientAsync(bobUser, Path.Combine(storeRoot, "bob"));
-        var carol = await server.LoginClientAsync(carolUser, Path.Combine(storeRoot, "carol"));
+        var (_, alice) = await server.RegisterUserAsync("alice");
+        var (bobUser, bob) = await server.RegisterClientAsync("bob", Path.Combine(storeRoot, "bob"));
+        var (carolUser, carol) = await server.RegisterClientAsync("carol", Path.Combine(storeRoot, "carol"));
         // A new device publishes no keys until it is verified. Carol's second one has published its keys, and loses
         // its signature when her first device resets encryption.
         var carolUnsigned = await server.LoginClientAsync(carolUser, Path.Combine(storeRoot, "carol-unsigned"));

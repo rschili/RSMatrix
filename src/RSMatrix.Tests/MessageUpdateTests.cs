@@ -334,6 +334,22 @@ public class MessageUpdateTests
     }
 
     [Test]
+    public async Task EmptyMessagesAndReactions_AreSkippedButBrokenRelationsAreReported()
+    {
+        using var context = new MatrixTestContext();
+        var updates = await ProcessAsync(context,
+            Text("$first", "before"),
+            Event("$empty", "m.room.message", "{}"),
+            Event("$sticker", "m.sticker", "{}"),
+            Event("$r", "m.reaction", "{}", extra: ""","unsigned":{"org.continuwuity.redacted_by":"$redaction"}"""),
+            Event("$broken", "m.reaction", """{"m.relates_to":{"rel_type":"m.annotation","event_id":"$first"}}"""),
+            Text("$last", "after"));
+
+        await Assert.That(updates.OfType<NewMessage>().Select(m => m.Message.Body)).IsEquivalentTo(["before", "after"]);
+        await Assert.That(updates.OfType<ClientIssue>().Single().EventId).IsEqualTo("$broken");
+    }
+
+    [Test]
     public async Task ThreadReply_ChangesTheRoot()
     {
         using var context = new MatrixTestContext();

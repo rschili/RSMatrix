@@ -158,7 +158,7 @@ public sealed partial class OwnPresenceViewModel : ObservableObject
     /// <summary>Makes the user idle once the idle time has passed. Called regularly.</summary>
     public void CheckIdle()
     {
-        if (Mode != PresenceMode.Online || IsIdle || IdleMinutes <= 0 || _getNow() - _lastActivity < TimeSpan.FromMinutes(IdleMinutes))
+        if (_client.IsOwnPresenceUnavailable || Mode != PresenceMode.Online || IsIdle || IdleMinutes <= 0 || _getNow() - _lastActivity < TimeSpan.FromMinutes(IdleMinutes))
             return;
         IsIdle = true;
         Send();
@@ -195,6 +195,8 @@ public sealed partial class OwnPresenceViewModel : ObservableObject
 
     private void Send()
     {
+        if (_client.IsOwnPresenceUnavailable)
+            return;
         var state = RequestedState;
         UpdateOthersSee();
         _ = RunAsync(() => _client.SetPresenceAsync(state, _lifetime), "Couldn't set your presence");
@@ -328,9 +330,10 @@ public sealed partial class MemberViewModel(ChatMember member, Func<DateTimeOffs
 
     public string KickText => IsInvited ? "Cancel invite…" : "Remove from room…";
 
-    /// <summary>Replaces what is known about the member, for a card that opened before the room's members were loaded.</summary>
     internal void Update(ChatMember member)
     {
+        if (_member == member && Presence == member.Presence && Encryption == member.Encryption)
+            return;
         _member = member;
         Presence = member.Presence;
         Encryption = member.Encryption ?? chat?.GetUserEncryption(member.User);

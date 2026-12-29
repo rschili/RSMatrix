@@ -1,3 +1,5 @@
+using System.Net;
+using Microsoft.Extensions.Logging;
 using RSMatrix.Models;
 
 namespace RSMatrix.Tests;
@@ -35,6 +37,36 @@ public class PresenceTests
 
         await context.Process(Presence("@alice:example.org", """{"presence":"unavailable","currently_active":true}"""));
         await Assert.That(context.ReadUpdates().Select(u => u.Value).OfType<PresenceChanged>().Count()).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task ForbiddenOwnPresence_IsInformationalAndRecoversWhenSyncReportsIt()
+    {
+        using var context = new MatrixTestContext();
+        context.Send = (_, _) => Task.FromResult(MatrixTestContext.Json(
+            """{"errcode":"M_FORBIDDEN","error":"Presence is disabled"}""", HttpStatusCode.Forbidden));
+        await context.Client.FetchOwnPresenceAsync();
+        await Assert.That(context.Client.IsOwnPresenceUnavailable).IsTrue();
+        await Assert.That(context.Client.CurrentUser.Presence).IsNull();
+        await Assert.That(context.Logs.Any(l => l.Level >= LogLevel.Warning)).IsFalse();
+        await Assert.That(context.Logs.Any(l => l.Level == LogLevel.Information && l.Message.Contains("M_FORBIDDEN"))).IsTrue();
+
+        await context.Process(Presence("@alice:example.org", """{"presence":"online"}"""));
+        await Assert.That(context.Client.IsOwnPresenceUnavailable).IsTrue();
+        await context.Process(Presence("@bot:example.org", """{"presence":"offline"}"""));
+        await Assert.That(context.Client.IsOwnPresenceUnavailable).IsFalse();
+        await Assert.That(context.Client.CurrentUser.Presence).IsEqualTo(Models.Presence.Offline);
+    }
+
+    [Test]
+    public async Task MissingPresenceRecord_DoesNotMeanPresenceIsForbidden()
+    {
+        using var context = new MatrixTestContext();
+        context.Send = (_, _) => Task.FromResult(MatrixTestContext.Json(
+            """{"errcode":"M_NOT_FOUND","error":"No presence yet"}""", HttpStatusCode.NotFound));
+        await context.Client.FetchOwnPresenceAsync();
+        await Assert.That(context.Client.CurrentUser.Presence).IsNull();
+        await Assert.That(context.Client.IsOwnPresenceUnavailable).IsFalse();
     }
 
     [Test]

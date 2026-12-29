@@ -80,6 +80,10 @@ internal sealed class TimelineEventReader(MatrixClient client)
             return null;
         }
 
+        // Federated history can contain stripped events without unsigned.redacted_because.
+        if (e.Type is "m.room.message" or "m.reaction" or "m.sticker" && content.GetPropertyCount() == 0)
+            return null;
+
         switch (e.Type)
         {
             case "m.room.message":

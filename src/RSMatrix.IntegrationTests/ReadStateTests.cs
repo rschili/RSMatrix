@@ -9,10 +9,8 @@ public class ReadStateTests
     public async Task Counts_FollowTheReadReceipt(HomeserverKind kind)
     {
         await using var server = new LocalHomeserver(kind);
-        var aliceName = await server.RegisterUserAsync("alice");
-        var bobName = await server.RegisterUserAsync("bob");
-        var alice = await server.LoginAsync(aliceName);
-        var bobRaw = await server.LoginAsync(bobName);
+        var (_, alice) = await server.RegisterUserAsync("alice");
+        var (bobName, bobRaw) = await server.RegisterUserAsync("bob");
         var bobId = $"@{bobName}:localhost";
 
         // A public room, so Bob joins without an invite. Synapse sometimes counts an invite as a notification.
@@ -63,17 +61,16 @@ public class ReadStateTests
     public async Task Typing_ComesThrough_UnlessLeftOut(HomeserverKind kind)
     {
         await using var server = new LocalHomeserver(kind);
-        var aliceName = await server.RegisterUserAsync("alice");
-        var bobName = await server.RegisterUserAsync("bob");
-        var botName = await server.RegisterUserAsync("carol");
-        var alice = await server.LoginAsync(aliceName);
+        var (aliceName, alice) = await server.RegisterUserAsync("alice");
+        var (bobName, bobRaw) = await server.RegisterUserAsync("bob");
+        var (botName, botRaw) = await server.RegisterUserAsync("carol");
         var aliceId = $"@{aliceName}:localhost";
 
         var created = await LocalHomeserver.RequestAsync(alice, "/_matrix/client/v3/createRoom", HttpMethod.Post,
             new { preset = "private_chat", invite = new[] { $"@{bobName}:localhost", $"@{botName}:localhost" } });
         var roomPath = $"/_matrix/client/v3/rooms/{Uri.EscapeDataString(created.GetProperty("room_id").GetString()!)}";
-        foreach (var name in new[] { bobName, botName })
-            await LocalHomeserver.RequestAsync(await server.LoginAsync(name), $"{roomPath}/join", HttpMethod.Post, new { });
+        foreach (var user in new[] { bobRaw, botRaw })
+            await LocalHomeserver.RequestAsync(user, $"{roomPath}/join", HttpMethod.Post, new { });
 
         var bob = await server.LoginClientAsync(bobName);
         var aliceClient = await server.LoginClientAsync(aliceName);
@@ -109,8 +106,8 @@ public class ReadStateTests
     {
         await using var server = new LocalHomeserver(kind);
         var ct = server.CancellationToken;
-        var alice = await server.LoginClientAsync(await server.RegisterUserAsync("alice"));
-        var bob = await server.LoginClientAsync(await server.RegisterUserAsync("bob"));
+        var (_, alice) = await server.RegisterClientAsync("alice");
+        var (_, bob) = await server.RegisterClientAsync("bob");
 
         var aliceRoom = await alice.CreateRoomAsync("Thread Room", joinRule: JoinRule.Public, cancellationToken: ct);
         var bobRoom = await bob.JoinRoomAsync(aliceRoom.RoomId.Full, ct);
@@ -139,9 +136,8 @@ public class ReadStateTests
         await using var server = new LocalHomeserver(kind);
         var ct = server.CancellationToken;
         var bobStore = Path.Combine(server.StoreRoot, "bob");
-        var alice = await server.LoginClientAsync(await server.RegisterUserAsync("alice"));
-        var bobUser = await server.RegisterUserAsync("bob");
-        var bob = await server.LoginClientAsync(bobUser, bobStore);
+        var (_, alice) = await server.RegisterClientAsync("alice");
+        var (bobUser, bob) = await server.RegisterClientAsync("bob", bobStore);
 
         var aliceRoom = await alice.CreateRoomAsync("Multi Thread Room", joinRule: JoinRule.Public, cancellationToken: ct);
         var bobRoom = await bob.JoinRoomAsync(aliceRoom.RoomId.Full, ct);
@@ -207,12 +203,12 @@ public class ReadStateTests
     {
         await using var server = new LocalHomeserver(kind);
         var ct = server.CancellationToken;
-        var alice = await server.LoginClientAsync(await server.RegisterUserAsync("alice"), Path.Combine(server.StoreRoot, "alice"));
-        var bob = await server.LoginClientAsync(await server.RegisterUserAsync("bob"), Path.Combine(server.StoreRoot, "bob"));
+        var (_, alice) = await server.RegisterClientAsync("alice", Path.Combine(server.StoreRoot, "alice"));
+        var (_, bob) = await server.RegisterClientAsync("bob", Path.Combine(server.StoreRoot, "bob"));
 
         var aliceRoom = await alice.CreateRoomAsync("Secret Threads", invite: [bob.CurrentUser.UserId], encrypted: true, cancellationToken: ct);
         await AcceptInviteAsync(bob, aliceRoom.RoomId.Full, ct);
-        var bobRoom = (await ReceiveUpdateAsync<RoomChanged>(bob, c => c.Room.RoomId.Equals(aliceRoom.RoomId) && c.Room.IsJoined, ct)).Room;
+        var bobRoom = await ReceiveJoinedRoomAsync(bob, aliceRoom.RoomId.Full, ct);
         await ReceiveUpdateAsync<RoomChanged>(alice,
             c => c.Room.RoomId.Equals(aliceRoom.RoomId) && aliceRoom.Users.TryGetValue(bob.CurrentUser.UserId, out var u) && u.Membership == Membership.Join, ct);
 

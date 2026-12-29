@@ -543,9 +543,22 @@ public class ChatViewModelTests
 
         recent.Use("🍪");
         recent.Use("❤️");
-        recent.Use("🚀");
+        recent.Use("👍🏽");
+        recent.Use("Dendrite ?");
 
-        await Assert.That(string.Join(",", recent.Keys)).IsEqualTo("🚀,❤️,🍪");
+        await Assert.That(string.Join(",", recent.Keys)).IsEqualTo("👍🏽,❤️,🍪");
+    }
+
+    [Test]
+    public async Task CustomReactions_AcceptOneShortLineAndCountCombinedEmojiOnce()
+    {
+        var key = new string('x', 15) + "👍🏽";
+        await Assert.That(ReactionChoices.CustomKey(" well played! ")).IsEqualTo("well played!");
+        await Assert.That(ReactionChoices.CustomKey(key)).IsEqualTo(key);
+        await Assert.That(ReactionChoices.CustomKey(key + "!")).IsNull();
+        await Assert.That(ReactionChoices.CustomKey("one\r\ntwo")).IsNull();
+        await Assert.That(ReactionChoices.CustomKey("one\u2028two")).IsNull();
+        await Assert.That(ReactionChoices.CustomKey("  ")).IsNull();
     }
 
     [Test]
@@ -685,9 +698,13 @@ public class ChatViewModelTests
 
         // Switch rooms while the first room's members are loading.
         chat.ToggleMemberListCommand.Execute(null);
+        var loading = chat.LoadAllMembersCommand.ExecuteAsync(null);
+        await Assert.That(chat.IsLoadingMembers).IsTrue();
         chat.Join(Room with { RoomId = "!other:example.org", Members = [User("Carol")] });
         chat.SelectedConversation = chat.Rooms.Single(r => r != room);
+        await Assert.That(chat.IsLoadingMembers).IsFalse();
         members.SetResult(Json(new { chunk = Array.Empty<object>() }));
+        await loading;
         await Assert.That(chat.Members.Single().User.DisplayName).IsEqualTo("Carol");
         chat.SelectedConversation = room;
 

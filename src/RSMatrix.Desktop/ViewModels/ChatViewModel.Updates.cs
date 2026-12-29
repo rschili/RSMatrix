@@ -72,6 +72,11 @@ public sealed partial class ChatViewModel
         finally
         {
             _applyingUpdates = false;
+            if (_refreshMembers)
+                RefreshMemberList();
+            else if (_sortMembers)
+                SortMembers();
+            _refreshMembers = _sortMembers = false;
             if (_sidebarChanged)
                 RefreshSidebar();
             else if (_unreadChanged)
@@ -174,11 +179,14 @@ public sealed partial class ChatViewModel
                 break;
             case PresenceChanged(var user) when ChatPresence.From(user) is { } presence:
                 if (user == Client.CurrentUser)
+                {
                     Presence.ApplyReported(presence);
+                    OnPropertyChanged(nameof(ShowPresence));
+                    OnPropertyChanged(nameof(ConnectionText));
+                }
                 else
                     RefreshDirectProfiles(user);
-                foreach (var member in Members.Where(m => m.User.UserId == user.UserId.Full))
-                    member.Presence = presence;
+                ApplyMemberPresence(user, presence);
                 break;
             case ProfileChanged:
                 OnProfileSaved();

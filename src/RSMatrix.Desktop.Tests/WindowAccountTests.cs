@@ -610,9 +610,16 @@ public sealed class WindowAccountTests : IDisposable
     }
 
     private async Task<MainWindowViewModel> StartPairAsync(DesktopTestContext alice, DesktopTestContext bob, Func<DateTimeOffset>? getNow = null,
-        bool showIssueWarnings = false)
+        bool showIssueWarnings = false, MemberSort memberSort = MemberSort.Name)
     {
-        _data.SaveSettings(new AppSettings { Accounts = [new(Alice), new(Bob)], LastUserId = Alice, PlaySound = false, ShowIssueWarnings = showIssueWarnings });
+        _data.SaveSettings(new AppSettings
+        {
+            Accounts = [new(Alice), new(Bob)],
+            LastUserId = Alice,
+            PlaySound = false,
+            ShowIssueWarnings = showIssueWarnings,
+            MemberSort = memberSort,
+        });
         var window = new MainWindowViewModel(_data, NullLoggerFactory.Instance)
         {
             GetNow = getNow,
@@ -641,6 +648,7 @@ public sealed class WindowAccountTests : IDisposable
         window.About!.CloseCommand.Execute(null);
         var warning = chat.Question!;
         await Assert.That(warning.AccountId).IsEqualTo(Alice);
+        await Assert.That(warning.Title).Contains("unreadable event");
         await Assert.That(warning.EnterChoice).IsNull();
         await Assert.That(chat.CanSeeChat).IsFalse();
 
@@ -657,7 +665,8 @@ public sealed class WindowAccountTests : IDisposable
         await Assert.That(chat.CanSeeChat).IsTrue();
         alice.Client.ReportIssue(Models.ClientIssueKind.MalformedResponse, "Invalid response");
         await Wait.UntilAsync(() => chat.Question != null);
-        await Assert.That(chat.Question!.Report!.Summary).IsEqualTo("Invalid response");
+        await Assert.That(chat.Question!.Title).Contains("sync response");
+        await Assert.That(chat.Question.Report!.Summary).IsEqualTo("Invalid response");
         await window.CloseAsync();
     }
 
@@ -739,6 +748,27 @@ public sealed class WindowAccountTests : IDisposable
         window.ReportActivity();
         await Assert.That(selected.IsAway).IsTrue();
         await Assert.That(hidden.IsOffline).IsTrue();
+        await window.CloseAsync();
+    }
+
+    [Test]
+    public async Task MemberListSettingsAreSharedAcrossAccountsAndSaved()
+    {
+        using var alice = new DesktopTestContext { UserId = Alice };
+        using var bob = new DesktopTestContext { UserId = Bob };
+        var window = await StartPairAsync(alice, bob, memberSort: MemberSort.Presence);
+        var selected = window.Chat!;
+        var hidden = window.Accounts[1].Chat!;
+        await Assert.That(selected.MemberSort).IsEqualTo(MemberSort.Presence);
+        await Assert.That(hidden.MemberSort).IsEqualTo(MemberSort.Presence);
+
+        selected.MemberSort = MemberSort.LastActive;
+        await Assert.That(hidden.MemberSort).IsEqualTo(MemberSort.LastActive);
+        selected.MemberListWidth = 300;
+        await Assert.That(hidden.MemberListWidth).IsEqualTo(300);
+        var saved = _data.LoadSettings();
+        await Assert.That(saved.MemberSort).IsEqualTo(MemberSort.LastActive);
+        await Assert.That(saved.MemberListWidth).IsEqualTo(300);
         await window.CloseAsync();
     }
 

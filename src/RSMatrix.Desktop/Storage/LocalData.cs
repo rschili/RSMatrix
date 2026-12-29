@@ -55,6 +55,8 @@ public sealed class LocalData
         settings.Filters = settings.Filters?.Normalized() ?? new();
         if (settings.RoomListWidth is not (> 0 and < 10000))
             settings.RoomListWidth = null;
+        if (settings.MemberListWidth is not (> 0 and < 10000))
+            settings.MemberListWidth = AppSettings.DefaultMemberListWidth;
         return settings;
     }
 
@@ -193,8 +195,22 @@ public sealed class AppSettings
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public int? DebugLoggingStartsRemaining { get; set; }
 
+    internal const double DefaultMemberListWidth = 220;
+
     public bool IsMemberListOpen { get; set; }
+
+    public double MemberListWidth { get; set; } = DefaultMemberListWidth;
+
+    [JsonConverter(typeof(LenientEnumConverter<MemberSort>))]
+    public MemberSort MemberSort { get; set; } = MemberSort.Name;
 
     /// <summary>The room list's width the user picked by dragging its edge. Null uses the default.</summary>
     public double? RoomListWidth { get; set; }
+}
+
+public enum MemberSort
+{
+    Name,
+    Presence,
+    LastActive,
 }

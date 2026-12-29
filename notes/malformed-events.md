@@ -20,10 +20,24 @@ The [event list reader](../src/RSMatrix/Http/EventListConverter.cs) isolates env
 
 [Malformed encryption events](../src/RSMatrix.Tests/RoomEncryptionTests.cs) leave previously established encryption intact. A valid redaction or unsupported algorithm still prevents plaintext sends. We accept that skipping a malformed first `m.room.encryption` event can leave an encrypted room looking unencrypted. In that case even Desktop's plaintext indicator can't help. We don't want an invalid event to permanently prevent sends in an otherwise unencrypted room. This applies to stripped invites and to the single timeline entry on [session resume](continuwuity-session-resume.md).
 
+## Empty timeline events from federated history
+
+A public room on Continuwuity produced reports for empty reactions and messages. Only `age` appeared under `unsigned` in the reconstructed events. [UnsignedData](../src/RSMatrix/Models/Events.cs) retains `redacted_because` but drops unknown fields. We cannot tell whether the original events had other markers. An empty object alone does not prove deletion.
+
+[Matrix redactions](https://spec.matrix.org/v1.20/client-server-api/#redactions) strip content and recommend that homeservers supply `unsigned.redacted_because` to clients. In a [three-user test](../src/RSMatrix.IntegrationTests/MessageTests.cs), raw `/messages` responses from both local Synapse and Continuwuity contained that field for a moderator-deleted message and a removed reaction read by a later joiner.
+
+Continuwuity at `a028c8ef6a00` stores a local redaction ID under `org.continuwuity.redacted_by` and normally replaces it with `redacted_because` when serving clients (`src/service/rooms/timeline/helpers.rs`, `src/core/matrix/pdu/unsigned.rs`). Backfill can lack both: the incoming event handler strips remote `unsigned` and `src/service/rooms/timeline/backfill.rs` prepends old events without running the live append redaction effects. This explains how already stripped history can reach a client without a deletion marker. We haven’t observed the original federation exchange.
+
+The [Rust SDK test for an empty message](https://github.com/matrix-org/matrix-rust-sdk/blob/760b18645c2f/crates/matrix-sdk-ui/src/timeline/tests/invalid.rs#L61-L78) expects a failed-to-parse timeline item. [Element X Android](https://github.com/element-hq/element-x-android/blob/1ebe72458893/features/messages/impl/src/main/kotlin/io/element/android/features/messages/impl/timeline/factories/event/TimelineItemContentFailedToParseMessageFactory.kt#L17-L20) maps that to an unsupported event. [Element Web](https://github.com/element-hq/element-web/blob/483f34012c05/apps/web/src/components/views/messages/MessageEvent.tsx#L268-L286) falls back to the body for an unknown message type, which is absent here. [Reactions get no separate row](https://github.com/element-hq/element-web/blob/483f34012c05/apps/web/src/viewmodels/room/timeline/RoomTimelineViewModel.test.ts#L1503-L1520). Neither client treats these as sync failures.
+
+[TimelineEventReader](../src/RSMatrix/TimelineEventReader.cs) handles `redacted_because` first, preserving known deleted messages in history. It quietly skips empty `m.room.message`, `m.sticker` and `m.reaction` objects without that marker. Nothing remains to display or associate with another message. Nonempty malformed events still produce diagnostics. Empty content is meaningful for some other event types, including older redactions with top-level `redacts`.
+
 ## Troubleshooting
 
 A startup event may never reappear, and a warning can wait behind account selection or another dialog long after the event arrived. Capture details immediately, independently of logging and warning preferences. Desktop keeps the last 10 reports in memory across accounts. Each warning holds its own report so later problems cannot change what the user is inspecting.
 
 The event list reader copies the reader position and extracts original JSON only on failure. Later handlers reconstruct an approximation from the event model. This avoids a second copy of every successful event. Use the encrypted envelope when handling encrypted messages. Event details are limited to 16 KiB.
+
+Desktop’s [file logger](../src/RSMatrix.Desktop/Storage/DesktopLog.cs) includes the server’s `error` string alongside the HTTP status and Matrix error code. A code like `M_FORBIDDEN` alone often doesn’t explain the refusal. Treat logs as private: server messages can include identifying details. The file logger omits full request URLs, request and response bodies and exception messages. The separate console provider can include more detail.
 
 A proxy can return HTML with HTTP 200. The usual HTTP retry policy already covers 5xx. A malformed response excerpt may contain unrelated private data. Read up to 1 KiB from a seekable stream on failure, near the error when its byte offset is known. Keep excerpts and event details out of ordinary logs.

@@ -412,6 +412,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
         {
             PlaySound = _settings.PlaySound,
             OpenRoomsAtFirstUnread = _settings.OpenRoomsAtFirstUnread,
+            MemberSort = _settings.MemberSort,
+            MemberListWidth = _settings.MemberListWidth,
             IsMemberListOpen = _settings.IsMemberListOpen,
             UserColors = _settings.UserColors,
             ShowSpacesAtTopLevel = account.Settings.ShowSpacesAtTopLevel,
@@ -565,8 +567,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
         if (!_settings.ShowIssueWarnings || account.Chat is not { } chat || Chats.Any(c => c.Question?.Report != null))
             return;
 
-        chat.ShowIssueWarning(new QuestionViewModel("There was an issue communicating with the server",
-            "Some messages or room information may be missing. RSMatrix will continue trying to sync.",
+        var skippedEvent = issue.Kind == Models.ClientIssueKind.MalformedEvent;
+        chat.ShowIssueWarning(new QuestionViewModel(
+            skippedEvent ? "RSMatrix skipped an unreadable event" : "RSMatrix couldn't read a sync response",
+            skippedEvent ? "A message or room update may be missing. You can keep using chat."
+                : "New messages and room updates may be delayed. RSMatrix retries up to three times.",
             [
                 QuestionChoice.Cancel("Dismiss"),
                 new("Turn off warnings", TurnOffWarningsAsync, RequiresClick: true),
@@ -701,6 +706,16 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 _settings.IsMemberListOpen = chat.IsMemberListOpen;
                 foreach (var other in Chats)
                     other.IsMemberListOpen = chat.IsMemberListOpen;
+                break;
+            case nameof(ChatViewModel.MemberSort) when _settings.MemberSort != chat.MemberSort:
+                _settings.MemberSort = chat.MemberSort;
+                foreach (var other in Chats)
+                    other.MemberSort = chat.MemberSort;
+                break;
+            case nameof(ChatViewModel.MemberListWidth) when _settings.MemberListWidth != chat.MemberListWidth:
+                _settings.MemberListWidth = chat.MemberListWidth;
+                foreach (var other in Chats)
+                    other.MemberListWidth = chat.MemberListWidth;
                 break;
             case nameof(ChatViewModel.SidebarEntries):
             case nameof(ChatViewModel.SecurityScreen):

@@ -21,14 +21,14 @@ public enum JoinRule
 
 internal static class JoinRuleHelper
 {
-    public static JoinRule Parse(string? value, JoinRule fallback = JoinRule.Invite) => value switch
+    public static JoinRule Parse(string? value) => value switch
     {
         "public" => JoinRule.Public,
         "invite" => JoinRule.Invite,
         "knock" => JoinRule.Knock,
         "restricted" => JoinRule.Restricted,
         "knock_restricted" => JoinRule.KnockRestricted,
-        _ => fallback,
+        _ => JoinRule.Invite,
     };
 
     public static string ToProtocolValue(JoinRule joinRule) => joinRule switch
@@ -103,7 +103,7 @@ public sealed class RoomPreview
     public IReadOnlyList<MatrixId> AllowedRoomIds { get; }
 
     internal static RoomPreview? FromSummary(RoomSummaryResponse response)
-        => FromChunk(response, defaultJoinRule: JoinRule.Invite, isEncrypted: !string.IsNullOrEmpty(response.Encryption),
+        => FromChunk(response, isEncrypted: !string.IsNullOrEmpty(response.Encryption),
             membership: ParseMembership(response.Membership), allowedRoomIds: response.AllowedRoomIds);
 
     private static Membership? ParseMembership(string? value) => value switch
@@ -117,9 +117,9 @@ public sealed class RoomPreview
     };
 
     internal static RoomPreview? FromDirectoryEntry(PublicRoomsChunk chunk)
-        => FromChunk(chunk, defaultJoinRule: JoinRule.Public, isEncrypted: null, membership: null, allowedRoomIds: null);
+        => FromChunk(chunk, isEncrypted: null, membership: null, allowedRoomIds: null);
 
-    private static RoomPreview? FromChunk(PublicRoomsChunk chunk, JoinRule defaultJoinRule, bool? isEncrypted,
+    private static RoomPreview? FromChunk(PublicRoomsChunk chunk, bool? isEncrypted,
         Membership? membership, List<string>? allowedRoomIds)
     {
         if (!Models.RoomId.TryParse(chunk.RoomId, out var roomId) || roomId == null)
@@ -140,7 +140,8 @@ public sealed class RoomPreview
             avatarUrl: string.IsNullOrWhiteSpace(chunk.AvatarUrl) ? null : chunk.AvatarUrl,
             canonicalAlias: alias,
             memberCount: chunk.NumJoinedMembers,
-            joinRule: JoinRuleHelper.Parse(chunk.JoinRule, defaultJoinRule),
+            // Summaries and directory entries default to public, unlike missing m.room.join_rules state.
+            joinRule: chunk.JoinRule == null ? JoinRule.Public : JoinRuleHelper.Parse(chunk.JoinRule),
             roomType: string.IsNullOrWhiteSpace(chunk.RoomType) ? null : chunk.RoomType,
             isWorldReadable: chunk.WorldReadable,
             isEncrypted: isEncrypted,

@@ -13,11 +13,10 @@ public class RequestCountTests
     public async Task LoginAndResume_SendTheExpectedRequests(HomeserverKind kind)
     {
         await using var server = new LocalHomeserver(kind);
-        var user = await server.RegisterUserAsync("requests");
+        var (user, setup) = await server.RegisterUserAsync("requests");
         var userId = $"@{user}:localhost";
         var store = server.StoreRoot;
         // A room with a message and an encrypted room, so requests made per room would show.
-        var setup = await server.LoginAsync(user);
         var room = await LocalHomeserver.RequestAsync(setup, "/_matrix/client/v3/createRoom", HttpMethod.Post,
             new { preset = "private_chat", name = "Plain" });
         await LocalHomeserver.RequestAsync(setup,

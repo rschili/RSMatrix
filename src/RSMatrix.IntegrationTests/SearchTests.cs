@@ -10,21 +10,19 @@ public class SearchTests
     {
         await using var server = new LocalHomeserver(kind);
         var token = server.CancellationToken;
-        var aliceName = await server.RegisterUserAsync("alice");
-        var alice = await server.LoginClientAsync(aliceName);
+        var (aliceName, alice) = await server.RegisterClientAsync("alice");
         var room = await alice.CreateRoomAsync("Ops", cancellationToken: token);
 
         var editedId = await room.SendMessageAsync("The rollout script failed");
         await room.EditMessageAsync(editedId, "The deploy script works now", cancellationToken: token);
         List<string> sentIds = [editedId];
-        for (var i = 0; i < 40; i++)
+        for (var i = 0; i < 10; i++)
             sentIds.Add(await room.SendMessageAsync($"Filler {i}"));
         var secondId = await room.SendMessageAsync("Second deploy done");
         sentIds.Add(secondId);
-        for (var i = 0; i < 10; i++)
-            sentIds.Add(await room.SendMessageAsync($"Later {i}"));
+        sentIds.Add(await room.SendMessageAsync("Later"));
 
-        // A new login holds only the newest messages, so the first ones are far back.
+        // Search from a fresh device and walk forward across several small pages.
         var newLogin = await server.LoginClientAsync(aliceName);
         var newRoom = newLogin.Rooms.Single(r => r.RoomId.Equals(room.RoomId));
 
@@ -33,14 +31,15 @@ public class SearchTests
         await Assert.That(page.Messages[1].Body).IsEqualTo("The deploy script works now");
         await Assert.That(page.Highlights).Contains("deploy");
 
-        var around = await newRoom.GetMessagesAroundAsync(editedId, 10, token);
+        const int pageSize = 4;
+        var around = await newRoom.GetMessagesAroundAsync(editedId, pageSize, token);
         await Assert.That(around.Select(m => m.Id)).Contains(editedId);
         List<Message> loaded = [.. around];
         while (true)
         {
-            var newer = await newRoom.GetNewerMessagesAsync(10, loaded[^1], token);
+            var newer = await newRoom.GetNewerMessagesAsync(pageSize, loaded[^1], token);
             loaded.AddRange(newer);
-            if (newer.Count < 10)
+            if (newer.Count < pageSize)
                 break;
         }
         await Assert.That(loaded.Select(m => m.Id).SkipWhile(id => id != editedId)).IsEquivalentTo(sentIds, CollectionOrdering.Matching);

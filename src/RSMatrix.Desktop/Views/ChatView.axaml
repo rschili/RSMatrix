@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:RSMatrix.Desktop.ViewModels"
+             xmlns:storage="using:RSMatrix.Desktop.Storage"
              xmlns:views="using:RSMatrix.Desktop.Views"
              xmlns:controls="using:RSMatrix.Desktop.Controls"
              xmlns:chat="using:RSMatrix.Desktop.Chat"
@@ -520,7 +521,7 @@
 
     <!-- Members of the selected room -->
     <Panel Grid.Column="2" Classes="memberList">
-      <Border Width="220" Background="{DynamicResource SidebarBackgroundBrush}"
+      <Border x:Name="MemberPanel" Width="{Binding MemberListWidth}" MinWidth="180" MaxWidth="400" Background="{DynamicResource SidebarBackgroundBrush}"
               BorderBrush="{DynamicResource DividerBrush}" BorderThickness="1,0,0,0">
         <Border.IsVisible>
           <MultiBinding Converter="{x:Static BoolConverters.And}">
@@ -531,10 +532,40 @@
         </Border.IsVisible>
         <DockPanel>
           <Border DockPanel.Dock="Top" Height="56" Padding="16,0" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,0,1">
-            <TextBlock Classes="title" Text="Members" VerticalAlignment="Center" />
+            <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
+              <TextBlock Classes="title" Text="Members" VerticalAlignment="Center" />
+              <Button Grid.Column="1" Classes="icon" ToolTip.Tip="Sort members" IsVisible="{Binding HasMemberPresence}">
+                <Path Classes="icon" Data="{StaticResource SortIcon}" />
+                <Button.Flyout>
+                  <MenuFlyout>
+                    <MenuItem Header="Name" ToggleType="Radio" GroupName="MemberSort" IsChecked="{Binding SortByName, Mode=OneWay}"
+                              Command="{Binding SetMemberSortCommand}" CommandParameter="{x:Static storage:MemberSort.Name}" />
+                    <MenuItem Header="Presence" ToggleType="Radio" GroupName="MemberSort" IsChecked="{Binding SortByPresence, Mode=OneWay}"
+                              Command="{Binding SetMemberSortCommand}" CommandParameter="{x:Static storage:MemberSort.Presence}" />
+                    <MenuItem Header="Last active" ToggleType="Radio" GroupName="MemberSort" IsChecked="{Binding SortByLastActive, Mode=OneWay}"
+                              Command="{Binding SetMemberSortCommand}" CommandParameter="{x:Static storage:MemberSort.LastActive}" />
+                  </MenuFlyout>
+                </Button.Flyout>
+              </Button>
+            </Grid>
           </Border>
-          <ScrollViewer>
-            <ItemsControl ItemsSource="{Binding Members}" Margin="8,8">
+          <ProgressBar DockPanel.Dock="Top" Classes="thin" IsVisible="{Binding IsLoadingMembers}" />
+          <StackPanel DockPanel.Dock="Top" Spacing="8" Margin="12,10,12,2">
+            <TextBox PlaceholderText="Filter members" Text="{Binding MemberFilter}" />
+            <Grid ColumnDefinitions="*,Auto" Margin="4,0" IsVisible="{Binding HasMoreMembers}">
+              <TextBlock Classes="secondary" VerticalAlignment="Center" Text="{Binding KnownMemberCount, StringFormat='{}{0} known'}" />
+              <Button Grid.Column="1" Classes="link" Content="Load all" Command="{Binding LoadAllMembersCommand}" IsVisible="{Binding !IsLoadingMembers}" />
+              <TextBlock Grid.Column="1" Classes="secondary" Text="Loading…" IsVisible="{Binding IsLoadingMembers}" />
+            </Grid>
+            <TextBlock Classes="secondary" Margin="4,0" Text="No matches in this list." TextWrapping="Wrap" IsVisible="{Binding NoMatchingMembers}" />
+          </StackPanel>
+          <ScrollViewer x:Name="MemberScroller" HorizontalScrollBarVisibility="Disabled">
+            <ItemsControl x:Name="MemberRows" ItemsSource="{Binding Members}" Margin="8,8">
+              <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                  <VirtualizingStackPanel />
+                </ItemsPanelTemplate>
+              </ItemsControl.ItemsPanel>
               <ItemsControl.ItemTemplate>
                 <DataTemplate x:DataType="vm:MemberViewModel">
                   <Border Classes="memberRow" controls:HoverCard.Content="{Binding User}" controls:HoverCard.PlacementMode="LeftEdgeAlignedTop">
@@ -587,6 +618,9 @@
           </ScrollViewer>
         </DockPanel>
       </Border>
+      <!-- A GridSplitter would give the column a fixed width that stays when the list closes. -->
+      <Border Width="5" HorizontalAlignment="Left" Background="Transparent" Cursor="SizeWestEast" IsVisible="{Binding #MemberPanel.IsVisible}"
+              PointerPressed="OnMemberListEdgePressed" PointerMoved="OnMemberListEdgeMoved" PointerCaptureLost="OnMemberListEdgeReleased" />
     </Panel>
 
     <controls:HoverCard x:Name="Card">

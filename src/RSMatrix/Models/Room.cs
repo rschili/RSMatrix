@@ -46,8 +46,8 @@ public sealed class Room
     internal volatile ImmutableDictionary<MatrixId, RoomUser> UsersMap = ImmutableDictionary<MatrixId, RoomUser>.Empty;
 
     /// <summary>
-    /// The room members the client knows. The sync only delivers members who show up in the timeline, so this is
-    /// incomplete until <see cref="GetMembersAsync"/> loaded the full list.
+    /// All users encountered in this room, including former members and senders known only from history.
+    /// Use <see cref="KnownMembers"/> for current joined and invited members.
     /// </summary>
     public IReadOnlyDictionary<MatrixId, RoomUser> Users => UsersMap;
 
@@ -63,8 +63,11 @@ public sealed class Room
         internal set => Volatile.Write(ref field, value);
     } = [];
 
-    public int JoinedMemberCount { get; internal set; }
-    public int InvitedMemberCount { get; internal set; }
+    // Sync can omit either count. An explicit zero invites is useful for deciding whether the list is complete.
+    internal volatile int ReportedJoinedCount = -1;
+    internal volatile int ReportedInvitedCount = -1;
+    public int JoinedMemberCount { get => Math.Max(0, ReportedJoinedCount); internal set => ReportedJoinedCount = value; }
+    public int InvitedMemberCount { get => Math.Max(0, ReportedInvitedCount); internal set => ReportedInvitedCount = value; }
 
     /// <summary>User IDs the server picked to name a room without a name, never the current user.</summary>
     internal volatile IReadOnlyList<string> Heroes = [];
@@ -98,7 +101,7 @@ public sealed class Room
     }
 
     private readonly SemaphoreSlim _memberLoad = new(1, 1);
-    private bool _allMembersLoaded;
+    private volatile bool _allMembersLoaded;
 
     internal TimelineCache Cache { get; }
 
@@ -318,7 +321,7 @@ public sealed class Room
         => StateEvents.GetValueOrDefault(("m.room.join_rules", "")) is { } e &&
             e.Content.ValueKind == JsonValueKind.Object &&
             e.Content.TryGetProperty("join_rule", out var value) && value.ValueKind == JsonValueKind.String
-            ? JoinRuleHelper.Parse(value.GetString(), JoinRule.Invite)
+            ? JoinRuleHelper.Parse(value.GetString())
             : JoinRule.Invite;
 
     /// <summary>
@@ -1994,13 +1997,39 @@ public sealed class Room
     }
 
     /// <summary>
-    /// The joined and invited members. The first call loads the full list from the server, later calls return
-    /// <see cref="Users"/>, which the sync keeps up to date.
+    /// The joined and invited members known locally. Sync can add members as they appear in the timeline.
     /// </summary>
+    public IReadOnlyList<RoomUser> KnownMembers => Users.Values.Where(u => u.Membership is Membership.Join or Membership.Invite).ToList();
+
+    /// <summary>Whether <see cref="KnownMembers"/> covers all joined and invited members.</summary>
+    public bool HasAllMembers
+    {
+        get
+        {
+            if (_allMembersLoaded)
+                return true;
+            if (ReportedJoinedCount <= 0 || ReportedInvitedCount < 0 || Users.Count < (long)JoinedMemberCount + InvitedMemberCount)
+                return false;
+            var joined = 0;
+            var invited = 0;
+            foreach (var user in Users.Values)
+            {
+                switch (user.Membership)
+                {
+                    case Membership.Join: joined++; break;
+                    case Membership.Invite: invited++; break;
+                }
+            }
+            return joined == JoinedMemberCount && invited == InvitedMemberCount;
+        }
+    }
+
+    /// <summary>The joined and invited members. Loads the full list from the server if needed. Sync keeps it up to date.</summary>
     public async Task<IReadOnlyList<RoomUser>> GetMembersAsync(CancellationToken cancellationToken = default)
     {
-        await LoadAllMembersAsync(cancellationToken).ConfigureAwait(false);
-        return Users.Values.Where(u => u.Membership is Membership.Join or Membership.Invite).ToList();
+        if (!HasAllMembers)
+            await LoadAllMembersAsync(cancellationToken).ConfigureAwait(false);
+        return KnownMembers;
     }
 
     /// <summary>The users banned from the room, with who banned them and why. Loads the member list like <see cref="GetMembersAsync"/>.</summary>
@@ -2048,9 +2077,10 @@ public sealed class Room
             if (_allMembersLoaded)
                 return;
             var response = await MatrixHelper.GetMembersAsync(Client.HttpClientParameters, RoomId, cancellationToken).ConfigureAwait(false);
+            var wasIncomplete = !HasAllMembers;
             var added = Client.SyncHandler.AddLoadedMembers(this, response.Chunk ?? []);
             _allMembersLoaded = true;
-            if (added && IsJoined)
+            if (IsJoined && (added || wasIncomplete))
                 Client.ReportRoomChange(this, RoomChange.Members);
         }
         finally

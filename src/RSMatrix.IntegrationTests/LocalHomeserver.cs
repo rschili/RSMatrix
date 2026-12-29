@@ -1,7 +1,5 @@
 using System.Collections.Concurrent;
 using System.Net.Http.Json;
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -16,11 +14,9 @@ public enum HomeserverKind { Synapse, Continuwuity }
 internal sealed class LocalHomeserver : IAsyncDisposable
 {
     internal const string Password = "rsmatrix-test-password";
-    /// <summary>Matches registration_shared_secret in Homeserver/homeserver.yaml.</summary>
-    private const string RegistrationSharedSecret = "rsmatrix-local-test-registration-only";
     internal string? RegistrationToken { get; }
     private readonly CancellationTokenSource _lifetime;
-    /// <summary>Access tokens to sign out at the end, so the shared users don't pile up devices across runs.</summary>
+    /// <summary>Sessions to sign out after stopping sync.</summary>
     private readonly ConcurrentBag<string> _tokens = [];
     private readonly List<MatrixClient> _clients = [];
     /// <summary>The recovery key of each user's cross-signing identity, by user localpart.</summary>
@@ -65,7 +61,7 @@ internal sealed class LocalHomeserver : IAsyncDisposable
         => new(CreateHttpClient(), BaseUri.AbsoluteUri.TrimEnd('/'), token, NullLogger.Instance,
             cancellationToken ?? CancellationToken);
 
-    internal async Task<HttpClientParameters> LoginAsync(string user, string? displayName = null)
+    internal async Task<HttpClientParameters> LoginAsync(string user)
     {
         var parameters = Parameters();
         var login = await MatrixHelper.PasswordLoginAsync(parameters, $"@{user}:localhost",
@@ -73,36 +69,35 @@ internal sealed class LocalHomeserver : IAsyncDisposable
         parameters.BearerToken = login.AccessToken
             ?? throw new InvalidOperationException("The homeserver returned no access token.");
         _tokens.Add(parameters.BearerToken);
-        if (displayName != null)
-            await RequestAsync(parameters, $"/_matrix/client/v3/profile/@{user}:localhost/displayname", HttpMethod.Put,
-                new { displayname = displayName });
         return parameters;
     }
 
-    /// <summary>
-    /// Registers a new user with a unique name starting with <paramref name="prefix"/> and returns its localpart.
-    /// Encryption tests use new users, so cross-signing identities from earlier runs don't get in the way.
-    /// </summary>
-    internal async Task<string> RegisterUserAsync(string prefix)
-    {
-        var localpart = $"{prefix}-{Guid.NewGuid():N}"[..(prefix.Length + 9)];
-        var parameters = Parameters();
-        if (RegistrationToken != null)
-        {
-            var login = await RegistrationHelper.RegisterAsync(parameters, localpart, Password,
-                RegistrationToken, acceptTerms: false, deviceId: null, "RSMatrix Test", CancellationToken);
-            _tokens.Add(login.AccessToken);
-            return localpart;
-        }
+    private static string NewUserName(string prefix) => $"{prefix}-{Guid.NewGuid():N}"[..(prefix.Length + 9)];
 
-        var nonce = (await RequestAsync(parameters, "/_synapse/admin/v1/register", HttpMethod.Get)).GetProperty("nonce").GetString()!;
-        var mac = HMACSHA1.HashData(Encoding.UTF8.GetBytes(RegistrationSharedSecret),
-            Encoding.UTF8.GetBytes($"{nonce}\0{localpart}\0{Password}\0notadmin"));
-        var registered = await RequestAsync(parameters, "/_synapse/admin/v1/register", HttpMethod.Post,
-            new { nonce, username = localpart, password = Password, admin = false, mac = Convert.ToHexStringLower(mac) });
-        if (registered.TryGetProperty("access_token", out var token) && token.GetString() is { } value)
-            _tokens.Add(value);
-        return localpart;
+    /// <summary>Registers a fresh user and returns the localpart and HTTP session without starting sync.</summary>
+    internal async Task<(string User, HttpClientParameters Http)> RegisterUserAsync(string prefix, string? displayName = null)
+    {
+        var user = NewUserName(prefix);
+        var parameters = Parameters();
+        var login = await RegistrationHelper.RegisterAsync(parameters, user, Password,
+            RegistrationToken, acceptTerms: false, deviceId: null, "RSMatrix Test", CancellationToken);
+        parameters.BearerToken = login.AccessToken;
+        _tokens.Add(login.AccessToken);
+        if (displayName != null)
+            await RequestAsync(parameters, $"/_matrix/client/v3/profile/@{user}:localhost/displayname", HttpMethod.Put,
+                new { displayname = displayName });
+        return (user, parameters);
+    }
+
+    /// <summary>Starts a client on the device created by registration. With a store, sets up encryption by default.</summary>
+    internal async Task<(string User, MatrixClient Client)> RegisterClientAsync(string prefix, string? storeDirectory = null,
+        bool crossSign = true)
+    {
+        var user = NewUserName(prefix);
+        var client = await MatrixClient.CreateAccountWithHttpClientAsync(BaseUri.AbsoluteUri, user, Password, RegistrationToken,
+            false, null, "RSMatrix Test", storeDirectory, CreateLogger(user, "new"), CreateHttpClient(),
+            (delay, token) => Task.Delay(delay, token), cancellationToken: CancellationToken);
+        return (user, await TrackAsync(user, client, crossSign));
     }
 
     /// <summary>Logs in a client without a store, which the fixture disposes at the end.</summary>

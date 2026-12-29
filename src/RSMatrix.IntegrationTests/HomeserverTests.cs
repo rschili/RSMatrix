@@ -12,7 +12,7 @@ public class HomeserverTests
     public async Task PasswordLogin_WhoAmI_Logout_AndInvalidPassword(HomeserverKind kind)
     {
         await using var server = new LocalHomeserver(kind);
-        var aliceName = await server.RegisterUserAsync("alice");
+        var (aliceName, _) = await server.RegisterUserAsync("alice");
         var aliceId = $"@{aliceName}:localhost";
         var invalid = await Assert.ThrowsAsync<MatrixResponseException>(() =>
             MatrixHelper.PasswordLoginAsync(server.Parameters(), aliceId,
@@ -35,7 +35,7 @@ public class HomeserverTests
     public async Task Login_UploadsTheSyncFilter_UnderTheIdTheServerReturned(HomeserverKind kind)
     {
         await using var server = new LocalHomeserver(kind);
-        var user = await server.RegisterUserAsync("filter");
+        var (user, _) = await server.RegisterUserAsync("filter");
         var client = await server.LoginClientAsync(user);
         await Assert.That(client.FilterId).IsNotNull().And.IsNotEmpty();
 
@@ -51,9 +51,8 @@ public class HomeserverTests
     public async Task Invite_Accept_Sync_TextReply_Notice_AndHistory(HomeserverKind kind)
     {
         await using var server = new LocalHomeserver(kind);
-        var aliceName = await server.RegisterUserAsync("alice");
-        var alice = await server.LoginAsync(aliceName);
-        var bob = await server.LoginClientAsync(await server.RegisterUserAsync("bob"));
+        var (aliceName, alice) = await server.RegisterUserAsync("alice");
+        var (_, bob) = await server.RegisterClientAsync("bob");
 
         var marker = Guid.NewGuid().ToString("N");
         // Use each server's default room version to catch compatibility regressions.

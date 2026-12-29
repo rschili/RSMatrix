@@ -150,7 +150,9 @@ await last.ReplyAsync("Agreed.");
 await room.MarkAsReadAsync();
 ```
 
-`client.GetKnownUser(userId)` looks up a user without asking the server. `await client.GetUserAsync(userId)` fetches their global profile and updates the same user. `room.DirectUserId` identifies the user listed for a direct chat in your account data, even before their membership is loaded. For a name and avatar in a particular room, use `room.Users`. It starts with just the members the client has seen. `room.GetMembersAsync()`, `room.GetBannedUsersAsync()` and `room.GetJoinRequestsAsync()` share one request for the full list, which sync keeps up to date.
+`client.GetKnownUser(userId)` looks up a user without asking the server. `await client.GetUserAsync(userId)` fetches their global profile and updates the same user. `room.DirectUserId` identifies the user listed for a direct chat in your account data, even before their membership is loaded. For a name and avatar in a particular room, use `room.Users`. It includes former members and senders known only from history.
+
+`room.KnownMembers` lists joined and invited members from memory. Sync adds people as they appear in the timeline and reports `RoomChange.Members`. Check `room.HasAllMembers` to see whether the list is complete. `await room.GetMembersAsync()` loads missing members if needed. It shares one request with `room.GetBannedUsersAsync()` and `room.GetJoinRequestsAsync()`, which may still need to fetch bans and join requests even when all joined and invited members are known.
 
 To jump to a message far back, `room.GetMessagesAroundAsync(eventId, limit)` returns it with the messages around it. Continue with `GetMessagesAsync(limit, before: first)` and `GetNewerMessagesAsync(limit, after: last)`; fewer newer messages than asked for means the newest one is among them.
 

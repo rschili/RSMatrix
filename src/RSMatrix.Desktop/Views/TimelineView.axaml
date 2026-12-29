@@ -37,12 +37,14 @@
               CommandParameter="{Binding Key}">
         <ToolTip.Tip>
           <StackPanel Orientation="Horizontal" Spacing="10">
-            <TextBlock Classes="emoji" Text="{Binding Key}" FontSize="{DynamicResource FontSizeEmojiLarge}" VerticalAlignment="Center" />
+            <TextBlock Classes="reactionPreview" Classes.emoji="{Binding IsEmoji}" Text="{Binding Key}" VerticalAlignment="Center"
+                       MaxWidth="240" MaxLines="4" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" />
             <TextBlock Text="{Binding SenderNames}" TextWrapping="Wrap" MaxWidth="280" VerticalAlignment="Center" />
           </StackPanel>
         </ToolTip.Tip>
         <StackPanel Orientation="Horizontal" Spacing="5">
-          <TextBlock Classes="emoji" Text="{Binding Key}" FontSize="{DynamicResource FontSizeEmoji}" />
+          <TextBlock Classes.emoji="{Binding IsEmoji}" Text="{Binding Key}" VerticalAlignment="Center"
+                     MaxWidth="180" MaxLines="1" TextTrimming="CharacterEllipsis" />
           <TextBlock Classes="count" Text="{Binding Count}" VerticalAlignment="Center" />
         </StackPanel>
       </Button>

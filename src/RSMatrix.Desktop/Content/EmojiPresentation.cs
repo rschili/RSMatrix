@@ -45,6 +45,9 @@ public static class EmojiPresentation
             yield return (text[start..position], startIsEmoji);
     }
 
+    public static bool IsSingleEmoji(string text)
+        => StringInfo.GetNextTextElementLength(text) == text.Length && IsEmoji(text);
+
     /// <summary>Whether one user-perceived character, like 👍🏽 or 🏳️‍🌈, is drawn as color emoji.</summary>
     private static bool IsEmoji(ReadOnlySpan<char> textElement)
     {
