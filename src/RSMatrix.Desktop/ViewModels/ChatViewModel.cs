@@ -916,18 +916,6 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             ? "You can't leave the server notices room."
             : ex.Message;
 
-    internal async Task SetFavouriteAsync(RoomViewModel room, bool isFavourite)
-    {
-        try
-        {
-            await room.Model.SetPriorityAsync(isFavourite ? Models.RoomPriority.Favourite : Models.RoomPriority.Normal, _lifetimeToken);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            ReportIssue(isFavourite ? $"Adding {room.Name} to favourites failed: {ex.Message}" : $"Removing {room.Name} from favourites failed: {ex.Message}", room);
-        }
-    }
-
     internal void AskToInvite(RoomViewModel room) => AskToInvite(room.Model, room);
 
     private void AskToInvite(Models.Room model, RoomViewModel? room)
@@ -1533,7 +1521,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         _lifetime.Dispose();
     }
 
-    private void RefreshRoom(RoomViewModel room, RoomChange? change)
+    internal void RefreshRoom(RoomViewModel room, RoomChange? change)
     {
         var threadCounts = room.ThreadUnreadCounts;
         var pendingRequests = room.PendingJoinRequestCount;

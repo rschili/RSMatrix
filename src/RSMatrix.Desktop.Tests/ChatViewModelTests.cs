@@ -366,6 +366,48 @@ public class ChatViewModelTests
     }
 
     [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task Removing_The_Only_Favourite_Allows_Immediate_Close_And_Restores_It_On_Failure(bool accepted)
+    {
+        using var session = new DesktopTestContext();
+        await using var chat = new ChatViewModel(session.Client, _ => { });
+        var favourite = Room with { IsFavourite = true };
+        chat.Join(favourite);
+        var room = chat.Rooms.Single();
+        chat.SelectedConversation = room;
+        var row = SelectedRow(chat);
+        var request = session.DelayResponse("/tags/m.favourite");
+        var removing = room.ToggleFavouriteCommand.ExecuteAsync(null);
+        chat.UpdateRoom(favourite with { Name = "Renamed" });
+        await Assert.That(room.IsFavourite).IsFalse();
+        await Assert.That(row.CanCloseRoom).IsTrue();
+        row.CloseRoomCommand.Execute(null);
+        await Assert.That(chat.SelectedConversation).IsNull();
+        await Assert.That(chat.SidebarEntries.Any(e => e.IsOpenRoom)).IsFalse();
+
+        if (accepted)
+        {
+            request.SetResult(Json(new { }));
+            await session.Context.Process("""
+                {"next_batch":"removed","rooms":{"join":{"!room:example.org":{"account_data":{"events":[
+                  {"type":"m.tag","content":{"tags":{}}}
+                ]}}}}}
+                """);
+        }
+        else
+        {
+            request.SetResult(RSMatrix.Tests.MatrixTestContext.Json(
+                """{"errcode":"M_FORBIDDEN","error":"Denied"}""", System.Net.HttpStatusCode.Forbidden));
+        }
+        await removing.WaitAsync(TimeSpan.FromSeconds(5));
+        await Assert.That(room.IsFavourite).IsEqualTo(!accepted);
+        await Assert.That(chat.SidebarEntries.Any(e => e.IsOpenRoom)).IsEqualTo(!accepted);
+        await Assert.That(chat.SelectedConversation).IsNull();
+        await Assert.That(room.Issue != null).IsEqualTo(!accepted);
+    }
+
+    [Test]
     public async Task The_Room_Opened_Last_Opens_Again_At_Start_If_The_User_Is_Still_In_It()
     {
         await using var chat = CreateChatWithSpace(Lounge.RoomId);

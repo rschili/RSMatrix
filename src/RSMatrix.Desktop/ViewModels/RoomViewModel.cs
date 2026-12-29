@@ -23,6 +23,7 @@ public sealed partial class RoomViewModel : ConversationViewModel
     private int _reloadCount;
     private Preview? _preview;
     private bool _isSeen;
+    private bool? _pendingFavourite;
     private MessageViewModel? _newestSeenWhileScrolledUp;
 
     public RoomViewModel(Room model, ChatViewModel chat)
@@ -399,7 +400,31 @@ public sealed partial class RoomViewModel : ConversationViewModel
     private Task MarkAsRead() => Chat.MarkRoomsAsReadAsync([this]);
 
     [RelayCommand]
-    private Task ToggleFavourite() => Chat.SetFavouriteAsync(this, !IsFavourite);
+    private async Task ToggleFavouriteAsync()
+    {
+        // The menu toggles immediately. Keep the star and Close in step while waiting for sync.
+        var favourite = !IsFavourite;
+        _pendingFavourite = favourite;
+        IsFavourite = favourite;
+        Chat.RefreshSidebar();
+        try
+        {
+            await Model.SetPriorityAsync(favourite ? RoomPriority.Favourite : RoomPriority.Normal, Chat.Lifetime);
+        }
+        catch (OperationCanceledException) when (Chat.Lifetime.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            Chat.ReportIssue(favourite ? $"Adding {Name} to favourites failed: {ex.Message}" : $"Removing {Name} from favourites failed: {ex.Message}", this);
+        }
+        finally
+        {
+            _pendingFavourite = null;
+            if (!Chat.Lifetime.IsCancellationRequested && Chat.FindRoom(RoomId) == this)
+                Chat.RefreshRoom(this, RoomChange.Priority);
+        }
+    }
 
     [RelayCommand]
     private Task SetNotificationMode(RoomNotificationMode mode) => Chat.SetNotificationModeAsync(this, mode);
@@ -451,7 +476,7 @@ public sealed partial class RoomViewModel : ConversationViewModel
         else if (change is RoomChange.Name or RoomChange.CanonicalAlias)
             RefreshName();
         if (change is null or RoomChange.Priority)
-            IsFavourite = Model.Priority == RoomPriority.Favourite;
+            IsFavourite = _pendingFavourite ?? Model.Priority == RoomPriority.Favourite;
         if (change is null or RoomChange.ServerNotice)
             IsServerNoticeRoom = Model.IsServerNoticeRoom;
         if (change is null or RoomChange.Members or RoomChange.Encryption)
