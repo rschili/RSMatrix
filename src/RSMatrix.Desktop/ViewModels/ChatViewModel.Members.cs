@@ -1,5 +1,6 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Microsoft.Extensions.Logging;
 using RSMatrix.Desktop.Chat;
 using RSMatrix.Desktop.Storage;
 
@@ -7,14 +8,13 @@ namespace RSMatrix.Desktop.ViewModels;
 
 public sealed partial class ChatViewModel
 {
+    private const int AutoLoadMemberLimit = 20;
     private RoomViewModel? _membersRoom;
     private readonly HashSet<RoomViewModel> _loadingMembers = [];
     private Dictionary<string, MemberViewModel> _memberRows = [];
     private MemberViewModel[] _sortedMembers = [];
     private bool _refreshMembers;
     private bool _sortMembers;
-    private int _memberRevision;
-    private HashSet<Models.User>? _usersChangedDuringRead;
 
     [ObservableProperty]
     public partial IReadOnlyList<MemberViewModel> Members { get; private set; } = [];
@@ -22,6 +22,9 @@ public sealed partial class ChatViewModel
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(SortByName), nameof(SortByPresence), nameof(SortByLastActive))]
     public partial MemberSort MemberSort { get; set; }
+
+    [ObservableProperty]
+    public partial double MemberListWidth { get; set; } = AppSettings.DefaultMemberListWidth;
 
     [ObservableProperty]
     public partial string? MemberFilter { get; set; }
@@ -51,8 +54,6 @@ public sealed partial class ChatViewModel
     private void ShowMembers(RoomViewModel? room)
     {
         _membersRoom = room;
-        _memberRevision++;
-        _usersChangedDuringRead = null;
         _memberRows.Clear();
         _sortedMembers = [];
         Members = [];
@@ -65,9 +66,30 @@ public sealed partial class ChatViewModel
     [RelayCommand(AllowConcurrentExecutions = true)]
     private async Task LoadAllMembersAsync()
     {
-        if (_membersRoom is not { } room || !HasMoreMembers || !_loadingMembers.Add(room))
+        if (_membersRoom is not { } room || !HasMoreMembers)
             return;
-        IsLoadingMembers = true;
+        await LoadMembersAsync(room, ex =>
+        {
+            if (_membersRoom == room)
+                ReportIssue($"Couldn't load the members of this room: {ex.Message}", room);
+        });
+    }
+
+    /// <summary>Completes the member list of a small room when the user opens it, for mentions, user cards and the member list.</summary>
+    private async Task LoadSmallRoomMembersAsync(RoomViewModel room)
+    {
+        var count = room.Model.JoinedMemberCount + room.Model.InvitedMemberCount;
+        if (!CanSeeChat || count is 0 or > AutoLoadMemberLimit || room.Model.HasAllMembers)
+            return;
+        await LoadMembersAsync(room, ex => _logger?.LogDebug(ex, "Could not load the members of a small room."));
+    }
+
+    private async Task LoadMembersAsync(RoomViewModel room, Action<Exception> onError)
+    {
+        if (!_loadingMembers.Add(room))
+            return;
+        if (_membersRoom == room)
+            IsLoadingMembers = true;
         try
         {
             await room.Model.GetMembersAsync(Lifetime);
@@ -77,89 +99,49 @@ public sealed partial class ChatViewModel
         }
         catch (Exception ex)
         {
-            if (_membersRoom == room)
-                ReportIssue($"Couldn't load the members of this room: {ex.Message}", room);
+            onError(ex);
         }
         finally
         {
-            if (_membersRoom == room && !Lifetime.IsCancellationRequested)
-                await RefreshMemberRowsAsync(room);
             _loadingMembers.Remove(room);
-            if (_membersRoom == room)
+            if (_membersRoom == room && !Lifetime.IsCancellationRequested)
+            {
+                RefreshMemberList();
                 IsLoadingMembers = false;
+            }
         }
     }
 
     private void RefreshMemberList()
     {
-        if (_membersRoom == null)
+        if (_membersRoom is not { } room)
             return;
         if (_applyingUpdates)
+        {
             _refreshMembers = true;
-        else
-            _ = RefreshMemberRowsAsync(_membersRoom);
-    }
-
-    private async Task RefreshMemberRowsAsync(RoomViewModel room)
-    {
-        var revision = ++_memberRevision;
-        try
-        {
-            var model = room.Model;
-            ChatMember[] ReadMembers()
-            {
-                var permissions = model.Permissions;
-                return model.KnownMembers.Select(member => ToMember(member, model, permissions)).ToArray();
-            }
-
-            // Resolving display names and permissions for a large room can take a while even from memory.
-            var background = model.Users.Count > 256;
-            _usersChangedDuringRead = background ? [] : null;
-            var members = background ? await Task.Run(ReadMembers, Lifetime) : ReadMembers();
-            if (revision != _memberRevision || Lifetime.IsCancellationRequested)
-                return;
-            var rows = new Dictionary<string, MemberViewModel>(members.Length);
-            foreach (var member in members)
-            {
-                if (_memberRows.TryGetValue(member.User.UserId, out var row))
-                    row.Update(member);
-                else
-                    row = new MemberViewModel(member, _getNow, this, room);
-                rows.Add(member.User.UserId, row);
-            }
-            // Presence and verification updates patch rows directly, so they don't supersede this read.
-            if (_usersChangedDuringRead != null)
-            {
-                foreach (var user in _usersChangedDuringRead)
-                    if (rows.TryGetValue(user.UserId.Full, out var row))
-                    {
-                        row.Presence = ChatPresence.From(user);
-                        row.Encryption = ChatUserEncryption.From(user);
-                    }
-                _usersChangedDuringRead = null;
-            }
-            _memberRows = rows;
-            HasMoreMembers = !model.HasAllMembers;
-            HasMemberPresence = rows.Values.Any(m => m.HasPresence);
-            OnPropertyChanged(nameof(KnownMemberCount));
-            SortMembers();
+            return;
         }
-        catch (OperationCanceledException) when (Lifetime.IsCancellationRequested)
+        var model = room.Model;
+        var permissions = model.Permissions;
+        var rows = new Dictionary<string, MemberViewModel>();
+        foreach (var roomUser in model.KnownMembers)
         {
+            var member = ToMember(roomUser, model, permissions);
+            if (_memberRows.TryGetValue(member.User.UserId, out var row))
+                row.Update(member);
+            else
+                row = new MemberViewModel(member, _getNow, this, room);
+            rows.Add(member.User.UserId, row);
         }
-        catch (Exception ex)
-        {
-            if (revision == _memberRevision)
-            {
-                _usersChangedDuringRead = null;
-                ReportIssue($"Couldn't display the members of this room: {ex.Message}", room);
-            }
-        }
+        _memberRows = rows;
+        HasMoreMembers = !model.HasAllMembers;
+        HasMemberPresence = rows.Values.Any(m => m.HasPresence);
+        OnPropertyChanged(nameof(KnownMemberCount));
+        SortMembers();
     }
 
     private void ApplyMemberPresence(Models.User user, ChatPresence presence)
     {
-        _usersChangedDuringRead?.Add(user);
         if (!_memberRows.TryGetValue(user.UserId.Full, out var row))
             return;
         var previous = row.Presence;

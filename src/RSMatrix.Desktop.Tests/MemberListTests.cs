@@ -11,13 +11,14 @@ public class MemberListTests
     private static readonly ChatUser Bob = new("@bob:example.org", "Bob");
     private static readonly ChatUser Carol = new("@carol:example.org", "Carol");
     private static readonly TestRoom Room = new("!room:example.org", "Room", JoinedMemberCount: 3) { Members = [Alice] };
+    private static readonly TestRoom LargeRoom = Room with { JoinedMemberCount = 21 };
 
     [Test]
     public async Task LoadAll_KeepsKnownRowsAndAppliesTheLatestFilter()
     {
         using var session = new DesktopTestContext();
         await using var chat = new ChatViewModel(session.Client, _ => { });
-        chat.Join(Room);
+        chat.Join(LargeRoom);
         chat.SelectedConversation = chat.Rooms.Single();
         chat.GetUserCard(Alice);
         chat.IsMemberListOpen = true;
@@ -38,33 +39,45 @@ public class MemberListTests
         chat.MemberFilter = "";
         await Assert.That(chat.Members[0]).IsSameReferenceAs(alice);
         await Assert.That(chat.Members.Count).IsEqualTo(3);
-
-        static object Join(ChatUser user) => new
-        {
-            type = "m.room.member", state_key = user.UserId, sender = user.UserId, event_id = "$" + user.DisplayName,
-            origin_server_ts = 1, content = new { membership = "join", displayname = user.DisplayName },
-        };
     }
 
     [Test]
-    public async Task LargeList_AppliesPresenceAndVerificationChangesDuringPreparation()
+    [Arguments(19, 1, true)]
+    [Arguments(20, 1, false)]
+    public async Task OpeningARoom_LoadsTheMembersOnlyWhenItIsSmall(int joined, int invited, bool loads)
     {
         using var session = new DesktopTestContext();
-        await using var chat = new ChatViewModel(session.Client, _ => { }) { MemberSort = MemberSort.LastActive };
-        var users = Enumerable.Range(1, 1000).Select(i => new ChatUser($"@user{i}:example.org", $"Member {i}"));
-        chat.Join(Room with { Members = [.. users, Carol], JoinedMemberCount = 1001 });
+        await using var chat = new ChatViewModel(session.Client, _ => { });
+        chat.Join(Room with { JoinedMemberCount = joined, InvitedMemberCount = invited });
+        session.RespondOnce("/members", new { chunk = new[] { Join(Bob) } });
         chat.SelectedConversation = chat.Rooms.Single();
         chat.IsMemberListOpen = true;
-        var carol = session.Client.GetOrAddUser(Carol.MatrixId);
-        carol.UpdatePresence(Presence.Online, null, true, 0);
-        carol.EncryptionNotice = new(UserEncryptionNoticeKind.IdentityChanged, "Changed");
-        chat.Apply(new PresenceChanged(carol));
-        chat.Apply(new UserEncryptionChanged(carol));
-        await Wait.UntilAsync(() => chat.Members.Count == 1001);
-        var first = chat.Members[0];
-        await Assert.That(first.User).IsEqualTo(Carol);
-        await Assert.That(first.IsOnline).IsTrue();
-        await Assert.That(first.HasEncryptionNotice).IsTrue();
+        await Assert.That(session.Context.Requests.Any(r => r.Path.Contains("/members"))).IsEqualTo(loads);
+        await Assert.That(chat.Members.Count).IsEqualTo(loads ? 2 : 1);
+        await Assert.That(chat.HasMoreMembers).IsEqualTo(!loads);
+    }
+
+    [Test]
+    public async Task SmallRoom_ShowsLoadingInTheMemberListAndRetriesQuietlyWhenReopened()
+    {
+        using var session = new DesktopTestContext();
+        await using var chat = new ChatViewModel(session.Client, _ => { });
+        chat.Join(Room);
+        var room = chat.Rooms.Single();
+        var pending = session.DelayResponse("/members");
+        chat.SelectedConversation = room;
+        chat.IsMemberListOpen = true;
+        await Assert.That(chat.IsLoadingMembers).IsTrue();
+        pending.SetResult(new HttpResponseMessage(System.Net.HttpStatusCode.Forbidden));
+        await Wait.UntilAsync(() => !chat.IsLoadingMembers);
+        await Assert.That(chat.HasMoreMembers).IsTrue();
+        await Assert.That(chat.Issue).IsNull();
+
+        chat.SelectedConversation = null;
+        session.RespondOnce("/members", new { chunk = new[] { Join(Bob), Join(Carol) } });
+        chat.SelectedConversation = room;
+        await Wait.UntilAsync(() => chat.Members.Count == 3);
+        await Assert.That(chat.HasMoreMembers).IsFalse();
     }
 
     [Test]
@@ -72,7 +85,7 @@ public class MemberListTests
     {
         using var session = new DesktopTestContext();
         await using var chat = new ChatViewModel(session.Client, _ => { });
-        chat.Join(Room);
+        chat.Join(LargeRoom);
         chat.SelectedConversation = chat.Rooms.Single();
         chat.IsMemberListOpen = true;
         var pending = session.DelayResponse("/members");
@@ -119,4 +132,10 @@ public class MemberListTests
 
         string Names() => string.Join(',', chat.Members.Select(m => m.User.DisplayName));
     }
+
+    private static object Join(ChatUser user) => new
+    {
+        type = "m.room.member", state_key = user.UserId, sender = user.UserId, event_id = "$" + user.DisplayName,
+        origin_server_ts = 1, content = new { membership = "join", displayname = user.DisplayName },
+    };
 }

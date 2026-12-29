@@ -8,20 +8,19 @@ internal static class MemberMatcher
         if (query.Length == 0)
             return 0;
 
-        var id = user.UserId;
-        var nameAndServer = id.AsSpan(id.StartsWith('@') ? 1 : 0);
+        var colon = user.UserId.IndexOf(':');
+        var idWithoutServer = colon < 0 ? user.UserId : user.UserId.AsSpan(0, colon);
+        // Many members share a server, so its name only counts once the query contains the separator.
+        var id = query.Contains(':') ? user.UserId : idWithoutServer;
         if (user.DisplayName.StartsWith(query, StringComparison.CurrentCultureIgnoreCase)
-            || nameAndServer.StartsWith(query, StringComparison.OrdinalIgnoreCase)
+            || id.TrimStart('@').StartsWith(query, StringComparison.OrdinalIgnoreCase)
             || id.StartsWith(query, StringComparison.OrdinalIgnoreCase))
             return 0;
         if (user.DisplayName.Contains(query, StringComparison.CurrentCultureIgnoreCase)
             || id.Contains(query, StringComparison.OrdinalIgnoreCase))
             return 1;
 
-        // Ignore the shared server name for loose matches.
-        var colon = nameAndServer.IndexOf(':');
-        var localpart = colon < 0 ? nameAndServer : nameAndServer[..colon];
-        return IsSubsequence(user.DisplayName, query) || IsSubsequence(localpart, query) ? 2 : -1;
+        return IsSubsequence(user.DisplayName, query) || IsSubsequence(idWithoutServer, query) ? 2 : -1;
     }
 
     private static bool IsSubsequence(ReadOnlySpan<char> text, string query)

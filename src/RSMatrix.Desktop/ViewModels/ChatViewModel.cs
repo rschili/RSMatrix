@@ -353,7 +353,10 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         if (!CanSeeChat)
             return;
         if (SelectedConversation != null)
+        {
             _ = LoadDirectProfileAsync(SelectedConversation.Room);
+            _ = LoadSmallRoomMembersAsync(SelectedConversation.Room);
+        }
         HasMessagesWhileAway = false;
         if (SelectedConversation is not RoomViewModel room)
         {
@@ -1227,7 +1230,6 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
 
     private void ApplyUserEncryption(Models.User user)
     {
-        _usersChangedDuringRead?.Add(user);
         var userId = user.UserId.Full;
         var encryption = ChatUserEncryption.From(user);
         if (_memberRows.TryGetValue(userId, out var member))
@@ -1289,6 +1291,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         if (value == null)
             return;
         _ = LoadDirectProfileAsync(value.Room);
+        _ = LoadSmallRoomMembersAsync(value.Room);
         // Fill the view with some history if the sync delivered only a few messages.
         if (value.Timeline.MessageCount < 20 && value.HasMoreHistory && value.LoadOlderMessagesCommand.CanExecute(null))
             value.LoadOlderMessagesCommand.Execute(null);
@@ -1475,7 +1478,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             return null;
         if (room == _membersRoom && _memberRows.TryGetValue(user.UserId, out var listed))
             return listed;
-        var details = room.Model.Users.TryGetValue(user.MatrixId, out var member) && member.Membership is Models.Membership.Join or Models.Membership.Invite
+        var details = room.Model.Users.TryGetValue(user.MatrixId, out var member)
             ? ToMember(member, room.Model, room.Model.Permissions) : new ChatMember(user, IsInvited: false);
         var card = new MemberViewModel(details, _getNow, this, room);
         _standaloneUserCard = new WeakReference<MemberViewModel>(card);
@@ -1497,8 +1500,11 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     private ChatMember ToMember(Models.RoomUser member, Models.Room room, Models.RoomPermissions permissions)
     {
         var id = member.User.UserId;
+        // Senders known only from history have no membership yet. They may still be in the room.
+        var canKick = member.Membership is not (Models.Membership.Leave or Models.Membership.Ban) && permissions.CanKick(id);
+        var canBan = member.Membership != Models.Membership.Ban && permissions.CanBan(id);
         return new(ChatUser.FromMember(room, member), member.Membership == Models.Membership.Invite, ChatPresence.From(member.User),
-            member.Role, Client.IgnoredUsers.Contains(id), permissions.CanKick(id), permissions.CanBan(id),
+            member.Role, Client.IgnoredUsers.Contains(id), canKick, canBan,
             Client.NotificationSettings.MutedUsers.Contains(id), ChatUserEncryption.From(member.User));
     }
 

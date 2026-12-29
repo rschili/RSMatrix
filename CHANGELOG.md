@@ -2,7 +2,9 @@
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
-## [Unreleased]
+## [4.4.0] - 2026-12-29
+
+This release was driven by real-world testing in rooms on `matrix.org` and `continuwuity.rocks`. Joining public rooms, browsing large member lists and reading federated message history uncovered a number of interoperability and usability issues.
 
 ### Added
 - Desktop app: filter room members and sort by name, presence or last activity. **Load all** fetches members missing from the local list.

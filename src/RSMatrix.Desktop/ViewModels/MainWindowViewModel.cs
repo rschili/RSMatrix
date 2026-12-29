@@ -413,6 +413,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             PlaySound = _settings.PlaySound,
             OpenRoomsAtFirstUnread = _settings.OpenRoomsAtFirstUnread,
             MemberSort = _settings.MemberSort,
+            MemberListWidth = _settings.MemberListWidth,
             IsMemberListOpen = _settings.IsMemberListOpen,
             UserColors = _settings.UserColors,
             ShowSpacesAtTopLevel = account.Settings.ShowSpacesAtTopLevel,
@@ -710,6 +711,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 _settings.MemberSort = chat.MemberSort;
                 foreach (var other in Chats)
                     other.MemberSort = chat.MemberSort;
+                break;
+            case nameof(ChatViewModel.MemberListWidth) when _settings.MemberListWidth != chat.MemberListWidth:
+                _settings.MemberListWidth = chat.MemberListWidth;
+                foreach (var other in Chats)
+                    other.MemberListWidth = chat.MemberListWidth;
                 break;
             case nameof(ChatViewModel.SidebarEntries):
             case nameof(ChatViewModel.SecurityScreen):

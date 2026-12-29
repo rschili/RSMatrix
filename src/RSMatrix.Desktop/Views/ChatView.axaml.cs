@@ -370,6 +370,27 @@ public partial class ChatView : UserControl
         }, DispatcherPriority.Loaded);
     }
 
+    private void OnMemberListEdgePressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (sender is not Control edge || !e.GetCurrentPoint(edge).Properties.IsLeftButtonPressed)
+            return;
+        e.Pointer.Capture(edge);
+        e.Handled = true;
+    }
+
+    private void OnMemberListEdgeMoved(object? sender, PointerEventArgs e)
+    {
+        if (e.Pointer.Captured == sender)
+            MemberPanel.SetCurrentValue(WidthProperty,
+                Math.Clamp(ChatLayout.Bounds.Width - e.GetPosition(ChatLayout).X, MemberPanel.MinWidth, MemberPanel.MaxWidth));
+    }
+
+    private void OnMemberListEdgeReleased(object? sender, PointerCaptureLostEventArgs e)
+    {
+        if (_viewModel != null)
+            _viewModel.MemberListWidth = Math.Round(MemberPanel.Width);
+    }
+
     internal void FocusOnWindowActivated(IInputElement? previousFocus)
     {
         if (FindTopDialog() is { } dialog)

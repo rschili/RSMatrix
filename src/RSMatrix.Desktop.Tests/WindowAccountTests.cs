@@ -752,7 +752,7 @@ public sealed class WindowAccountTests : IDisposable
     }
 
     [Test]
-    public async Task MemberSortIsRestoredAndSharedAcrossAccounts()
+    public async Task MemberListSettingsAreSharedAcrossAccountsAndSaved()
     {
         using var alice = new DesktopTestContext { UserId = Alice };
         using var bob = new DesktopTestContext { UserId = Bob };
@@ -764,7 +764,11 @@ public sealed class WindowAccountTests : IDisposable
 
         selected.MemberSort = MemberSort.LastActive;
         await Assert.That(hidden.MemberSort).IsEqualTo(MemberSort.LastActive);
-        await Assert.That(_data.LoadSettings().MemberSort).IsEqualTo(MemberSort.LastActive);
+        selected.MemberListWidth = 300;
+        await Assert.That(hidden.MemberListWidth).IsEqualTo(300);
+        var saved = _data.LoadSettings();
+        await Assert.That(saved.MemberSort).IsEqualTo(MemberSort.LastActive);
+        await Assert.That(saved.MemberListWidth).IsEqualTo(300);
         await window.CloseAsync();
     }
 

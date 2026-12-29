@@ -521,7 +521,7 @@
 
     <!-- Members of the selected room -->
     <Panel Grid.Column="2" Classes="memberList">
-      <Border Width="220" Background="{DynamicResource SidebarBackgroundBrush}"
+      <Border x:Name="MemberPanel" Width="{Binding MemberListWidth}" MinWidth="180" MaxWidth="400" Background="{DynamicResource SidebarBackgroundBrush}"
               BorderBrush="{DynamicResource DividerBrush}" BorderThickness="1,0,0,0">
         <Border.IsVisible>
           <MultiBinding Converter="{x:Static BoolConverters.And}">
@@ -618,6 +618,9 @@
           </ScrollViewer>
         </DockPanel>
       </Border>
+      <!-- A GridSplitter would give the column a fixed width that stays when the list closes. -->
+      <Border Width="5" HorizontalAlignment="Left" Background="Transparent" Cursor="SizeWestEast" IsVisible="{Binding #MemberPanel.IsVisible}"
+              PointerPressed="OnMemberListEdgePressed" PointerMoved="OnMemberListEdgeMoved" PointerCaptureLost="OnMemberListEdgeReleased" />
     </Panel>
 
     <controls:HoverCard x:Name="Card">
