@@ -50,7 +50,7 @@
     </ContainerQuery>
   </UserControl.Styles>
 
-  <!-- Leave the window's navigation exposed, but cover it with dialogs and the image viewer. -->
+  <!-- The image viewer covers the navigation as well as the conversation. -->
   <Grid Container.Name="Chat" Container.Sizing="Width">
     <Grid.ColumnDefinitions>
       <ColumnDefinition Width="Auto" SharedSizeGroup="Navigation" />
@@ -636,20 +636,5 @@
       </ContentControl>
     </controls:HoverCard>
     <views:ImageViewer x:Name="Viewer" Grid.ColumnSpan="2" />
-    <!-- Below the question dialog, which asks for confirmations from these -->
-    <Panel x:Name="DialogHosts" Grid.ColumnSpan="2">
-      <ContentControl Content="{Binding JoinRooms}" />
-      <ContentControl Content="{Binding AddToSpace}" />
-      <ContentControl Content="{Binding RoomSettings}" />
-      <ContentControl Content="{Binding RoomPreview}" />
-      <ContentControl Content="{Binding LeaveSpace}" />
-      <ContentControl Content="{Binding MessageSource}" />
-      <ContentControl Content="{Binding DeviceVerificationRequest}" />
-      <ContentControl Content="{Binding UserColorDialog}" />
-      <ContentControl Content="{Binding UserVerification}" />
-      <ContentControl Content="{Binding CreateRoom}" />
-      <ContentControl Content="{Binding Question}" />
-      <ContentControl Content="{Binding Upload}" />
-    </Panel>
   </Grid>
 </UserControl>

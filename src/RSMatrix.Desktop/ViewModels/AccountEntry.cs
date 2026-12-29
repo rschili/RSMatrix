@@ -31,7 +31,7 @@ public sealed partial class AccountEntry(AccountSettings settings, Action? saveS
     internal partial LoginViewModel? Attempt { get; set; }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(DisplayName), nameof(ConnectionText), nameof(ConnectionAction), nameof(CanSwitch), nameof(HasAccountMenu))]
+    [NotifyPropertyChangedFor(nameof(DisplayName), nameof(ConnectionText), nameof(ConnectionAction), nameof(HasAccountMenu))]
     public partial ChatViewModel? Chat { get; internal set; }
 
     [ObservableProperty]
@@ -46,7 +46,6 @@ public sealed partial class AccountEntry(AccountSettings settings, Action? saveS
         null when Settings.StayDisconnected && Disconnecting == null => "Connect",
         _ => null,
     };
-    public bool CanSwitch => Chat is { IsSelected: false };
     internal bool HasFailedLogin => IsSaved && Attempt is { IsConnecting: false };
     public bool HasAccountMenu => Chat != null || HasFailedLogin;
 
@@ -100,16 +99,10 @@ public sealed partial class AccountEntry(AccountSettings settings, Action? saveS
             case nameof(ChatViewModel.CurrentUser):
                 OnPropertyChanged(nameof(DisplayName));
                 return;
-            case nameof(ChatViewModel.IsSelected):
-                OnPropertyChanged(nameof(CanSwitch));
-                return;
             case nameof(ChatViewModel.ConnectionText):
             case nameof(ChatViewModel.SecurityReminder):
                 OnPropertyChanged(nameof(ConnectionText));
                 return;
-            case nameof(ChatViewModel.SelectedConversation):
-                Settings.LastRoomId = chat.SelectedConversation?.Room.RoomId;
-                break;
             case nameof(ChatViewModel.CollapsedGroups):
                 Settings.CollapsedGroups = chat.CollapsedGroups;
                 break;

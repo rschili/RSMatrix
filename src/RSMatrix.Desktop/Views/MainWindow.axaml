@@ -1,6 +1,7 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:views="using:RSMatrix.Desktop.Views"
+        xmlns:controls="using:RSMatrix.Desktop.Controls"
         xmlns:vm="using:RSMatrix.Desktop.ViewModels"
         x:Class="RSMatrix.Desktop.Views.MainWindow"
         x:DataType="vm:MainWindowViewModel"
@@ -12,7 +13,6 @@
         WindowStartupLocation="CenterScreen">
   <!-- No chat yet: a screen fills the window. Over the chat or a screen: a dialog inside the window. -->
   <Panel x:Name="Root" Grid.IsSharedSizeScope="True">
-    <!-- Until this device is verified, the security screen covers the chats. -->
     <Grid x:Name="Workspace" Background="{DynamicResource SidebarBackgroundBrush}" IsEnabled="{Binding IsWorkspaceEnabled}"
           IsVisible="{Binding IsWorkspaceVisible}">
       <Grid.ColumnDefinitions>
@@ -22,8 +22,11 @@
       <views:NavigationView x:Name="Navigation" />
       <GridSplitter Width="5" HorizontalAlignment="Right" ResizeDirection="Columns" ResizeBehavior="CurrentAndNext"
                     Background="Transparent" DragCompleted="OnNavigationResized" />
-      <!-- Chat dialogs cover the navigation as well as the conversation. -->
-      <ContentControl x:Name="ChatHost" Grid.ColumnSpan="2" Content="{Binding Chat}">
+      <Border Grid.Column="1" Background="{DynamicResource WindowBackgroundBrush}" CornerRadius="11" Margin="0,8,8,8"
+              IsVisible="{Binding ChatContent, Converter={x:Static ObjectConverters.IsNull}}">
+        <TextBlock Classes="secondary" HorizontalAlignment="Center" VerticalAlignment="Center" Text="Select a room" />
+      </Border>
+      <ContentControl x:Name="ChatHost" Grid.ColumnSpan="2" Content="{Binding ChatContent}">
         <ContentControl.ContentTemplate>
           <DataTemplate DataType="vm:ChatViewModel">
             <views:ChatView ShowSender="{Binding #Navigation.ShowSender}" />
@@ -31,7 +34,7 @@
         </ContentControl.ContentTemplate>
       </ContentControl>
     </Grid>
-    <ContentControl IsEnabled="{Binding IsWorkspaceEnabled}" Content="{Binding Chat.SecurityScreen, FallbackValue={x:Null}}" />
+    <ContentControl Content="{Binding SecurityScreen}" />
     <StackPanel IsEnabled="{Binding IsWorkspaceEnabled}" IsVisible="{Binding ConnectingLogin, Converter={x:Static ObjectConverters.IsNotNull}}"
                 Spacing="14" Width="280" HorizontalAlignment="Center" VerticalAlignment="Center">
       <TextBlock Classes="secondary" HorizontalAlignment="Center" TextTrimming="CharacterEllipsis"
@@ -66,13 +69,18 @@
     <ContentControl Content="{Binding ManageAccounts}" />
     <ContentControl Content="{Binding Settings}" />
     <ContentControl Content="{Binding About}" />
-    <Panel x:Name="AccountDialogHosts" DataContext="{Binding AccountDialogOwner}" x:DataType="vm:ChatViewModel">
-      <ContentControl Content="{Binding AccountSettings}" />
-      <ContentControl Content="{Binding RecoveryKey}" />
-      <ContentControl Content="{Binding ChangePassword}" />
-      <ContentControl Content="{Binding AddEmail}" />
-      <ContentControl Content="{Binding DeactivateAccount}" />
-      <ContentControl Content="{Binding AccountQuestion}" />
-    </Panel>
+    <ItemsControl x:Name="DialogHosts" ItemsSource="{Binding Dialogs.OpenDialogs}">
+      <ItemsControl.ItemsPanel>
+        <ItemsPanelTemplate>
+          <Panel />
+        </ItemsPanelTemplate>
+      </ItemsControl.ItemsPanel>
+      <ItemsControl.ItemTemplate>
+        <DataTemplate DataType="vm:WorkspaceDialog">
+          <ContentControl Content="{Binding Content}" IsEnabled="{Binding IsTop}"
+                          controls:MediaImageView.Loader="{Binding Chat?.Media}" controls:NameColor.Overrides="{Binding Chat?.UserColors}" />
+        </DataTemplate>
+      </ItemsControl.ItemTemplate>
+    </ItemsControl>
   </Panel>
 </Window>

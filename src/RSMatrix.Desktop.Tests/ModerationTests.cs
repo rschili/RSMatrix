@@ -176,7 +176,7 @@ public class ModerationTests
         Member(chat, "Dave").AskToBanCommand.Execute(null);
         await Assert.That(chat.Question!.Title).IsEqualTo("Ban Dave from General?");
         chat.Question.InputText = " Spam links ";
-        await chat.AnswerCommand.ExecuteAsync(Choice(chat, "Ban"));
+        await chat.Question!.AnswerCommand.ExecuteAsync(Choice(chat, "Ban"));
 
         var ban = session.Context.Requests.Single(r => r.Path.EndsWith("/ban"));
         await Assert.That(ban.Body).Contains("\"Spam links\"");
@@ -199,12 +199,12 @@ public class ModerationTests
         await Assert.That(settings.Banned.Single().Detail).IsEqualTo("Banned by Me: Spam links");
 
         settings.Banned.Single().ActCommand.Execute(null);
-        await chat.AnswerCommand.ExecuteAsync(Choice(chat, "Cancel"));
+        await chat.Question!.AnswerCommand.ExecuteAsync(Choice(chat, "Cancel"));
         await Assert.That(settings.Banned.Count).IsEqualTo(1);
         settings.Banned.Single().ActCommand.Execute(null);
-        await chat.AnswerCommand.ExecuteAsync(Choice(chat, "Unban"));
+        await chat.Question!.AnswerCommand.ExecuteAsync(Choice(chat, "Unban"));
         settings.Invited.Single().ActCommand.Execute(null);
-        await chat.AnswerCommand.ExecuteAsync(Choice(chat, "Cancel invite"));
+        await chat.Question!.AnswerCommand.ExecuteAsync(Choice(chat, "Cancel invite"));
 
         await Assert.That(settings.Banned).IsEmpty();
         await Assert.That(settings.Invited).IsEmpty();
@@ -219,7 +219,7 @@ public class ModerationTests
 
         session.Client.GetKnownUser(Erin.MatrixId)!.ProfileName = "Erin's profile";
         Member(chat, "Erin").ToggleIgnoreCommand.Execute(null);
-        await chat.AnswerCommand.ExecuteAsync(Choice(chat, "Ignore"));
+        await chat.Question!.AnswerCommand.ExecuteAsync(Choice(chat, "Ignore"));
         await Wait.UntilAsync(() => Member(chat, "Erin").IsIgnored);
         await Assert.That(Member(chat, "Erin").IgnoreText).IsEqualTo("Stop ignoring");
 

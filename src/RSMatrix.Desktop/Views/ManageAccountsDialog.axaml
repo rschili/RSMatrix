@@ -45,15 +45,6 @@
                     <Button Grid.Column="3" HorizontalAlignment="Right" Classes="link" VerticalAlignment="Center" Content="{Binding ConnectionAction}"
                             IsVisible="{Binding ConnectionAction, Converter={x:Static ObjectConverters.IsNotNull}}"
                             CommandParameter="{Binding}" Command="{Binding $parent[views:ManageAccountsDialog].((vm:ManageAccountsViewModel)DataContext).RecoverCommand}" />
-                    <Button Grid.Column="3" HorizontalAlignment="Right" Classes="link" VerticalAlignment="Center" Content="Switch"
-                            CommandParameter="{Binding}" Command="{Binding $parent[views:ManageAccountsDialog].((vm:ManageAccountsViewModel)DataContext).SwitchCommand}">
-                      <Button.IsVisible>
-                        <MultiBinding Converter="{x:Static BoolConverters.And}">
-                          <Binding Path="CanSwitch" />
-                          <Binding Path="!$parent[views:MainWindow].((vm:MainWindowViewModel)DataContext).IsWorkspaceVisible" />
-                        </MultiBinding>
-                      </Button.IsVisible>
-                    </Button>
                     <Button Grid.Column="4" HorizontalAlignment="Right" Classes="icon" VerticalAlignment="Center" ToolTip.Tip="Account menu"
                             IsVisible="{Binding HasAccountMenu}"
                             IsEnabled="{Binding Chat?.SecurityScreen?.CanSignOut, TargetNullValue=True}">

@@ -58,17 +58,17 @@
           <ContextMenu Opening="OnGroupMenuOpening">
             <MenuItem Header="Mark as read" Command="{Binding MarkAsReadCommand}" IsEnabled="{Binding CanMarkAsRead}" />
             <Separator IsVisible="{Binding IsSpace}" />
-            <views:RoomActionMenuItem Header="Create room…" Command="{Binding CreateRoomCommand}" IsVisible="{Binding IsSpace}" IsEnabled="{Binding CanManageChildren}" />
-            <views:RoomActionMenuItem Header="Create subspace…" Command="{Binding CreateSubspaceCommand}" IsVisible="{Binding IsSpace}" IsEnabled="{Binding CanManageChildren}" />
-            <views:RoomActionMenuItem Header="Add existing room…" Command="{Binding AddExistingRoomCommand}" IsVisible="{Binding IsSpace}" IsEnabled="{Binding CanManageChildren}" />
+            <MenuItem Header="Create room…" Command="{Binding CreateRoomCommand}" IsVisible="{Binding IsSpace}" IsEnabled="{Binding CanManageChildren}" />
+            <MenuItem Header="Create subspace…" Command="{Binding CreateSubspaceCommand}" IsVisible="{Binding IsSpace}" IsEnabled="{Binding CanManageChildren}" />
+            <MenuItem Header="Add existing room…" Command="{Binding AddExistingRoomCommand}" IsVisible="{Binding IsSpace}" IsEnabled="{Binding CanManageChildren}" />
             <Separator IsVisible="{Binding IsSpace}" />
-            <views:RoomActionMenuItem Header="Invite…" Command="{Binding InviteCommand}" IsVisible="{Binding IsSpace}" IsEnabled="{Binding CanInvite}" />
-            <views:RoomActionMenuItem Header="Space settings…" Command="{Binding OpenSettingsCommand}" IsVisible="{Binding IsSpace}" />
-            <views:RoomActionMenuItem Header="Remove from space…"
+            <MenuItem Header="Invite…" Command="{Binding InviteCommand}" IsVisible="{Binding IsSpace}" IsEnabled="{Binding CanInvite}" />
+            <MenuItem Header="Space settings…" Command="{Binding OpenSettingsCommand}" IsVisible="{Binding IsSpace}" />
+            <MenuItem Header="Remove from space…"
                       Command="{Binding $parent[views:NavigationRow].((vm:SidebarEntry)DataContext).RemoveFromParentCommand}"
                       IsVisible="{Binding $parent[views:NavigationRow].((vm:SidebarEntry)DataContext).ParentSpaceId, Converter={x:Static ObjectConverters.IsNotNull}}"
                       IsEnabled="{Binding $parent[views:NavigationRow].((vm:SidebarEntry)DataContext).CanRemoveFromParent}" />
-            <views:RoomActionMenuItem Header="Leave space…" Command="{Binding LeaveCommand}" IsVisible="{Binding IsSpace}" />
+            <MenuItem Header="Leave space…" Command="{Binding LeaveCommand}" IsVisible="{Binding IsSpace}" />
           </ContextMenu>
         </Grid.ContextMenu>
         <Border Grid.ColumnSpan="2" Height="1" Margin="8,8,14,3" Background="{DynamicResource DividerBrush}" IsVisible="{Binding IsJoinedRooms}" />
@@ -85,11 +85,11 @@
           <Path Classes="icon" Width="12" Height="12" Data="{StaticResource AddIcon}" />
           <Button.Flyout>
             <MenuFlyout Placement="BottomEdgeAlignedRight">
-              <views:RoomActionMenuItem Header="Join room…" Command="{Binding Chat.OpenJoinRoomsCommand}" />
-              <views:RoomActionMenuItem Header="Direct message…" Command="{Binding Chat.AskToOpenDirectChatCommand}" />
+              <MenuItem Header="Join room…" Command="{Binding Chat.OpenJoinRoomsCommand}" />
+              <MenuItem Header="Direct message…" Command="{Binding Chat.AskToOpenDirectChatCommand}" />
               <Separator />
-              <views:RoomActionMenuItem Header="Create room…" Command="{Binding Chat.OpenCreateRoomDialogCommand}" />
-              <views:RoomActionMenuItem Header="Create space…" Command="{Binding Chat.CreateSpaceCommand}" />
+              <MenuItem Header="Create room…" Command="{Binding Chat.OpenCreateRoomDialogCommand}" />
+              <MenuItem Header="Create space…" Command="{Binding Chat.CreateSpaceCommand}" />
             </MenuFlyout>
           </Button.Flyout>
         </Button>
@@ -123,19 +123,19 @@
                         Command="{Binding SetNotificationModeCommand}" CommandParameter="{x:Static matrix:RoomNotificationMode.Mute}" />
             </MenuItem>
             <Separator />
-            <views:RoomActionMenuItem Header="Verify…" Command="{Binding VerifyDirectPartnerCommand}" IsVisible="{Binding CanVerifyDirectPartner}" />
-            <views:RoomActionMenuItem Header="Set color…" Command="{Binding SetDirectPartnerColorCommand}" IsVisible="{Binding CanSetDirectPartnerColor}" />
+            <MenuItem Header="Verify…" Command="{Binding VerifyDirectPartnerCommand}" IsVisible="{Binding CanVerifyDirectPartner}" />
+            <MenuItem Header="Set color…" Command="{Binding SetDirectPartnerColorCommand}" IsVisible="{Binding CanSetDirectPartnerColor}" />
             <MenuItem Header="Reset color" Command="{Binding ResetDirectPartnerColorCommand}" IsVisible="{Binding HasCustomDirectPartnerColor}" />
-            <views:RoomActionMenuItem Header="Invite…" Command="{Binding AskToInviteCommand}"
+            <MenuItem Header="Invite…" Command="{Binding AskToInviteCommand}"
                       IsVisible="{Binding !IsDirect}" IsEnabled="{Binding Permissions.Invite}" />
-            <views:RoomActionMenuItem Header="Enable encryption…" Command="{Binding AskToEnableEncryptionCommand}"
+            <MenuItem Header="Enable encryption…" Command="{Binding AskToEnableEncryptionCommand}"
                       IsVisible="{Binding ShowEnableEncryption}" IsEnabled="{Binding Permissions.EnableEncryption}" />
-            <views:RoomActionMenuItem Header="Room settings…" Command="{Binding OpenRoomSettingsCommand}" IsVisible="{Binding !IsDirect}" />
-            <views:RoomActionMenuItem Header="Remove from space…"
+            <MenuItem Header="Room settings…" Command="{Binding OpenRoomSettingsCommand}" IsVisible="{Binding !IsDirect}" />
+            <MenuItem Header="Remove from space…"
                       Command="{Binding $parent[views:NavigationRow].((vm:SidebarEntry)DataContext).RemoveFromParentCommand}"
                       IsVisible="{Binding $parent[views:NavigationRow].((vm:SidebarEntry)DataContext).ParentSpaceId, Converter={x:Static ObjectConverters.IsNotNull}}"
                       IsEnabled="{Binding $parent[views:NavigationRow].((vm:SidebarEntry)DataContext).CanRemoveFromParent}" />
-            <views:RoomActionMenuItem Header="Leave room…" Command="{Binding AskToLeaveCommand}" />
+            <MenuItem Header="Leave room…" Command="{Binding AskToLeaveCommand}" />
           </ContextMenu>
         </Panel.ContextMenu>
         <Button Classes="navigation room" Click="OnOpenEntry" controls:HoverCard.Content="{Binding}"
@@ -184,7 +184,7 @@
       <Button Classes="navigation" Click="OnPendingRoomClick" IsEnabled="{Binding !IsBusy}">
         <Button.ContextMenu>
           <ContextMenu Placement="BottomEdgeAlignedRight">
-            <views:RoomActionMenuItem Header="Accept" Command="{Binding AcceptCommand}" IsVisible="{Binding IsInvite}" />
+            <MenuItem Header="Accept" Command="{Binding AcceptCommand}" IsVisible="{Binding IsInvite}" />
             <MenuItem Header="Decline" Command="{Binding DeclineCommand}" IsVisible="{Binding IsInvite}" />
             <MenuItem Header="Cancel request" Command="{Binding CancelRequestCommand}" IsVisible="{Binding !IsInvite}" />
           </ContextMenu>

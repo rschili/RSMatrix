@@ -32,7 +32,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     /// <param name="onSessionEnded">Called with an error message, or null when the user signed out.</param>
     public ChatViewModel(MatrixClient client, Action<string?> onSessionEnded, Func<DateTimeOffset>? getNow = null,
         AvatarCache? avatarCache = null, Action? playNotificationSound = null, Action<Uri>? openBrowser = null,
-        string? recoveryKeyFile = null, ILogger? logger = null, bool isSelected = true,
+        string? recoveryKeyFile = null, ILogger? logger = null, bool isWindowActive = true,
         IReadOnlyDictionary<string, bool>? collapsedGroups = null)
     {
         _playNotificationSound = playNotificationSound ?? (() => { });
@@ -54,15 +54,11 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         PinnedMessages = new PinnedMessagesViewModel(this);
         Threads = new ThreadsPopupViewModel(this);
         RefreshKnockedRooms();
-        IsSelected = isSelected;
-        IsWindowActive = isSelected;
+        IsWindowActive = isWindowActive;
         _security = client.EncryptionState;
         KeyBackupState = client.KeyBackupState;
         ShowSecurityScreen(null);
     }
-
-    [ObservableProperty]
-    internal partial bool IsSelected { get; private set; }
 
     private EncryptionState _security;
     private EncryptionState? _pendingSecurity;
@@ -96,7 +92,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         AccountSettings?.Devices.RefreshKeyBackupState();
     }
 
-    /// <summary>Covers the chats until this device can take part in them. Null when it can.</summary>
+    /// <summary>Pending setup for this device, including any unacknowledged recovery key.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(SecurityReminder), nameof(ShowAccountWarning), nameof(ShowKeyBackupWarning))]
     public partial DeviceSecurityViewModel? SecurityScreen { get; private set; }
@@ -107,7 +103,13 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         : DeviceVerificationRequest != null ? "Device verification requested"
         : IncomingUserVerification != null ? "User verification requested" : null;
 
-    partial void OnSecurityScreenChanged(DeviceSecurityViewModel? value) => OnChatVisibilityChanged();
+    partial void OnSecurityScreenChanged(DeviceSecurityViewModel? value)
+    {
+        if (value == null)
+            Dialogs.ShowNext();
+        OnChatVisibilityChanged();
+        RestoreConversation();
+    }
 
     internal bool CanOpenBrowser => _openBrowser != null;
 
@@ -134,23 +136,6 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
                 SecurityScreen = null;
         });
         SecurityScreen = screen;
-        StartSetupIfSelected();
-    }
-
-    private void StartSetupIfSelected()
-    {
-        if (IsSelected && SecurityScreen is { IsSettingUp: true, IsBusy: false, ErrorText: null } screen)
-            screen.SetUpCommand.Execute(null);
-    }
-
-    internal void SetSelected(bool selected, bool windowActive)
-    {
-        IsSelected = selected;
-        _selectedEntry?.IsSelected = selected;
-        if (!selected)
-            SelectedConversation?.StopTyping();
-        IsWindowActive = selected && windowActive;
-        StartSetupIfSelected();
     }
 
     internal void ApplyPendingSecurityChange()
@@ -196,8 +181,16 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
 
     internal void RequestComposerFocus() => ComposerFocusRequested?.Invoke();
 
-    /// <summary>Shows a problem. One that concerns a room shows only while that room is open.</summary>
     internal void ReportIssue(string message, RoomViewModel? room = null)
+    {
+        if (Dialogs.HasMultipleAccounts && (SelectedConversation == null || room != null && SelectedConversation.Room != room))
+            AskIncoming(new QuestionViewModel(room?.Name ?? CurrentUser.DisplayName, message, [QuestionChoice.Cancel("Close")]));
+        else
+            ShowIssueBanner(message, room);
+    }
+
+    // Sync can report the same issue for many messages. Keep it on the affected room.
+    private void ShowIssueBanner(string message, RoomViewModel? room)
     {
         if (room != null)
             room.Issue = message;
@@ -218,10 +211,11 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     /// <summary>Reopen the last selected room after the first sync if it is still joined.</summary>
     public string? RoomIdToOpenAtStart { get; init; }
 
-    /// <summary>The room or thread shown on the right.</summary>
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(WindowTitle), nameof(Issue), nameof(ServerNotices))]
-    public partial ConversationViewModel? SelectedConversation { get; set; }
+    private void RestoreConversation()
+    {
+        if (IsInitialSyncDone && SecurityScreen == null && !NavigationState.HasNavigated && RoomIdToOpenAtStart is { } roomId)
+            SelectedConversation = FindRoom(roomId);
+    }
 
     public string WindowTitle => SelectedConversation?.Room.Name is { Length: > 0 } roomName ? roomName
         : string.IsNullOrEmpty(ServerName) ? MainWindowViewModel.DefaultWindowTitle : ServerName;
@@ -327,7 +321,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
 
     internal bool CanSeeChat { get; private set; } = true;
 
-    /// <summary>This account is selected in the active window with no window dialog in front.</summary>
+    /// <summary>The conversation is in the foreground with no window dialog in front.</summary>
     [ObservableProperty]
     public partial bool IsWindowActive { get; set; } = true;
 
@@ -341,13 +335,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
 
     private void OnChatVisibilityChanged()
     {
-        var visible = IsSelected && IsWindowActive && SecurityScreen == null && !HasChatDialog;
-        if (visible && _pendingIssueWarning is { } warning)
-        {
-            _pendingIssueWarning = null;
-            Ask(warning);
-            return;
-        }
+        var visible = !_disposed && IsWindowActive && SecurityScreen == null && !Dialogs.IsOpen;
         if (CanSeeChat == visible)
             return;
         CanSeeChat = visible;
@@ -615,7 +603,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             new("Accept", () => AnswerInviteAsync(roomId, accept: true), IsAccent: true),
         ], quote: invite.Topic);
         _inviteQuestions[roomId] = question;
-        Ask(question);
+        AskIncoming(question);
         NotifyRequest(invite.From);
     }
 
@@ -696,7 +684,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
                 new("Accept", () => AnswerJoinRequestAsync(request, accept: true), IsAccent: true),
             ], quote: request.Reason);
         _joinRequestQuestions[key] = question;
-        Ask(question);
+        AskIncoming(question);
         NotifyRequest(request.From);
     }
 
@@ -1095,7 +1083,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             text += " You'll need your password to sign in again.";
         var question = new QuestionViewModel($"Sign out {CurrentUser.UserId}?", text,
             [QuestionChoice.Cancel(), new("Sign out", SignOutFromMenuAsync, IsAccent: true)]);
-        AskAccount(question);
+        Ask(question);
         _ = WarnIfLastVerifiedDeviceAsync(question);
     }
 
@@ -1106,7 +1094,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         try
         {
             var devices = await Client.GetDevicesAsync(_lifetimeToken);
-            if (AccountQuestion == question && IsLastVerifiedDevice(devices))
+            if (Question == question && IsLastVerifiedDevice(devices))
                 question.Warning = "You'll need your recovery key to read encrypted chats after signing in again.";
         }
         catch (Exception)
@@ -1125,7 +1113,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         }
         catch (Exception ex)
         {
-            AskAccount(new QuestionViewModel($"Couldn't sign out {CurrentUser.UserId}", ex.Message, [QuestionChoice.Cancel("Close")]));
+            Ask(new QuestionViewModel($"Couldn't sign out {CurrentUser.UserId}", ex.Message, [QuestionChoice.Cancel("Close")]));
         }
     }
 
@@ -1233,17 +1221,13 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         return removal.Reason is { } reason ? $"{text}: {reason}" : $"{text}.";
     }
 
-    partial void OnSelectedConversationChanged(ConversationViewModel? oldValue, ConversationViewModel? newValue)
+    private void OnSelectedConversationChanged(ConversationViewModel? oldValue, ConversationViewModel? value)
     {
         oldValue?.StopTyping();
         if (oldValue is RoomViewModel left && CanSeeChat)
             _ = left.MarkSeenAsReadAsync();
-    }
-
-    partial void OnSelectedConversationChanged(ConversationViewModel? value)
-    {
         if (value != null)
-            VisitRoom(value.Room);
+            OpenRoom(value.Room);
         UpdateSeenRoom();
         if (value is ThreadViewModel)
         {
@@ -1505,10 +1489,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         if (_disposed)
             return;
         _disposed = true;
-        RoomSettings?.Dispose();
-        RoomPreview?.Dispose();
-        JoinRooms?.Dispose();
-        LeaveSpace?.Dispose();
+        Dialogs.Clear(this);
         await _lifetime.CancelAsync();
         if (SecurityScreen is { } screen)
         {

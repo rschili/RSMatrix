@@ -9,32 +9,32 @@ I want to keep personal and project conversations open in one window, notice act
 
 ## Using two accounts
 
-Each account has a neutral card with its avatar, display name and status on the left and a collapse arrow and menu on the right. Collapsing the card leaves the header visible. The account and space headers expand independently in a single tree. Opening a branch does not switch accounts or mark messages read. Select a room or thread to switch. If the account header scrolls out of view or a branch hides the current selection, the conversation header shows who will send the next message.
+Each account has a neutral card with its avatar, display name and status on the left and a collapse arrow and menu on the right. Collapsing the card leaves the header visible. The account and space headers expand independently in a single tree. Opening a branch leaves the conversation and read positions alone. Select a room or thread to open it. If the account header scrolls out of view or a branch hides the current selection, the conversation header shows who will send the next message.
 
-**Open rooms** shows favourites first, followed by rooms opened manually or by incoming messages. Only this section shows message previews, thread rows and the current selection. Closing a room keeps its draft and unread state. Closing the selected room returns to the previously visited open room or an empty conversation area. Desktop remembers the last selection per account.
+**Open rooms** shows favourites first, followed by rooms opened manually or by incoming messages. Only this section shows message previews, thread rows and the current selection. Closing a room keeps its draft and unread state. Closing the selected room returns to the previously visited open room across all accounts or an empty conversation area.
 
-**Pending** appears when an account has invitations or outstanding requests to join. Select or right-click a row to accept or decline an invitation or cancel a request.
+**Pending** appears when an account has invitations or outstanding requests to join. Select or right-click a row to accept or decline an invitation or cancel a request. With multiple accounts, the invitation question identifies the invited Matrix ID. Accept opens the destination once it is available, regardless of which conversation was visible. A failed join leaves the conversation alone and shows the error.
 
 **Joined rooms** lists the complete hierarchy. The **+** menu offers discovery, direct messages and room and space creation. Right-click a space to create a room or subspace or add an existing room. **Remove from space…** applies to the parent of the clicked row. DMs and rooms outside spaces appear alphabetically after the spaces. **Mark as read** on Joined rooms covers the whole account, including threads and muted rooms. Desktop remembers folded branches separately per account. Shared subspaces can be folded independently under different parents.
 
 A collapsed account counts unread rooms once each. Dots on collapsed branches flag activity outside Open rooms. Folding Open rooms gives it its own activity dot.
 
-If both accounts join the same room, show it independently under each. The selected account determines permissions, read position, drafts, encryption history and who sends. A merged timeline with a “send as” menu would make it hard to tell which account is reading and acting. Keep the composer tied to the conversation where the user started writing.
+If both accounts join the same room, show it independently under each. Each room instance carries its own account context for permissions, read position, drafts, encryption history and sending. A merged timeline with a “send as” menu would make it hard to tell which account is reading and acting. Keep the composer tied to the conversation where the user started writing.
 
 ### Account and room management
 
-- The app menu beside **Add account…** contains **Manage accounts…**, **App settings…** and **About RSMatrix…**. Each account menu shows the full Matrix ID, **Account settings…** and **Disconnect**. Hover over the account header for the contact card. Select the status line to change presence. If the server denies presence access, the same popup explains why its controls are disabled. Room discovery, invitations and join requests belong to that account. Show pending invites on its avatar even when a different account is selected.
-- **Manage accounts** lists each account with avatar, full ID and connection or setup status. Use the sidebar to switch accounts. **Switch** remains available in Manage accounts while connection, sign-in or encryption setup hides the sidebar. Each connected account’s menu offers **Account settings…**, **Disconnect** and **Sign out…**. Allow actions on an inactive account without switching the visible conversation. Its questions and dialogs need to be visible even though its chat is hidden.
+- The app menu beside **Add account…** contains **Manage accounts…**, **App settings…** and **About RSMatrix…**. Each account menu shows the full Matrix ID, **Account settings…** and **Disconnect**. Hover over the account header for the contact card. Select the status line to change presence. If the server denies presence access, the same popup explains why its controls are disabled. Room discovery, invitations and join requests belong to that account. Show pending invites on its avatar.
+- **Manage accounts** lists each account with avatar, full ID and connection or setup status. Each connected account’s menu offers **Account settings…**, **Disconnect** and **Sign out…**. Actions on any account leave the visible conversation in place unless they explicitly open a destination.
 - Keep the account name and full ID visible on every **Account settings** page. Include **Server info** there. Two accounts on one homeserver still have separate connections, devices and settings.
 - **Add account…** reuses sign-in, browser authorization, **Create an account** and password recovery. Keep existing chats connected. Cancel returns to the previous selection. Use the existing screen when no account is connected and an in-window dialog over a chat.
 - **Disconnect** stops sync and keeps the session, keys and preferences. Skip that account on startup until **Connect** or an explicit command-line request. If all accounts are disconnected, open **Manage accounts**.
-- Signing out affects only the chosen account. Name it in the confirmation and keep the existing checks for the last verified device. Switch to another account if available. Return to sign-in after the last account leaves.
+- Signing out affects only the chosen account. Name it in the confirmation and keep the existing checks for the last verified device. If its conversation was visible, return to the previous available conversation. Return to sign-in after the last account leaves.
 
 ### Recovery keys and verification
 
-Every full-screen setup, recovery or verification step needs a visible full Matrix ID, including when a recovery key is on screen. When Alice and Bob both need setup, handle them one at a time. Make it possible to return to another account without completing setup for this one. Keep a visible reminder on the account that needs attention.
+Show setup, recovery and verification as dialogs over an existing workspace. Use a screen when there is no workspace yet. Always show the full Matrix ID. If several accounts need setup, handle them one at a time. Allow the user to defer setup and resume it from the account header. Keep that account’s rooms unavailable until setup is complete.
 
-Only begin a new setup when the user is on that account. Keep an already generated recovery key on its own screen until the user acknowledges it. Returning to that account must show the same key. A sync update, switching accounts or finishing another setup must never dismiss it. Keep incoming verification requests and identity resets attached to the right account too.
+Only start setup when presenting it to the user. Preserve any generated recovery key until acknowledged, including across sync updates and work on other accounts. Keep incoming verification requests and identity resets attached to the right account too.
 
 ### Background activity
 
@@ -45,6 +45,23 @@ Only begin a new setup when the user is on that account. Keep an already generat
 - Use the existing sound and window title indicator across accounts. An unread message on a hidden account still matters while the window is focused. Switching to a different account must not clear its indicator. Keep explicit actions such as **Mark as read** scoped to the selected group’s owner.
 
 ## Where to resume
+
+### One workspace across accounts
+
+`MainWindowViewModel` owns one `WorkspaceNavigation` and one `WorkspaceDialogs`. Each account keeps its connection, sync, room instances and pending security state. Commands use the original room or account even if the user navigates while they run. Checked the window with simulated clients in headless Avalonia: room settings, nested sign-out confirmation, focus returning to the draft, verification and **Later**, sign-in and the empty conversation area.
+
+- [x] Use one selected conversation and visit history. Restore the last conversation by account and room together. Remove **Switch** and account activation from menus, startup and recovery. Keep the sidebar usable while another account connects or needs attention.
+- [x] Present room and account dialogs in the same place. Keep nested steps such as a confirmation over settings. Queue incoming questions across accounts without interrupting a dialog. Pause automatic read receipts while covered. Show errors where the user acted.
+- [x] Keep the workspace in place through add account, registration and encryption setup. Check deferral and recovery key acknowledgement with two accounts needing setup.
+- [x] Test with two identities in the same room, a delayed invite acceptance, a failed join and closing the last room. Check which client acts, which conversation opens and which receipts are sent.
+
+### Deferred sidebar review
+
+- [ ] Sort favourites once at startup by name or recent activity. Refresh Joined rooms when members or direct profiles change a room’s display name. Close search when the last room closes.
+- [ ] Pending hover cards: show invite topic, avatar and kind (room, space or DM) after **Later**. Let users copy the address of a room they asked to join. Check errors from Decline and Cancel request with another account’s room visible.
+- [ ] Restore the Upgraded label on joined spaces or remove unused `ChatSpaceInfo.IsUpgraded` and `Topic`. Make **Mark all as read** easier to discover.
+- [ ] Match the invite dot ring to the account card. Share card styles with radius 10, review row corner radii and share the member role badge style where appropriate.
+- [ ] Restore the account menu tooltip, remove the one-off icon height and align connected and disconnected name styles. Use Cancel and support Enter in Add to space.
 
 ### Sidebar: try the current layout for a few days
 
@@ -66,29 +83,27 @@ Leave the current icons and threads in place during the trial. Start with a busy
 - [x] Checked room discovery, invites, DM creation and mark-all-read with headless Avalonia and local Synapse. Use a persistent test directory for restart checks. `make desktop DESKTOP_USER=sam` clears Sam’s local data and `make matrix-up` recreates both local servers.
 - [x] Restart check on local Synapse. In a separate test directory, Sam resumed the same device, room, explicit server URL and Away mode from single-account settings and again from the new list. Signing out removed the session and left an empty list. This exercised the window view model without rendering the UI.
 
-`MainWindowViewModel` owns selection and window activation. Use `ShowAccount` to change which chat can mark messages read and start encryption setup. The bar shows connected chats and a shortcut to **Manage accounts** for failed and connecting accounts. `AccountDialogOwner` identifies the chat whose settings and confirmations cover the window. Room questions stay with each conversation.
-
 ## Completed steps
 
-### 1. Persist account preferences with one active account
+### 1. Persist account preferences
 
-- [x] `AppSettings.Accounts` stores the full Matrix ID, explicit homeserver hint, last room, presence mode and navigation preferences in sidebar order. `LastUserId` selects an account. When the list is empty, `LastUserId` and `LastHomeserver` prefill sign-in. Appearance, layout, user colors, notification sound, filters, idle timeout, opening at the first unread message and logging stay app-wide.
+- [x] `AppSettings.Accounts` stores the full Matrix ID, explicit homeserver hint, last room, presence mode and navigation preferences in sidebar order. `LastUserId` and that entry’s `LastRoomId` identify the conversation to restore. When the list is empty, `LastUserId` and `LastHomeserver` prefill sign-in. Appearance, layout, user colors, notification sound, filters, idle timeout, opening at the first unread message and logging stay app-wide.
 - [x] `LocalData.LoadOrMigrateAccounts` checks only the last user’s SDK session when the list is absent. An unreadable session leaves migration pending and shows the error. An empty list skips migration. The window saves successful sign-ins, including browser, registration and command-line flows.
 
 ### 2. Give the window account ownership
 
-- [x] Each entry holds its login attempt, connection status and optional chat. Subscriptions follow chat lifetime. Room and presence writes go to the owner. Global changes apply to all running chats. Session-end callbacks check the entry and client. A lock keeps the account; signing out removes it and selects the next available account.
+- [x] Each entry holds its login attempt, connection status and optional chat. Subscriptions follow chat lifetime. Room and presence writes go to the owner. Global changes apply to all running chats. Session-end callbacks check the entry and client. A lock keeps the account; signing out removes it.
 - [x] `WindowAccountTests` covers migration, sign-in hints, settings changes, sign-out, lock and replacement, and a connection completing after shutdown. `AccountAndServerTests` covers the two-row Manage accounts dialog with simulated clients.
 
 ### 3. First two-account startup
 
-- [x] Start saved accounts independently unless the user disconnected them. Keep the selected account unless it fails or the user switches. **Manage accounts** is available during connection, sign-in and setup. It shows connecting, failed and running entries. Late success leaves the selection alone. Shutdown cancels pending attempts and disposes chats concurrently. Client and chat logs use per-run labels such as `[A1]`.
-- [x] Only the selected account starts encryption setup. Security screens show the full Matrix ID. Hidden rooms and threads keep their unread state. Tests cover switching during resume, failure in either order, a hidden account locking, deferred setup, unread state and closing during reconnect.
-- [x] `make desktop-pair` uses separate recovery files outside the disposable pair directory. Checked with headless Avalonia and local Synapse: Bob waited for selection before setup, the dialog switched accounts, both devices resumed with encryption operational and Bob stayed selected after restart. Fresh devices also verified with the two development recovery files.
+- [x] Start saved accounts independently unless the user disconnected them. Show the workspace as soon as a chat is available. **Manage accounts** is available during connection, sign-in and setup. It shows connecting, failed and running entries. Late success leaves the selection alone. Shutdown cancels pending attempts and disposes chats concurrently. Client and chat logs use per-run labels such as `[A1]`.
+- [x] Setup begins when presented and shows the full Matrix ID. Hidden rooms and threads keep their unread state. Tests cover switching during resume, failure in either order, a hidden account locking, deferred setup, unread state and closing during reconnect.
+- [x] `make desktop-pair` uses separate recovery files outside the disposable pair directory. Checked with headless Avalonia and local Synapse: both devices resumed with encryption operational. Fresh devices also verified with the two development recovery files.
 
-### 4. Switch accounts and spaces
+### 4. Navigate across accounts and spaces
 
-- [x] The window combines each chat’s rows and account headers in one virtualized list. Each account supplies its own commands and media loader. Choose the destination row before activating its account so the previous conversation stays unread. Opening a context menu leaves the conversation alone. A room action that opens a dialog activates its owner.
+- [x] The window combines each chat’s rows and account headers in one virtualized list. Each account supplies its own commands and media loader. Opening a context menu or a room dialog leaves the conversation alone.
 - [x] Checked the tree with headless Avalonia: folding accounts, scrolling a long list, switching the sender label, empty accounts, resizing, menus and dialog coverage. On local Synapse, resumed Alice and Bob, changed rooms and switched accounts in both directions.
 - [x] The window combines alerts across accounts and limits sounds to one per second. Switching stops typing and keeps drafts separate. Ignore late file picker, drop and clipboard results when the destination has changed. Tests cover both identities sharing a room, skipping an unread chat, drafts, typing and alerts.
 - [x] Headless Avalonia reused `ChatView` across switches. Checked the same messages at the same scroll position, composer focus, drafts, a long bar, dialog coverage and switching away from a verification screen. On local Synapse, Alice and Bob exchanged DMs, an encrypted message and thread replies. Switching during a send and a thread upload kept the new selection. Both test devices resumed and signed out.
@@ -96,23 +111,23 @@ Leave the current icons and threads in place during the trial. Start with a busy
 ### 5. Add accounts and recover failed connections
 
 - [x] **Manage accounts → Add account…** opens `AccountLogin` over the current chat or as a screen when no chat is visible. The shared sign-in form supports password login, registration, password recovery and browser authorization. Cancel returns to the previous selection. The covered conversation stops sending read receipts. A cancelled attempt discards a late browser result.
-- [x] **Manage accounts** offers **Cancel** during a connection attempt, **Retry** after an interrupted resume and **Sign in…** for an expired session. A retry in the background leaves the visible account selected. Simulated two failed servers in headless Avalonia, retried the second account from startup, then the first from the bar.
+- [x] **Manage accounts** offers **Cancel** during a connection attempt, **Retry** after an interrupted resume and **Sign in…** for an expired session. A retry in the background leaves the visible conversation alone. Simulated two failed servers in headless Avalonia, retried the second account from startup, then the first from the bar.
 - [x] Checked with headless Avalonia and local Synapse: cancelled browser authorization, opened and cancelled password recovery, tried an exact and a differently capitalized duplicate ID, added Bob, verified his device and resumed both accounts with Alice’s original device intact. Created a new account on legacy Synapse from chat and confirmed its recovery key. Browser registration through MAS still needs the full check in step 7.
 
-### 6. Security screens, inactive dialogs and sign-out
+### 6. Security, dialogs and sign-out
 
-- [x] Each account keeps its own security screen and starts setup on selection. Keep a new key until **Continue**, then apply any identity change received in the meantime. The bar and Manage accounts flag pending setup and verification requests.
-- [x] Manage accounts opens settings and sign-out over the current conversation. Account questions stay separate from room questions. Settings require completed setup. Sign-out waits while setup is busy or a new key needs acknowledgement.
-- [x] Checked two fresh accounts on local Synapse with headless Avalonia. Started setup on the second while the first key was on screen, finished it and returned to the original key. Replaced the inactive account’s recovery key from settings, checked its last-verified-device warning and returned to the same draft with composer focus. Signed out in both orders and returned to sign-in after the last account.
+- [x] The window presents one account’s setup at a time. Keep a new key until **Continue**, then apply any identity change received in the meantime. The bar and Manage accounts flag pending setup and verification requests.
+- [x] Manage accounts opens settings and sign-out over the current conversation. Incoming questions wait until the dialog closes. Settings require completed setup. Sign-out waits while setup is busy or a new key needs acknowledgement.
+- [x] Checked two fresh accounts on local Synapse with headless Avalonia. Replaced the inactive account’s recovery key from settings, checked its last-verified-device warning and returned to the same draft with composer focus. Signed out in both orders and returned to sign-in after the last account.
 
 ## Remaining work
 
 ### 7. Local verification and fixes
 
-- [x] Resumed a single-account installation on local Synapse, registered a second account through the legacy form, acknowledged its key and resumed both devices. A duplicate sign-in left the selected account alone. After signing out the second account, the first could still send encrypted messages.
+- [x] Resumed a single-account installation on local Synapse, registered a second account through the legacy form, acknowledged its key and resumed both devices. A duplicate sign-in left the conversation alone. After signing out the second account, the first could still send encrypted messages.
 - [x] Joined a room through the public directory and created a DM. Checked the hidden invite badge, **Later** and accepting a deferred invite. Checked typing, drafts, unread counts and receipts in both directions, including encrypted room and thread messages. Group read actions sent both room and thread receipts. Switching during a thread upload kept the destination and selection.
-- [x] Interrupted one local account’s connection at startup and during live sync. Used **Manage accounts → Switch** while the preferred account retried. Read messages and replied on the working account during both outages. Reconnection kept the conversation, draft and composer focus. Quit during reconnect and reopened both stores.
+- [x] Interrupted one local account’s connection at startup and during live sync. Read messages and replied on the working account during both outages. Reconnection kept the conversation, draft and composer focus. Quit during reconnect and reopened both stores.
 - [x] Reproduced and accepted a [Synapse cache limitation on quick restarts](../notes/synapse-quick-restarts.md). A recently joined room can be missing or a renamed room can show its previous name.
 - [ ] **Browser registration.** With a legacy account open, use **Manage accounts → Add account… → Create an account** on `http://127.0.0.1:8009`. Cancel once in the browser, then complete registration and encryption setup. Restart with the same data directory and check both devices. The SDK integration test reaches the MAS registration form. The local MAS configuration discards email, so note any required email confirmation.
-- [x] **Disconnect and Connect.** Desktop tests cover disconnecting the active and inactive account, restarting with one or both disconnected and resuming without signing in again.
+- [x] **Disconnect and Connect.** Desktop tests cover disconnecting either account, restarting with one or both disconnected and resuming without signing in again.
 - [x] **Native file picker.** Picking a file worked with one account. Leave modality to the platform. Switching accounts with the native picker open was not tested manually.

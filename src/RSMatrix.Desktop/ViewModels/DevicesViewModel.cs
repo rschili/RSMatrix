@@ -81,7 +81,7 @@ public sealed partial class DevicesViewModel(ChatViewModel chat) : ObservableObj
         question = new QuestionViewModel("Rename device", "The name shows in your list of devices, here and in other apps.",
             [QuestionChoice.Cancel(), new("Rename", () => RenameAsync(row, question!.InputText), IsAccent: true)],
             inputPlaceholder: row.Name) { InputText = row.Device.DisplayName ?? "" };
-        chat.AskAccount(question);
+        chat.Ask(question);
     }
 
     private Task RenameAsync(DeviceRowViewModel row, string name)
@@ -99,7 +99,7 @@ public sealed partial class DevicesViewModel(ChatViewModel chat) : ObservableObj
             "It loses access to your chats until you sign in there again. Enter your password to continue.",
             [QuestionChoice.Cancel(), new("Sign out", () => SignOutAsync(row, question!.InputText), IsAccent: true)],
             inputPlaceholder: "Your account password", isPassword: true);
-        chat.AskAccount(question);
+        chat.Ask(question);
     }
 
     private Task SignOutAsync(DeviceRowViewModel row, string password)
@@ -115,7 +115,7 @@ public sealed partial class DevicesViewModel(ChatViewModel chat) : ObservableObj
     [RelayCommand]
     private void AskForNewRecoveryKey()
     {
-        chat.AskAccount(new QuestionViewModel("New recovery key?",
+        chat.Ask(new QuestionViewModel("New recovery key?",
             "Your previous recovery key will stop working. Your encrypted messages and other verified devices aren't affected.",
             [QuestionChoice.Cancel(), new("Create key", CreateNewRecoveryKeyAsync, IsAccent: true)]));
     }
@@ -129,7 +129,7 @@ public sealed partial class DevicesViewModel(ChatViewModel chat) : ObservableObj
         const string warning = "Only reset if you can't verify from another device and you've lost your recovery key. Your older encrypted messages will be lost, the people you chat with will see a notice that your encryption changed, and devices where you're still signed in need to be verified again.";
         if (chat.Client.ManagesAccountInBrowser)
         {
-            chat.AskAccount(new QuestionViewModel("Reset encryption?",
+            chat.Ask(new QuestionViewModel("Reset encryption?",
                 "Confirm in your browser to replace your encryption keys.",
                 [QuestionChoice.Cancel(), new("Reset encryption", ResetEncryptionInBrowserAsync, IsAccent: true, RequiresClick: true)],
                 warning: warning));
@@ -141,7 +141,7 @@ public sealed partial class DevicesViewModel(ChatViewModel chat) : ObservableObj
             [QuestionChoice.Cancel(), new("Reset encryption", () => ResetEncryptionAsync(question!.InputText), IsAccent: true, RequiresClick: true)],
             inputPlaceholder: "Your account password", isPassword: true,
             warning: warning);
-        chat.AskAccount(question);
+        chat.Ask(question);
     }
 
     [RelayCommand]

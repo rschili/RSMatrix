@@ -25,18 +25,15 @@ public enum DeviceSecurityPage
     Reset,
 }
 
-/// <summary>
-/// The screen that covers the app until this device can take part in chats: it sets up encryption for an account
-/// without it, or verifies the device. It also comes back when another app changes the account's encryption.
-/// </summary>
+/// <summary>Sets up encryption or verifies the device before opening this account's rooms.</summary>
 public sealed partial class DeviceSecurityViewModel : ObservableObject
 {
     private readonly ChatViewModel _chat;
     private readonly Action _close;
     private CancellationTokenSource? _resetCancellation;
 
-    /// <param name="notice">Says why the screen came back during a session, or null at sign-in.</param>
-    /// <param name="close">Closes the screen and shows the chats.</param>
+    /// <param name="notice">Explains why verification is needed again, or null at sign-in.</param>
+    /// <param name="close">Completes setup and makes this account's rooms available.</param>
     public DeviceSecurityViewModel(ChatViewModel chat, EncryptionState security, string? notice, Action close)
     {
         _chat = chat;
@@ -49,8 +46,15 @@ public sealed partial class DeviceSecurityViewModel : ObservableObject
     }
 
     [ObservableProperty]
+    public partial bool IsDialog { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanDefer))]
+    public partial Action? Dismiss { get; set; }
+
+    [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsSettingUp), nameof(IsShowingRecoveryKey), nameof(IsVerifying), nameof(IsResetting),
-        nameof(IsWaitingForOtherDevice), nameof(IsComparingEmojis), nameof(CanSignOut))]
+        nameof(IsWaitingForOtherDevice), nameof(IsComparingEmojis), nameof(CanSignOut), nameof(CanDefer))]
     public partial DeviceSecurityPage Page { get; private set; }
 
     public bool IsSettingUp => Page == DeviceSecurityPage.SettingUp;
@@ -112,7 +116,7 @@ public sealed partial class DeviceSecurityViewModel : ObservableObject
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(VerifyCommand), nameof(ResetCommand), nameof(SetUpCommand), nameof(SignOutCommand),
         nameof(VerifyFromOtherDeviceCommand), nameof(EmojisMatchCommand), nameof(EmojisDoNotMatchCommand))]
-    [NotifyPropertyChangedFor(nameof(CanSignOut))]
+    [NotifyPropertyChangedFor(nameof(CanSignOut), nameof(CanDefer))]
     public partial bool IsBusy { get; private set; }
 
     partial void OnIsBusyChanged(bool value)
@@ -339,6 +343,17 @@ public sealed partial class DeviceSecurityViewModel : ObservableObject
             ApprovalUrl = null;
             IsBusy = false;
         }
+    }
+
+    public bool CanDefer => Dismiss != null && !IsBusy && (IsVerifying || IsSettingUp);
+
+    [RelayCommand]
+    private void Defer()
+    {
+        if (!CanDefer)
+            return;
+        EnteredRecoveryKey = "";
+        Dismiss?.Invoke();
     }
 
     [RelayCommand]

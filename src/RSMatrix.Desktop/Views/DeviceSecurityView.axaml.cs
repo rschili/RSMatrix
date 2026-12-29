@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Threading;
 using RSMatrix.Desktop.ViewModels;
 
@@ -39,13 +40,28 @@ public partial class DeviceSecurityView : UserControl
 
     private void FocusInput()
     {
-        var input = _viewModel?.Page switch
+        Control input = _viewModel?.Page switch
         {
             DeviceSecurityPage.Verify when _viewModel.HasRecoveryKey => RecoveryKeyBox,
-            DeviceSecurityPage.Reset => PasswordBox,
-            _ => null,
+            DeviceSecurityPage.Reset when !_viewModel.ManagesAccountInBrowser => PasswordBox,
+            _ => this,
         };
-        if (input != null)
-            Dispatcher.UIThread.Post(() => input.Focus(), DispatcherPriority.Loaded);
+        Dispatcher.UIThread.Post(() => input.Focus(), DispatcherPriority.Loaded);
+    }
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        base.OnKeyDown(e);
+        if (e.Key != Key.Escape || _viewModel is not { IsBusy: false } security)
+            return;
+        if (security.IsResetting)
+            security.BackCommand.Execute(null);
+        else if (security.IsWaitingForOtherDevice || security.IsComparingEmojis)
+            security.StopWaitingCommand.Execute(null);
+        else if (security.CanDefer)
+            security.DeferCommand.Execute(null);
+        else
+            return;
+        e.Handled = true;
     }
 }

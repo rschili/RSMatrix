@@ -94,9 +94,21 @@
                 ToolTip.Tip="Server key backup doesn't match this device's recovery key. Click to review.">
           <Path Classes="icon shieldWarning" Width="13" Height="13" Data="{StaticResource ShieldWarningIcon}" />
         </Button>
-        <Button Classes="icon" IsVisible="{Binding ShowAccountWarning}" Click="OnActivateChat"
+        <Button Classes="icon" IsVisible="{Binding ShowAccountWarning}" Click="OnShowSecurity"
                 ToolTip.Tip="{Binding #Header.((vm:AccountEntry)DataContext).ConnectionText}">
           <Path Classes="icon warning" Width="14" Height="14" Data="{StaticResource WarningIcon}" />
+          <FlyoutBase.AttachedFlyout>
+            <MenuFlyout Placement="BottomEdgeAlignedRight">
+              <MenuItem IsEnabled="False">
+                <MenuItem.Header>
+                  <TextBlock Text="{Binding IncomingUserVerification?.PromptText}" TextWrapping="Wrap" MaxWidth="320" />
+                </MenuItem.Header>
+              </MenuItem>
+              <Separator />
+              <MenuItem Header="Accept" Command="{Binding IncomingUserVerification?.AcceptCommand}" />
+              <MenuItem Header="Decline" Command="{Binding IncomingUserVerification?.DeclineCommand}" />
+            </MenuFlyout>
+          </FlyoutBase.AttachedFlyout>
         </Button>
         <Button Classes="icon headerAction" AutomationProperties.Name="Account menu" Width="36" Height="36" IsVisible="{Binding SecurityScreen, Converter={x:Static ObjectConverters.IsNull}}">
           <Path Classes="icon" Height="2" Data="{StaticResource MoreIcon}" />

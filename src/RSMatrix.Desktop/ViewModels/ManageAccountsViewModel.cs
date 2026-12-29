@@ -2,8 +2,8 @@ using CommunityToolkit.Mvvm.Input;
 
 namespace RSMatrix.Desktop.ViewModels;
 
-public sealed partial class ManageAccountsViewModel(IReadOnlyList<AccountEntry> accounts, Action<AccountEntry> select,
-    Action addAccount, Action<AccountEntry> recoverAccount, Action close)
+public sealed partial class ManageAccountsViewModel(IReadOnlyList<AccountEntry> accounts, Action addAccount,
+    Action<AccountEntry> recoverAccount, Action close)
 {
     public IReadOnlyList<AccountEntry> Accounts { get; } = accounts;
 
@@ -12,15 +12,6 @@ public sealed partial class ManageAccountsViewModel(IReadOnlyList<AccountEntry> 
 
     [RelayCommand]
     private void Recover(AccountEntry account) => recoverAccount(account);
-
-    [RelayCommand]
-    private void Switch(AccountEntry account)
-    {
-        if (!account.CanSwitch)
-            return;
-        select(account);
-        close();
-    }
 
     [RelayCommand]
     private void OpenAccountSettings(AccountEntry account)

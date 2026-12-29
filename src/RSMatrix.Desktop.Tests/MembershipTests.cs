@@ -28,9 +28,9 @@ public class MembershipTests
         chat.Apply(Invite(session, Design, isDirect: true));
         await Assert.That(chat.Question?.Title).IsEqualTo("Alice invited you to Lounge");
 
-        await chat.AnswerCommand.ExecuteAsync(Choice(chat, "Accept"));
+        await chat.Question!.AnswerCommand.ExecuteAsync(Choice(chat, "Accept"));
         await Assert.That(chat.Question?.Title).IsEqualTo("Alice wants to chat with you");
-        await chat.AnswerCommand.ExecuteAsync(Choice(chat, "Decline"));
+        await chat.Question!.AnswerCommand.ExecuteAsync(Choice(chat, "Decline"));
         await Assert.That(chat.Question).IsNull();
         await Assert.That(chat.HasPendingInvites).IsFalse();
 
@@ -50,7 +50,7 @@ public class MembershipTests
         await Assert.That(chat.Question?.Title).IsEqualTo("Alice invited you to Design");
         await Assert.That(chat.SelectedConversation).IsNull();
 
-        await chat.AnswerCommand.ExecuteAsync(chat.Question!.Choices[0]);
+        await chat.Question!.AnswerCommand.ExecuteAsync(chat.Question!.Choices[0]);
         await Assert.That(chat.Question).IsNull();
         await Assert.That(session.Context.Requests).IsEmpty();
     }
@@ -91,8 +91,8 @@ public class MembershipTests
         await Assert.That(chat.PendingInviteCount).IsEqualTo(2);
 
         // Skipping both popups keeps them pending and keeps the invitation badge on the avatar.
-        await chat.AnswerCommand.ExecuteAsync(Choice(chat, "Later"));
-        await chat.AnswerCommand.ExecuteAsync(Choice(chat, "Later"));
+        await chat.Question!.AnswerCommand.ExecuteAsync(Choice(chat, "Later"));
+        await chat.Question!.AnswerCommand.ExecuteAsync(Choice(chat, "Later"));
         await Assert.That(chat.Question).IsNull();
         await Assert.That(chat.HasPendingInvites).IsTrue();
 
@@ -121,7 +121,7 @@ public class MembershipTests
         chat.Question!.InputText = " @alice:example.org ";
         session.RespondOnce("/createRoom", new { room_id = AliceDirect.RoomId });
         AliceDirect.Apply(chat);
-        await chat.AnswerCommand.ExecuteAsync(Choice(chat, "Start chat")).WaitAsync(TimeSpan.FromSeconds(5));
+        await chat.Question!.AnswerCommand.ExecuteAsync(Choice(chat, "Start chat")).WaitAsync(TimeSpan.FromSeconds(5));
         await Assert.That(chat.SelectedConversation).IsNull();
 
         chat.Join(AliceDirect);
@@ -136,7 +136,7 @@ public class MembershipTests
 
         chat.AskToOpenDirectChatCommand.Execute(null);
         chat.Question!.InputText = chat.CurrentUser.UserId;
-        await chat.AnswerCommand.ExecuteAsync(Choice(chat, "Start chat"));
+        await chat.Question!.AnswerCommand.ExecuteAsync(Choice(chat, "Start chat"));
 
         await Assert.That(session.Context.Requests).IsEmpty();
         await Assert.That(chat.Issue).IsEqualTo("You can't start a direct chat with yourself.");

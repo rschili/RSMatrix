@@ -80,15 +80,15 @@ public class AccountAndServerTests
         var dialog = new ManageAccountsViewModel([
             new(new(aliceSession.UserId)) { Chat = alice },
             new(new(bobSession.UserId)) { Chat = bob },
-        ], _ => { }, () => { }, _ => { }, () => { });
+        ], () => { }, _ => { }, () => { });
 
         alice.Apply(new ConnectionChanged(false, new HttpRequestException("Offline")));
         await Assert.That(dialog.Accounts[0].ConnectionText).IsEqualTo("Reconnecting…");
         await Assert.That(dialog.Accounts[1].ConnectionText).IsEqualTo("Connected");
 
         dialog.SignOutCommand.Execute(dialog.Accounts[1]);
-        await Assert.That(alice.AccountQuestion).IsNull();
-        var question = bob.AccountQuestion!;
+        await Assert.That(alice.Question).IsNull();
+        var question = bob.Question!;
         await Assert.That(question.Title).IsEqualTo("Sign out @bob:example.org?");
         await question.AnswerCommand.ExecuteAsync(question.Choices.Single(c => c.IsAccent));
         await Assert.That(bobSession.Context.Requests.Any(r => r.Path.EndsWith("/logout"))).IsTrue();

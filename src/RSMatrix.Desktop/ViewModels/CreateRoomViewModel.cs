@@ -28,6 +28,7 @@ public sealed partial class CreateRoomViewModel(MatrixClient client, Cancellatio
     public string CreateButtonText => IsSpace ? "Create space" : "Create room";
     public string SpaceMembersLabel => $"Space members (anyone in {_restrictedSpace?.DisplayName} can join)";
 
+    public string AccountId => client.CurrentUser.UserId.Full;
     public string ServerDomain => client.CurrentUser.UserId.Domain.ToString();
 
     [ObservableProperty]

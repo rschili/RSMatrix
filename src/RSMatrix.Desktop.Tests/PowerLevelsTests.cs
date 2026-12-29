@@ -97,13 +97,13 @@ public class PowerLevelsTests
         await Assert.That(session.SaveCount).IsEqualTo(0);
 
         // Cancelling reverts the dropdown without saving.
-        await chat.AnswerCommand.ExecuteAsync(chat.Question.Choices[0]);
+        await chat.Question!.AnswerCommand.ExecuteAsync(chat.Question.Choices[0]);
         await Assert.That(aliceRow.SelectedOption.Level).IsEqualTo(50);
         await Assert.That(session.SaveCount).IsEqualTo(0);
 
         // Confirming saves Admin.
         aliceRow.SelectedOption = aliceRow.Options.Single(o => o.Level == 100);
-        await chat.AnswerCommand.ExecuteAsync(chat.Question!.Choices[1]);
+        await chat.Question!.AnswerCommand.ExecuteAsync(chat.Question!.Choices[1]);
         await Assert.That(session.SaveCount).IsEqualTo(1);
         await Assert.That(settings.Room.Model.PowerLevels.Users[UserId.Parse(Alice.UserId)]).IsEqualTo(100);
     }
@@ -135,7 +135,7 @@ public class PowerLevelsTests
         await Assert.That(chat.Question!.Title).IsEqualTo("Demote yourself?");
         await Assert.That(chat.Question.Warning).Contains("only admin");
 
-        await chat.AnswerCommand.ExecuteAsync(chat.Question.Choices[1]);
+        await chat.Question!.AnswerCommand.ExecuteAsync(chat.Question.Choices[1]);
         await Assert.That(settings.Room.Model.PowerLevels.Users[UserId.Parse(Me.UserId)]).IsEqualTo(50);
     }
 

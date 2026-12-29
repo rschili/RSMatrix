@@ -141,7 +141,7 @@ public class SpaceAndThreadTests
     public async Task RepeatedSpaceInACycleCountsAndMarksOnlyRoomsReachableOnItsPath(bool expand)
     {
         using var session = new DesktopTestContext();
-        await using var chat = new ChatViewModel(session.Client, _ => { }, isSelected: false);
+        await using var chat = new ChatViewModel(session.Client, _ => { }, isWindowActive: false);
         const string root = "!root:example.org", a = "!a:example.org", b = "!b:example.org", x = "!x:example.org";
         var inA = new TestRoom("!in-a:example.org", "In A", HasUnread: true);
         var inB = new TestRoom("!in-b:example.org", "In B", HasUnread: true);

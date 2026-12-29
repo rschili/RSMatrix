@@ -8,8 +8,13 @@
     <Border Classes="dialog settingsDialog">
       <DockPanel>
         <Border DockPanel.Dock="Bottom" Classes="dialogButtons">
-          <Button Classes="wide" HorizontalAlignment="Right" Content="Close"
-                  Command="{Binding CloseCommand}" ToolTip.Tip="Esc" />
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="2" HorizontalAlignment="Left">
+              <SelectableTextBlock Classes="caption secondary" Text="{Binding AccountId}" TextWrapping="Wrap" VerticalAlignment="Center" />
+              <controls:CopyButton Grid.Column="1" Text="{Binding AccountId}" ToolTip.Tip="Copy Matrix ID" />
+            </Grid>
+            <Button Grid.Column="1" Classes="wide" Content="Close" Command="{Binding CloseCommand}" ToolTip.Tip="Esc" />
+          </Grid>
         </Border>
 
         <!-- Pages -->

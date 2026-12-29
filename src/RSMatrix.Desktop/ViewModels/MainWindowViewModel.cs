@@ -27,10 +27,13 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private Task _cancelledLogins = Task.CompletedTask;
 
     public bool HasAccounts => _accounts.Count > 0;
-    public bool AllAccountsDisconnected => HasAccounts && SelectedAccount == null;
+    public bool AllAccountsDisconnected => HasAccounts && !Chats.Any() && StartupLogin == null;
     public IReadOnlyList<AccountEntry> Accounts => _accounts;
-    internal AccountEntry? SelectedAccount { get; private set; }
-    private LoginViewModel? SelectedLogin => SelectedAccount == null ? _initialLogin : SelectedAccount.Attempt;
+    private string? _restoreUserId;
+    private LoginViewModel? StartupLogin => Chats.Any() ? null : _initialLogin
+        ?? _accounts.FirstOrDefault(a => a.Attempt is { IsAutomatic: true })?.Attempt
+        ?? _accounts.FirstOrDefault(a => a.UserId == _restoreUserId)?.Attempt
+        ?? _accounts.FirstOrDefault(a => a.Attempt != null)?.Attempt;
 
     internal Func<MatrixLogin, CancellationToken, Task<MatrixClient>>? ConnectLegacy { get; init; }
     internal Func<DateTimeOffset>? GetNow { get; init; }
@@ -41,9 +44,15 @@ public sealed partial class MainWindowViewModel : ObservableObject
     {
         _localData = localData;
         _settings = settings ?? localData.LoadSettings();
-        _accounts.CollectionChanged += (_, _) => RefreshNavigation();
+        _accounts.CollectionChanged += (_, _) =>
+        {
+            Dialogs.HasMultipleAccounts = Accounts.Count > 1;
+            RefreshNavigation();
+        };
         _loggerFactory = loggerFactory;
         _openBrowser = openBrowser;
+        Dialogs.VisibilityChanged += OnWindowDialogChanged;
+        _navigationState.SelectionChanged += OnSelectionChanged;
     }
 
     /// <summary>Whether the main window currently has focus. Tracked from startup so a resumed session doesn't mark rooms read in the background.</summary>
@@ -53,6 +62,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         set
         {
             field = value;
+            Dialogs.CanShowIncoming = value && !HasWindowDialog;
             Chat?.IsWindowActive = CanSeeConversation;
             if (value)
                 ReportActivity();
@@ -65,32 +75,32 @@ public sealed partial class MainWindowViewModel : ObservableObject
             account.Chat?.Presence.ReportActivity();
     }
 
-    /// <summary>The selected account's chat, if connected.</summary>
-    public ChatViewModel? Chat => SelectedAccount?.Chat;
+    public WorkspaceDialogs Dialogs { get; } = new();
+    private readonly WorkspaceNavigation _navigationState = new();
+    public ChatViewModel? Chat => _navigationState.SelectedConversation?.Chat;
+    public ChatViewModel? ChatContent => Chat ?? (Accounts.Count == 1 ? Accounts[0].Chat : null);
 
-    /// <summary>The account whose settings or confirmation cover the window, independent of the visible chat.</summary>
     [ObservableProperty]
-    public partial ChatViewModel? AccountDialogOwner { get; private set; }
+    public partial DeviceSecurityViewModel? SecurityScreen { get; private set; }
 
-    private void UpdateAccountDialogOwner()
-    {
-        AccountDialogOwner = Chats.FirstOrDefault(chat => chat.AccountSettings != null || chat.AccountQuestion != null || chat.RecoveryKey != null);
-    }
+    public bool IsWorkspaceVisible => Chats.Any(chat => chat.SecurityScreen == null) || Chats.Skip(1).Any();
 
-    public bool IsWorkspaceVisible => Chat is { SecurityScreen: null };
-
-    public bool IsWorkspaceEnabled => AccountLogin == null && ManageAccounts == null && AccountDialogOwner == null
-        && Settings == null && About == null && ForgotPassword == null;
+    private bool HasWindowDialog => AccountLogin != null || ManageAccounts != null || SecurityScreen != null
+        || Settings != null || About != null || ForgotPassword != null;
+    public bool IsWorkspaceEnabled => !HasWindowDialog && !Dialogs.IsOpen;
 
     private bool CanSeeConversation => IsWindowActive && IsWorkspaceEnabled;
 
     private void OnWindowDialogChanged()
     {
+        if (_closing)
+            return;
+        Dialogs.CanShowIncoming = IsWindowActive && !HasWindowDialog;
         OnPropertyChanged(nameof(IsWorkspaceEnabled));
         Chat?.IsWindowActive = CanSeeConversation;
     }
 
-    partial void OnAccountDialogOwnerChanged(ChatViewModel? value) => OnWindowDialogChanged();
+    partial void OnSecurityScreenChanged(DeviceSecurityViewModel? value) => OnWindowDialogChanged();
     partial void OnAccountLoginChanged(LoginViewModel? value) => OnWindowDialogChanged();
     partial void OnManageAccountsChanged(ManageAccountsViewModel? value) => OnWindowDialogChanged();
     partial void OnSettingsChanged(SettingsViewModel? value) => OnWindowDialogChanged();
@@ -106,11 +116,12 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
     }
 
-    public LoginViewModel? ConnectingLogin => SelectedLogin is { IsAutomatic: true } login ? login : null;
-    public LoginViewModel? Login => SelectedLogin is { IsAutomatic: false } login ? login : null;
+    public LoginViewModel? ConnectingLogin => StartupLogin is { IsAutomatic: true } login ? login : null;
+    public LoginViewModel? Login => StartupLogin is { IsAutomatic: false } login ? login : null;
 
     private void RefreshLoginScreen()
     {
+        OnPropertyChanged(nameof(AllAccountsDisconnected));
         OnPropertyChanged(nameof(ConnectingLogin));
         OnPropertyChanged(nameof(Login));
     }
@@ -157,37 +168,31 @@ public sealed partial class MainWindowViewModel : ObservableObject
             if (_accounts.All(a => a.UserId != id))
                 _accounts.Add(new AccountEntry(new AccountSettings(id), SaveSettings) { IsSaved = false });
         }
-        var preferred = first.UserId == null ? _settings.LastUserId : LoginViewModel.NormalizeUserId(first.UserId);
+        _restoreUserId = first.UserId == null ? _settings.LastUserId : LoginViewModel.NormalizeUserId(first.UserId);
         var connecting = _accounts.Where(a => !a.Settings.StayDisconnected || requested.ContainsKey(a.UserId)).ToList();
         OnPropertyChanged(nameof(HasAccounts));
         if (!HasAccounts)
         {
-            StartLogin(null, first, select: true);
+            StartLogin(null, first);
             return;
         }
         if (connecting.Count == 0)
         {
-            ShowAccount(null);
+            RefreshLoginScreen();
             OpenManageAccounts();
             return;
         }
-        var selected = connecting.FirstOrDefault(a => a.UserId == preferred) ?? connecting[0];
-
-        // Start the others first so even a synchronous failure of the preferred login has a fallback.
-        foreach (var account in connecting.Where(a => a != selected))
-            StartLogin(account, requested.GetValueOrDefault(account.UserId) ?? new StartupAccount(), select: false);
-        StartLogin(selected, first, select: true);
+        var firstLogin = connecting.FirstOrDefault(a => a.UserId == _restoreUserId) ?? connecting[0];
+        foreach (var account in connecting.Where(a => a != firstLogin))
+            StartLogin(account, requested.GetValueOrDefault(account.UserId) ?? new StartupAccount());
+        StartLogin(firstLogin, first);
     }
 
-    private void StartLogin(AccountEntry? account, StartupAccount options, bool select)
+    private void StartLogin(AccountEntry? account, StartupAccount options)
     {
         // An earlier command-line login may have confirmed this same Matrix ID.
         if (account?.Chat != null)
-        {
-            if (select)
-                SelectAccount(account);
             return;
-        }
         if (account?.Settings.StayDisconnected == true)
         {
             account.Settings.StayDisconnected = false;
@@ -196,8 +201,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         var login = CreateAttempt(account, options.Homeserver);
         login.RecoveryKeyFile = options.RecoveryKeyFile;
         login.IsAutomatic = options.Password != null || account is { IsSaved: true } || (account != null && HasStoredSession(login));
-        if (select)
-            ShowAccount(account);
+        RefreshLoginScreen();
         if (login.IsAutomatic)
             _ = ConnectAutomaticallyAsync(login, options.Password);
     }
@@ -222,7 +226,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             OpenSettings, OpenAbout, OpenForgotPassword, _openBrowser, connectLegacy: ConnectLegacy)
         {
             Dismiss = additional ? CancelAccountLogin : null,
-            IsDialog = additional && Chat is { SecurityScreen: null },
+            IsDialog = additional && IsWorkspaceVisible,
             IsConnected = id => _accounts.Any(a => a.UserId == id && a.Chat != null),
         };
     }
@@ -254,11 +258,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
 
         login.IsAutomatic = false;
-        if (_closing || SelectedLogin != login)
-            return;
-        if (login.ErrorText != null && FindAvailableAccount() is { } next)
-            SelectAccount(next);
-        else
+        if (!_closing)
             RefreshLoginScreen();
     }
 
@@ -282,11 +282,15 @@ public sealed partial class MainWindowViewModel : ObservableObject
         if (previous != login && previous?.IsConnecting == true)
             CancelLogin(previous);
         account.Chat = chat;
-        RefreshNavigation();
-        if (additional || owner == SelectedAccount || account == SelectedAccount)
-            SelectAccount(account);
-        else
-            SaveAccounts();
+        if (Accounts.Count == 1 || _settings.LastUserId == null)
+        {
+            _settings.LastUserId = account.UserId;
+            _settings.LastHomeserver = null;
+        }
+        SaveAccounts();
+        RefreshWorkspace();
+        if (additional && chat.SecurityScreen != null)
+            ShowSecurity(chat);
         if (additional)
             CloseAccountLogin();
         _ = chat.RunAsync();
@@ -315,9 +319,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
         account.IsSaved = true;
         return account;
     }
-
-    private AccountEntry? FindAvailableAccount() => _accounts.FirstOrDefault(a => a.Chat != null)
-        ?? _accounts.FirstOrDefault(a => a.Attempt?.IsConnecting == true);
 
     // A single list lets the view virtualize rows across account boundaries.
     public ObservableCollection<object> Navigation { get; } = [];
@@ -358,7 +359,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         if (account.Chat == null)
             OpenManageAccounts();
         else if (account.Chat.SecurityScreen != null)
-            ActivateChat(account.Chat);
+            ShowSecurity(account.Chat);
         else
         {
             account.IsExpanded = !account.IsExpanded;
@@ -370,38 +371,67 @@ public sealed partial class MainWindowViewModel : ObservableObject
     {
         if (!Navigation.Contains(entry))
             return;
-        // Choose the destination before activating the account so its previous room stays unread.
         entry.Chat.SelectEntry(entry);
-        if (entry.Chat == Chat)
-            entry.Chat.RequestComposerFocus();
-        else
-            ActivateChat(entry.Chat);
+        entry.Chat.RequestComposerFocus();
     }
 
-    internal void ActivateChat(ChatViewModel chat)
+    private void OnSelectionChanged(ConversationViewModel? previous)
     {
-        if (chat != Chat && _accounts.FirstOrDefault(a => a.Chat == chat) is { } account)
-            SelectAccount(account);
-    }
-
-    private void SelectAccount(AccountEntry account)
-    {
-        SaveAccounts(account);
-        ShowAccount(account);
-    }
-
-    private void ShowAccount(AccountEntry? account)
-    {
-        if (SelectedAccount != account)
-            Chat?.SetSelected(false, IsWindowActive);
-        SelectedAccount = account;
-        OnPropertyChanged(nameof(AllAccountsDisconnected));
-        RefreshLoginScreen();
+        if (_closing)
+            return;
+        if (previous != null && previous.Chat != Chat)
+        {
+            previous.Chat.IsWindowActive = false;
+            _accounts.FirstOrDefault(a => a.Chat == previous.Chat)?.Settings.LastRoomId = null;
+        }
+        if (_navigationState.SelectedConversation is { } current)
+        {
+            var account = _accounts.First(a => a.Chat == current.Chat);
+            _settings.LastUserId = account.UserId;
+            _settings.LastHomeserver = null;
+            account.Settings.LastRoomId = current.Room.RoomId;
+            current.Chat.IsWindowActive = CanSeeConversation;
+        }
+        SaveSettings();
         OnPropertyChanged(nameof(Chat));
-        OnPropertyChanged(nameof(IsWorkspaceVisible));
+        OnPropertyChanged(nameof(ChatContent));
         OnPropertyChanged(nameof(WindowTitle));
-        Chat?.SetSelected(true, CanSeeConversation);
         Chat?.RequestComposerFocus();
+    }
+
+    private void RefreshWorkspace()
+    {
+        RefreshLoginScreen();
+        RefreshNavigation();
+        OnPropertyChanged(nameof(IsWorkspaceVisible));
+        OnPropertyChanged(nameof(ChatContent));
+        OnPropertyChanged(nameof(WindowTitle));
+        if (SecurityScreen != null && !Chats.Any(chat => chat.SecurityScreen == SecurityScreen))
+            SecurityScreen = null;
+        if (!IsWorkspaceVisible && Chats.FirstOrDefault() is { } only)
+            ShowSecurity(only);
+        if (SecurityScreen is { } screen)
+            ConfigureSecurity(screen);
+    }
+
+    internal void ShowSecurity(ChatViewModel chat)
+    {
+        if (chat.SecurityScreen is not { } screen || SecurityScreen != null || !Chats.Contains(chat))
+            return;
+        ConfigureSecurity(screen);
+        SecurityScreen = screen;
+        if (screen is { IsSettingUp: true, IsBusy: false, ErrorText: null })
+            screen.SetUpCommand.Execute(null);
+    }
+
+    private void ConfigureSecurity(DeviceSecurityViewModel screen)
+    {
+        screen.IsDialog = IsWorkspaceVisible;
+        screen.Dismiss = screen.IsDialog ? () =>
+        {
+            if (SecurityScreen == screen && screen.CanSignOut)
+                SecurityScreen = null;
+        } : null;
     }
 
     private ChatViewModel CreateChat(AccountEntry account, MatrixClient client, string? recoveryKeyFile, ILoggerFactory logs)
@@ -409,7 +439,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         var chat = new ChatViewModel(client, error => OnSessionEnded(account, client, error), getNow: GetNow,
             avatarCache: new AvatarCache(_localData.AvatarCacheDirectory),
             playNotificationSound: _playNotificationSound, openBrowser: _openBrowser,
-            recoveryKeyFile: recoveryKeyFile, logger: logs.CreateLogger<ChatViewModel>(), isSelected: false,
+            recoveryKeyFile: recoveryKeyFile, logger: logs.CreateLogger<ChatViewModel>(), isWindowActive: false,
             collapsedGroups: account.Settings.CollapsedGroups)
         {
             PlaySound = _settings.PlaySound,
@@ -418,7 +448,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
             MemberListWidth = _settings.MemberListWidth,
             IsMemberListOpen = _settings.IsMemberListOpen,
             UserColors = _settings.UserColors,
-            RoomIdToOpenAtStart = account.Settings.LastRoomId,
+            Dialogs = Dialogs,
+            NavigationState = _navigationState,
+            RoomIdToOpenAtStart = account.UserId == _restoreUserId ? account.Settings.LastRoomId : null,
             RecordIssue = issue => RecordIssue(account, issue),
         };
         chat.ApplyMessageFilters(_settings.Filters);
@@ -427,13 +459,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
         return chat;
     }
 
-    private void SaveAccounts(AccountEntry? selected = null)
+    private void SaveAccounts()
     {
-        if (selected is { IsSaved: true })
-        {
-            _settings.LastUserId = selected.UserId;
-            _settings.LastHomeserver = null;
-        }
         OnPropertyChanged(nameof(HasAccounts));
         _settings.Accounts = _accounts.Where(account => account.IsSaved).Select(account => account.Settings).ToList();
         SaveSettings();
@@ -443,21 +470,16 @@ public sealed partial class MainWindowViewModel : ObservableObject
     {
         chat.PropertyChanged -= OnChatPropertyChanged;
         account.Chat = null;
-        RefreshNavigation();
-        if (account == SelectedAccount)
-        {
-            OnPropertyChanged(nameof(Chat));
-            OnPropertyChanged(nameof(IsWorkspaceVisible));
-        }
-        if (account == SelectedAccount || chat.HasMessagesWhileAway)
-            OnPropertyChanged(nameof(WindowTitle));
-        if (AccountDialogOwner == chat)
-            UpdateAccountDialogOwner();
+        if (_closing)
+            return;
+        _navigationState.RemoveAccount(chat);
+        Dialogs.Clear(chat);
     }
 
     public Task CloseAsync()
     {
         _closing = true;
+        Dialogs.CanShowIncoming = false;
         var pending = _accounts.Select(a => a.Disconnecting).OfType<Task>().ToList();
         pending.Add(_cancelledLogins);
         foreach (var attempt in _accounts.Select(a => a.Attempt).Append(_initialLogin).Append(AccountLogin).OfType<LoginViewModel>())
@@ -475,7 +497,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [RelayCommand]
     private void OpenManageAccounts()
     {
-        ManageAccounts ??= new ManageAccountsViewModel(Accounts, SelectAccount, () => OpenAccountLogin(null), RecoverAccount, () =>
+        ManageAccounts ??= new ManageAccountsViewModel(Accounts, () => OpenAccountLogin(null), RecoverAccount, () =>
         {
             ManageAccounts = null;
             Login?.RequestInputFocus();
@@ -493,10 +515,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         account.Attempt = null;
         if (chat != null)
             DetachChat(account, chat);
-        if (SelectedAccount == account)
-            SelectAfterDisconnect(account);
-        else
-            SaveAccounts();
+        AfterDisconnect(account);
 
         if (chat == null)
             return;
@@ -528,9 +547,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
             return;
         }
 
-        if (Chat == null)
+        if (!IsWorkspaceVisible)
             ManageAccounts = null;
-        StartLogin(account, new StartupAccount(RecoveryKeyFile: attempt?.RecoveryKeyFile), select: Chat == null);
+        StartLogin(account, new StartupAccount(RecoveryKeyFile: attempt?.RecoveryKeyFile));
     }
 
     private void OpenAccountLogin(AccountEntry? account)
@@ -569,7 +588,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private void RecordIssue(AccountEntry account, Models.ClientIssue issue)
     {
         var report = Troubleshooting.Record(account.UserId, issue);
-        if (!_settings.ShowIssueWarnings || account.Chat is not { } chat || Chats.Any(c => c.Question?.Report != null))
+        if (!_settings.ShowIssueWarnings || account.Chat is not { } chat || Dialogs.Question?.Report != null)
             return;
 
         var skippedEvent = issue.Kind == Models.ClientIssueKind.MalformedEvent;
@@ -693,11 +712,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
             return;
         switch (e.PropertyName)
         {
-            case nameof(ChatViewModel.AccountSettings):
-            case nameof(ChatViewModel.AccountQuestion):
-            case nameof(ChatViewModel.RecoveryKey):
-                UpdateAccountDialogOwner();
-                return;
             case nameof(ChatViewModel.HasMessagesWhileAway):
             case nameof(ChatViewModel.WindowTitle) when chat == Chat:
                 OnPropertyChanged(nameof(WindowTitle));
@@ -723,9 +737,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
                     other.MemberListWidth = chat.MemberListWidth;
                 break;
             case nameof(ChatViewModel.SecurityScreen):
-                if (chat == Chat)
-                    OnPropertyChanged(nameof(IsWorkspaceVisible));
-                RefreshNavigation();
+                if (chat.SecurityScreen != null)
+                    _navigationState.RemoveAccount(chat);
+                RefreshWorkspace();
                 return;
             case nameof(ChatViewModel.SidebarEntries):
                 RefreshNavigation();
@@ -742,46 +756,39 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public void ShowUnexpectedError(Exception exception)
     {
         var message = $"Something went wrong: {exception.Message}";
-        if (Chat != null)
-            Chat.ReportIssue(message);
+        if ((AccountLogin ?? Login) is { } login)
+            login.ShowError(message);
+        else if (ChatContent is { } chat)
+            chat.ReportIssue(message);
         else
-            Login?.ShowError(message);
+            Dialogs.Ask(null, new QuestionViewModel("Something went wrong", exception.Message, [QuestionChoice.Cancel("Close")]), incoming: true);
     }
 
     private void OnSessionEnded(AccountEntry account, MatrixClient client, string? error)
     {
         if (account.Chat is not { } chat || chat.Client != client)
             return;
+        if (error != null)
+            CreateAttempt(account).ShowError(error);
         DetachChat(account, chat);
         if (error == null)
             _accounts.Remove(account);
-        else
-            CreateAttempt(account).ShowError(error);
-        if (SelectedAccount != account)
-        {
-            if (error == null)
-                SaveAccounts();
-            return;
-        }
-
-        ManageAccounts = null;
-        SelectAfterDisconnect(account);
+        AfterDisconnect(account);
     }
 
-    private void SelectAfterDisconnect(AccountEntry account)
+    private void AfterDisconnect(AccountEntry account)
     {
-        if (FindAvailableAccount() is { } available)
-        {
-            SelectAccount(available);
-            return;
-        }
-        var next = account.Attempt != null ? account : _accounts.FirstOrDefault(a => a.Attempt != null);
-        _settings.LastUserId = next?.UserId ?? account.UserId;
-        _settings.LastHomeserver = HasAccounts ? null : account.Settings.Homeserver;
-        SaveAccounts();
         if (!HasAccounts)
+        {
+            ManageAccounts = null;
+            _settings.LastUserId = account.UserId;
+            _settings.LastHomeserver = account.Settings.Homeserver;
             CreateAttempt(null);
-        ShowAccount(next);
+        }
+        else if (_accounts.All(a => a.UserId != _settings.LastUserId))
+            _settings.LastUserId = _accounts[0].UserId;
+        SaveAccounts();
+        RefreshWorkspace();
         if (AllAccountsDisconnected)
             OpenManageAccounts();
     }

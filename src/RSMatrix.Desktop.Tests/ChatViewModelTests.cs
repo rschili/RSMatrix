@@ -295,10 +295,10 @@ public class ChatViewModelTests
     }
 
     [Test]
-    public async Task Selecting_An_Inactive_Accounts_Entry_Highlights_It_Only_While_That_Account_Is_Selected()
+    public async Task Clearing_The_Conversation_Removes_The_Highlight_Even_In_An_Inactive_Window()
     {
         await using var chat = CreateChatWithSpace();
-        chat.SetSelected(false, windowActive: false);
+        chat.IsWindowActive = false;
         chat.SelectEntry(chat.SidebarEntries.Last());
         var row = chat.SidebarEntries.Single(e => e.IsOpenRoom);
         var highlights = new List<bool>();
@@ -308,12 +308,9 @@ public class ChatViewModelTests
                 highlights.Add(row.IsSelected);
         };
         chat.SelectEntry(row);
-        await Assert.That(chat.SidebarEntries.Any(e => e.IsSelected)).IsFalse();
-        await Assert.That(row.Item).IsSameReferenceAs(chat.SelectedConversation);
-        chat.SetSelected(true, windowActive: false);
         await Assert.That(SelectedRow(chat)).IsSameReferenceAs(row);
-        chat.SetSelected(false, windowActive: false);
-        await Assert.That(highlights).IsEquivalentTo([true, false], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        chat.SelectedConversation = null;
+        await Assert.That(highlights).IsEquivalentTo([false]);
     }
 
     [Test]
@@ -552,7 +549,7 @@ public class ChatViewModelTests
         roomVm.ReviewEncryptionWarningCommand.Execute(null);
         await Assert.That(chat.Question).IsNotNull();
         alice.EncryptionNotice = null;
-        await chat.AnswerCommand.ExecuteAsync(chat.Question!.Choices.Single(c => c.IsAccent));
+        await chat.Question!.AnswerCommand.ExecuteAsync(chat.Question!.Choices.Single(c => c.IsAccent));
 
         await Assert.That(roomVm.HasEncryptionWarning).IsFalse();
         await Assert.That(otherVm.HasEncryptionWarning).IsFalse();
@@ -619,7 +616,7 @@ public class ChatViewModelTests
         await Assert.That(card.HasEncryptionNotice).IsTrue();
 
         alice.EncryptionNotice = null;
-        await chat.AnswerCommand.ExecuteAsync(chat.Question.Choices.Single(c => c.IsAccent));
+        await chat.Question!.AnswerCommand.ExecuteAsync(chat.Question.Choices.Single(c => c.IsAccent));
         await Assert.That(card.HasEncryptionNotice).IsFalse();
     }
 

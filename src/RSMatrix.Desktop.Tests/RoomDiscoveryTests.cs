@@ -194,7 +194,7 @@ public class RoomDiscoveryTests
         chat.SelectedConversation = room;
 
         chat.Apply(Knock(session, Bob, "Let me in"));
-        await chat.AnswerCommand.ExecuteAsync(Choice(chat, "Later"));
+        await chat.Question!.AnswerCommand.ExecuteAsync(Choice(chat, "Later"));
         await Assert.That(room.ShowJoinRequestBanner).IsTrue();
         await Assert.That(room.JoinRequestBannerText).IsEqualTo("Bob asked to join this room.");
 
@@ -223,9 +223,9 @@ public class RoomDiscoveryTests
 
         await Assert.That(chat.Question?.Title).IsEqualTo("Bob asks to join Lounge");
         await Assert.That(chat.Question?.Quote).IsEqualTo("Let me in");
-        await chat.AnswerCommand.ExecuteAsync(Choice(chat, "Accept"));
+        await chat.Question!.AnswerCommand.ExecuteAsync(Choice(chat, "Accept"));
         await Assert.That(chat.Question?.Title).IsEqualTo("Alice asks to join Lounge");
-        await chat.AnswerCommand.ExecuteAsync(Choice(chat, "Decline"));
+        await chat.Question!.AnswerCommand.ExecuteAsync(Choice(chat, "Decline"));
 
         await Assert.That(chat.Question).IsNull();
         await Assert.That(session.Context.Requests.Select(r => r.Path.Split('/').Last()))

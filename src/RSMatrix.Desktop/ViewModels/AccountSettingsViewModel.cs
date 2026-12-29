@@ -199,7 +199,7 @@ public sealed partial class AccountSettingsViewModel : ObservableObject
         {
             Chat.OnProfileSaved();
             Profile = CreateProfile();
-        }, Chat.OpenChangePassword, Chat.OpenAddEmail, Chat.OpenDeactivateAccount, Chat.AskAccount, Chat.OpenBrowser);
+        }, Chat.OpenChangePassword, Chat.OpenAddEmail, Chat.OpenDeactivateAccount, Chat.Ask, Chat.OpenBrowser);
         _ = profile.LoadContactAddressesAsync();
         return profile;
     }

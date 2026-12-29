@@ -8,11 +8,32 @@ public sealed partial class ChatViewModel
     private Dictionary<string, RoomGroupViewModel> _spaceGroups = [];
     private IReadOnlyList<RoomGroupViewModel> _rootGroups = [];
     private readonly List<RoomViewModel> _openRooms = [];
-    private readonly List<RoomViewModel> _visitedRooms = [];
     private SidebarEntry? _selectedEntry;
     private bool _applyingUpdates;
     private bool _sidebarChanged;
     private bool _unreadChanged;
+
+    public WorkspaceNavigation NavigationState { get; init; } = new();
+
+    /// <summary>The conversation shown in the window, or null if it belongs to another account.</summary>
+    public ConversationViewModel? SelectedConversation
+    {
+        get => NavigationState.SelectedConversation is { } selected && selected.Chat == this ? selected : null;
+        set
+        {
+            if (!_disposed && value != SelectedConversation && (value == null || value.Chat == this && SecurityScreen == null))
+                NavigationState.Select(value);
+        }
+    }
+
+    internal void NotifySelectionChanged(ConversationViewModel? previous, ConversationViewModel? current)
+    {
+        OnSelectedConversationChanged(previous, current);
+        OnPropertyChanged(nameof(SelectedConversation));
+        OnPropertyChanged(nameof(WindowTitle));
+        OnPropertyChanged(nameof(Issue));
+        OnPropertyChanged(nameof(ServerNotices));
+    }
 
     internal bool HasSelectedRow => _selectedEntry != null;
     internal IReadOnlyDictionary<string, bool>? CollapsedGroups { get; private set; }
@@ -50,21 +71,12 @@ public sealed partial class ChatViewModel
             _openRooms.Add(room);
     }
 
-    private void VisitRoom(RoomViewModel room)
-    {
-        OpenRoom(room);
-        _visitedRooms.Remove(room);
-        _visitedRooms.Add(room);
-    }
-
     internal void CloseRoom(RoomViewModel room)
     {
         _openRooms.Remove(room);
-        _visitedRooms.Remove(room);
-        // Never mark a background arrival read just because its neighbour was closed.
-        if (SelectedConversation?.Room == room)
-            SelectedConversation = _visitedRooms.LastOrDefault();
-        else
+        var wasSelected = SelectedConversation?.Room == room;
+        NavigationState.CloseRoom(room);
+        if (!wasSelected)
             RefreshSidebar();
     }
 
@@ -75,7 +87,7 @@ public sealed partial class ChatViewModel
         {
             _selectedEntry?.IsSelected = false;
             _selectedEntry = selected;
-            _selectedEntry?.IsSelected = IsSelected;
+            _selectedEntry?.IsSelected = true;
         }
     }
 
