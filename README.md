@@ -4,33 +4,33 @@
 
 A .NET library for the [Matrix](https://matrix.org) chat protocol, and a desktop chat app built on it.
 
-![The desktop app: two accounts in the sidebar and a chat with a picture, a formatted list, reactions and a thread](docs/images/desktop-chat.png)
+![Main window of the desktop app](docs/images/desktop-chat.png)
 
 ## Scope
 
-I tried to build a chatbot for matrix in C# late in 2024 and wasn't satisfied with any of the available libraries, they were either stale, abandoned, used old patterns or didn't work.
-So I looked at the spec and thought it would be a fun exercise to do this myself. The matrix protocol looks simple at first glance but has quite some complexity.
-I've been running a few matrix chatbots based on my own library since end of 2024 which is the 1.x version range of the SDK.
+I tried to build a Matrix chatbot in C# in late 2024 and wasn't happy with any of the libraries I found. Some were stale or abandoned, others used old patterns and a few just didn't work for me. I looked at the spec and thought it would be a fun exercise to do this myself. The Matrix protocol looks simple at first glance, but there's quite a bit more to it than I expected.
 
-I had done some exploring and prototyping into the missing features, especially end-to-end encryption, but the amount of work didn't seem worth it at the time since my bots needed none of it.
-In late 2026 at which point this project had used almost no AI, I did a quick experiment for a desktop application to see if I could replace Element for myself on my linux desktop with my own library.
-I grew to like it so much that I decided to evolve the SDK into a full client library and build the desktop app on top of it.
+I've been running a few Matrix chatbots on my own library since the end of 2024, starting with the 1.x versions of the SDK. I did some exploring and prototyping, especially around end-to-end encryption, but the amount of work didn't seem worth it at the time since my bots needed none of it.
 
-The SDK needed a major rework which is why I went with version 2.0 which is quite different in shape than 1.x but still uses the same core.
-The avalonia based desktop app has become my daily driver since then.
-I published an AppImage for linux and a zip for Windows, plus a package for Mac which nobody tested yet. I consider Flathub next when I feel it's stable enough.
+In November 2026 I did a quick experiment to see if I could use my own library to build a replacement for Element on my Linux desktop. I grew to like it so much that I decided to turn the SDK into a full client library. I only needed a client focused on text chat, so I left voice and video calls out of scope.
 
-**I am a huge advocate of simple APIs and YAGNI**, so I tried to simplify wherever I saw a chance.
-Unlike many other clients (e.g. Element) this SDK and app do not use a local cache. Everything loads on demand from the server.
-For my purposes (I'm only on small self hosted servers with <10 rooms and ~20 users) this works very well so far.
+The SDK got a major rework, which is why I went with version 2.0. The API looks quite different from 1.x but still uses the same core. The desktop app is built with Avalonia and has become my daily driver.
+
+I publish an AppImage for Linux and a zip for Windows, plus a package for Apple Silicon Macs which I haven't tested yet. I might give Flathub a try once I feel the app is stable enough.
+Since then I've upped the major version a few more times because of breaking changes. Versions are cheap, but I absolutely want to arrive at something stable.
+
+**I am a huge advocate of simple APIs and YAGNI**, so I tried to apply that wherever I saw a chance.
+This is mostly about API design, but also things like a persistent local message/room cache, which neither the SDK nor the desktop app use. Older messages are loaded from the server on demand.
+
+This has worked very well for me on small self-hosted servers with fewer than 10 rooms and around 20 users. Recently I've also been using the app in public rooms with several thousand members, which after a few tweaks works surprisingly well, too.
 
 ## What's in here
 
 I separated several documents from the base README when it grew too large.
 
-- [SDK](docs/sdk.md): Info and Examples for using the SDK.
-- [Encryption](docs/encryption.md): Dedicated page on end-to-end encryption.
-- [Desktop app](docs/desktop.md): a desktop chat client built with Avalonia.
+- [SDK](docs/sdk.md): how to use the SDK, with examples.
+- [Encryption](docs/encryption.md): how end-to-end encryption works in RSMatrix.
+- [Desktop app](docs/desktop.md): how to run it and what it can do.
 - [Changelog](CHANGELOG.md)
 
 For now I'm keeping the SDK and desktop app versions in sync.
@@ -87,25 +87,25 @@ make matrix-down               # removes the servers and their data
 
 See [local homeserver notes](src/RSMatrix.IntegrationTests/Homeserver/README.md) for details.
 
-Encryption interop tests use a small peer app built on [matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk) (the SDK behind Element X). With Rust installed, the Make targets build it through cargo and run these tests too; without it they are skipped. CI runs all unit, integration, and `matrix-rust-sdk` interop tests on pull requests.
+Encryption interop tests use a small peer app built on [matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk) (the SDK behind Element X). With Rust installed, `make test-integration` builds it with Cargo and runs these tests too. Otherwise they're skipped. CI runs all unit, integration, and `matrix-rust-sdk` interop tests on pull requests.
 
 ## AI use
 
-I'll be honest on my take about AI here. This is an area of lots of controversy and opinions across the industry.
-The latest code is written by AI, but this is not a "Implement me a full matrix-sdk, make no mistakes"-project either.
-I monitored and guided the agents very carefully and closely and moved in small increments.
-For a single person, achieving the current shape would not have been possible without the use of agents.
+Up until the desktop experiment I'd used almost no AI on this project. AI agents wrote the desktop app and most of the recent SDK code.
+This is not a "Implement me a full matrix-sdk, make no mistakes" project, I move in small steps and monitor/guide the agents carefully.
 
-I enjoy this line of work, but it is completely different from traditional software development, which is how this project started.
-With that said, at the time of writing, the industry is still figuring out the right amount of AI use to achieve ideal results, and as am I.
-Since I have been running both the SDK for bots and the full desktop app as my daily driver for months, I can confidently say that despite its rapid evolution, it works surprisingly well and reliable.
-For contributions I absolutely permit the use of AI for any sort of work, so long as the human behind understands the work done and can reason about the changes made. I appreciate human written docs and explanations.
+I enjoy this way of working, although it's completely different from traditional software development. I spend a lot of time reviewing, simplifying, testing and actually using the results.
+
+I wouldn't have grown the scope of this project to this level on my own without the help of agents. I'm still figuring out how to make the best use of them for ideal results.
+
+For contributions you're welcome to use AI for any sort of work, as long as you understand what it did and can reason about the changes. I appreciate human-written docs and explanations.
 
 ## Security
 
-Since this repo contains cryptographic code, people may be wondering about a missing SECURITY.md which provides a way to contact me in private about issues found.
-For now even for such issues I recommend using the public github issues. The adoption is still low, and no guarantees were made, plus no critical infrastructure is relying on the crypto code to be perfect (yet!).
-The risk of a publicly known exploit is very low because of that. I may revisit this approach later if adoption rises and the need arises.
+RSMatrix includes its own C# implementation of Olm and Megolm. It hasn't undergone an independent security audit. We test interoperability with the Matrix Rust SDK in CI. See [Encryption](docs/encryption.md) for details.
+
+If you find a security issue, please [report it to me privately on GitHub](https://github.com/rschili/RSMatrix/security/advisories/new).
+For regular bugs and questions, please use the [public issue tracker](https://github.com/rschili/RSMatrix/issues).
 
 ## License
 
