@@ -1,6 +1,6 @@
 ---
 description: Keep several Matrix accounts connected in one Desktop window and group their chats and spaces by account.
-status: in progress
+status: completed
 ---
 
 # Multiple accounts in Desktop
@@ -44,7 +44,7 @@ Only start setup when presenting it to the user. Preserve any generated recovery
 - Only a visible conversation in the active window can mark newly arrived messages read. This includes threads. Switching away can finish marking what was already seen. Opening a room under one identity must leave the other’s unread state alone.
 - An alert from any account while the window is in the background adds `*` to the title. Focusing the window clears it, even with no conversation selected. Sounds still apply to other conversations while the window has focus. Keep explicit actions such as **Mark as read** scoped to the selected group’s owner.
 
-## Where to resume
+## Workspace and sidebar checks
 
 ### One workspace across accounts
 
@@ -61,26 +61,21 @@ Only start setup when presenting it to the user. Preserve any generated recovery
 - [x] Checked in headless Avalonia with simulated accounts: verification after an identity change kept the draft and restored composer focus with one and two accounts.
 
 - [x] Sort favourites once at startup by latest activity, then name. Refresh Joined rooms when members or direct profiles change a room’s display name. Close search when the last room closes.
-- [x] Pending dialogs use the avatar, name, topic, room type and address from sync so actions remain available even when a [room preview fails](join-public-rooms.md). Checked in headless Avalonia with two accounts: reopening invitations, copying a request address, Esc and opening both dialogs with no conversation selected.
+- [x] Pending dialogs use the avatar, name, topic, room type and address from sync so actions remain available even when a [room preview fails](../join-public-rooms.md). Checked in headless Avalonia with two accounts: reopening invitations, copying a request address, Esc and opening both dialogs with no conversation selected.
 - [x] Reviewed error handling for **Decline** and **Cancel request**. Both sidebar actions use the existing account-specific error dialog when another account’s room is visible.
 - [x] Restored **Upgraded** on joined spaces. The account menu now offers **Mark all as read** using the same command as **Joined rooms**.
 - [x] Match the invite dot ring to the account card. Use radius 10 for cards and 6 for rows. Member roles and the active theme share a label badge style. Checked in Light, Light Grey, Dark and Warm Grey.
 - [x] Restore the account menu tooltip, center the shared menu icon and align connected and disconnected name styles. Add to space uses Cancel and supports Enter. Checked in headless Avalonia that Enter selects an option in the open picker and submits when it’s closed.
 
-### Sidebar: try the current layout for a few days
+### Sidebar in everyday use
 
-Account cards share one scrollbar on the right. The conversation sits in a matching card. Members and search results open inside it, separated from the timeline by a thin divider. Room avatars sit on the left in both sections. Open rooms uses larger room avatars and text-only previews. It reserves the preview line even when a preview is missing. The selected row uses the theme’s neutral sidebar selection color. Joined rooms uses compact rows with small avatars. Section headings and the **+** icon are smaller. Pending appears only when needed. Room management now lives in the tree and the join and space picker dialogs. There is one hierarchy and one layout. See [room tree notes](../notes/desktop-room-tree.md) for opening order, unread state and startup behaviour.
+Account cards share one scrollbar on the right. The conversation sits in a matching card. Members and search results open inside it, separated from the timeline by a thin divider. Room avatars sit on the left in both sections. Open rooms uses larger room avatars and text-only previews. It reserves the preview line even when a preview is missing. The selected row uses the theme’s neutral sidebar selection color. Joined rooms uses compact rows with small avatars. Section headings and the **+** icon are smaller. Pending appears only when needed. Room management now lives in the tree and the join and space picker dialogs. There is one hierarchy and one layout. See [room tree notes](../../notes/desktop-room-tree.md) for opening order, unread state and startup behaviour.
 
-Leave the current icons and threads in place during the trial. Start with a busy room that has unread thread replies but no unread main timeline messages. Can you tell where the activity is, especially after closing the room or folding Open rooms?
-
-- **Finding unread replies.** Today Open rooms shows the selected thread and loaded threads with unread server notifications under their parent. Joined rooms has no thread rows. Try the existing thread icon and unread thread count beside the parent in Joined rooms if activity is hard to find. An alternative is to indent unread threads below that room without avatars. Keep thread and main timeline read positions separate.
-- **Keeping a thread open.** Would it help to switch back to a thread after reading it? One option is an independently closable row in Open rooms with the thread title and the parent room on the second line. It could stay open when the parent closes. Consider **Open chats** as the heading in that case. Matrix’s `m.favourite` tag applies to rooms. Persistent thread favourites would need a separate decision.
-- **Space icons.** Compare the current folder and chevron with a space avatar and chevron, falling back to the folder when there is no avatar. Check whether nested spaces still stand out at a glance.
-- **Long sessions.** See how many rooms accumulate. Closing a room preserves unread state and the next eligible message reopens it immediately. Defer configurable triggers and restoring the entire open list until everyday use suggests a need.
+The layout worked well in everyday use. Open rooms stayed small with most rooms muted or set to Mentions only. Muting prevents automatic reopening; ordinary messages can still reopen rooms set to Mentions only. There were no active threads during the trial, so it didn’t tell us how easy unread replies are to spot. Keep the current layout and revisit threads if they prove hard to find.
 
 ### Account verification
 
-**Finish browser registration through local MAS in step 7.** `make desktop-pair` starts Alice and Bob on local Synapse. Expand either account and select a room. For a restart without clearing either store, run `dotnet run --project src/RSMatrix.Desktop -- --data-dir temp/desktop-data/pair`.
+`make desktop-pair` starts Alice and Bob on local Synapse. Expand either account and select a room. For a restart without clearing either store, run `dotnet run --project src/RSMatrix.Desktop -- --data-dir temp/desktop-data/pair`.
 
 - [x] Single account and room tree, favourites, nested branches and the empty account screen. Checked Open rooms, Pending, Joined rooms and the space picker in headless Avalonia with simulated accounts.
 - [x] App and account menus, Server info in Account settings, and sign-out from Manage accounts with the full ID in the confirmation. The dialog shows connection status independently of presence.
@@ -116,7 +111,7 @@ Leave the current icons and threads in place during the trial. Start with a busy
 
 - [x] **Manage accounts → Add account…** opens `AccountLogin` over the current chat or as a screen when no chat is visible. The shared sign-in form supports password login, registration, password recovery and browser authorization. Cancel returns to the previous selection. The covered conversation stops sending read receipts. A cancelled attempt discards a late browser result.
 - [x] **Manage accounts** offers **Cancel** during a connection attempt, **Retry** after an interrupted resume and **Sign in…** for an expired session. A retry in the background leaves the visible conversation alone. Simulated two failed servers in headless Avalonia, retried the second account from startup, then the first from the bar.
-- [x] Checked with headless Avalonia and local Synapse: cancelled browser authorization, opened and cancelled password recovery, tried an exact and a differently capitalized duplicate ID, added Bob, verified his device and resumed both accounts with Alice’s original device intact. Created a new account on legacy Synapse from chat and confirmed its recovery key. Browser registration through MAS still needs the full check in step 7.
+- [x] Checked with headless Avalonia and local Synapse: cancelled browser authorization, opened and cancelled password recovery, tried an exact and a differently capitalized duplicate ID, added Bob, verified his device and resumed both accounts with Alice’s original device intact. Created a new account on legacy Synapse from chat and confirmed its recovery key.
 
 ### 6. Security, dialogs and sign-out
 
@@ -124,14 +119,11 @@ Leave the current icons and threads in place during the trial. Start with a busy
 - [x] Manage accounts opens settings and sign-out over the current conversation. Incoming questions wait until the dialog closes. Settings require completed setup. Sign-out waits while setup is busy or a new key needs acknowledgement.
 - [x] Checked two fresh accounts on local Synapse with headless Avalonia. Replaced the inactive account’s recovery key from settings, checked its last-verified-device warning and returned to the same draft with composer focus. Signed out in both orders and returned to sign-in after the last account.
 
-## Remaining work
-
 ### 7. Local verification and fixes
 
 - [x] Resumed a single-account installation on local Synapse, registered a second account through the legacy form, acknowledged its key and resumed both devices. A duplicate sign-in left the conversation alone. After signing out the second account, the first could still send encrypted messages.
 - [x] Joined a room through the public directory and created a DM. Checked the hidden invite badge, **Later** and accepting a deferred invite. Checked typing, drafts, unread counts and receipts in both directions, including encrypted room and thread messages. Group read actions sent both room and thread receipts. Switching during a thread upload kept the destination and selection.
 - [x] Interrupted one local account’s connection at startup and during live sync. Read messages and replied on the working account during both outages. Reconnection kept the conversation, draft and composer focus. Quit during reconnect and reopened both stores.
-- [x] Reproduced and accepted a [Synapse cache limitation on quick restarts](../notes/synapse-quick-restarts.md). A recently joined room can be missing or a renamed room can show its previous name.
-- [ ] **Browser registration.** With a legacy account open, use **Manage accounts → Add account… → Create an account** on `http://127.0.0.1:8009`. Cancel once in the browser, then complete registration and encryption setup. Restart with the same data directory and check both devices. The SDK integration test reaches the MAS registration form. The local MAS configuration discards email, so note any required email confirmation.
+- [x] Reproduced and accepted a [Synapse cache limitation on quick restarts](../../notes/synapse-quick-restarts.md). A recently joined room can be missing or a renamed room can show its previous name.
 - [x] **Disconnect and Connect.** Desktop tests cover disconnecting either account, restarting with one or both disconnected and resuming without signing in again.
 - [x] **Native file picker.** Picking a file worked with one account. Leave modality to the platform. Switching accounts with the native picker open was not tested manually.

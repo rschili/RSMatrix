@@ -49,7 +49,8 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         _getNow = getNow ?? (() => DateTimeOffset.Now);
         _lifetimeToken = _lifetime.Token;
         Media = new MediaLoader(Client, avatarCache);
-        Presence = new OwnPresenceViewModel(Client, _getNow, message => ReportIssue(message), _lifetimeToken);
+        Presence = new OwnPresenceViewModel(Client, _getNow, message => ReportIssue(message),
+            message => ShowIssueBanner(message, null), _lifetimeToken);
         Search = new SearchViewModel(this);
         PinnedMessages = new PinnedMessagesViewModel(this);
         Threads = new ThreadsPopupViewModel(this);
@@ -183,10 +184,13 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
 
     internal void ReportIssue(string message, RoomViewModel? room = null)
     {
-        if (Dialogs.HasMultipleAccounts && (SelectedConversation == null || room != null && SelectedConversation.Room != room))
-            AskIncoming(new QuestionViewModel(room?.Name ?? CurrentUser.DisplayName, message, [QuestionChoice.Cancel("Close")]));
-        else
+        var bannerVisible = room != null
+            ? SelectedConversation?.Room == room
+            : SelectedConversation != null || !Dialogs.HasMultipleAccounts;
+        if (bannerVisible)
             ShowIssueBanner(message, room);
+        else
+            AskIncoming(new QuestionViewModel(room?.Name ?? CurrentUser.DisplayName, message, [QuestionChoice.Cancel("Close")]));
     }
 
     // Sync can report the same issue for many messages. Keep it on the affected room.
@@ -1378,7 +1382,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         }
         catch (Exception ex)
         {
-            ReportIssue($"Couldn't load server notices: {ex.Message}", room);
+            ShowIssueBanner($"Couldn't load server notices: {ex.Message}", room);
         }
     }
 
@@ -1415,7 +1419,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         catch (Exception ex)
         {
             if (IsCurrent())
-                ReportIssue($"Couldn't load {(reactionsOnly ? "reactions" : "an edited message")}: {ex.Message}", room);
+                ShowIssueBanner($"Couldn't load {(reactionsOnly ? "reactions" : "an edited message")}: {ex.Message}", room);
         }
     }
 

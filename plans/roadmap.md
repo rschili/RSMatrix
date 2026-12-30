@@ -37,7 +37,7 @@ Keep the first restore attempt before processing messages that might need those 
 
 - **[Redistribution notices](../packaging/licenses/README.md):** review dependency changes. Before publishing Linux, check `--appimage-version` and decide how to offer the corresponding runtime sources and relinking materials for libfuse. See [AppImage source distribution](archive/redistribution-notices.md#appimage-source-distribution).
 - **Matrix spec:** review breaking changes, clarifications and new features against the SDK and Desktop. Update `CurrentSpecVersion` and README coverage together. Revisit the minimum separately if core features need a newer server.
-- **On a Mac:** check `RSMatrix.app` with `codesign --verify --deep --strict`, Terminal logs, Apple Color Emoji, the default menu bar and Cmd vs Ctrl shortcuts.
+- **On a Mac:** check `RSMatrix.app` with `codesign --verify --deep --strict` and inspect startup logs. Try the first launch from a browser download, Apple Color Emoji, switching apps during chat, quitting with ⌘Q and resuming the session. Room search currently requires Ctrl+F even on macOS. **About Avalonia** in the macOS application menu is expected.
 - **On GNOME Wayland:** check XWayland scaling at 125% and 150%.
 
 ## Parked ideas

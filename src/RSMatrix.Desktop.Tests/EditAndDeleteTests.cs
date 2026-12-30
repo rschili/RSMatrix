@@ -164,6 +164,7 @@ public class EditAndDeleteTests
         using var session = new DesktopTestContext();
         await using var chat = Chat(session);
         var room = chat.Rooms.Single();
+        chat.SelectedConversation = room;
         var mine = Find(room, "$mine");
         var response = session.DelayResponse(delete ? "/redact/$mine" : "/send/m.room.message");
         Task changing;
@@ -187,7 +188,7 @@ public class EditAndDeleteTests
         await Assert.That(room.CanDelete(mine)).IsTrue();
         await Assert.That(mine.IsEdited).IsEqualTo(newerEdit);
         await Assert.That(mine.Body).IsEqualTo(newerEdit ? "Server edit" : "Hello");
-        await Assert.That(room.Issue).Contains("Refused.");
+        await Assert.That(chat.Issue).Contains("Refused.");
     }
 
     [Test]

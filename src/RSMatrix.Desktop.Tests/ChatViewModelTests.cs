@@ -161,21 +161,27 @@ public class ChatViewModelTests
     }
 
     [Test]
-    public async Task A_Room_Issue_Shows_Only_In_Its_Room()
+    public async Task A_Failed_Background_Reload_Shows_Only_In_Its_Room()
     {
-        await using var chat = CreateChat();
+        using var session = new DesktopTestContext();
+        await using var chat = new ChatViewModel(session.Client, _ => { });
+        chat.Dialogs.HasMultipleAccounts = true;
         var general = Room with { RoomId = "!general:example.org", Name = "General" };
         chat.Receive(general, Message(chat, general, "$1", Noon, "Hi"));
         chat.Receive(Room, Message(chat, Room, "$2", Noon, "Hello"));
         var room = chat.Rooms.First(r => r.RoomId == Room.RoomId);
         chat.SelectedConversation = chat.Rooms.First(r => r.Name == "General");
 
-        chat.ReportIssue("Could not decrypt", room);
+        var request = session.DelayResponse("/event/$2");
+        chat.Apply(new Models.MessageChanged(new(room.Model, "$2"), null, Models.MessageChange.Edited));
+        request.SetException(new InvalidOperationException("Offline"));
+        await Wait.UntilAsync(() => room.Issue != null);
+        await Assert.That(chat.Question).IsNull();
         chat.ReportIssue("Offline");
         await Assert.That(chat.Issue).IsEqualTo("Offline");
 
         chat.SelectedConversation = room;
-        await Assert.That(chat.Issue).IsEqualTo("Could not decrypt");
+        await Assert.That(chat.Issue).Contains("Couldn't load an edited message");
         chat.DismissIssueCommand.Execute(null);
         await Assert.That(chat.Issue).IsEqualTo("Offline");
     }
@@ -420,7 +426,9 @@ public class ChatViewModelTests
         await Assert.That(room.IsFavourite).IsEqualTo(!accepted);
         await Assert.That(chat.SidebarEntries.Any(e => e.IsOpenRoom)).IsEqualTo(!accepted);
         await Assert.That(chat.SelectedConversation).IsNull();
-        await Assert.That(room.Issue != null).IsEqualTo(!accepted);
+        await Assert.That(chat.Question != null).IsEqualTo(!accepted);
+        if (!accepted)
+            await Assert.That(chat.Question!.Text).Contains("Removing Renamed from favourites failed");
     }
 
     [Test]

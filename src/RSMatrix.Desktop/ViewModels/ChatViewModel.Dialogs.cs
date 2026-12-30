@@ -112,7 +112,7 @@ public sealed partial class ChatViewModel
     {
         if (JoinRooms != null)
             return;
-        var dialog = Dialogs.Open(this, close => new JoinRoomsViewModel(this, close));
+        var dialog = Dialogs.Open(this, close => new JoinRoomsViewModel(this, close), whenFree: true);
         _ = dialog?.LoadAsync();
     }
 

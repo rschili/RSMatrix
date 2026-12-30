@@ -15,17 +15,19 @@ public sealed partial class OwnPresenceViewModel : ObservableObject
     private readonly MatrixClient _client;
     private readonly Func<DateTimeOffset> _getNow;
     private readonly Action<string> _reportIssue;
+    private readonly Action<string> _showIssueBanner;
     private readonly CancellationToken _lifetime;
     private DateTimeOffset _lastActivity;
     private ChatPresence? _reported;
     private int _differenceCheck;
 
     public OwnPresenceViewModel(MatrixClient client, Func<DateTimeOffset> getNow, Action<string> reportIssue,
-        CancellationToken lifetime)
+        Action<string> showIssueBanner, CancellationToken lifetime)
     {
         _client = client;
         _getNow = getNow;
         _reportIssue = reportIssue;
+        _showIssueBanner = showIssueBanner;
         _lifetime = lifetime;
         _lastActivity = getNow();
         _reported = ChatPresence.From(client.CurrentUser);
@@ -132,7 +134,7 @@ public sealed partial class OwnPresenceViewModel : ObservableObject
     {
         IdleMinutes = settings.IdleMinutes;
         Mode = settings.Mode;
-        Send();
+        Send(_showIssueBanner);
     }
 
     public void SetMode(PresenceMode mode)
@@ -142,7 +144,7 @@ public sealed partial class OwnPresenceViewModel : ObservableObject
         Mode = mode;
         IsIdle = false;
         _lastActivity = _getNow();
-        Send();
+        Send(_reportIssue);
     }
 
     /// <summary>The user did something in the app, like moving the mouse or bringing the window to the front.</summary>
@@ -152,7 +154,7 @@ public sealed partial class OwnPresenceViewModel : ObservableObject
         if (!IsIdle)
             return;
         IsIdle = false;
-        Send();
+        Send(_showIssueBanner);
     }
 
     /// <summary>Makes the user idle once the idle time has passed. Called regularly.</summary>
@@ -161,7 +163,7 @@ public sealed partial class OwnPresenceViewModel : ObservableObject
         if (_client.IsOwnPresenceUnavailable || Mode != PresenceMode.Online || IsIdle || IdleMinutes <= 0 || _getNow() - _lastActivity < TimeSpan.FromMinutes(IdleMinutes))
             return;
         IsIdle = true;
-        Send();
+        Send(_showIssueBanner);
     }
 
     /// <summary>What the server reports for the current user, which is what others see.</summary>
@@ -183,7 +185,7 @@ public sealed partial class OwnPresenceViewModel : ObservableObject
         if (status == StatusMessage)
             return;
         StatusMessage = status;
-        _ = RunAsync(() => _client.SetStatusMessageAsync(status, _lifetime), "Couldn't set your status");
+        _ = RunAsync(() => _client.SetStatusMessageAsync(status, _lifetime), "Couldn't set your status", _reportIssue);
     }
 
     [RelayCommand]
@@ -193,16 +195,16 @@ public sealed partial class OwnPresenceViewModel : ObservableObject
         SaveStatus();
     }
 
-    private void Send()
+    private void Send(Action<string> onError)
     {
         if (_client.IsOwnPresenceUnavailable)
             return;
         var state = RequestedState;
         UpdateOthersSee();
-        _ = RunAsync(() => _client.SetPresenceAsync(state, _lifetime), "Couldn't set your presence");
+        _ = RunAsync(() => _client.SetPresenceAsync(state, _lifetime), "Couldn't set your presence", onError);
     }
 
-    private async Task RunAsync(Func<Task> request, string failure)
+    private async Task RunAsync(Func<Task> request, string failure, Action<string> onError)
     {
         try
         {
@@ -213,7 +215,7 @@ public sealed partial class OwnPresenceViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            _reportIssue($"{failure}: {ex.Message}");
+            onError($"{failure}: {ex.Message}");
         }
     }
 

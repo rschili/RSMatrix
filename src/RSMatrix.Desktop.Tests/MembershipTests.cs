@@ -119,7 +119,12 @@ public class MembershipTests
         await chat.Question!.AnswerCommand.ExecuteAsync(Choice(chat, "Accept"));
         await Assert.That(chat.HasPendingInvites).IsFalse();
         await Assert.That(chat.SidebarEntries.Any(e => e.Item == chat.PendingGroup)).IsFalse();
+        chat.AskToOpenDirectChatCommand.Execute(null);
+        var question = chat.Question!;
         chat.ApplySpaces([chat.Space("!team:example.org", "Team", [])]);
+        await Assert.That(chat.Question).IsSameReferenceAs(question);
+        await Assert.That(chat.JoinRooms).IsNull();
+        await question.AnswerCommand.ExecuteAsync(question.Choices[0]);
         await Assert.That(chat.JoinRooms).IsNotNull();
     }
 
