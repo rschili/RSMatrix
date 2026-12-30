@@ -53,7 +53,8 @@ Keep the first restore attempt before processing messages that might need those 
 ### Other possibilities
 
 - **Reading and notifications:** private receipts, low-priority rooms, notification keywords, DM/group defaults, cross-room search, sender filters and best-match sorting.
-- **People and rooms:** mutual rooms (v1.19), reporting content, peeking at world-readable rooms, server ACL editing, policy lists and `m.policy` rooms.
+- **Contact profiles:** show mutual rooms (v1.19). Consider an expandable list of the contact’s encryption devices with a count and names where available. Query keys on demand if needed. Device names are editable and often missing across homeservers. The list can show accumulated devices, but it can’t tell us which one someone is using now.
+- **People and rooms:** reporting content, peeking at world-readable rooms, server ACL editing, policy lists and `m.policy` rooms.
 - **Messages and media:** recent emoji (v1.18), caption editing, image packs and stickers, `m.location` details, polls, voice messages, widgets, OS thumbnailers (`IShellItemImageFactory`, `qlmanage`).
 - **Accounts and encryption:** QR verification display, QR login, key export/import files, dehydrated devices, `/logout/all`.
 - **Protocol:** `M_USER_LIMIT_EXCEEDED` fields, `/timestamp_to_event`, sliding sync.
