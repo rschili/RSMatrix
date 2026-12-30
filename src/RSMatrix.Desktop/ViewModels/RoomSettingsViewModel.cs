@@ -138,6 +138,7 @@ public sealed partial class RoomSettingsViewModel : ObservableObject, IDisposabl
 
     public RoomViewModel Room { get; }
 
+    public string AccountId => _chat.CurrentUser.UserId;
     public string ServerDomain => _chat.ServerName;
 
     // --- General page ---

@@ -81,16 +81,6 @@
     <Style Selector="ListBox.themes ListBoxItem:selected /template/ Border#Tile">
       <Setter Property="BorderBrush" Value="{DynamicResource AccentFillColorDefaultBrush}" />
     </Style>
-    <Style Selector="Border.activeThemeBadge">
-      <Setter Property="Background" Value="{DynamicResource MentionBackgroundBrush}" />
-      <Setter Property="CornerRadius" Value="12" />
-      <Setter Property="Padding" Value="10,3" />
-    </Style>
-    <Style Selector="Border.activeThemeBadge TextBlock">
-      <Setter Property="Foreground" Value="{DynamicResource MentionForegroundBrush}" />
-      <Setter Property="FontSize" Value="{DynamicResource FontSizeCompact}" />
-      <Setter Property="FontWeight" Value="SemiBold" />
-    </Style>
   </UserControl.Styles>
 
   <Panel Classes="dialogBackdrop">
@@ -126,7 +116,7 @@
               <StackPanel Spacing="8">
                 <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
                   <TextBlock Text="When the system is light" VerticalAlignment="Center" />
-                  <Border Grid.Column="1" HorizontalAlignment="Left" Classes="activeThemeBadge" IsVisible="{DynamicResource IsSystemLight}">
+                  <Border Grid.Column="1" HorizontalAlignment="Left" Classes="labelBadge accent" IsVisible="{DynamicResource IsSystemLight}">
                     <TextBlock Text="Active now" />
                   </Border>
                 </Grid>
@@ -138,7 +128,7 @@
               <StackPanel Spacing="8">
                 <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
                   <TextBlock Text="When the system is dark" VerticalAlignment="Center" />
-                  <Border Grid.Column="1" HorizontalAlignment="Left" Classes="activeThemeBadge" IsVisible="{DynamicResource IsSystemDark}">
+                  <Border Grid.Column="1" HorizontalAlignment="Left" Classes="labelBadge accent" IsVisible="{DynamicResource IsSystemDark}">
                     <TextBlock Text="Active now" />
                   </Border>
                 </Grid>
@@ -192,7 +182,7 @@
               <TextBlock Classes="title" Text="Rooms" />
               <StackPanel Spacing="2">
                 <CheckBox IsChecked="{Binding ShowRoomIcons}" Content="Show room icons" />
-                <CheckBox IsChecked="{Binding ShowRoomPreviews}" Content="Show message previews in favourites and rooms outside spaces" />
+                <CheckBox IsChecked="{Binding ShowRoomPreviews}" Content="Show message previews in Open rooms" />
                 <TextBlock Classes="caption secondary" TextWrapping="Wrap" MaxWidth="460" HorizontalAlignment="Left"
                            Text="After a restart, previews may be blank until you open the room or a new message arrives." />
                 <CheckBox IsChecked="{Binding OpenRoomsAtFirstUnread}" Margin="0,8,0,0" Content="Open rooms at the first unread message" />

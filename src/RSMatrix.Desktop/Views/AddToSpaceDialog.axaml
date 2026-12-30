@@ -1,0 +1,35 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:RSMatrix.Desktop.ViewModels"
+             xmlns:controls="using:RSMatrix.Desktop.Controls"
+             x:Class="RSMatrix.Desktop.Views.AddToSpaceDialog"
+             x:DataType="vm:AddToSpaceViewModel" Focusable="True">
+  <Panel Classes="dialogBackdrop">
+    <Border Classes="dialog">
+      <DockPanel>
+        <Border DockPanel.Dock="Bottom" Classes="dialogButtons">
+          <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+            <Button Classes="wide" Content="Cancel" Command="{Binding CloseCommand}" ToolTip.Tip="Esc" />
+            <Button Classes="wide accent" Content="Add" Command="{Binding ConfirmAddToSpaceCommand}"
+                    IsVisible="{Binding HasAvailableRoomsToAdd}" ToolTip.Tip="Enter" />
+          </StackPanel>
+        </Border>
+        <ScrollViewer>
+          <StackPanel Classes="dialogContent" Spacing="12">
+            <StackPanel Spacing="2">
+              <TextBlock Classes="title" Text="{Binding Title}" TextWrapping="Wrap" />
+              <controls:AccountIdView DataContext="{Binding AccountId}" />
+            </StackPanel>
+            <ComboBox x:Name="RoomPicker" ItemsSource="{Binding AvailableRoomsToAdd}" SelectedItem="{Binding SelectedRoomToAdd}"
+                      HorizontalAlignment="Stretch" IsVisible="{Binding HasAvailableRoomsToAdd}"
+                      IsEnabled="{Binding !ConfirmAddToSpaceCommand.IsRunning}" />
+            <TextBlock Classes="secondary" Text="There are no rooms or spaces you can add." TextWrapping="Wrap"
+                       IsVisible="{Binding !HasAvailableRoomsToAdd}" />
+            <TextBlock Classes="error" TextWrapping="Wrap" Text="{Binding ErrorText}"
+                       IsVisible="{Binding ErrorText, Converter={x:Static ObjectConverters.IsNotNull}}" />
+          </StackPanel>
+        </ScrollViewer>
+      </DockPanel>
+    </Border>
+  </Panel>
+</UserControl>

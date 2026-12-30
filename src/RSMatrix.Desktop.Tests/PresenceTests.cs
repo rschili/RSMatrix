@@ -37,11 +37,31 @@ public class PresenceTests
     }
 
     [Test]
+    public async Task HiddenAccount_IdleFailureWaitsInBannerButManualFailureOpensDialog()
+    {
+        using var context = new MatrixTestContext();
+        context.Send = (_, _) => Task.FromResult(MatrixTestContext.Json(
+            """{"errcode":"M_UNKNOWN","error":"Unavailable"}""", System.Net.HttpStatusCode.BadRequest));
+        var now = Noon;
+        await using var chat = new ChatViewModel(context.Client, _ => { }, getNow: () => now);
+        chat.Dialogs.HasMultipleAccounts = true;
+        chat.Presence.Start(new PresenceSettings { IdleMinutes = 1 });
+        now = Noon.AddMinutes(2);
+        chat.Presence.CheckIdle();
+        await Wait.UntilAsync(() => chat.Issue != null);
+        await Assert.That(chat.Question).IsNull();
+
+        chat.Presence.IsInvisibleMode = true;
+        await Wait.UntilAsync(() => chat.Question != null);
+        await Assert.That(chat.Question!.Text).Contains("Couldn't set your presence");
+    }
+
+    [Test]
     public async Task Online_Turns_Idle_Without_Activity_And_Back_With_It()
     {
         using var context = new MatrixTestContext();
         var now = Noon;
-        var presence = new OwnPresenceViewModel(context.Client, () => now, _ => { }, CancellationToken.None);
+        var presence = new OwnPresenceViewModel(context.Client, () => now, _ => { }, _ => { }, CancellationToken.None);
         presence.Start(new PresenceSettings { IdleMinutes = 5 });
 
         now = Noon.AddMinutes(4);
@@ -64,7 +84,7 @@ public class PresenceTests
     {
         using var context = new MatrixTestContext();
         var now = Noon;
-        var presence = new OwnPresenceViewModel(context.Client, () => now, _ => { }, CancellationToken.None);
+        var presence = new OwnPresenceViewModel(context.Client, () => now, _ => { }, _ => { }, CancellationToken.None);
         presence.Start(new PresenceSettings { Mode = PresenceMode.Invisible, IdleMinutes = 1 });
 
         presence.IsAwayMode = true;
@@ -80,7 +100,7 @@ public class PresenceTests
     public async Task What_Others_See_Shows_Only_When_It_Lasts()
     {
         using var context = new MatrixTestContext();
-        var presence = new OwnPresenceViewModel(context.Client, () => Noon, _ => { }, CancellationToken.None)
+        var presence = new OwnPresenceViewModel(context.Client, () => Noon, _ => { }, _ => { }, CancellationToken.None)
         {
             DifferenceDelay = TimeSpan.FromMilliseconds(50),
         };
@@ -106,7 +126,7 @@ public class PresenceTests
     public async Task The_Status_Text_Is_Trimmed_And_Cleared()
     {
         using var context = new MatrixTestContext();
-        var presence = new OwnPresenceViewModel(context.Client, () => Noon, _ => { }, CancellationToken.None);
+        var presence = new OwnPresenceViewModel(context.Client, () => Noon, _ => { }, _ => { }, CancellationToken.None);
         presence.StatusDraft = "  lunch ";
         presence.SaveStatusCommand.Execute(null);
         await Assert.That(presence.LineText).IsEqualTo("Online · lunch");

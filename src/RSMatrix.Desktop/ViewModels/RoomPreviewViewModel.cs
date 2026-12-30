@@ -33,6 +33,8 @@ public sealed partial class RoomPreviewViewModel : ObservableObject, IDisposable
         IsLoading = entry == null;
     }
 
+    public string AccountId => _chat.CurrentUser.UserId;
+
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasPreview), nameof(DisplayName), nameof(Address), nameof(HasAddress),
         nameof(Topic), nameof(HasTopic), nameof(AvatarUrl), nameof(ColorSeed), nameof(HasMemberCount), nameof(MemberCountText),
@@ -157,7 +159,7 @@ public sealed partial class RoomPreviewViewModel : ObservableObject, IDisposable
     private void OpenRoom(MatrixId roomId, bool isSpace)
     {
         if (!isSpace)
-            _chat.CloseManageRooms();
+            _chat.CloseJoinRooms();
         _chat.OpenWhenJoined(roomId.Full);
         Close();
     }

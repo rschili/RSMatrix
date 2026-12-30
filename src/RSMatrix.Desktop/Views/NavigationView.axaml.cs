@@ -23,13 +23,14 @@ public partial class NavigationView : UserControl
 
     private void OnLayoutUpdated(object? sender, EventArgs e)
     {
-        if (DataContext is not MainWindowViewModel { SelectedAccount: { } account } window || window.Accounts.Count < 2)
+        if (DataContext is not MainWindowViewModel { Chat: { } chat } window || window.Accounts.Count < 2
+            || window.Accounts.FirstOrDefault(entry => entry.Chat == chat) is not { } account)
         {
             ShowSender = false;
             return;
         }
         var header = Rows.ContainerFromItem(account);
-        ShowSender = !account.IsExpanded || account.Chat?.HasSelectedRow != true || header == null ||
+        ShowSender = !account.IsExpanded || !chat.HasSelectedRow || header == null ||
             header.TranslatePoint(default, Rows) is not { } point || point.Y < 0 || point.Y + header.Bounds.Height > Rows.Bounds.Height;
     }
 }

@@ -1,5 +1,5 @@
+using System.ComponentModel;
 using Avalonia.Controls;
-using Avalonia.Controls.Primitives;
 using Avalonia.Interactivity;
 using RSMatrix.Desktop.ViewModels;
 
@@ -15,18 +15,9 @@ public partial class NavigationRow : UserControl
             window.OpenEntry(entry);
     }
 
-    private void OnMoreThreadsClick(object? sender, RoutedEventArgs e)
+    private void OnGroupMenuOpening(object? sender, CancelEventArgs e)
     {
-        if (sender is not Button button || DataContext is not SidebarEntry { Item: MoreThreadsViewModel more } entry ||
-            TopLevel.GetTopLevel(this)?.DataContext is not MainWindowViewModel window)
-            return;
-        var menu = new MenuFlyout { Placement = PlacementMode.RightEdgeAlignedTop };
-        foreach (var thread in more.Threads)
-        {
-            var item = new MenuItem { Header = thread.Title };
-            item.Click += (_, _) => window.OpenEntry(entry, thread);
-            menu.Items.Add(item);
-        }
-        menu.ShowAt(button);
+        if (DataContext is SidebarEntry { Item: RoomGroupViewModel { IsPending: true } })
+            e.Cancel = true;
     }
 }

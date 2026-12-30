@@ -49,10 +49,10 @@ In `src/RSMatrix.Desktop`. Keep visual interpretation in the desktop app, and ma
 ### Screens and dialogs
 
 The desktop app should never open a second OS window.
-Which form a view takes depends on whether the chat is visible behind it:
+Which form a view takes depends on whether the workspace (sidebar and conversation) is visible behind it:
 
-- **No chat yet: a screen.** It fills the main window with a centered column (`StackPanel.screen`) on the window background. Sign in, connecting, and setting up or confirming encryption are screens.
-- **Chat visible: a dialog inside the window.** A card (`Border.dialog`) on a dimmed backdrop (`Panel.dialogBackdrop`) over the chat. Settings, questions and upload are dialogs. A dialog can also open over a screen, like settings from the sign-in screen.
+- **No workspace yet: a screen.** It fills the main window with a centered column (`StackPanel.screen`) on the window background. Connecting is a screen. Signing in and setting up or confirming encryption are screens until there is a workspace, then dialogs.
+- **Workspace visible: a dialog inside the window.** A card (`Border.dialog`) on a dimmed backdrop (`Panel.dialogBackdrop`) over the workspace. Settings, questions and upload are dialogs. A dialog can also open over a screen, like settings from the sign-in screen.
 
 Dialogs close with Esc, take the keyboard focus when they open, and are only in the visual tree while their view model is set.
 
@@ -63,7 +63,8 @@ Reuse the existing controls and styles:
 - **"…" after labels that open something**: a menu entry or text button that opens a dialog, question or file picker ends with "…" ("Unban…", "Delete…", "Settings…"). Actions that happen right away ("Stop ignoring", "Edit"), the buttons inside a question, and tooltips of icon buttons don't get one.
 - **IDs and addresses get a `CopyButton`** right after the text (`Controls/CopyButton`, small copy icon that turns into a check mark for a moment).
 - **Notes use `NoteView`** (`Controls/NoteView`): a tinted box with an icon, grey with an info icon, or amber with a warning icon (`IsWarning`) for consequences the user should notice before acting. Errors stay plain red text; descriptions of a page stay plain secondary text.
-- **Colors and icons come from resources**: brushes in `Styles/Colors.axaml` (with light and dark values), line icons in `Styles/Icons.axaml` drawn with `Path.icon`. No hard-coded colors in views, except white text on an accent fill.
+- **Reuse theme colors.** Look for an existing brush in `Styles/Colors.axaml` first. For a new role, prefer a Fluent theme resource or a tint of the system accent color. Use `DynamicResource` in views. No hard-coded colors in views, except white text on an accent fill. Avoid fixed color values in `Colors.axaml` too, along with special cases for individual themes. Check color changes in Light, Light Grey, Dark and Warm Grey.
+- **Icons** come from `Styles/Icons.axaml` and are drawn with `Path.icon`.
 - Dialogs about one thing (About RSMatrix) may have a header with an icon in a tinted circle; settings dialogs with a page list and short questions don't.
 - When you design new UI look for existing similar design patterns - we don't want patchwork.
 

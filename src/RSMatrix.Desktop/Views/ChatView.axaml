@@ -50,578 +50,574 @@
     </ContainerQuery>
   </UserControl.Styles>
 
-  <!-- Leave the window's navigation exposed, but cover it with dialogs and the image viewer. -->
-  <Grid x:Name="ChatLayout" Container.Name="Chat" Container.Sizing="Width">
+  <!-- The image viewer covers the navigation as well as the conversation. -->
+  <Grid Container.Name="Chat" Container.Sizing="Width">
     <Grid.ColumnDefinitions>
       <ColumnDefinition Width="Auto" SharedSizeGroup="Navigation" />
       <ColumnDefinition Width="*" />
-      <ColumnDefinition Width="Auto" />
     </Grid.ColumnDefinitions>
 
-    <!-- Selected room -->
-    <Grid x:Name="ConversationArea" Grid.Column="1" RowDefinitions="Auto,Auto,*,Auto,Auto" DragDrop.AllowDrop="True"
-          Container.Name="Conversation" Container.Sizing="Width">
-      <Border Padding="24,0" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,0,1"
-              IsVisible="{Binding SelectedConversation, Converter={x:Static ObjectConverters.IsNotNull}}">
-        <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto,Auto" RowDefinitions="55,Auto">
-          <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,0,8,0" VerticalAlignment="Center" IsVisible="{Binding SelectedConversation.IsThread}">
-            <Button Classes="link headerRoom" controls:HoverCard.Content="{Binding SelectedConversation.Room}" controls:HoverCard.OpensOnClick="False"
-                    Command="{Binding SelectedConversation.ShowRoomCommand}" ToolTip.Tip="Back to the room">
-              <TextBlock Text="{Binding SelectedConversation.Room.Name}" MaxWidth="112" TextTrimming="CharacterEllipsis" />
-            </Button>
-            <TextBlock Classes="title tertiary" Text="›" />
-          </StackPanel>
-          <Grid Grid.Column="1" ColumnDefinitions="*,Auto,Auto" HorizontalAlignment="Left" VerticalAlignment="Center">
-            <TextBlock Classes="title" Text="{Binding SelectedConversation.Title}" TextTrimming="CharacterEllipsis"
-                       controls:NameColor.UserId="{Binding SelectedConversation.TitleColorUserId, FallbackValue={x:Null}}"
-                       Background="Transparent" controls:HoverCard.Content="{Binding SelectedConversation}" />
-            <Panel Grid.Column="1" Margin="8,0,0,0" VerticalAlignment="Center"
-                   IsVisible="{Binding SelectedConversation.Room.IsEncrypted, FallbackValue=False}">
-              <Path Classes="icon encrypted" Width="16" Height="16" Data="{StaticResource EncryptedIcon}"
-                    IsVisible="{Binding SelectedConversation.Room.ShowNormalEncryptedShield, FallbackValue=False}"
-                    ToolTip.Tip="End-to-end encrypted" />
-              <Button Classes="shieldIcon" IsVisible="{Binding SelectedConversation.Room.HasEncryptionWarning, FallbackValue=False}"
-                      Command="{Binding SelectedConversation.Room.ReviewEncryptionWarningCommand, FallbackValue={x:Null}}"
-                      ToolTip.Tip="{Binding SelectedConversation.Room.EncryptionShieldToolTip, FallbackValue={x:Null}}">
-                <Path Classes="icon shieldWarning" Classes.severe="{Binding SelectedConversation.Room.HasSevereEncryptionNotice, FallbackValue=False}"
-                      Width="16" Height="16" Data="{StaticResource ShieldWarningIcon}" />
-              </Button>
-            </Panel>
-            <TextBlock Grid.Column="2" Classes="caption secondary" Margin="10,0,0,0" VerticalAlignment="Center"
-                       MaxWidth="144" TextTrimming="CharacterEllipsis" Text="{Binding CurrentUser.DisplayName, StringFormat='as {0}'}"
-                       IsVisible="{Binding $parent[views:ChatView].ShowSender}" Background="Transparent" controls:HoverCard.Content="{Binding}" />
-          </Grid>
-          <Button x:Name="ThreadsButton" Grid.Column="2" Classes="icon" Classes.active="{Binding Threads.IsOpen}" Margin="12,0,0,0"
-                  Command="{Binding Threads.ToggleCommand}" ToolTip.Tip="{Binding SelectedConversation.Room.ThreadsButtonToolTip}">
-            <StackPanel Orientation="Horizontal" Spacing="5">
-              <Path Classes="icon" Data="{StaticResource ThreadIcon}" />
-              <TextBlock Classes="caption secondary" Text="{Binding SelectedConversation.Room.UnreadThreadCount}" VerticalAlignment="Center"
-                         IsVisible="{Binding SelectedConversation.Room.HasUnreadThreads}" />
-            </StackPanel>
-          </Button>
-          <Popup PlacementTarget="{Binding #ThreadsButton}" Placement="BottomEdgeAlignedRight" VerticalOffset="6"
-                 IsLightDismissEnabled="True" IsOpen="{Binding Threads.IsOpen, Mode=TwoWay}">
-            <Border x:Name="ThreadsPopupBorder" Classes="pinnedPopup" Width="440" MaxHeight="540"
-                    controls:MediaImageView.Loader="{Binding Media}">
-              <DockPanel>
-                <Border DockPanel.Dock="Top" Padding="16,12,12,12" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,0,1">
-                  <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8">
-                    <Path Classes="icon" Data="{StaticResource ThreadIcon}" VerticalAlignment="Center" />
-                    <TextBlock Grid.Column="1" Classes="title" Text="Threads" VerticalAlignment="Center" />
-                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center" Margin="0,0,4,0">
-                      <RadioButton GroupName="ThreadsFilter" Content="All" IsChecked="{Binding Threads.IsAllFilter}" />
-                      <RadioButton GroupName="ThreadsFilter" Content="My threads" IsChecked="{Binding Threads.ParticipatedOnly}" />
-                    </StackPanel>
-                    <Button Grid.Column="3" Classes="icon" Padding="4" Command="{Binding Threads.CloseCommand}" ToolTip.Tip="Close">
-                      <Path Classes="icon" Width="12" Height="12" Data="{StaticResource CloseIcon}" />
-                    </Button>
-                  </Grid>
-                </Border>
-                <ProgressBar DockPanel.Dock="Top" IsIndeterminate="True" MinHeight="2" Height="2" IsVisible="{Binding Threads.IsLoading}" />
-                <ScrollViewer MaxHeight="476">
-                  <StackPanel Margin="12" Spacing="10">
-                    <TextBlock Classes="error" TextWrapping="Wrap" Text="{Binding Threads.ErrorText}"
-                               IsVisible="{Binding Threads.ErrorText, Converter={x:Static ObjectConverters.IsNotNull}}" />
-                    <TextBlock Classes="secondary" Margin="4,8" TextWrapping="Wrap" Text="No threads in this room."
-                               IsVisible="{Binding Threads.IsEmpty}" />
-                    <ItemsControl ItemsSource="{Binding Threads.Items}">
-                      <ItemsControl.ItemsPanel>
-                        <ItemsPanelTemplate>
-                          <StackPanel Spacing="10" />
-                        </ItemsPanelTemplate>
-                      </ItemsControl.ItemsPanel>
-                      <ItemsControl.ItemTemplate>
-                        <DataTemplate x:DataType="vm:ThreadListItemViewModel">
-                          <Border Classes="pinnedCard">
-                            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
-                              <controls:AvatarView Width="28" Height="28" VerticalAlignment="Top" Margin="0,2,0,0"
-                                                   DisplayName="{Binding Sender.DisplayName}" ColorSeed="{Binding Sender.UserId}"
-                                                   AvatarUrl="{Binding Sender.AvatarUrl}" />
-                              <StackPanel Grid.Column="1" Spacing="4">
-                                <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
-                                  <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                    <TextBlock FontWeight="SemiBold" Text="{Binding Sender.DisplayName}" TextTrimming="CharacterEllipsis"
-                                               controls:NameColor.AvatarUserId="{Binding Sender.UserId}" />
-                                    <TextBlock Classes="caption tertiary" VerticalAlignment="Center"
-                                               Text="{Binding TimeText}" ToolTip.Tip="{Binding FullTimeText}" />
-                                  </StackPanel>
-                                  <Border Grid.Column="1" Classes="badge" Classes.mention="{Binding HasMention}"
-                                          IsVisible="{Binding HasBadge}" VerticalAlignment="Center">
-                                    <TextBlock Text="{Binding UnreadCount}" />
-                                  </Border>
-                                  <Button Grid.Column="2" Classes="link" FontSize="{DynamicResource FontSizeCaption}" Content="Open"
-                                          VerticalAlignment="Center" CommandParameter="{Binding}"
-                                          Command="{Binding $parent[ItemsControl].((vm:ChatViewModel)DataContext).Threads.OpenThreadCommand}" />
-                                </Grid>
-                                <TextBlock Text="{Binding RootPreview}" TextTrimming="CharacterEllipsis" MaxLines="2" TextWrapping="Wrap" />
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                  <TextBlock Classes="caption secondary" Text="{Binding ReplyCountText}" />
-                                  <TextBlock Classes="caption tertiary" Text="{Binding LatestReplyText}" TextTrimming="CharacterEllipsis"
-                                             IsVisible="{Binding HasLatestReply}" />
-                                </StackPanel>
-                              </StackPanel>
-                            </Grid>
-                          </Border>
-                        </DataTemplate>
-                      </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-                    <Button HorizontalAlignment="Center" Content="Load more threads"
-                            Command="{Binding Threads.LoadMoreCommand}"
-                            IsVisible="{Binding Threads.CanLoadMore}" />
-                    <ProgressBar IsIndeterminate="True" MinHeight="2" Height="2" IsVisible="{Binding Threads.IsLoadingMore}" />
-                  </StackPanel>
-                </ScrollViewer>
-              </DockPanel>
-            </Border>
-          </Popup>
-          <Button x:Name="PinnedButton" Grid.Column="3" Classes="icon" Classes.active="{Binding PinnedMessages.IsOpen}" Margin="4,0,0,0"
-                  Command="{Binding PinnedMessages.ToggleCommand}" ToolTip.Tip="{Binding SelectedConversation.Room.PinnedCountToolTip}">
-            <StackPanel Orientation="Horizontal" Spacing="5">
-              <Path Classes="icon" Data="{StaticResource PinIcon}" />
-              <TextBlock Classes="caption secondary" Text="{Binding SelectedConversation.Room.PinnedCount}" VerticalAlignment="Center"
-                         IsVisible="{Binding SelectedConversation.Room.HasPinnedMessages}" />
-            </StackPanel>
-          </Button>
-          <Popup PlacementTarget="{Binding #PinnedButton}" Placement="BottomEdgeAlignedRight" VerticalOffset="6"
-                 IsLightDismissEnabled="True" IsOpen="{Binding PinnedMessages.IsOpen, Mode=TwoWay}">
-            <Border x:Name="PinnedPopupBorder" Classes="pinnedPopup" Width="440" MaxHeight="540"
-                    controls:MediaImageView.Loader="{Binding Media}">
-              <DockPanel>
-                <Border DockPanel.Dock="Top" Padding="16,12,12,12" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,0,1">
-                  <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
-                    <Path Classes="icon" Data="{StaticResource PinIcon}" VerticalAlignment="Center" />
-                    <TextBlock Grid.Column="1" Classes="title" Text="Pinned messages" VerticalAlignment="Center" />
-                    <Button Grid.Column="2" Classes="icon" Padding="4" Command="{Binding PinnedMessages.CloseCommand}" ToolTip.Tip="Close">
-                      <Path Classes="icon" Width="12" Height="12" Data="{StaticResource CloseIcon}" />
-                    </Button>
-                  </Grid>
-                </Border>
-                <ProgressBar DockPanel.Dock="Top" IsIndeterminate="True" MinHeight="2" Height="2" IsVisible="{Binding PinnedMessages.IsLoading}" />
-                <ScrollViewer MaxHeight="476">
-                  <StackPanel Margin="12" Spacing="10">
-                    <TextBlock Classes="error" TextWrapping="Wrap" Text="{Binding PinnedMessages.ErrorText}"
-                               IsVisible="{Binding PinnedMessages.ErrorText, Converter={x:Static ObjectConverters.IsNotNull}}" />
-                    <TextBlock Classes="secondary" Margin="4,8" TextWrapping="Wrap" Text="No pinned messages in this room."
-                               IsVisible="{Binding PinnedMessages.IsEmpty}" />
-                    <ItemsControl ItemsSource="{Binding PinnedMessages.Items}">
-                      <ItemsControl.ItemsPanel>
-                        <ItemsPanelTemplate>
-                          <StackPanel Spacing="10" />
-                        </ItemsPanelTemplate>
-                      </ItemsControl.ItemsPanel>
-                      <ItemsControl.ItemTemplate>
-                        <DataTemplate x:DataType="vm:PinnedMessageItemViewModel">
-                          <Border Classes="pinnedCard">
-                            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
-                              <controls:AvatarView Width="28" Height="28" VerticalAlignment="Top" Margin="0,2,0,0"
-                                                   DisplayName="{Binding Sender.DisplayName}" ColorSeed="{Binding Sender.UserId}"
-                                                   AvatarUrl="{Binding Sender.AvatarUrl}" />
-                              <StackPanel Grid.Column="1" Spacing="4">
-                                <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
-                                  <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                    <TextBlock FontWeight="SemiBold" Text="{Binding Sender.DisplayName}" TextTrimming="CharacterEllipsis"
-                                               controls:NameColor.AvatarUserId="{Binding Sender.UserId}" />
-                                    <TextBlock Classes="caption tertiary" VerticalAlignment="Center"
-                                               Text="{Binding TimeText}" ToolTip.Tip="{Binding FullTimeText}" />
-                                  </StackPanel>
-                                  <Button Grid.Column="1" Classes="link" FontSize="{DynamicResource FontSizeCaption}" Content="Jump"
-                                          VerticalAlignment="Center" CommandParameter="{Binding}"
-                                          Command="{Binding $parent[ItemsControl].((vm:ChatViewModel)DataContext).PinnedMessages.JumpToCommand}" />
-                                  <Button Grid.Column="2" Classes="icon" Padding="4" VerticalAlignment="Center" ToolTip.Tip="Unpin"
-                                          IsVisible="{Binding CanUnpin}" CommandParameter="{Binding}"
-                                          Command="{Binding $parent[ItemsControl].((vm:ChatViewModel)DataContext).PinnedMessages.UnpinCommand}">
-                                    <Path Classes="icon" Width="11" Height="11" Data="{StaticResource CloseIcon}" />
-                                  </Button>
-                                </Grid>
-                                <TextBlock Classes="caption tertiary" Text="In a thread" IsVisible="{Binding IsInThread}" />
-                                <TextBlock Classes="secondary" FontStyle="Italic" Text="Message deleted" IsVisible="{Binding IsDeleted}" />
-                                <controls:MessageDocumentView Classes.notice="{Binding IsNotice}" Document="{Binding Content}"
-                                                              IsVisible="{Binding !IsDeleted}" />
-                                <TextBlock Classes="caption tertiary" Text="(edited)" IsVisible="{Binding IsEdited}" />
-                              </StackPanel>
-                            </Grid>
-                          </Border>
-                        </DataTemplate>
-                      </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-                  </StackPanel>
-                </ScrollViewer>
-              </DockPanel>
-            </Border>
-          </Popup>
-          <Button Grid.Column="4" Classes="icon memberListToggle" Classes.active="{Binding IsMemberListOpen}" Margin="4,0,-12,0"
-                  Command="{Binding ToggleMemberListCommand}" ToolTip.Tip="{Binding SelectedConversation.Room.MemberCountToolTip}">
-            <StackPanel Orientation="Horizontal" Spacing="5">
-              <Path Classes="icon" Data="{StaticResource MembersIcon}" />
-              <TextBlock Classes="caption secondary" Text="{Binding SelectedConversation.Room.JoinedMemberCount}" VerticalAlignment="Center"
-                         IsVisible="{Binding SelectedConversation.Room.HasMemberCount}" />
-            </StackPanel>
-          </Button>
-          <!-- Servers can't search encrypted rooms. -->
-          <TextBox x:Name="SearchBox" VerticalAlignment="Center"
-                   PlaceholderText="Search this room" Text="{Binding Search.Query}"
-                   IsVisible="{Binding !SelectedConversation.Room.IsEncrypted, FallbackValue=False}"
-                   ToolTip.Tip="Enter searches the messages of this room (Ctrl+F)">
-            <TextBox.InnerLeftContent>
-              <Path Classes="icon" Width="14" Height="14" Margin="8,0,0,0" Data="{StaticResource SearchIcon}" />
-            </TextBox.InnerLeftContent>
-            <TextBox.InnerRightContent>
-              <Button Classes="icon" Padding="4" Margin="0,0,4,0" Command="{Binding Search.CloseCommand}"
-                      IsVisible="{Binding Search.CanClose}" ToolTip.Tip="Close the search (Esc)">
-                <Path Classes="icon" Width="10" Height="10" Data="{StaticResource CloseIcon}" />
-              </Button>
-            </TextBox.InnerRightContent>
-          </TextBox>
-        </Grid>
-      </Border>
-
-      <StackPanel Grid.Row="1">
-        <Border Classes="banner" IsVisible="{Binding IsStopped}">
-          <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
-            <Path Classes="icon warning" Data="{StaticResource WarningIcon}" />
-            <TextBlock Grid.Column="1" Text="{Binding ConnectionText}" TextWrapping="Wrap" VerticalAlignment="Center" />
-            <Button Grid.Column="2" Classes="link" Content="Back to sign in" Command="{Binding ReturnToLoginCommand}" />
-          </Grid>
-        </Border>
-        <ItemsControl ItemsSource="{Binding ServerNotices}">
-          <ItemsControl.ItemTemplate>
-            <DataTemplate DataType="vm:ServerNoticeBanner">
-              <Border Classes="banner">
-                <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="10">
-                  <Path Classes="icon warning" Data="{StaticResource WarningIcon}" VerticalAlignment="Center" />
-                  <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
-                    <TextBlock Text="{Binding Text}" TextWrapping="Wrap" />
-                    <StackPanel Orientation="Horizontal" Spacing="4" IsVisible="{Binding HasAdminContact}">
-                      <TextBlock Classes="caption secondary" Text="Server contact:" VerticalAlignment="Center" />
-                      <TextBlock Classes="caption" Text="{Binding AdminContact}" VerticalAlignment="Center" />
-                      <controls:CopyButton Text="{Binding AdminContact}" />
-                    </StackPanel>
-                  </StackPanel>
-                  <Button Grid.Column="2" Classes="link" Content="Open room" VerticalAlignment="Center"
-                          IsVisible="{Binding ShowOpenRoom}"
-                          Command="{Binding $parent[views:ChatView].((vm:ChatViewModel)DataContext).OpenServerNoticeRoomCommand}"
-                          CommandParameter="{Binding}" />
-                  <Button Grid.Column="3" Classes="icon" Padding="4" ToolTip.Tip="Dismiss" VerticalAlignment="Center"
-                          Command="{Binding $parent[views:ChatView].((vm:ChatViewModel)DataContext).DismissServerNoticeCommand}"
-                          CommandParameter="{Binding}">
-                    <Path Classes="icon" Width="12" Height="12" Data="{StaticResource CloseIcon}" />
-                  </Button>
-                </Grid>
-              </Border>
-            </DataTemplate>
-          </ItemsControl.ItemTemplate>
-        </ItemsControl>
-        <Border Classes="banner" IsVisible="{Binding Issue, Converter={x:Static ObjectConverters.IsNotNull}}">
-          <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
-            <Path Classes="icon warning" Data="{StaticResource WarningIcon}" />
-            <TextBlock Grid.Column="1" Text="{Binding Issue}" TextWrapping="Wrap" VerticalAlignment="Center" />
-            <Button Grid.Column="2" Classes="icon" Padding="4" Command="{Binding DismissIssueCommand}" ToolTip.Tip="Dismiss">
-              <Path Classes="icon" Width="12" Height="12" Data="{StaticResource CloseIcon}" />
-            </Button>
-          </Grid>
-        </Border>
-        <Border Classes="infoBanner" IsVisible="{Binding SelectedConversation.Room.ShowJoinRequestBanner, FallbackValue=False}">
-          <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
-            <Path Classes="icon" Data="{StaticResource MembersIcon}" VerticalAlignment="Center" />
-            <TextBlock Grid.Column="1" Text="{Binding SelectedConversation.Room.JoinRequestBannerText, FallbackValue=''}"
-                       TextWrapping="Wrap" VerticalAlignment="Center" />
-            <Button Grid.Column="2" Classes="link" Content="Review…" VerticalAlignment="Center"
-                    Command="{Binding SelectedConversation.Room.ReviewJoinRequestsCommand}" />
-          </Grid>
-        </Border>
-        <Border Classes="infoBanner" IsVisible="{Binding IncomingUserVerification, Converter={x:Static ObjectConverters.IsNotNull}}">
-          <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="10">
-            <Path Classes="icon encrypted" Data="{StaticResource EncryptedIcon}" VerticalAlignment="Center" />
-            <TextBlock Grid.Column="1" Text="{Binding IncomingUserVerification.PromptText, FallbackValue=''}"
-                       TextWrapping="Wrap" VerticalAlignment="Center" />
-            <Button Grid.Column="2" Classes="wide" Content="Decline" VerticalAlignment="Center"
-                    Command="{Binding IncomingUserVerification.DeclineCommand, FallbackValue={x:Null}}" />
-            <Button Grid.Column="3" Classes="wide accent" Content="Accept" VerticalAlignment="Center"
-                    Command="{Binding IncomingUserVerification.AcceptCommand, FallbackValue={x:Null}}" />
-          </Grid>
-        </Border>
-        <controls:NoteView Margin="20,10,20,0" Text="{Binding SelectedConversation.Room.DirectChatNote, FallbackValue={x:Null}}"
-                           IsVisible="{Binding SelectedConversation.Room.DirectChatNote, Converter={x:Static ObjectConverters.IsNotNull}, FallbackValue=False}" />
-      </StackPanel>
-
-      <Panel Grid.Row="2" IsVisible="{Binding SelectedConversation, Converter={x:Static ObjectConverters.IsNotNull}}">
-        <views:TimelineView DataContext="{Binding SelectedConversation}" />
-      </Panel>
-      <Panel Grid.Row="2" IsVisible="{Binding SelectedConversation, Converter={x:Static ObjectConverters.IsNull}}">
-        <TextBlock Classes="secondary" HorizontalAlignment="Center" VerticalAlignment="Center"
-                   Text="Select a room" IsVisible="{Binding !!Rooms.Count}" />
-        <ScrollViewer>
-          <ScrollViewer.IsVisible>
-            <MultiBinding Converter="{x:Static BoolConverters.And}">
-              <Binding Path="IsInitialSyncDone" />
-              <Binding Path="!Rooms.Count" />
-            </MultiBinding>
-          </ScrollViewer.IsVisible>
-          <StackPanel Margin="20" MaxWidth="320" VerticalAlignment="Center" Spacing="18">
-            <controls:AvatarView Width="56" Height="56" HorizontalAlignment="Center" DisplayName="{Binding CurrentUser.DisplayName}"
-                                 ColorSeed="{Binding CurrentUser.UserId}" AvatarUrl="{Binding CurrentUser.AvatarUrl}" />
-            <StackPanel Spacing="4">
-              <TextBlock Classes="title" Text="No rooms yet" HorizontalAlignment="Center" />
-              <Grid ColumnDefinitions="*,Auto" HorizontalAlignment="Center" ColumnSpacing="2">
-                <SelectableTextBlock Classes="secondary" Text="{Binding CurrentUser.UserId}" TextWrapping="Wrap" VerticalAlignment="Center" />
-                <controls:CopyButton Grid.Column="1" Text="{Binding CurrentUser.UserId}" ToolTip.Tip="Copy Matrix ID" />
-              </Grid>
-            </StackPanel>
-            <StackPanel Spacing="8" MaxWidth="220">
-              <Button Classes="wide accent" HorizontalAlignment="Stretch" Content="Join room…" Command="{Binding OpenJoinRoomsCommand}" />
-              <Button Classes="wide" HorizontalAlignment="Stretch" Content="Create room…" Command="{Binding OpenCreateRoomDialogCommand}" />
-              <Button Classes="wide" HorizontalAlignment="Stretch" Content="Direct message…" Command="{Binding AskToOpenDirectChatCommand}" />
-            </StackPanel>
-            <Button Classes="link" HorizontalAlignment="Center" Command="{Binding OpenManageRoomsCommand}" IsVisible="{Binding HasPendingInvites}">
-              <StackPanel Orientation="Horizontal" Spacing="8">
-                <TextBlock Text="Invitations…" VerticalAlignment="Center" />
-                <Border Classes="badge mention">
-                  <TextBlock Text="{Binding PendingInviteCount}" />
-                </Border>
+    <Border Grid.Column="1" Classes="conversationCard">
+      <Grid x:Name="ChatLayout" ColumnDefinitions="*,Auto">
+        <!-- Selected room -->
+        <Grid x:Name="ConversationArea" RowDefinitions="Auto,Auto,*,Auto,Auto" DragDrop.AllowDrop="True"
+              Container.Name="Conversation" Container.Sizing="Width">
+          <Border Padding="24,0" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,0,1"
+                  IsVisible="{Binding SelectedConversation, Converter={x:Static ObjectConverters.IsNotNull}}">
+            <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto,Auto" RowDefinitions="55,Auto">
+              <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,0,8,0" VerticalAlignment="Center" IsVisible="{Binding SelectedConversation.IsThread}">
+                <Button Classes="link headerRoom" controls:HoverCard.Content="{Binding SelectedConversation.Room}" controls:HoverCard.OpensOnClick="False"
+                        Command="{Binding SelectedConversation.ShowRoomCommand}" ToolTip.Tip="Back to the room">
+                  <TextBlock Text="{Binding SelectedConversation.Room.Name}" MaxWidth="112" TextTrimming="CharacterEllipsis" />
+                </Button>
+                <TextBlock Classes="title tertiary" Text="›" />
               </StackPanel>
-            </Button>
-          </StackPanel>
-        </ScrollViewer>
-      </Panel>
-
-      <!-- Keep a line reserved so typing updates don't move the timeline. -->
-      <Grid Grid.Row="3" ColumnDefinitions="Auto,*" Margin="34,0,20,4"
-            IsVisible="{Binding SelectedConversation, Converter={x:Static ObjectConverters.IsNotNull}}">
-        <controls:TypingDots VerticalAlignment="Center" Fill="{DynamicResource TextSecondaryBrush}" Margin="0,0,6,0"
-                             IsVisible="{Binding #TypingLabel.Text, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-        <TextBlock x:Name="TypingLabel" Grid.Column="1" Classes="caption secondary" MaxLines="1" TextTrimming="CharacterEllipsis"
-                   Text="{Binding SelectedConversation.Room.TypingText}" />
-      </Grid>
-      <Border x:Name="ComposerFrame" Grid.Row="4" Classes="composer" Margin="20,0,20,10" Padding="14,3,5,3"
-              IsVisible="{Binding SelectedConversation, Converter={x:Static ObjectConverters.IsNotNull}}">
-        <Panel>
-          <TextBlock Classes="secondary" Margin="0,8" Text="You can't send messages in this room."
-                     IsVisible="{Binding SelectedConversation.Room.IsReadOnly, FallbackValue=False}" />
-          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10" IsVisible="{Binding SelectedConversation.Room.IsUpgraded, FallbackValue=False}">
-            <TextBlock Classes="secondary" Margin="0,8" VerticalAlignment="Center" TextWrapping="Wrap"
-                       Text="This room was upgraded and continues in a new room." />
-            <Button Grid.Column="1" Classes="link" VerticalAlignment="Center" Content="Join the new room"
-                    Command="{Binding SelectedConversation.Room.JoinReplacementRoomCommand}" />
-          </Grid>
-          <StackPanel IsVisible="{Binding SelectedConversation.Room.CanSendMessages, FallbackValue=False}">
-            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8" Margin="0,4,0,2" IsVisible="{Binding SelectedConversation.IsEditing}">
-              <Path Classes="icon" Width="13" Height="13" Data="{StaticResource EditIcon}" VerticalAlignment="Center" />
-              <TextBlock Grid.Column="1" Classes="caption secondary" VerticalAlignment="Center" Text="Editing message" />
-              <Button Grid.Column="2" Classes="icon" Padding="4" Command="{Binding SelectedConversation.CancelEditCommand}"
-                      ToolTip.Tip="Cancel editing (Esc)">
-                <Path Classes="icon" Width="10" Height="10" Data="{StaticResource CloseIcon}" />
+              <Grid Grid.Column="1" ColumnDefinitions="*,Auto,Auto" HorizontalAlignment="Left" VerticalAlignment="Center">
+                <TextBlock Classes="title" Text="{Binding SelectedConversation.Title}" TextTrimming="CharacterEllipsis"
+                           controls:NameColor.UserId="{Binding SelectedConversation.TitleColorUserId, FallbackValue={x:Null}}"
+                           Background="Transparent" controls:HoverCard.Content="{Binding SelectedConversation}" />
+                <Panel Grid.Column="1" Margin="8,0,0,0" VerticalAlignment="Center"
+                       IsVisible="{Binding SelectedConversation.Room.IsEncrypted, FallbackValue=False}">
+                  <Path Classes="icon encrypted" Width="16" Height="16" Data="{StaticResource EncryptedIcon}"
+                        IsVisible="{Binding SelectedConversation.Room.ShowNormalEncryptedShield, FallbackValue=False}"
+                        ToolTip.Tip="End-to-end encrypted" />
+                  <Button Classes="shieldIcon" IsVisible="{Binding SelectedConversation.Room.HasEncryptionWarning, FallbackValue=False}"
+                          Command="{Binding SelectedConversation.Room.ReviewEncryptionWarningCommand, FallbackValue={x:Null}}"
+                          ToolTip.Tip="{Binding SelectedConversation.Room.EncryptionShieldToolTip, FallbackValue={x:Null}}">
+                    <Path Classes="icon shieldWarning" Classes.severe="{Binding SelectedConversation.Room.HasSevereEncryptionNotice, FallbackValue=False}"
+                          Width="16" Height="16" Data="{StaticResource ShieldWarningIcon}" />
+                  </Button>
+                </Panel>
+                <TextBlock Grid.Column="2" Classes="caption secondary" Margin="10,0,0,0" VerticalAlignment="Center"
+                           MaxWidth="144" TextTrimming="CharacterEllipsis" Text="{Binding CurrentUser.DisplayName, StringFormat='as {0}'}"
+                           IsVisible="{Binding $parent[views:ChatView].ShowSender}" Background="Transparent" controls:HoverCard.Content="{Binding}" />
+              </Grid>
+              <Button x:Name="ThreadsButton" Grid.Column="2" Classes="icon" Classes.active="{Binding Threads.IsOpen}" Margin="12,0,0,0"
+                      Command="{Binding Threads.ToggleCommand}" ToolTip.Tip="{Binding SelectedConversation.Room.ThreadsButtonToolTip}">
+                <StackPanel Orientation="Horizontal" Spacing="5">
+                  <Path Classes="icon" Data="{StaticResource ThreadIcon}" />
+                  <TextBlock Classes="caption secondary" Text="{Binding SelectedConversation.Room.UnreadThreadCount}" VerticalAlignment="Center"
+                             IsVisible="{Binding SelectedConversation.Room.HasUnreadThreads}" />
+                </StackPanel>
               </Button>
-            </Grid>
-            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8" Margin="0,4,0,2" IsVisible="{Binding SelectedConversation.IsReplying}">
-              <Path Classes="icon" Width="13" Height="13" Data="{StaticResource ReplyIcon}" VerticalAlignment="Center" />
-              <TextBlock Grid.Column="1" Classes="caption secondary" VerticalAlignment="Center" TextTrimming="CharacterEllipsis">
-                <Run Text="Replying to" />
-                <Run FontWeight="SemiBold" Text="{Binding SelectedConversation.ReplyingTo.Sender.DisplayName}" controls:NameColor.UserId="{Binding SelectedConversation.ReplyingTo.Sender.UserId}" />
-                <Run Text="{Binding SelectedConversation.ReplyingTo.PreviewText}" />
-              </TextBlock>
-              <Button Grid.Column="2" Classes="icon" Padding="4" Command="{Binding SelectedConversation.CancelReplyCommand}"
-                      ToolTip.Tip="Cancel reply (Esc)">
-                <Path Classes="icon" Width="10" Height="10" Data="{StaticResource CloseIcon}" />
-              </Button>
-            </Grid>
-            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="2">
-              <controls:ComposerTextBox x:Name="Composer" Classes="composer" MaxHeight="220" Margin="0,0,4,0"
-                                        Text="{Binding SelectedConversation.Draft}" Mentions="{Binding SelectedConversation.DraftMentions}"
-                                        PlaceholderText="{Binding SelectedConversation.ComposerPlaceholder}" />
-              <!-- Members to mention while the user types a name after "@" -->
-              <Popup PlacementTarget="{Binding #ComposerFrame}" Placement="TopEdgeAlignedLeft" VerticalOffset="-6"
-                     IsOpen="{Binding SelectedConversation.HasMentionSuggestions, Mode=OneWay, FallbackValue=False}">
-                <Border Classes="suggestions" controls:MediaImageView.Loader="{Binding Media}">
-                  <ListBox Classes="sidebar suggestions" Focusable="False" Tapped="OnMentionSuggestionTapped"
-                           ItemsSource="{Binding SelectedConversation.MentionSuggestions}"
-                           SelectedItem="{Binding SelectedConversation.SelectedMentionSuggestion}">
-                    <ListBox.ItemTemplate>
-                      <DataTemplate x:DataType="chat:ChatUser">
-                        <StackPanel Orientation="Horizontal" Spacing="8">
-                          <controls:AvatarView Width="22" Height="22" DisplayName="{Binding DisplayName}" ColorSeed="{Binding UserId}"
-                                               AvatarUrl="{Binding AvatarUrl}" />
-                          <TextBlock Text="{Binding DisplayName}" VerticalAlignment="Center" />
-                          <TextBlock Classes="caption tertiary" Text="{Binding UserId}" VerticalAlignment="Center" />
+              <Popup PlacementTarget="{Binding #ThreadsButton}" Placement="BottomEdgeAlignedRight" VerticalOffset="6"
+                     IsLightDismissEnabled="True" IsOpen="{Binding Threads.IsOpen, Mode=TwoWay}">
+                <Border x:Name="ThreadsPopupBorder" Classes="pinnedPopup" Width="440" MaxHeight="540"
+                        controls:MediaImageView.Loader="{Binding Media}">
+                  <DockPanel>
+                    <Border DockPanel.Dock="Top" Padding="16,12,12,12" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,0,1">
+                      <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8">
+                        <Path Classes="icon" Data="{StaticResource ThreadIcon}" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="1" Classes="title" Text="Threads" VerticalAlignment="Center" />
+                        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center" Margin="0,0,4,0">
+                          <RadioButton GroupName="ThreadsFilter" Content="All" IsChecked="{Binding Threads.IsAllFilter}" />
+                          <RadioButton GroupName="ThreadsFilter" Content="My threads" IsChecked="{Binding Threads.ParticipatedOnly}" />
                         </StackPanel>
-                      </DataTemplate>
-                    </ListBox.ItemTemplate>
-                  </ListBox>
+                        <Button Grid.Column="3" Classes="icon" Padding="4" Command="{Binding Threads.CloseCommand}" ToolTip.Tip="Close">
+                          <Path Classes="icon" Width="12" Height="12" Data="{StaticResource CloseIcon}" />
+                        </Button>
+                      </Grid>
+                    </Border>
+                    <ProgressBar DockPanel.Dock="Top" IsIndeterminate="True" MinHeight="2" Height="2" IsVisible="{Binding Threads.IsLoading}" />
+                    <ScrollViewer MaxHeight="476">
+                      <StackPanel Margin="12" Spacing="10">
+                        <TextBlock Classes="error" TextWrapping="Wrap" Text="{Binding Threads.ErrorText}"
+                                   IsVisible="{Binding Threads.ErrorText, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                        <TextBlock Classes="secondary" Margin="4,8" TextWrapping="Wrap" Text="No threads in this room."
+                                   IsVisible="{Binding Threads.IsEmpty}" />
+                        <ItemsControl ItemsSource="{Binding Threads.Items}">
+                          <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                              <StackPanel Spacing="10" />
+                            </ItemsPanelTemplate>
+                          </ItemsControl.ItemsPanel>
+                          <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:ThreadListItemViewModel">
+                              <Border Classes="pinnedCard">
+                                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                                  <controls:AvatarView Width="28" Height="28" VerticalAlignment="Top" Margin="0,2,0,0"
+                                                       DisplayName="{Binding Sender.DisplayName}" ColorSeed="{Binding Sender.UserId}"
+                                                       AvatarUrl="{Binding Sender.AvatarUrl}" />
+                                  <StackPanel Grid.Column="1" Spacing="4">
+                                    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
+                                      <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                        <TextBlock FontWeight="SemiBold" Text="{Binding Sender.DisplayName}" TextTrimming="CharacterEllipsis"
+                                                   controls:NameColor.AvatarUserId="{Binding Sender.UserId}" />
+                                        <TextBlock Classes="caption tertiary" VerticalAlignment="Center"
+                                                   Text="{Binding TimeText}" ToolTip.Tip="{Binding FullTimeText}" />
+                                      </StackPanel>
+                                      <Border Grid.Column="1" Classes="badge" Classes.mention="{Binding HasMention}"
+                                              IsVisible="{Binding HasBadge}" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding UnreadCount}" />
+                                      </Border>
+                                      <Button Grid.Column="2" Classes="link" FontSize="{DynamicResource FontSizeCaption}" Content="Open"
+                                              VerticalAlignment="Center" CommandParameter="{Binding}"
+                                              Command="{Binding $parent[ItemsControl].((vm:ChatViewModel)DataContext).Threads.OpenThreadCommand}" />
+                                    </Grid>
+                                    <TextBlock Text="{Binding RootPreview}" TextTrimming="CharacterEllipsis" MaxLines="2" TextWrapping="Wrap" />
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                      <TextBlock Classes="caption secondary" Text="{Binding ReplyCountText}" />
+                                      <TextBlock Classes="caption tertiary" Text="{Binding LatestReplyText}" TextTrimming="CharacterEllipsis"
+                                                 IsVisible="{Binding HasLatestReply}" />
+                                    </StackPanel>
+                                  </StackPanel>
+                                </Grid>
+                              </Border>
+                            </DataTemplate>
+                          </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <Button HorizontalAlignment="Center" Content="Load more threads"
+                                Command="{Binding Threads.LoadMoreCommand}"
+                                IsVisible="{Binding Threads.CanLoadMore}" />
+                        <ProgressBar IsIndeterminate="True" MinHeight="2" Height="2" IsVisible="{Binding Threads.IsLoadingMore}" />
+                      </StackPanel>
+                    </ScrollViewer>
+                  </DockPanel>
                 </Border>
               </Popup>
-              <Button Grid.Column="1" Classes="icon" VerticalAlignment="Bottom" Click="OnAttachClick"
-                      ToolTip.Tip="Send a file. You can also paste or drop one here.">
-                <Path Classes="icon" Data="{StaticResource AttachIcon}" />
+              <Button x:Name="PinnedButton" Grid.Column="3" Classes="icon" Classes.active="{Binding PinnedMessages.IsOpen}" Margin="4,0,0,0"
+                      Command="{Binding PinnedMessages.ToggleCommand}" ToolTip.Tip="{Binding SelectedConversation.Room.PinnedCountToolTip}">
+                <StackPanel Orientation="Horizontal" Spacing="5">
+                  <Path Classes="icon" Data="{StaticResource PinIcon}" />
+                  <TextBlock Classes="caption secondary" Text="{Binding SelectedConversation.Room.PinnedCount}" VerticalAlignment="Center"
+                             IsVisible="{Binding SelectedConversation.Room.HasPinnedMessages}" />
+                </StackPanel>
               </Button>
-              <Button Grid.Column="2" Classes="icon" VerticalAlignment="Bottom" Command="{Binding SelectedConversation.SendCommand}"
-                      ToolTip.Tip="Send (Enter). Shift+Enter starts a new line.">
-                <Path Classes="icon" Data="{StaticResource SendIcon}" />
-              </Button>
-            </Grid>
-          </StackPanel>
-        </Panel>
-      </Border>
-    </Grid>
-
-    <!-- Search results, in place of the member list until the search is closed -->
-    <Border Grid.Column="2" Width="340" Background="{DynamicResource SidebarBackgroundBrush}"
-            BorderBrush="{DynamicResource DividerBrush}" BorderThickness="1,0,0,0" IsVisible="{Binding Search.IsOpen}">
-      <DockPanel>
-        <Border DockPanel.Dock="Top" Height="56" Padding="16,0,12,0" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,0,1">
-          <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
-            <TextBlock Classes="title" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
-                       Text="{Binding Search.SummaryText, FallbackValue=Search, TargetNullValue=Search}" />
-            <Button Grid.Column="1" Classes="icon" Padding="6" Command="{Binding Search.CloseCommand}" ToolTip.Tip="Close the search (Esc)">
-              <Path Classes="icon" Width="12" Height="12" Data="{StaticResource CloseIcon}" />
-            </Button>
-          </Grid>
-        </Border>
-        <ProgressBar DockPanel.Dock="Top" IsIndeterminate="True" MinHeight="2" Height="2" IsVisible="{Binding Search.IsSearching}" />
-        <ScrollViewer>
-          <StackPanel Margin="8" Spacing="2">
-            <TextBlock Classes="secondary" Margin="8,4" TextWrapping="Wrap" Text="Press Enter to search this room.">
-              <TextBlock.IsVisible>
-                <MultiBinding Converter="{x:Static BoolConverters.And}">
-                  <Binding Path="!Search.IsSearching" />
-                  <Binding Path="Search.SummaryText" Converter="{x:Static ObjectConverters.IsNull}" />
-                  <Binding Path="Search.ErrorText" Converter="{x:Static ObjectConverters.IsNull}" />
-                </MultiBinding>
-              </TextBlock.IsVisible>
-            </TextBlock>
-            <ItemsControl ItemsSource="{Binding Search.Results}">
-              <ItemsControl.ItemTemplate>
-                <DataTemplate x:DataType="vm:SearchResultViewModel">
-                  <Button Classes="searchResult" CommandParameter="{Binding}"
-                          Command="{Binding $parent[views:ChatView].((vm:ChatViewModel)DataContext).Search.OpenResultCommand}">
-                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
-                      <controls:AvatarView Width="28" Height="28" VerticalAlignment="Top" Margin="0,2,0,0"
-                                           DisplayName="{Binding Sender.DisplayName}" ColorSeed="{Binding Sender.UserId}" AvatarUrl="{Binding Sender.AvatarUrl}" />
-                      <StackPanel Grid.Column="1" Spacing="2">
-                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                          <TextBlock FontWeight="SemiBold" Text="{Binding Sender.DisplayName}" controls:NameColor.UserId="{Binding Sender.UserId}" TextTrimming="CharacterEllipsis" />
-                          <TextBlock Grid.Column="1" Classes="caption tertiary" VerticalAlignment="Center"
-                                     Text="{Binding TimeText}" ToolTip.Tip="{Binding FullTimeText}" />
-                        </Grid>
-                        <TextBlock Classes="caption tertiary" Text="In a thread" IsVisible="{Binding IsInThread}" />
-                        <controls:HighlightedTextBlock SourceText="{Binding Fragment}" Words="{Binding Highlights}"
-                                                       TextWrapping="Wrap" MaxLines="4" TextTrimming="CharacterEllipsis" />
+              <Popup PlacementTarget="{Binding #PinnedButton}" Placement="BottomEdgeAlignedRight" VerticalOffset="6"
+                     IsLightDismissEnabled="True" IsOpen="{Binding PinnedMessages.IsOpen, Mode=TwoWay}">
+                <Border x:Name="PinnedPopupBorder" Classes="pinnedPopup" Width="440" MaxHeight="540"
+                        controls:MediaImageView.Loader="{Binding Media}">
+                  <DockPanel>
+                    <Border DockPanel.Dock="Top" Padding="16,12,12,12" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,0,1">
+                      <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                        <Path Classes="icon" Data="{StaticResource PinIcon}" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="1" Classes="title" Text="Pinned messages" VerticalAlignment="Center" />
+                        <Button Grid.Column="2" Classes="icon" Padding="4" Command="{Binding PinnedMessages.CloseCommand}" ToolTip.Tip="Close">
+                          <Path Classes="icon" Width="12" Height="12" Data="{StaticResource CloseIcon}" />
+                        </Button>
+                      </Grid>
+                    </Border>
+                    <ProgressBar DockPanel.Dock="Top" IsIndeterminate="True" MinHeight="2" Height="2" IsVisible="{Binding PinnedMessages.IsLoading}" />
+                    <ScrollViewer MaxHeight="476">
+                      <StackPanel Margin="12" Spacing="10">
+                        <TextBlock Classes="error" TextWrapping="Wrap" Text="{Binding PinnedMessages.ErrorText}"
+                                   IsVisible="{Binding PinnedMessages.ErrorText, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                        <TextBlock Classes="secondary" Margin="4,8" TextWrapping="Wrap" Text="No pinned messages in this room."
+                                   IsVisible="{Binding PinnedMessages.IsEmpty}" />
+                        <ItemsControl ItemsSource="{Binding PinnedMessages.Items}">
+                          <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                              <StackPanel Spacing="10" />
+                            </ItemsPanelTemplate>
+                          </ItemsControl.ItemsPanel>
+                          <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:PinnedMessageItemViewModel">
+                              <Border Classes="pinnedCard">
+                                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                                  <controls:AvatarView Width="28" Height="28" VerticalAlignment="Top" Margin="0,2,0,0"
+                                                       DisplayName="{Binding Sender.DisplayName}" ColorSeed="{Binding Sender.UserId}"
+                                                       AvatarUrl="{Binding Sender.AvatarUrl}" />
+                                  <StackPanel Grid.Column="1" Spacing="4">
+                                    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
+                                      <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                        <TextBlock FontWeight="SemiBold" Text="{Binding Sender.DisplayName}" TextTrimming="CharacterEllipsis"
+                                                   controls:NameColor.AvatarUserId="{Binding Sender.UserId}" />
+                                        <TextBlock Classes="caption tertiary" VerticalAlignment="Center"
+                                                   Text="{Binding TimeText}" ToolTip.Tip="{Binding FullTimeText}" />
+                                      </StackPanel>
+                                      <Button Grid.Column="1" Classes="link" FontSize="{DynamicResource FontSizeCaption}" Content="Jump"
+                                              VerticalAlignment="Center" CommandParameter="{Binding}"
+                                              Command="{Binding $parent[ItemsControl].((vm:ChatViewModel)DataContext).PinnedMessages.JumpToCommand}" />
+                                      <Button Grid.Column="2" Classes="icon" Padding="4" VerticalAlignment="Center" ToolTip.Tip="Unpin"
+                                              IsVisible="{Binding CanUnpin}" CommandParameter="{Binding}"
+                                              Command="{Binding $parent[ItemsControl].((vm:ChatViewModel)DataContext).PinnedMessages.UnpinCommand}">
+                                        <Path Classes="icon" Width="11" Height="11" Data="{StaticResource CloseIcon}" />
+                                      </Button>
+                                    </Grid>
+                                    <TextBlock Classes="caption tertiary" Text="In a thread" IsVisible="{Binding IsInThread}" />
+                                    <TextBlock Classes="secondary" FontStyle="Italic" Text="Message deleted" IsVisible="{Binding IsDeleted}" />
+                                    <controls:MessageDocumentView Classes.notice="{Binding IsNotice}" Document="{Binding Content}"
+                                                                  IsVisible="{Binding !IsDeleted}" />
+                                    <TextBlock Classes="caption tertiary" Text="(edited)" IsVisible="{Binding IsEdited}" />
+                                  </StackPanel>
+                                </Grid>
+                              </Border>
+                            </DataTemplate>
+                          </ItemsControl.ItemTemplate>
+                        </ItemsControl>
                       </StackPanel>
-                    </Grid>
-                  </Button>
-                </DataTemplate>
-              </ItemsControl.ItemTemplate>
-            </ItemsControl>
-            <TextBlock Margin="8,4" Classes="error" TextWrapping="Wrap" Text="{Binding Search.ErrorText}"
-                       IsVisible="{Binding Search.ErrorText, Converter={x:Static ObjectConverters.IsNotNull}}" />
-            <Button Classes="link" Margin="8,6" HorizontalAlignment="Left" Content="Load more results"
-                    Command="{Binding Search.LoadMoreCommand}" IsEnabled="{Binding !Search.IsSearching}" IsVisible="{Binding Search.HasMore}" />
-          </StackPanel>
-        </ScrollViewer>
-      </DockPanel>
-    </Border>
-
-    <!-- Members of the selected room -->
-    <Panel Grid.Column="2" Classes="memberList">
-      <Border x:Name="MemberPanel" Width="{Binding MemberListWidth}" MinWidth="180" MaxWidth="400" Background="{DynamicResource SidebarBackgroundBrush}"
-              BorderBrush="{DynamicResource DividerBrush}" BorderThickness="1,0,0,0">
-        <Border.IsVisible>
-          <MultiBinding Converter="{x:Static BoolConverters.And}">
-            <Binding Path="SelectedConversation" Converter="{x:Static ObjectConverters.IsNotNull}" />
-            <Binding Path="IsMemberListOpen" />
-            <Binding Path="!Search.IsOpen" />
-          </MultiBinding>
-        </Border.IsVisible>
-        <DockPanel>
-          <Border DockPanel.Dock="Top" Height="56" Padding="16,0" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,0,1">
-            <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
-              <TextBlock Classes="title" Text="Members" VerticalAlignment="Center" />
-              <Button Grid.Column="1" Classes="icon" ToolTip.Tip="Sort members" IsVisible="{Binding HasMemberPresence}">
-                <Path Classes="icon" Data="{StaticResource SortIcon}" />
-                <Button.Flyout>
-                  <MenuFlyout>
-                    <MenuItem Header="Name" ToggleType="Radio" GroupName="MemberSort" IsChecked="{Binding SortByName, Mode=OneWay}"
-                              Command="{Binding SetMemberSortCommand}" CommandParameter="{x:Static storage:MemberSort.Name}" />
-                    <MenuItem Header="Presence" ToggleType="Radio" GroupName="MemberSort" IsChecked="{Binding SortByPresence, Mode=OneWay}"
-                              Command="{Binding SetMemberSortCommand}" CommandParameter="{x:Static storage:MemberSort.Presence}" />
-                    <MenuItem Header="Last active" ToggleType="Radio" GroupName="MemberSort" IsChecked="{Binding SortByLastActive, Mode=OneWay}"
-                              Command="{Binding SetMemberSortCommand}" CommandParameter="{x:Static storage:MemberSort.LastActive}" />
-                  </MenuFlyout>
-                </Button.Flyout>
+                    </ScrollViewer>
+                  </DockPanel>
+                </Border>
+              </Popup>
+              <Button Grid.Column="4" Classes="icon memberListToggle" Classes.active="{Binding IsMemberListOpen}" Margin="4,0,-12,0"
+                      Command="{Binding ToggleMemberListCommand}" ToolTip.Tip="{Binding SelectedConversation.Room.MemberCountToolTip}">
+                <StackPanel Orientation="Horizontal" Spacing="5">
+                  <Path Classes="icon" Data="{StaticResource MembersIcon}" />
+                  <TextBlock Classes="caption secondary" Text="{Binding SelectedConversation.Room.JoinedMemberCount}" VerticalAlignment="Center"
+                             IsVisible="{Binding SelectedConversation.Room.HasMemberCount}" />
+                </StackPanel>
               </Button>
+              <!-- Servers can't search encrypted rooms. -->
+              <TextBox x:Name="SearchBox" VerticalAlignment="Center"
+                       PlaceholderText="Search this room" Text="{Binding Search.Query}"
+                       IsVisible="{Binding !SelectedConversation.Room.IsEncrypted, FallbackValue=False}"
+                       ToolTip.Tip="Enter searches the messages of this room (Ctrl+F)">
+                <TextBox.InnerLeftContent>
+                  <Path Classes="icon" Width="14" Height="14" Margin="8,0,0,0" Data="{StaticResource SearchIcon}" />
+                </TextBox.InnerLeftContent>
+                <TextBox.InnerRightContent>
+                  <Button Classes="icon" Padding="4" Margin="0,0,4,0" Command="{Binding Search.CloseCommand}"
+                          IsVisible="{Binding Search.CanClose}" ToolTip.Tip="Close the search (Esc)">
+                    <Path Classes="icon" Width="10" Height="10" Data="{StaticResource CloseIcon}" />
+                  </Button>
+                </TextBox.InnerRightContent>
+              </TextBox>
             </Grid>
           </Border>
-          <ProgressBar DockPanel.Dock="Top" Classes="thin" IsVisible="{Binding IsLoadingMembers}" />
-          <StackPanel DockPanel.Dock="Top" Spacing="8" Margin="12,10,12,2">
-            <TextBox PlaceholderText="Filter members" Text="{Binding MemberFilter}" />
-            <Grid ColumnDefinitions="*,Auto" Margin="4,0" IsVisible="{Binding HasMoreMembers}">
-              <TextBlock Classes="secondary" VerticalAlignment="Center" Text="{Binding KnownMemberCount, StringFormat='{}{0} known'}" />
-              <Button Grid.Column="1" Classes="link" Content="Load all" Command="{Binding LoadAllMembersCommand}" IsVisible="{Binding !IsLoadingMembers}" />
-              <TextBlock Grid.Column="1" Classes="secondary" Text="Loading…" IsVisible="{Binding IsLoadingMembers}" />
-            </Grid>
-            <TextBlock Classes="secondary" Margin="4,0" Text="No matches in this list." TextWrapping="Wrap" IsVisible="{Binding NoMatchingMembers}" />
-          </StackPanel>
-          <ScrollViewer x:Name="MemberScroller" HorizontalScrollBarVisibility="Disabled">
-            <ItemsControl x:Name="MemberRows" ItemsSource="{Binding Members}" Margin="8,8">
-              <ItemsControl.ItemsPanel>
-                <ItemsPanelTemplate>
-                  <VirtualizingStackPanel />
-                </ItemsPanelTemplate>
-              </ItemsControl.ItemsPanel>
+
+          <StackPanel Grid.Row="1">
+            <Border Classes="banner" IsVisible="{Binding IsStopped}">
+              <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                <Path Classes="icon warning" Data="{StaticResource WarningIcon}" />
+                <TextBlock Grid.Column="1" Text="{Binding ConnectionText}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                <Button Grid.Column="2" Classes="link" Content="Back to sign in" Command="{Binding ReturnToLoginCommand}" />
+              </Grid>
+            </Border>
+            <ItemsControl ItemsSource="{Binding ServerNotices}">
               <ItemsControl.ItemTemplate>
-                <DataTemplate x:DataType="vm:MemberViewModel">
-                  <Border Classes="memberRow" controls:HoverCard.Content="{Binding User}" controls:HoverCard.PlacementMode="LeftEdgeAlignedTop">
-                    <Border.ContextMenu>
-                      <ContextMenu>
-                        <MenuItem Header="Review encryption warning…" Command="{Binding ReviewEncryptionNoticeCommand}" IsVisible="{Binding HasEncryptionNotice}" />
-                        <MenuItem Header="Verify…" Command="{Binding VerifyCommand}" IsVisible="{Binding CanVerify}" />
-                        <MenuItem Header="Direct message" Command="{Binding MessageCommand}" IsVisible="{Binding CanMessage}" />
-                        <MenuItem Header="Set color…" Command="{Binding SetColorCommand}" />
-                        <MenuItem Header="Reset color" Command="{Binding ResetColorCommand}" IsVisible="{Binding HasCustomColor}" />
-                        <MenuItem Header="{Binding MuteText}" Command="{Binding ToggleMuteCommand}" IsVisible="{Binding CanMute}" />
-                        <MenuItem Header="{Binding IgnoreText}" Command="{Binding ToggleIgnoreCommand}" IsVisible="{Binding CanIgnore}" />
-                        <MenuItem Header="{Binding KickText}" Command="{Binding AskToKickCommand}" IsVisible="{Binding CanKick}" />
-                        <MenuItem Header="Ban…" Command="{Binding AskToBanCommand}" IsVisible="{Binding CanBan}" />
-                      </ContextMenu>
-                    </Border.ContextMenu>
-                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
-                      <Panel VerticalAlignment="Center">
-                        <controls:AvatarView Width="24" Height="24" DisplayName="{Binding User.DisplayName}" ColorSeed="{Binding User.UserId}"
-                                             AvatarUrl="{Binding User.AvatarUrl}" />
-                        <Ellipse Classes="presenceDot small" IsVisible="{Binding HasPresence}"
-                                 Classes.online="{Binding IsOnline}" Classes.away="{Binding IsAway}" />
-                      </Panel>
-                      <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4">
-                          <TextBlock Text="{Binding User.DisplayName}" controls:NameColor.UserId="{Binding User.UserId}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                          <Panel Grid.Column="1" VerticalAlignment="Center" IsVisible="{Binding ShowEncryptionShield}">
-                            <Path Classes="icon encrypted" Width="13" Height="13" Data="{StaticResource EncryptedIcon}"
-                                  IsVisible="{Binding ShowVerifiedShield}" ToolTip.Tip="Verified" />
-                            <Button Classes="shieldIcon" IsVisible="{Binding HasEncryptionNotice}"
-                                    Command="{Binding ReviewEncryptionNoticeCommand}" ToolTip.Tip="{Binding EncryptionNoticeMessage}">
-                              <Path Classes="icon shieldWarning" Classes.severe="{Binding IsSevereEncryptionNotice}"
-                                    Width="13" Height="13" Data="{StaticResource ShieldWarningIcon}" />
-                            </Button>
-                          </Panel>
-                          <TextBlock Grid.Column="2" Classes="caption tertiary" Text="{Binding RoleText}" VerticalAlignment="Center"
-                                     IsVisible="{Binding RoleText, Converter={x:Static ObjectConverters.IsNotNull}}" />
-                        </Grid>
-                        <TextBlock Classes="caption tertiary" Text="Invited" IsVisible="{Binding IsInvited}" />
-                        <TextBlock Classes="caption tertiary" Text="Ignored" IsVisible="{Binding IsIgnored}" />
-                        <TextBlock Classes="caption tertiary" Text="Muted" IsVisible="{Binding ShowMutedBadge}" />
-                        <TextBlock Classes="caption tertiary" Text="{Binding StatusMessage}" IsVisible="{Binding HasStatusMessage}"
-                                   TextTrimming="CharacterEllipsis" />
+                <DataTemplate DataType="vm:ServerNoticeBanner">
+                  <Border Classes="banner">
+                    <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="10">
+                      <Path Classes="icon warning" Data="{StaticResource WarningIcon}" VerticalAlignment="Center" />
+                      <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding Text}" TextWrapping="Wrap" />
+                        <StackPanel Orientation="Horizontal" Spacing="4" IsVisible="{Binding HasAdminContact}">
+                          <TextBlock Classes="caption secondary" Text="Server contact:" VerticalAlignment="Center" />
+                          <TextBlock Classes="caption" Text="{Binding AdminContact}" VerticalAlignment="Center" />
+                          <controls:CopyButton Text="{Binding AdminContact}" />
+                        </StackPanel>
                       </StackPanel>
+                      <Button Grid.Column="2" Classes="link" Content="Open room" VerticalAlignment="Center"
+                              IsVisible="{Binding ShowOpenRoom}"
+                              Command="{Binding $parent[views:ChatView].((vm:ChatViewModel)DataContext).OpenServerNoticeRoomCommand}"
+                              CommandParameter="{Binding}" />
+                      <Button Grid.Column="3" Classes="icon" Padding="4" ToolTip.Tip="Dismiss" VerticalAlignment="Center"
+                              Command="{Binding $parent[views:ChatView].((vm:ChatViewModel)DataContext).DismissServerNoticeCommand}"
+                              CommandParameter="{Binding}">
+                        <Path Classes="icon" Width="12" Height="12" Data="{StaticResource CloseIcon}" />
+                      </Button>
                     </Grid>
                   </Border>
                 </DataTemplate>
               </ItemsControl.ItemTemplate>
             </ItemsControl>
-          </ScrollViewer>
-        </DockPanel>
-      </Border>
-      <!-- A GridSplitter would give the column a fixed width that stays when the list closes. -->
-      <Border Width="5" HorizontalAlignment="Left" Background="Transparent" Cursor="SizeWestEast" IsVisible="{Binding #MemberPanel.IsVisible}"
-              PointerPressed="OnMemberListEdgePressed" PointerMoved="OnMemberListEdgeMoved" PointerCaptureLost="OnMemberListEdgeReleased" />
-    </Panel>
+            <Border Classes="banner" IsVisible="{Binding Issue, Converter={x:Static ObjectConverters.IsNotNull}}">
+              <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                <Path Classes="icon warning" Data="{StaticResource WarningIcon}" />
+                <TextBlock Grid.Column="1" Text="{Binding Issue}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                <Button Grid.Column="2" Classes="icon" Padding="4" Command="{Binding DismissIssueCommand}" ToolTip.Tip="Dismiss">
+                  <Path Classes="icon" Width="12" Height="12" Data="{StaticResource CloseIcon}" />
+                </Button>
+              </Grid>
+            </Border>
+            <Border Classes="infoBanner" IsVisible="{Binding SelectedConversation.Room.ShowJoinRequestBanner, FallbackValue=False}">
+              <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                <Path Classes="icon" Data="{StaticResource MembersIcon}" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="1" Text="{Binding SelectedConversation.Room.JoinRequestBannerText, FallbackValue=''}"
+                           TextWrapping="Wrap" VerticalAlignment="Center" />
+                <Button Grid.Column="2" Classes="link" Content="Review…" VerticalAlignment="Center"
+                        Command="{Binding SelectedConversation.Room.ReviewJoinRequestsCommand}" />
+              </Grid>
+            </Border>
+            <Border Classes="infoBanner" IsVisible="{Binding IncomingUserVerification, Converter={x:Static ObjectConverters.IsNotNull}}">
+              <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="10">
+                <Path Classes="icon encrypted" Data="{StaticResource EncryptedIcon}" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="1" Text="{Binding IncomingUserVerification.PromptText, FallbackValue=''}"
+                           TextWrapping="Wrap" VerticalAlignment="Center" />
+                <Button Grid.Column="2" Classes="wide" Content="Decline" VerticalAlignment="Center"
+                        Command="{Binding IncomingUserVerification.DeclineCommand, FallbackValue={x:Null}}" />
+                <Button Grid.Column="3" Classes="wide accent" Content="Accept" VerticalAlignment="Center"
+                        Command="{Binding IncomingUserVerification.AcceptCommand, FallbackValue={x:Null}}" />
+              </Grid>
+            </Border>
+            <controls:NoteView Margin="20,10,20,0" Text="{Binding SelectedConversation.Room.DirectChatNote, FallbackValue={x:Null}}"
+                               IsVisible="{Binding SelectedConversation.Room.DirectChatNote, Converter={x:Static ObjectConverters.IsNotNull}, FallbackValue=False}" />
+          </StackPanel>
+
+          <Panel Grid.Row="2" IsVisible="{Binding SelectedConversation, Converter={x:Static ObjectConverters.IsNotNull}}">
+            <views:TimelineView DataContext="{Binding SelectedConversation}" />
+          </Panel>
+          <Panel Grid.Row="2" IsVisible="{Binding SelectedConversation, Converter={x:Static ObjectConverters.IsNull}}">
+            <TextBlock Classes="secondary" HorizontalAlignment="Center" VerticalAlignment="Center"
+                       Text="Select a room" IsVisible="{Binding !!Rooms.Count}" />
+            <ScrollViewer>
+              <ScrollViewer.IsVisible>
+                <MultiBinding Converter="{x:Static BoolConverters.And}">
+                  <Binding Path="IsInitialSyncDone" />
+                  <Binding Path="!Rooms.Count" />
+                </MultiBinding>
+              </ScrollViewer.IsVisible>
+              <StackPanel Margin="20" MaxWidth="320" VerticalAlignment="Center" Spacing="18">
+                <controls:AvatarView Width="56" Height="56" HorizontalAlignment="Center" DisplayName="{Binding CurrentUser.DisplayName}"
+                                     ColorSeed="{Binding CurrentUser.UserId}" AvatarUrl="{Binding CurrentUser.AvatarUrl}" />
+                <StackPanel Spacing="4">
+                  <TextBlock Classes="title" Text="No rooms yet" HorizontalAlignment="Center" />
+                  <Grid ColumnDefinitions="*,Auto" HorizontalAlignment="Center" ColumnSpacing="2">
+                    <SelectableTextBlock Classes="secondary" Text="{Binding CurrentUser.UserId}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                    <controls:CopyButton Grid.Column="1" Text="{Binding CurrentUser.UserId}" ToolTip.Tip="Copy Matrix ID" />
+                  </Grid>
+                </StackPanel>
+                <StackPanel Spacing="8" MaxWidth="220">
+                  <Button Classes="wide accent" HorizontalAlignment="Stretch" Content="Join room…" Command="{Binding OpenJoinRoomsCommand}" />
+                  <Button Classes="wide" HorizontalAlignment="Stretch" Content="Create room…" Command="{Binding OpenCreateRoomDialogCommand}" />
+                  <Button Classes="wide" HorizontalAlignment="Stretch" Content="Direct message…" Command="{Binding AskToOpenDirectChatCommand}" />
+                </StackPanel>
+              </StackPanel>
+            </ScrollViewer>
+          </Panel>
+
+          <!-- Keep a line reserved so typing updates don't move the timeline. -->
+          <Grid Grid.Row="3" ColumnDefinitions="Auto,*" Margin="34,0,20,4"
+                IsVisible="{Binding SelectedConversation, Converter={x:Static ObjectConverters.IsNotNull}}">
+            <controls:TypingDots VerticalAlignment="Center" Fill="{DynamicResource TextSecondaryBrush}" Margin="0,0,6,0"
+                                 IsVisible="{Binding #TypingLabel.Text, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+            <TextBlock x:Name="TypingLabel" Grid.Column="1" Classes="caption secondary" MaxLines="1" TextTrimming="CharacterEllipsis"
+                       Text="{Binding SelectedConversation.Room.TypingText}" />
+          </Grid>
+          <Border x:Name="ComposerFrame" Grid.Row="4" Classes="composer" Margin="20,0,20,10" Padding="14,3,5,3"
+                  IsVisible="{Binding SelectedConversation, Converter={x:Static ObjectConverters.IsNotNull}}">
+            <Panel>
+              <TextBlock Classes="secondary" Margin="0,8" Text="You can't send messages in this room."
+                         IsVisible="{Binding SelectedConversation.Room.IsReadOnly, FallbackValue=False}" />
+              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10" IsVisible="{Binding SelectedConversation.Room.IsUpgraded, FallbackValue=False}">
+                <TextBlock Classes="secondary" Margin="0,8" VerticalAlignment="Center" TextWrapping="Wrap"
+                           Text="This room was upgraded and continues in a new room." />
+                <Button Grid.Column="1" Classes="link" VerticalAlignment="Center" Content="Join the new room"
+                        Command="{Binding SelectedConversation.Room.JoinReplacementRoomCommand}" />
+              </Grid>
+              <StackPanel IsVisible="{Binding SelectedConversation.Room.CanSendMessages, FallbackValue=False}">
+                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8" Margin="0,4,0,2" IsVisible="{Binding SelectedConversation.IsEditing}">
+                  <Path Classes="icon" Width="13" Height="13" Data="{StaticResource EditIcon}" VerticalAlignment="Center" />
+                  <TextBlock Grid.Column="1" Classes="caption secondary" VerticalAlignment="Center" Text="Editing message" />
+                  <Button Grid.Column="2" Classes="icon" Padding="4" Command="{Binding SelectedConversation.CancelEditCommand}"
+                          ToolTip.Tip="Cancel editing (Esc)">
+                    <Path Classes="icon" Width="10" Height="10" Data="{StaticResource CloseIcon}" />
+                  </Button>
+                </Grid>
+                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8" Margin="0,4,0,2" IsVisible="{Binding SelectedConversation.IsReplying}">
+                  <Path Classes="icon" Width="13" Height="13" Data="{StaticResource ReplyIcon}" VerticalAlignment="Center" />
+                  <TextBlock Grid.Column="1" Classes="caption secondary" VerticalAlignment="Center" TextTrimming="CharacterEllipsis">
+                    <Run Text="Replying to" />
+                    <Run FontWeight="SemiBold" Text="{Binding SelectedConversation.ReplyingTo.Sender.DisplayName}" controls:NameColor.UserId="{Binding SelectedConversation.ReplyingTo.Sender.UserId}" />
+                    <Run Text="{Binding SelectedConversation.ReplyingTo.PreviewText}" />
+                  </TextBlock>
+                  <Button Grid.Column="2" Classes="icon" Padding="4" Command="{Binding SelectedConversation.CancelReplyCommand}"
+                          ToolTip.Tip="Cancel reply (Esc)">
+                    <Path Classes="icon" Width="10" Height="10" Data="{StaticResource CloseIcon}" />
+                  </Button>
+                </Grid>
+                <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="2">
+                  <controls:ComposerTextBox x:Name="Composer" Classes="composer" MaxHeight="220" Margin="0,0,4,0"
+                                            Text="{Binding SelectedConversation.Draft}" Mentions="{Binding SelectedConversation.DraftMentions}"
+                                            PlaceholderText="{Binding SelectedConversation.ComposerPlaceholder}" />
+                  <!-- Members to mention while the user types a name after "@" -->
+                  <Popup PlacementTarget="{Binding #ComposerFrame}" Placement="TopEdgeAlignedLeft" VerticalOffset="-6"
+                         IsOpen="{Binding SelectedConversation.HasMentionSuggestions, Mode=OneWay, FallbackValue=False}">
+                    <Border Classes="suggestions" controls:MediaImageView.Loader="{Binding Media}">
+                      <ListBox Classes="sidebar suggestions" Focusable="False" Tapped="OnMentionSuggestionTapped"
+                               ItemsSource="{Binding SelectedConversation.MentionSuggestions}"
+                               SelectedItem="{Binding SelectedConversation.SelectedMentionSuggestion}">
+                        <ListBox.ItemTemplate>
+                          <DataTemplate x:DataType="chat:ChatUser">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                              <controls:AvatarView Width="22" Height="22" DisplayName="{Binding DisplayName}" ColorSeed="{Binding UserId}"
+                                                   AvatarUrl="{Binding AvatarUrl}" />
+                              <TextBlock Text="{Binding DisplayName}" VerticalAlignment="Center" />
+                              <TextBlock Classes="caption tertiary" Text="{Binding UserId}" VerticalAlignment="Center" />
+                            </StackPanel>
+                          </DataTemplate>
+                        </ListBox.ItemTemplate>
+                      </ListBox>
+                    </Border>
+                  </Popup>
+                  <Button Grid.Column="1" Classes="icon" VerticalAlignment="Bottom" Click="OnAttachClick"
+                          ToolTip.Tip="Send a file. You can also paste or drop one here.">
+                    <Path Classes="icon" Data="{StaticResource AttachIcon}" />
+                  </Button>
+                  <Button Grid.Column="2" Classes="icon" VerticalAlignment="Bottom" Command="{Binding SelectedConversation.SendCommand}"
+                          ToolTip.Tip="Send (Enter). Shift+Enter starts a new line.">
+                    <Path Classes="icon" Data="{StaticResource SendIcon}" />
+                  </Button>
+                </Grid>
+              </StackPanel>
+            </Panel>
+          </Border>
+        </Grid>
+
+        <!-- Search results, in place of the member list until the search is closed -->
+        <Border Grid.Column="1" Width="340"
+                BorderBrush="{DynamicResource DividerBrush}" BorderThickness="1,0,0,0" IsVisible="{Binding Search.IsOpen}">
+          <DockPanel>
+            <Border DockPanel.Dock="Top" Height="56" Padding="16,0,12,0" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,0,1">
+              <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
+                <TextBlock Classes="title" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                           Text="{Binding Search.SummaryText, FallbackValue=Search, TargetNullValue=Search}" />
+                <Button Grid.Column="1" Classes="icon" Padding="6" Command="{Binding Search.CloseCommand}" ToolTip.Tip="Close the search (Esc)">
+                  <Path Classes="icon" Width="12" Height="12" Data="{StaticResource CloseIcon}" />
+                </Button>
+              </Grid>
+            </Border>
+            <ProgressBar DockPanel.Dock="Top" IsIndeterminate="True" MinHeight="2" Height="2" IsVisible="{Binding Search.IsSearching}" />
+            <ScrollViewer>
+              <StackPanel Margin="8" Spacing="2">
+                <TextBlock Classes="secondary" Margin="8,4" TextWrapping="Wrap" Text="Press Enter to search this room.">
+                  <TextBlock.IsVisible>
+                    <MultiBinding Converter="{x:Static BoolConverters.And}">
+                      <Binding Path="!Search.IsSearching" />
+                      <Binding Path="Search.SummaryText" Converter="{x:Static ObjectConverters.IsNull}" />
+                      <Binding Path="Search.ErrorText" Converter="{x:Static ObjectConverters.IsNull}" />
+                    </MultiBinding>
+                  </TextBlock.IsVisible>
+                </TextBlock>
+                <ItemsControl ItemsSource="{Binding Search.Results}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:SearchResultViewModel">
+                      <Button Classes="searchResult" CommandParameter="{Binding}"
+                              Command="{Binding $parent[views:ChatView].((vm:ChatViewModel)DataContext).Search.OpenResultCommand}">
+                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                          <controls:AvatarView Width="28" Height="28" VerticalAlignment="Top" Margin="0,2,0,0"
+                                               DisplayName="{Binding Sender.DisplayName}" ColorSeed="{Binding Sender.UserId}" AvatarUrl="{Binding Sender.AvatarUrl}" />
+                          <StackPanel Grid.Column="1" Spacing="2">
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                              <TextBlock FontWeight="SemiBold" Text="{Binding Sender.DisplayName}" controls:NameColor.UserId="{Binding Sender.UserId}" TextTrimming="CharacterEllipsis" />
+                              <TextBlock Grid.Column="1" Classes="caption tertiary" VerticalAlignment="Center"
+                                         Text="{Binding TimeText}" ToolTip.Tip="{Binding FullTimeText}" />
+                            </Grid>
+                            <TextBlock Classes="caption tertiary" Text="In a thread" IsVisible="{Binding IsInThread}" />
+                            <controls:HighlightedTextBlock SourceText="{Binding Fragment}" Words="{Binding Highlights}"
+                                                           TextWrapping="Wrap" MaxLines="4" TextTrimming="CharacterEllipsis" />
+                          </StackPanel>
+                        </Grid>
+                      </Button>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <TextBlock Margin="8,4" Classes="error" TextWrapping="Wrap" Text="{Binding Search.ErrorText}"
+                           IsVisible="{Binding Search.ErrorText, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                <Button Classes="link" Margin="8,6" HorizontalAlignment="Left" Content="Load more results"
+                        Command="{Binding Search.LoadMoreCommand}" IsEnabled="{Binding !Search.IsSearching}" IsVisible="{Binding Search.HasMore}" />
+              </StackPanel>
+            </ScrollViewer>
+          </DockPanel>
+        </Border>
+
+        <!-- Members of the selected room -->
+        <Panel Grid.Column="1" Classes="memberList">
+          <Border x:Name="MemberPanel" Width="{Binding MemberListWidth}" MinWidth="180" MaxWidth="400"
+                  BorderBrush="{DynamicResource DividerBrush}" BorderThickness="1,0,0,0">
+            <Border.IsVisible>
+              <MultiBinding Converter="{x:Static BoolConverters.And}">
+                <Binding Path="SelectedConversation" Converter="{x:Static ObjectConverters.IsNotNull}" />
+                <Binding Path="IsMemberListOpen" />
+                <Binding Path="!Search.IsOpen" />
+              </MultiBinding>
+            </Border.IsVisible>
+            <DockPanel>
+              <Border DockPanel.Dock="Top" Height="56" Padding="16,0" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,0,1">
+                <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
+                  <TextBlock Classes="title" Text="Members" VerticalAlignment="Center" />
+                  <Button Grid.Column="1" Classes="icon" ToolTip.Tip="Sort members" IsVisible="{Binding HasMemberPresence}">
+                    <Path Classes="icon" Data="{StaticResource SortIcon}" />
+                    <Button.Flyout>
+                      <MenuFlyout>
+                        <MenuItem Header="Name" ToggleType="Radio" GroupName="MemberSort" IsChecked="{Binding SortByName, Mode=OneWay}"
+                                  Command="{Binding SetMemberSortCommand}" CommandParameter="{x:Static storage:MemberSort.Name}" />
+                        <MenuItem Header="Presence" ToggleType="Radio" GroupName="MemberSort" IsChecked="{Binding SortByPresence, Mode=OneWay}"
+                                  Command="{Binding SetMemberSortCommand}" CommandParameter="{x:Static storage:MemberSort.Presence}" />
+                        <MenuItem Header="Last active" ToggleType="Radio" GroupName="MemberSort" IsChecked="{Binding SortByLastActive, Mode=OneWay}"
+                                  Command="{Binding SetMemberSortCommand}" CommandParameter="{x:Static storage:MemberSort.LastActive}" />
+                      </MenuFlyout>
+                    </Button.Flyout>
+                  </Button>
+                </Grid>
+              </Border>
+              <ProgressBar DockPanel.Dock="Top" Classes="thin" IsVisible="{Binding IsLoadingMembers}" />
+              <StackPanel DockPanel.Dock="Top" Spacing="8" Margin="12,10,12,2">
+                <TextBox PlaceholderText="Filter members" Text="{Binding MemberFilter}" />
+                <Grid ColumnDefinitions="*,Auto" Margin="4,0" IsVisible="{Binding HasMoreMembers}">
+                  <TextBlock Classes="secondary" VerticalAlignment="Center" Text="{Binding KnownMemberCount, StringFormat='{}{0} known'}" />
+                  <Button Grid.Column="1" Classes="link" Content="Load all" Command="{Binding LoadAllMembersCommand}" IsVisible="{Binding !IsLoadingMembers}" />
+                  <TextBlock Grid.Column="1" Classes="secondary" Text="Loading…" IsVisible="{Binding IsLoadingMembers}" />
+                </Grid>
+                <TextBlock Classes="secondary" Margin="4,0" Text="No matches in this list." TextWrapping="Wrap" IsVisible="{Binding NoMatchingMembers}" />
+              </StackPanel>
+              <ScrollViewer x:Name="MemberScroller" HorizontalScrollBarVisibility="Disabled">
+                <ItemsControl x:Name="MemberRows" ItemsSource="{Binding Members}" Margin="8,8">
+                  <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                      <VirtualizingStackPanel />
+                    </ItemsPanelTemplate>
+                  </ItemsControl.ItemsPanel>
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:MemberViewModel">
+                      <Border Classes="memberRow" controls:HoverCard.Content="{Binding User}" controls:HoverCard.PlacementMode="LeftEdgeAlignedTop">
+                        <Border.ContextMenu>
+                          <ContextMenu>
+                            <MenuItem Header="Review encryption warning…" Command="{Binding ReviewEncryptionNoticeCommand}" IsVisible="{Binding HasEncryptionNotice}" />
+                            <MenuItem Header="Verify…" Command="{Binding VerifyCommand}" IsVisible="{Binding CanVerify}" />
+                            <MenuItem Header="Direct message" Command="{Binding MessageCommand}" IsVisible="{Binding CanMessage}" />
+                            <MenuItem Header="Set color…" Command="{Binding SetColorCommand}" />
+                            <MenuItem Header="Reset color" Command="{Binding ResetColorCommand}" IsVisible="{Binding HasCustomColor}" />
+                            <MenuItem Header="{Binding MuteText}" Command="{Binding ToggleMuteCommand}" IsVisible="{Binding CanMute}" />
+                            <MenuItem Header="{Binding IgnoreText}" Command="{Binding ToggleIgnoreCommand}" IsVisible="{Binding CanIgnore}" />
+                            <MenuItem Header="{Binding KickText}" Command="{Binding AskToKickCommand}" IsVisible="{Binding CanKick}" />
+                            <MenuItem Header="Ban…" Command="{Binding AskToBanCommand}" IsVisible="{Binding CanBan}" />
+                          </ContextMenu>
+                        </Border.ContextMenu>
+                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                          <Panel VerticalAlignment="Center">
+                            <controls:AvatarView Width="32" Height="32" DisplayName="{Binding User.DisplayName}" ColorSeed="{Binding User.UserId}"
+                                                 AvatarUrl="{Binding User.AvatarUrl}" />
+                            <Ellipse Classes="presenceDot" IsVisible="{Binding HasPresence}"
+                                     Classes.online="{Binding IsOnline}" Classes.away="{Binding IsAway}" />
+                          </Panel>
+                          <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="3" HorizontalAlignment="Left">
+                              <TextBlock Text="{Binding User.DisplayName}" controls:NameColor.UserId="{Binding User.UserId}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                              <Panel Grid.Column="1" VerticalAlignment="Center" IsVisible="{Binding ShowEncryptionShield}">
+                                <Path Classes="icon encrypted" Width="13" Height="13" Data="{StaticResource EncryptedIcon}"
+                                      IsVisible="{Binding ShowVerifiedShield}" ToolTip.Tip="Verified" />
+                                <Button Classes="shieldIcon" IsVisible="{Binding HasEncryptionNotice}"
+                                        Command="{Binding ReviewEncryptionNoticeCommand}" ToolTip.Tip="{Binding EncryptionNoticeMessage}">
+                                  <Path Classes="icon shieldWarning" Classes.severe="{Binding IsSevereEncryptionNotice}"
+                                        Width="13" Height="13" Data="{StaticResource ShieldWarningIcon}" />
+                                </Button>
+                              </Panel>
+                              <Border Grid.Column="2" Classes="labelBadge" IsVisible="{Binding RoleText, Converter={x:Static ObjectConverters.IsNotNull}}">
+                                <TextBlock Text="{Binding RoleText}" />
+                              </Border>
+                            </Grid>
+                            <TextBlock Classes="caption secondary" Text="Invited" IsVisible="{Binding IsInvited}" />
+                            <TextBlock Classes="caption secondary" Text="Ignored" IsVisible="{Binding IsIgnored}" />
+                            <TextBlock Classes="caption secondary" Text="Muted" IsVisible="{Binding ShowMutedBadge}" />
+                            <TextBlock Classes="caption secondary" Text="{Binding StatusMessage}" IsVisible="{Binding HasStatusMessage}"
+                                       TextTrimming="CharacterEllipsis" />
+                          </StackPanel>
+                        </Grid>
+                      </Border>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </ScrollViewer>
+            </DockPanel>
+          </Border>
+          <!-- A GridSplitter would give the column a fixed width that stays when the list closes. -->
+          <Border Width="5" HorizontalAlignment="Left" Background="Transparent" Cursor="SizeWestEast" IsVisible="{Binding #MemberPanel.IsVisible}"
+                  PointerPressed="OnMemberListEdgePressed" PointerMoved="OnMemberListEdgeMoved" PointerCaptureLost="OnMemberListEdgeReleased" />
+        </Panel>
+      </Grid>
+    </Border>
 
     <controls:HoverCard x:Name="Card">
       <ContentControl x:Name="CardContent" Content="{Binding}">
@@ -638,20 +634,6 @@
         </ContentControl.DataTemplates>
       </ContentControl>
     </controls:HoverCard>
-    <views:ImageViewer x:Name="Viewer" Grid.ColumnSpan="3" />
-    <!-- Below the question dialog, which asks for confirmations from these -->
-    <Panel x:Name="DialogHosts" Grid.ColumnSpan="3">
-      <ContentControl Content="{Binding ManageRooms}" />
-      <ContentControl Content="{Binding RoomSettings}" />
-      <ContentControl Content="{Binding RoomPreview}" />
-      <ContentControl Content="{Binding LeaveSpace}" />
-      <ContentControl Content="{Binding MessageSource}" />
-      <ContentControl Content="{Binding DeviceVerificationRequest}" />
-      <ContentControl Content="{Binding UserColorDialog}" />
-      <ContentControl Content="{Binding UserVerification}" />
-      <ContentControl Content="{Binding CreateRoom}" />
-      <ContentControl Content="{Binding Question}" />
-      <ContentControl Content="{Binding Upload}" />
-    </Panel>
+    <views:ImageViewer x:Name="Viewer" Grid.ColumnSpan="2" />
   </Grid>
 </UserControl>

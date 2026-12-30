@@ -128,17 +128,17 @@ public sealed partial class SearchViewModel(ChatViewModel chat) : ObservableObje
 
     /// <summary>
     /// The user switched rooms. Results belong to the room they came from, so they go; the search box keeps its text.
-    /// Encrypted rooms can't be searched, so the search closes there.
+    /// Close search if the new conversation has no search box.
     /// </summary>
     internal void OnRoomSelected(RoomViewModel? room)
     {
-        if (room == _room)
-            return;
-        if (room is { IsEncrypted: true })
+        if (room == null || room.IsEncrypted)
         {
             Close();
             return;
         }
+        if (room == _room)
+            return;
         CancelSearch();
         _room = room;
     }

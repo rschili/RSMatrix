@@ -22,7 +22,8 @@ public partial class MainWindow : Window
         AddHandler(PointerPressedEvent, OnActivity, RoutingStrategies.Tunnel, handledEventsToo: true);
         AddHandler(PointerWheelChangedEvent, OnActivity, RoutingStrategies.Tunnel, handledEventsToo: true);
         AddHandler(KeyDownEvent, OnActivity, RoutingStrategies.Tunnel, handledEventsToo: true);
-        _overlayHosts = Root.Children.Concat(AccountDialogHosts.Children).OfType<ContentControl>().Reverse().ToArray();
+        DialogHosts.ContainerClearing += (_, _) => Dispatcher.UIThread.Post(() => RestoreFocus(null));
+        _overlayHosts = Root.Children.OfType<ContentControl>().Reverse().ToArray();
         foreach (var host in _overlayHosts)
             host.PropertyChanged += OnOverlayChanged;
         Opened += (_, _) => UpdateWindowActive(IsActive);
@@ -113,6 +114,8 @@ public partial class MainWindow : Window
     /// <summary>The topmost screen or dialog covering the chat, if any.</summary>
     private Control? FindTopOverlay()
     {
+        if (DialogHosts.ItemCount > 0)
+            return DialogHosts.ContainerFromIndex(DialogHosts.ItemCount - 1)?.FindDescendantOfType<UserControl>();
         var child = _overlayHosts.FirstOrDefault(host => host.Content != null)?.Presenter?.Child;
         return child == null || child.Focusable ? child : child.FindDescendantOfType<LoginView>() ?? child;
     }

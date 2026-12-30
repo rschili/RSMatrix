@@ -48,8 +48,8 @@ public sealed class WindowAccountTests : IDisposable
                 ? Task.FromResult(session.Client) : throw new InvalidOperationException(),
         };
         window.Start(_startup);
+        await Wait.UntilAsync(() => window.Chat?.SelectedConversation != null);
         var chat = window.Chat!;
-        await Wait.UntilAsync(() => chat.SelectedConversation != null);
         await Assert.That(chat.SelectedConversation!.Room.RoomId).IsEqualTo(LastRoom);
         await Assert.That(chat.Presence.Mode).IsEqualTo(PresenceMode.Invisible);
         await Assert.That(chat.Presence.IdleMinutes).IsEqualTo(15);
@@ -141,7 +141,7 @@ public sealed class WindowAccountTests : IDisposable
         var saved = _data.LoadSettings();
         await Assert.That(saved.Accounts!.Single().UserId).IsEqualTo(Alice);
         await Assert.That(saved.LastUserId).IsEqualTo(Alice);
-        var chat = window.Chat!;
+        var chat = window.Accounts.Single().Chat!;
         await Wait.UntilAsync(() => chat.IsOnline);
         await chat.SignOutAsync();
         await Assert.That(window.Accounts).IsEmpty();
@@ -167,8 +167,8 @@ public sealed class WindowAccountTests : IDisposable
         await Assert.That(window.Accounts[0].ConnectionText).IsEqualTo("Offline");
         await Assert.That(window.ConnectingLogin!.UserId).IsEqualTo(Bob);
         connecting.SetResult(bob.Client);
-        await Wait.UntilAsync(() => window.Chat?.IsOnline == true);
-        var chat = window.Chat!;
+        await Wait.UntilAsync(() => window.Accounts[1].Chat?.IsOnline == true);
+        var chat = window.Accounts[1].Chat!;
         chat.Join(new TestRoom("!bob:example.org", "Bob's room"));
         chat.SelectedConversation = chat.Rooms.Single();
         chat.Presence.IsInvisibleMode = true;
@@ -182,7 +182,7 @@ public sealed class WindowAccountTests : IDisposable
         });
 
         await chat.SignOutAsync();
-        await Assert.That(window.SelectedAccount!.UserId).IsEqualTo(Alice);
+        await Assert.That(window.Accounts.Single().UserId).IsEqualTo(Alice);
         await Assert.That(window.Login!.ErrorText).IsEqualTo("Offline");
         await Assert.That(_data.LoadSettings().Accounts!.Single()).IsEqualTo(alice);
         await Assert.That(_data.LoadSettings().LastUserId).IsEqualTo(Alice);
@@ -200,17 +200,18 @@ public sealed class WindowAccountTests : IDisposable
                 : throw new IOException("Offline"),
         };
         window.Start(_startup);
-        var original = window.Chat!;
+        var entry = window.Accounts[0];
+        var original = entry.Chat!;
         await Wait.UntilAsync(() => original.IsOnline);
         original.SetConnection(ConnectionState.Locked, "Locked by administrator");
         await Wait.UntilAsync(() => window.Login != null);
-        await Assert.That(window.SelectedAccount!.ConnectionAction).IsEqualTo("Sign in…");
+        await Assert.That(entry.ConnectionAction).IsEqualTo("Sign in…");
         await Assert.That(window.Login!.ErrorText).IsEqualTo("Locked by administrator");
         await Assert.That(window.Accounts.Count).IsEqualTo(2);
         window.Login.Password = "test";
         await window.Login.SignInCommand.ExecuteAsync(null);
         await original.ReturnToLoginCommand.ExecuteAsync(null);
-        await Assert.That(window.Chat!.Client).IsSameReferenceAs(next.Client);
+        await Assert.That(entry.Chat!.Client).IsSameReferenceAs(next.Client);
         await Assert.That(window.Login).IsNull();
         await Assert.That(_data.LoadSettings().Accounts!.Count).IsEqualTo(2);
         await window.CloseAsync();
@@ -235,40 +236,72 @@ public sealed class WindowAccountTests : IDisposable
     }
 
     [Test]
-    public async Task SwitchingWhileThePreferredAccountConnectsSurvivesItsLateSuccessAndLock()
+    public async Task OnlyThePreferredAccountRestoresItsConversationEvenWhenBothSavedTheSameRoom()
     {
-        _data.SaveSettings(new AppSettings { Accounts = [new(Alice), new(Bob)], LastUserId = Alice });
+        _data.SaveSettings(new AppSettings
+        {
+            Accounts = [new(Alice) { LastRoomId = LastRoom }, new(Bob) { LastRoomId = LastRoom }],
+            LastUserId = Bob,
+        });
         using var alice = new DesktopTestContext { UserId = Alice };
         using var bob = new DesktopTestContext { UserId = Bob };
+        alice.Context.Room(LastRoom).IsJoined = true;
+        bob.Context.Room(LastRoom).IsJoined = true;
+        var window = new MainWindowViewModel(_data, NullLoggerFactory.Instance)
+        {
+            ConnectLegacy = (login, _) => Task.FromResult(login.UserId == Alice ? alice.Client : bob.Client),
+        };
+        window.Start(_startup);
+        await Wait.UntilAsync(() => window.Accounts.All(a => a.Chat?.IsInitialSyncDone == true)
+            && window.Chat?.SidebarEntries.Any(row => row.IsOpenRoom) == true);
+        await Assert.That(window.Chat!.Client).IsSameReferenceAs(bob.Client);
+        await Assert.That(window.Chat.SelectedConversation!.Room.RoomId).IsEqualTo(LastRoom);
+        await Assert.That(window.Accounts[0].Chat!.SelectedConversation).IsNull();
+        window.Chat.SidebarEntries.Single(row => row.IsOpenRoom).CloseRoomCommand.Execute(null);
+        await Assert.That(window.Chat).IsNull();
+        await window.CloseAsync();
+    }
+
+    [Test]
+    public async Task FirstConnectedAccountIsUsableAndKeepsItsConversationWhenThePreferredAccountArrivesLateAndLocks()
+    {
+        _data.SaveSettings(new AppSettings
+        {
+            Accounts = [new(Alice) { LastRoomId = LastRoom }, new(Bob) { LastRoomId = LastRoom }],
+            LastUserId = Alice,
+        });
+        using var alice = new DesktopTestContext { UserId = Alice };
+        using var bob = new DesktopTestContext { UserId = Bob };
+        alice.Context.Room(LastRoom).IsJoined = true;
+        bob.Context.Room(LastRoom).IsJoined = true;
         var connecting = new TaskCompletionSource<MatrixClient>();
         var window = new MainWindowViewModel(_data, NullLoggerFactory.Instance)
         {
             ConnectLegacy = (login, _) => login.UserId == Alice ? connecting.Task : Task.FromResult(bob.Client),
         };
         window.Start(_startup);
-        await Assert.That(window.ConnectingLogin!.UserId).IsEqualTo(Alice);
-        window.OpenManageAccountsCommand.Execute(null);
-        var dialog = window.ManageAccounts!;
-        await Assert.That(dialog.Accounts[0].ConnectionText).IsEqualTo("Connecting…");
-        dialog.SwitchCommand.Execute(dialog.Accounts[1]);
-        var visible = window.Chat!;
-        await Assert.That(visible.Client).IsSameReferenceAs(bob.Client);
+        await Wait.UntilAsync(() => window.Accounts[1].Chat?.IsInitialSyncDone == true);
+        await Assert.That(window.Accounts[0].ConnectionText).IsEqualTo("Connecting…");
+        await Assert.That(window.IsWorkspaceVisible).IsTrue();
         await Assert.That(window.ConnectingLogin).IsNull();
+        await Assert.That(window.Chat).IsNull();
+        var visible = window.Accounts[1].Chat!;
+        visible.SelectedConversation = visible.Rooms.Single();
+        visible.SelectedConversation.Draft = "From Bob";
         connecting.SetResult(alice.Client);
-        await Wait.UntilAsync(() => window.Accounts[0].Chat?.IsOnline == true);
+        await Wait.UntilAsync(() => window.Accounts[0].Chat?.IsInitialSyncDone == true);
         var hidden = window.Accounts[0].Chat!;
+        await Assert.That(hidden.SelectedConversation).IsNull();
         await Assert.That(hidden.CanSeeChat).IsFalse();
         await Assert.That(window.Chat).IsSameReferenceAs(visible);
         await Assert.That(_data.LoadSettings().LastUserId).IsEqualTo(Bob);
         hidden.Presence.IsInvisibleMode = true;
-        hidden.ShowSpacesAtTopLevel = true;
-        await Assert.That(_data.LoadSettings().Accounts![0].ShowSpacesAtTopLevel).IsTrue();
-        await Assert.That(visible.ShowSpacesAtTopLevel).IsFalse();
         await Assert.That(_data.LoadSettings().Accounts![0].PresenceMode).IsEqualTo(PresenceMode.Invisible);
         await Assert.That(visible.Presence.Mode).IsEqualTo(PresenceMode.Online);
         hidden.SetConnection(ConnectionState.Locked, "Locked");
         await Wait.UntilAsync(() => window.Accounts[0].ConnectionText == "Locked");
         await Assert.That(window.Chat).IsSameReferenceAs(visible);
+        await Assert.That(visible.SelectedConversation?.Draft).IsEqualTo("From Bob");
         await Assert.That(window.Login).IsNull();
         await window.CloseAsync();
     }
@@ -276,20 +309,33 @@ public sealed class WindowAccountTests : IDisposable
     [Test]
     [Arguments(false)]
     [Arguments(true)]
-    public async Task FailureOfPreferredAccountOpensTheOtherRegardlessOfCompletionOrder(bool preferredFailsFirst)
+    public async Task FailureOfPreferredAccountLeavesTheWorkspaceUsableRegardlessOfCompletionOrder(bool preferredFailsFirst)
     {
         _data.SaveSettings(new AppSettings { Accounts = [new(Alice), new(Bob)], LastUserId = Bob });
         using var alice = new DesktopTestContext { UserId = Alice };
-        var connecting = new TaskCompletionSource<MatrixClient>();
+        var success = new TaskCompletionSource<MatrixClient>();
+        var failure = new TaskCompletionSource<MatrixClient>();
         var window = new MainWindowViewModel(_data, NullLoggerFactory.Instance)
         {
-            ConnectLegacy = (login, _) => login.UserId == Bob ? throw new IOException("No connection")
-                : preferredFailsFirst ? connecting.Task : Task.FromResult(alice.Client),
+            ConnectLegacy = (login, _) => login.UserId == Bob ? failure.Task : success.Task,
         };
         window.Start(_startup);
-        connecting.SetResult(alice.Client);
-        await Wait.UntilAsync(() => window.Chat?.IsOnline == true);
-        await Assert.That(window.SelectedAccount!.UserId).IsEqualTo(Alice);
+        if (preferredFailsFirst)
+        {
+            failure.SetException(new IOException("No connection"));
+            await Wait.UntilAsync(() => window.Accounts[1].HasFailedLogin);
+            success.SetResult(alice.Client);
+        }
+        else
+        {
+            success.SetResult(alice.Client);
+            await Wait.UntilAsync(() => window.IsWorkspaceVisible);
+            failure.SetException(new IOException("No connection"));
+            await Wait.UntilAsync(() => window.Accounts[1].HasFailedLogin);
+        }
+        await Wait.UntilAsync(() => window.Accounts[0].Chat?.IsOnline == true);
+        await Assert.That(window.IsWorkspaceVisible).IsTrue();
+        await Assert.That(window.Chat).IsNull();
         await Assert.That(window.Login).IsNull();
         window.OpenManageAccountsCommand.Execute(null);
         await Assert.That(window.ManageAccounts!.Accounts[1].ConnectionText).IsEqualTo("No connection");
@@ -310,7 +356,8 @@ public sealed class WindowAccountTests : IDisposable
         window.Start(StartupOptions.Parse(["--user", Alice, "--password", "one", "--recovery-key-file", first,
             "--user", Bob, "--password", "two", "--recovery-key-file", second]));
         await Wait.UntilAsync(() => window.Accounts.All(a => a.Chat?.IsOnline == true));
-        await Assert.That(window.SelectedAccount!.UserId).IsEqualTo(Alice);
+        await Assert.That(window.IsWorkspaceVisible).IsTrue();
+        await Assert.That(window.Chat).IsNull();
         await Assert.That(_data.LoadSettings().Accounts!.Select(a => a.UserId)).IsEquivalentTo([Alice, Bob], TUnit.Assertions.Enums.CollectionOrdering.Matching);
         await window.Accounts[0].Chat!.KeepRecoveryKeyAsync("first");
         await window.Accounts[1].Chat!.KeepRecoveryKeyAsync("second");
@@ -323,7 +370,7 @@ public sealed class WindowAccountTests : IDisposable
     }
 
     [Test]
-    public async Task AddingAnAccountKeepsTheChatUntilTheServerConfirmsADifferentIdentity()
+    public async Task AddingAnAccountKeepsTheConversationThroughCancellationDuplicateAndSuccess()
     {
         _data.SaveSettings(new AppSettings { Accounts = [new(Alice)], LastUserId = Alice });
         using var alice = new DesktopTestContext { UserId = Alice };
@@ -335,8 +382,8 @@ public sealed class WindowAccountTests : IDisposable
                 login.UserId == "@Alice:example.org" ? duplicate.Client : bob.Client),
         };
         window.Start(_startup);
-        await Wait.UntilAsync(() => window.Chat?.IsOnline == true);
-        var original = window.Chat!;
+        await Wait.UntilAsync(() => window.Accounts[0].Chat?.IsOnline == true);
+        var original = window.Accounts[0].Chat!;
         original.Join(new TestRoom(LastRoom, "Shared"));
         original.SelectedConversation = original.Rooms.Single();
         original.SelectedConversation.Draft = "Still writing";
@@ -367,10 +414,11 @@ public sealed class WindowAccountTests : IDisposable
         login.Password = "test";
         await login.SignInCommand.ExecuteAsync(null);
         await Assert.That(window.AccountLogin).IsNull();
-        await Assert.That(window.Chat!.Client).IsSameReferenceAs(bob.Client);
-        await Assert.That(original.SelectedConversation.Draft).IsEqualTo("Still writing");
+        await Assert.That(window.Accounts[1].Chat!.Client).IsSameReferenceAs(bob.Client);
+        await Assert.That(window.Chat).IsSameReferenceAs(original);
+        await Assert.That(original.SelectedConversation?.Draft).IsEqualTo("Still writing");
         var settings = _data.LoadSettings();
-        await Assert.That(settings.LastUserId).IsEqualTo(Bob);
+        await Assert.That(settings.LastUserId).IsEqualTo(Alice);
         await Assert.That(settings.Accounts!.Select(a => a.UserId)).IsEquivalentTo([Alice, Bob], TUnit.Assertions.Enums.CollectionOrdering.Matching);
         await Assert.That(settings.Accounts![1].Homeserver).IsEqualTo(Server);
         await window.CloseAsync();
@@ -402,7 +450,7 @@ public sealed class WindowAccountTests : IDisposable
         await Assert.That(window.ConnectingLogin).IsSameReferenceAs(original);
         resume.SetResult(alice.Client);
         await original.ResumeCommand.ExecutionTask!;
-        await Assert.That(window.Chat?.Client).IsSameReferenceAs(alice.Client);
+        await Assert.That(window.Accounts.Single().Chat?.Client).IsSameReferenceAs(alice.Client);
 
         var closing = window.CloseAsync();
         await Assert.That(closing.IsCompleted).IsFalse();
@@ -436,8 +484,7 @@ public sealed class WindowAccountTests : IDisposable
         resume.SetResult(original.Client);
         await attempt.ExecutionTask!;
         await Assert.That(original.Client.HttpClientParameters.IsDisposed).IsTrue();
-        await Assert.That(window.Chat?.Client).IsSameReferenceAs(replacement.Client);
-        await Assert.That(window.Accounts.Single().CanSwitch).IsFalse();
+        await Assert.That(window.Accounts.Single().Chat?.Client).IsSameReferenceAs(replacement.Client);
         await Assert.That(window.ConnectingLogin).IsNull();
         await Assert.That(window.Login).IsNull();
         await window.CloseAsync();
@@ -449,9 +496,10 @@ public sealed class WindowAccountTests : IDisposable
         using var alice = new DesktopTestContext { UserId = Alice };
         using var bob = new DesktopTestContext { UserId = Bob };
         var window = await StartPairAsync(alice, bob);
-        window.OpenManageAccountsCommand.Execute(null);
         var entry = window.Accounts[0];
-        await window.ManageAccounts!.DisconnectCommand.ExecuteAsync(entry);
+        OpenSharedRoom(window.Accounts[1].Chat!);
+        OpenSharedRoom(entry.Chat!);
+        await window.DisconnectAccountCommand.ExecuteAsync(entry);
         await Assert.That(entry.ConnectionAction).IsEqualTo("Connect");
         await Assert.That(window.Chat!.Client).IsSameReferenceAs(bob.Client);
         await Assert.That(alice.Context.Requests.Any(r => r.Path.EndsWith("/logout"))).IsFalse();
@@ -459,6 +507,8 @@ public sealed class WindowAccountTests : IDisposable
 
         using var resumedBob = new DesktopTestContext { UserId = Bob };
         using var resumedAlice = new DesktopTestContext { UserId = Alice };
+        resumedBob.Context.Room(LastRoom).IsJoined = true;
+        resumedAlice.Context.Room(LastRoom).IsJoined = true;
         var attempts = new List<string>();
         var restarted = new MainWindowViewModel(_data, NullLoggerFactory.Instance)
         {
@@ -470,8 +520,10 @@ public sealed class WindowAccountTests : IDisposable
         };
         restarted.Start(_startup);
         await Assert.That(attempts.Single()).IsEqualTo(Bob);
+        await Wait.UntilAsync(() => restarted.Chat?.Client == resumedBob.Client);
         restarted.OpenManageAccountsCommand.Execute(null);
         restarted.ManageAccounts!.RecoverCommand.Execute(restarted.Accounts[0]);
+        await Wait.UntilAsync(() => restarted.Accounts[0].Chat?.IsInitialSyncDone == true);
         await Assert.That(restarted.Accounts[0].Chat!.Client).IsSameReferenceAs(resumedAlice.Client);
         await Assert.That(restarted.Chat!.Client).IsSameReferenceAs(resumedBob.Client);
         await Assert.That(_data.LoadSettings().Accounts![0].StayDisconnected).IsFalse();
@@ -484,10 +536,10 @@ public sealed class WindowAccountTests : IDisposable
         using var alice = new DesktopTestContext { UserId = Alice };
         using var bob = new DesktopTestContext { UserId = Bob };
         var window = await StartPairAsync(alice, bob);
-        window.OpenManageAccountsCommand.Execute(null);
-        await window.ManageAccounts!.DisconnectCommand.ExecuteAsync(window.Accounts[1]);
+        OpenSharedRoom(window.Accounts[0].Chat!);
+        await window.DisconnectAccountCommand.ExecuteAsync(window.Accounts[1]);
         await Assert.That(window.Chat!.Client).IsSameReferenceAs(alice.Client);
-        await window.ManageAccounts.DisconnectCommand.ExecuteAsync(window.Accounts[0]);
+        await window.DisconnectAccountCommand.ExecuteAsync(window.Accounts[0]);
         await Assert.That(window.AllAccountsDisconnected).IsTrue();
         await Assert.That(window.Login).IsNull();
         await window.CloseAsync();
@@ -501,7 +553,7 @@ public sealed class WindowAccountTests : IDisposable
         await Assert.That(restarted.AllAccountsDisconnected).IsTrue();
         await Assert.That(restarted.ManageAccounts!.Accounts.All(a => a.ConnectionAction == "Connect")).IsTrue();
         restarted.ManageAccounts.RecoverCommand.Execute(restarted.Accounts[1]);
-        await Assert.That(restarted.Chat!.Client).IsSameReferenceAs(resumed.Client);
+        await Assert.That(restarted.Accounts[1].Chat!.Client).IsSameReferenceAs(resumed.Client);
         await Assert.That(restarted.AllAccountsDisconnected).IsFalse();
         await Assert.That(restarted.ManageAccounts).IsNull();
         await restarted.CloseAsync();
@@ -520,7 +572,7 @@ public sealed class WindowAccountTests : IDisposable
         await Assert.That(window.Login?.ErrorText).IsEqualTo("Offline");
         await Assert.That(entry.HasAccountMenu).IsTrue();
         window.OpenManageAccountsCommand.Execute(null);
-        await window.ManageAccounts!.DisconnectCommand.ExecuteAsync(entry);
+        await window.DisconnectAccountCommand.ExecuteAsync(entry);
         await Assert.That(window.Login).IsNull();
         await Assert.That(window.AllAccountsDisconnected).IsTrue();
         await Assert.That(entry.ConnectionAction).IsEqualTo("Connect");
@@ -538,7 +590,7 @@ public sealed class WindowAccountTests : IDisposable
         await Assert.That(saved.Settings.LastRoomId).IsEqualTo(LastRoom);
         await Assert.That(saved.Settings.Homeserver).IsEqualTo(Server);
         restarted.ManageAccounts!.RecoverCommand.Execute(saved);
-        await Assert.That(restarted.Chat?.Client).IsSameReferenceAs(alice.Client);
+        await Assert.That(saved.Chat?.Client).IsSameReferenceAs(alice.Client);
         await restarted.CloseAsync();
     }
 
@@ -556,6 +608,8 @@ public sealed class WindowAccountTests : IDisposable
                 : ++attempts == 1 ? throw new HttpRequestException("Offline") : retry.Task,
         };
         window.Start(_startup);
+        await Wait.UntilAsync(() => window.Accounts[0].Chat?.IsOnline == true);
+        OpenSharedRoom(window.Accounts[0].Chat!);
         window.OpenManageAccountsCommand.Execute(null);
         var entry = window.Accounts[1];
         await Assert.That(entry.ConnectionAction).IsEqualTo("Retry");
@@ -564,7 +618,7 @@ public sealed class WindowAccountTests : IDisposable
         await Assert.That(entry.ConnectionAction).IsEqualTo("Cancel");
         await Assert.That(entry.HasAccountMenu).IsFalse();
         retry.SetResult(bob.Client);
-        await Wait.UntilAsync(() => entry.CanSwitch);
+        await Wait.UntilAsync(() => entry.Chat?.IsOnline == true);
         await Assert.That(entry.ConnectionAction).IsNull();
         await Assert.That(window.Chat!.Client).IsSameReferenceAs(alice.Client);
         await Assert.That(_data.LoadSettings().LastUserId).IsEqualTo(Alice);
@@ -584,7 +638,8 @@ public sealed class WindowAccountTests : IDisposable
         };
         window.Start(_startup);
         var entry = window.Accounts[1];
-        await Wait.UntilAsync(() => entry.Chat?.IsOnline == true);
+        await Wait.UntilAsync(() => window.Accounts.All(a => a.Chat?.IsOnline == true));
+        OpenSharedRoom(window.Accounts[0].Chat!);
         bob.Client.UpdateWriter.Complete(new SessionEndedException("Device removed"));
         await Wait.UntilAsync(() => entry.Chat == null && entry.ConnectionText == "Device removed");
         window.OpenManageAccountsCommand.Execute(null);
@@ -603,10 +658,19 @@ public sealed class WindowAccountTests : IDisposable
         login.ShowPasswordStep();
         login.Password = "test";
         await login.SignInCommand.ExecuteAsync(null);
-        await Assert.That(window.SelectedAccount).IsSameReferenceAs(entry);
-        await Assert.That(window.Chat!.Presence.Mode).IsEqualTo(PresenceMode.Invisible);
+        await Assert.That(window.Chat!.Client).IsSameReferenceAs(alice.Client);
+        await Assert.That(entry.Chat!.Client).IsSameReferenceAs(replacement.Client);
+        await Assert.That(entry.Chat.Presence.Mode).IsEqualTo(PresenceMode.Invisible);
         await Assert.That(window.Accounts.Count).IsEqualTo(2);
         await window.CloseAsync();
+    }
+
+    private static RoomViewModel OpenSharedRoom(ChatViewModel chat)
+    {
+        chat.Join(new TestRoom(LastRoom, "Shared"));
+        var room = chat.Rooms.Single();
+        chat.SelectedConversation = room;
+        return room;
     }
 
     private async Task<MainWindowViewModel> StartPairAsync(DesktopTestContext alice, DesktopTestContext bob, Func<DateTimeOffset>? getNow = null,
@@ -636,17 +700,18 @@ public sealed class WindowAccountTests : IDisposable
         using var alice = new DesktopTestContext { UserId = Alice };
         using var bob = new DesktopTestContext { UserId = Bob };
         var window = await StartPairAsync(alice, bob, showIssueWarnings: true);
-        var chat = window.Chat!;
-        chat.OpenManageRoomsCommand.Execute(null);
+        var chat = window.Accounts[0].Chat!;
+        OpenSharedRoom(chat);
+        window.Accounts[1].Chat!.OpenJoinRoomsCommand.Execute(null);
         window.OpenAboutCommand.Execute(null);
         alice.Client.ReportIssue(Models.ClientIssueKind.MalformedEvent, "Skipped event", details: "{\"origin_server_ts\":1.5}");
         alice.Client.UpdateWriter.TryWrite(new Models.ConnectionChanged(false, null));
         await Wait.UntilAsync(() => !chat.IsOnline);
-        await Assert.That(chat.Question).IsNull();
-        chat.ManageRooms!.CloseCommand.Execute(null);
-        await Assert.That(chat.Question).IsNull();
+        await Assert.That(window.Dialogs.Question).IsNull();
         window.About!.CloseCommand.Execute(null);
-        var warning = chat.Question!;
+        await Assert.That(window.Dialogs.Question).IsNull();
+        window.Accounts[1].Chat!.JoinRooms!.CloseCommand.Execute(null);
+        var warning = window.Dialogs.Question!;
         await Assert.That(warning.AccountId).IsEqualTo(Alice);
         await Assert.That(warning.Title).Contains("unreadable event");
         await Assert.That(warning.EnterChoice).IsNull();
@@ -656,42 +721,41 @@ public sealed class WindowAccountTests : IDisposable
             alice.Client.ReportIssue(Models.ClientIssueKind.MalformedEvent, "Another skipped event");
         alice.Client.UpdateWriter.TryWrite(new Models.ConnectionChanged(true, null));
         await Wait.UntilAsync(() => chat.IsOnline);
-        await Assert.That(chat.Question).IsSameReferenceAs(warning);
+        await Assert.That(window.Dialogs.Question).IsSameReferenceAs(warning);
         await Assert.That(warning.Report!.Summary).IsEqualTo("Skipped event");
         await Assert.That(warning.Report.Details).Contains("origin_server_ts");
         await Assert.That(window.Troubleshooting.Reports.Contains(warning.Report)).IsFalse();
         await warning.AnswerCommand.ExecuteAsync(warning.Choices[0]);
-        await Assert.That(chat.Question).IsNull();
+        await Assert.That(window.Dialogs.Question).IsNull();
         await Assert.That(chat.CanSeeChat).IsTrue();
         alice.Client.ReportIssue(Models.ClientIssueKind.MalformedResponse, "Invalid response");
-        await Wait.UntilAsync(() => chat.Question != null);
-        await Assert.That(chat.Question!.Title).Contains("sync response");
-        await Assert.That(chat.Question.Report!.Summary).IsEqualTo("Invalid response");
+        await Wait.UntilAsync(() => window.Dialogs.Question != null);
+        await Assert.That(window.Dialogs.Question!.Title).Contains("sync response");
+        await Assert.That(window.Dialogs.Question.Report!.Summary).IsEqualTo("Invalid response");
         await window.CloseAsync();
     }
 
     [Test]
-    public async Task TurningOffWarningsAlsoClearsPendingWarningsForOtherAccounts()
+    public async Task TurningOffWarningsFromAnotherAccountAppliesToBothAccounts()
     {
         using var alice = new DesktopTestContext { UserId = Alice };
         using var bob = new DesktopTestContext { UserId = Bob };
         var window = await StartPairAsync(alice, bob, showIssueWarnings: true);
-        var selected = window.Chat!;
+        var selected = window.Accounts[0].Chat!;
+        OpenSharedRoom(selected);
         var hidden = window.Accounts[1].Chat!;
         var issue = new Models.ClientIssue(Models.ClientIssueKind.MalformedEvent, "Skipped event", null, null, null, null, null);
         hidden.Apply(issue);
-        await Assert.That(hidden.Question).IsNull();
+        var warning = window.Dialogs.Question!;
+        await Assert.That(warning.AccountId).IsEqualTo(Bob);
         await Assert.That(window.Chat).IsSameReferenceAs(selected);
-        await Assert.That(selected.CanSeeChat).IsTrue();
-        selected.Apply(issue);
-        var first = selected.Question!;
-        await first.AnswerCommand.ExecuteAsync(first.Choices.Single(c => c.Text == "Turn off warnings"));
-        await Assert.That(selected.Question).IsNull();
+        await Assert.That(selected.CanSeeChat).IsFalse();
+        await warning.AnswerCommand.ExecuteAsync(warning.Choices.Single(c => c.Text == "Turn off warnings"));
         await Assert.That(_data.LoadSettings().ShowIssueWarnings).IsFalse();
-        window.ActivateChat(hidden);
-        await Assert.That(hidden.Question).IsNull();
+        selected.Apply(issue);
         hidden.Apply(issue);
-        await Assert.That(hidden.Question).IsNull();
+        await Assert.That(window.Dialogs.Question).IsNull();
+        await Assert.That(selected.CanSeeChat).IsTrue();
         await Assert.That(window.Troubleshooting.UnreadableEvents).IsEqualTo(3);
         await window.CloseAsync();
     }
@@ -702,10 +766,10 @@ public sealed class WindowAccountTests : IDisposable
         using var alice = new DesktopTestContext { UserId = Alice };
         using var bob = new DesktopTestContext { UserId = Bob };
         var window = await StartPairAsync(alice, bob);
-        var selected = window.Chat!;
+        var selected = window.Accounts[0].Chat!;
         for (var i = 1; i <= 11; i++)
             selected.Apply(new Models.ClientIssue(Models.ClientIssueKind.MalformedEvent, $"Event {i}", null, null, null, null, null));
-        await Assert.That(selected.Question).IsNull();
+        await Assert.That(window.Dialogs.Question).IsNull();
         var problems = window.Troubleshooting;
         var hidden = window.Accounts[1].Chat!;
         hidden.Apply(new Models.ClientIssue(Models.ClientIssueKind.DecryptionFailed, "No key", null, null, null, null, null));
@@ -727,7 +791,7 @@ public sealed class WindowAccountTests : IDisposable
         using var bob = new DesktopTestContext { UserId = Bob };
         var now = DateTimeOffset.UtcNow;
         var window = await StartPairAsync(alice, bob, () => now);
-        var selected = window.Chat!.Presence;
+        var selected = window.Accounts[0].Chat!.Presence;
         var hidden = window.Accounts[1].Chat!.Presence;
         now = now.AddMinutes(4);
         window.ReportActivity();
@@ -757,7 +821,7 @@ public sealed class WindowAccountTests : IDisposable
         using var alice = new DesktopTestContext { UserId = Alice };
         using var bob = new DesktopTestContext { UserId = Bob };
         var window = await StartPairAsync(alice, bob, memberSort: MemberSort.Presence);
-        var selected = window.Chat!;
+        var selected = window.Accounts[0].Chat!;
         var hidden = window.Accounts[1].Chat!;
         await Assert.That(selected.MemberSort).IsEqualTo(MemberSort.Presence);
         await Assert.That(hidden.MemberSort).IsEqualTo(MemberSort.Presence);
@@ -783,7 +847,8 @@ public sealed class WindowAccountTests : IDisposable
         hidden.Join(new TestRoom(LastRoom, "Carol", IsDirect: true) { Members = [carol] });
         var direct = hidden.Rooms.Single();
         hidden.SelectedConversation = direct;
-        window.Chat!.IsMemberListOpen = true;
+        var other = window.Accounts[0].Chat!;
+        other.IsMemberListOpen = true;
         await Wait.UntilAsync(() => hidden.Members.Any(m => m.User.UserId == carol.UserId));
         var member = hidden.Members.Single(m => m.User.UserId == carol.UserId);
         var memberColors = new List<bool>();
@@ -798,15 +863,46 @@ public sealed class WindowAccountTests : IDisposable
             if (e.PropertyName == nameof(direct.HasCustomDirectPartnerColor))
                 directColors.Add(direct.HasCustomDirectPartnerColor);
         };
-        window.Chat.SetUserColor(carol.UserId, "#036861");
-        window.Chat.SetUserColor(carol.UserId, null);
+        other.SetUserColor(carol.UserId, "#036861");
+        other.SetUserColor(carol.UserId, null);
         await Assert.That(memberColors.SequenceEqual([true, false])).IsTrue();
         await Assert.That(directColors.SequenceEqual([true, false])).IsTrue();
         await window.CloseAsync();
     }
 
     [Test]
-    public async Task EachAccountRestoresItsOwnLayoutAndCollapsedBranches()
+    public async Task ClosingRoomsRetracesVisitsAcrossAccountsAndEndsWithAnEmptyWorkspace()
+    {
+        using var alice = new DesktopTestContext { UserId = Alice };
+        using var bob = new DesktopTestContext { UserId = Bob };
+        var window = await StartPairAsync(alice, bob);
+        var first = window.Accounts[0].Chat!;
+        var second = window.Accounts[1].Chat!;
+        var aliceRoom = OpenSharedRoom(first);
+        var bobRoom = OpenSharedRoom(second);
+        await Assert.That(first.SelectedConversation).IsNull();
+        first.Join(new TestRoom("!project:example.org", "Project"));
+        first.SelectedConversation = first.Rooms.Single(room => room.Name == "Project");
+        await Assert.That(second.SelectedConversation).IsNull();
+
+        void CloseSelectedRoom() => window.Navigation.OfType<SidebarEntry>().Single(row => row.IsSelected).CloseRoomCommand.Execute(null);
+        CloseSelectedRoom();
+        await Assert.That(window.Chat?.SelectedConversation).IsSameReferenceAs(bobRoom);
+        CloseSelectedRoom();
+        await Assert.That(window.Chat?.SelectedConversation).IsSameReferenceAs(aliceRoom);
+        var saved = _data.LoadSettings();
+        await Assert.That(saved.LastUserId).IsEqualTo(Alice);
+        await Assert.That(saved.Accounts![0].LastRoomId).IsEqualTo(LastRoom);
+        await Assert.That(saved.Accounts[1].LastRoomId).IsNull();
+        CloseSelectedRoom();
+        await Assert.That(window.Chat).IsNull();
+        await Assert.That(window.IsWorkspaceVisible).IsTrue();
+        await Assert.That(_data.LoadSettings().Accounts![0].LastRoomId).IsNull();
+        await window.CloseAsync();
+    }
+
+    [Test]
+    public async Task EachAccountRestoresItsOwnCollapsedBranches()
     {
         using var alice = new DesktopTestContext { UserId = Alice };
         using var bob = new DesktopTestContext { UserId = Bob };
@@ -818,10 +914,10 @@ public sealed class WindowAccountTests : IDisposable
             return chat.SidebarEntries.Select(row => row.Item).OfType<RoomGroupViewModel>().Single(group => group.IsSpace);
         }
 
-        var space = AddSpace(window.Chat!);
-        space.ToggleCollapseCommand.Execute(null);
-        window.Chat!.AllRoomsGroup.ToggleCollapseCommand.Execute(null);
-        window.Accounts[1].Chat!.ShowSpacesAtTopLevel = true;
+        var first = window.Accounts[0].Chat!;
+        AddSpace(first).ToggleCollapseCommand.Execute(null);
+        first.JoinedRoomsGroup.ToggleCollapseCommand.Execute(null);
+        window.Accounts[1].Chat!.OpenRoomsGroup.ToggleCollapseCommand.Execute(null);
         window.ToggleAccountCommand.Execute(window.Accounts[1]);
         await window.CloseAsync();
 
@@ -834,81 +930,253 @@ public sealed class WindowAccountTests : IDisposable
         resumed.Start(_startup);
         await Wait.UntilAsync(() => resumed.Accounts.All(a => a.Chat?.IsOnline == true));
         await Assert.That(resumed.Accounts[1].IsExpanded).IsFalse();
-        await Assert.That(resumed.Accounts[1].Chat!.ShowSpacesAtTopLevel).IsTrue();
+        await Assert.That(resumed.Accounts[1].Chat!.OpenRoomsGroup.IsCollapsed).IsTrue();
         await Assert.That(AddSpace(resumed.Accounts[1].Chat!).IsCollapsed).IsFalse();
-        await Assert.That(resumed.Chat!.AllRoomsGroup.IsCollapsed).IsTrue();
-        await Assert.That(resumed.Chat.ShowSpacesAtTopLevel).IsFalse();
-        resumed.Chat.AllRoomsGroup.ToggleCollapseCommand.Execute(null);
-        await Assert.That(AddSpace(resumed.Chat).IsCollapsed).IsTrue();
+        var restored = resumed.Accounts[0].Chat!;
+        await Assert.That(restored.JoinedRoomsGroup.IsCollapsed).IsTrue();
+        await Assert.That(restored.OpenRoomsGroup.IsCollapsed).IsFalse();
+        restored.JoinedRoomsGroup.ToggleCollapseCommand.Execute(null);
+        await Assert.That(AddSpace(restored).IsCollapsed).IsTrue();
         await resumed.CloseAsync();
     }
 
     [Test]
-    public async Task TwoSetupsKeepTheirKeysAndApplyAnIdentityChangeAfterAcknowledgement()
+    public async Task VerificationKeepsTheCurrentRoomUntilDeferred()
     {
         using var alice = new DesktopTestContext { UserId = Alice };
         using var bob = new DesktopTestContext { UserId = Bob };
         var window = await StartPairAsync(alice, bob);
-        var first = window.Accounts[0];
-        var second = window.Accounts[1];
-        first.Chat!.Apply(new Models.EncryptionChanged(Models.EncryptionState.AccountNotSetUp));
-        second.Chat!.Apply(new Models.EncryptionChanged(Models.EncryptionState.AccountNotSetUp));
-        var aliceScreen = first.Chat.SecurityScreen!;
-        var bobScreen = second.Chat.SecurityScreen!;
-        await Assert.That(bobScreen.SetUpCommand.ExecutionTask == null).IsTrue();
-        await aliceScreen.SetUpCommand.ExecutionTask!;
-        await aliceScreen.ShowRecoveryKeyAsync("Alice's key");
-        window.OpenManageAccountsCommand.Execute(null);
-        window.ManageAccounts!.SignOutCommand.Execute(first);
-        await Assert.That(first.Chat.AccountQuestion).IsNull();
-        window.ManageAccounts.SwitchCommand.Execute(second);
-        await bobScreen.SetUpCommand.ExecutionTask!;
-        await bobScreen.ShowRecoveryKeyAsync("Bob's key");
-        first.Chat.Apply(new Models.EncryptionChanged(Models.EncryptionState.Operational));
-        first.Chat.Apply(new Models.EncryptionChanged(Models.EncryptionState.IdentityChanged));
-        await Assert.That(window.Chat!.SecurityScreen!.UserId).IsEqualTo(Bob);
-        await Assert.That(window.Chat.SecurityScreen.RecoveryKey).IsEqualTo("Bob's key");
-        bobScreen.ContinueCommand.Execute(null);
-        await Assert.That(window.Chat.SecurityScreen).IsNull();
-        await Assert.That(first.Chat.SecurityReminder).IsNotNull();
-        window.ToggleAccountCommand.Execute(first);
-        await Assert.That(window.Chat!.SecurityScreen!.UserId).IsEqualTo(Alice);
-        await Assert.That(window.Chat.SecurityScreen.RecoveryKey).IsEqualTo("Alice's key");
-        aliceScreen.ContinueCommand.Execute(null);
-        await Assert.That(window.Chat.SecurityScreen!.IsWarningNotice).IsTrue();
-        await Assert.That(window.Chat.SecurityScreen.IsVerifying).IsTrue();
+        var previous = OpenSharedRoom(window.Accounts[1].Chat!);
+        var chat = window.Accounts[0].Chat!;
+        var room = OpenSharedRoom(chat);
+
+        chat.Apply(new Models.EncryptionChanged(Models.EncryptionState.IdentityChanged));
+        await Assert.That(window.SecurityScreen!.UserId).IsEqualTo(Alice);
+        await Assert.That(room.IsSeen).IsFalse();
+        await Assert.That(previous.IsSeen).IsFalse();
+        await Assert.That(_data.LoadSettings().Accounts![0].LastRoomId).IsEqualTo(room.RoomId);
+        chat.Apply(new Models.EncryptionChanged(Models.EncryptionState.Operational));
+        await Assert.That(window.Chat?.SelectedConversation).IsSameReferenceAs(room);
+        await Assert.That(room.IsSeen).IsTrue();
+
+        chat.Apply(new Models.EncryptionChanged(Models.EncryptionState.IdentityChanged));
+        window.SecurityScreen!.DeferCommand.Execute(null);
+        await Assert.That(window.Chat?.SelectedConversation).IsSameReferenceAs(previous);
         await window.CloseAsync();
     }
 
     [Test]
-    public async Task InactiveSettingsAndQuestionsLeaveTheConversationAndRoomQuestionsAlone()
+    public async Task VerificationOpensAutomaticallyWhenTheLastUsableAccountDisconnects()
     {
         using var alice = new DesktopTestContext { UserId = Alice };
         using var bob = new DesktopTestContext { UserId = Bob };
         var window = await StartPairAsync(alice, bob);
-        var visible = window.Chat!;
-        visible.Join(new TestRoom(LastRoom, "Project"));
-        visible.SelectedConversation = visible.Rooms.Single();
-        visible.SelectedConversation.Draft = "From Alice";
+        var room = OpenSharedRoom(window.Accounts[0].Chat!);
+        var other = window.Accounts[1].Chat!;
+        other.Apply(new Models.EncryptionChanged(Models.EncryptionState.DeviceNotVerified));
+        await Assert.That(window.SecurityScreen).IsNull();
+        window.ShowSecurity(other);
+        var screen = window.SecurityScreen!;
+        await Assert.That(screen.UserId).IsEqualTo(Bob);
+        await Assert.That(screen.IsDialog).IsTrue();
+        await Assert.That(room.IsSeen).IsFalse();
+        screen.DeferCommand.Execute(null);
+        await Assert.That(window.SecurityScreen).IsNull();
+        await Assert.That(window.Chat?.SelectedConversation).IsSameReferenceAs(room);
+        await Assert.That(room.IsSeen).IsTrue();
+        await window.DisconnectAccountCommand.ExecuteAsync(window.Accounts[0]);
+        await Assert.That(window.SecurityScreen).IsSameReferenceAs(screen);
+        await Assert.That(screen.IsDialog).IsFalse();
+        await Assert.That(screen.CanDefer).IsFalse();
+        await window.CloseAsync();
+    }
+
+    [Test]
+    public async Task SetupWaitsForPresentationAndKeepsTheKeyThroughAnotherSetupRequestAndAnIdentityChange()
+    {
+        using var alice = new DesktopTestContext { UserId = Alice };
+        using var bob = new DesktopTestContext { UserId = Bob };
+        var window = await StartPairAsync(alice, bob);
+        var first = window.Accounts[0].Chat!;
+        var second = window.Accounts[1].Chat!;
+        first.Apply(new Models.EncryptionChanged(Models.EncryptionState.AccountNotSetUp));
+        var aliceScreen = first.SecurityScreen!;
+        await Assert.That(aliceScreen.SetUpCommand.ExecutionTask == null).IsTrue();
+        window.ShowSecurity(first);
+        await aliceScreen.SetUpCommand.ExecutionTask!;
+        await aliceScreen.ShowRecoveryKeyAsync("Alice's key");
+
+        second.Apply(new Models.EncryptionChanged(Models.EncryptionState.AccountNotSetUp));
+        var bobScreen = second.SecurityScreen!;
+        first.Apply(new Models.EncryptionChanged(Models.EncryptionState.Operational));
+        first.Apply(new Models.EncryptionChanged(Models.EncryptionState.IdentityChanged));
+        aliceScreen.DeferCommand.Execute(null);
+        await window.DisconnectAccountCommand.ExecuteAsync(window.Accounts[0]);
+        window.ShowSecurity(second);
+        await Assert.That(bobScreen.SetUpCommand.ExecutionTask == null).IsTrue();
+        await Assert.That(window.SecurityScreen).IsSameReferenceAs(aliceScreen);
+        await Assert.That(window.SecurityScreen!.RecoveryKey).IsEqualTo("Alice's key");
+        aliceScreen.ContinueCommand.Execute(null);
+        await Assert.That(first.SecurityScreen!.IsWarningNotice).IsTrue();
+        await Assert.That(first.SecurityScreen.IsVerifying).IsTrue();
+
+        window.ShowSecurity(second);
+        await Assert.That(window.SecurityScreen).IsSameReferenceAs(bobScreen);
+        await bobScreen.SetUpCommand.ExecutionTask!;
+        await bobScreen.ShowRecoveryKeyAsync("Bob's key");
+        await Assert.That(window.SecurityScreen!.RecoveryKey).IsEqualTo("Bob's key");
+        bobScreen.ContinueCommand.Execute(null);
+        await Assert.That(window.SecurityScreen).IsNull();
+        await Assert.That(first.SecurityReminder).IsNotNull();
+        await window.CloseAsync();
+    }
+
+    private static void ReceiveInvite(ChatViewModel chat, DesktopTestContext session, string roomId)
+    {
+        var room = session.Context.Room(roomId);
+        var sender = TestRoomExtensions.ToRoomUser(room, new ChatUser("@carol:example.org", "Carol"));
+        Models.Request invite = new Models.RoomInvite(session.Client, room.RoomId, sender, "Project", null, null, null,
+            isDirect: false, isEncrypted: false);
+        chat.Apply(invite);
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task AnsweringAnotherAccountsInvitationUsesItsClientAndOpensOnlyOnSuccessfulJoin(bool succeeds)
+    {
+        using var alice = new DesktopTestContext { UserId = Alice };
+        using var bob = new DesktopTestContext { UserId = Bob };
+        var window = await StartPairAsync(alice, bob);
+        var first = window.Accounts[0].Chat!;
+        var second = window.Accounts[1].Chat!;
+        var shared = OpenSharedRoom(first);
+        shared.Draft = "From Alice";
+        ReceiveInvite(second, bob, LastRoom);
+        var question = window.Dialogs.Question!;
+        await Assert.That(question.AccountId).IsEqualTo(Bob);
+        var response = bob.DelayResponse($"/join/{LastRoom}");
+        var accepting = question.AnswerCommand.ExecuteAsync(question.Choices.Single(c => c.Text == "Accept"));
+        await Assert.That(bob.Context.Requests.Any(r => r.Path.Contains("/join/"))).IsTrue();
+        await Assert.That(alice.Context.Requests.Any(r => r.Path.Contains("/join/"))).IsFalse();
+        await Assert.That(window.Chat?.SelectedConversation).IsSameReferenceAs(shared);
+        first.Join(new TestRoom("!other:example.org", "Other"));
+        var other = first.Rooms.Single(room => room != shared);
+        first.SelectedConversation = other;
+        if (succeeds)
+            response.SetResult(DesktopTestContext.Json(new { room_id = LastRoom }));
+        else
+            response.SetException(new MatrixResponseException("M_FORBIDDEN", "Invite expired"));
+        await accepting;
+        await Assert.That(window.Chat?.SelectedConversation).IsSameReferenceAs(other);
+        if (succeeds)
+        {
+            second.Join(new TestRoom(LastRoom, "Project"));
+            await Assert.That(window.Chat?.SelectedConversation).IsSameReferenceAs(second.Rooms.Single());
+            await Assert.That(first.SelectedConversation).IsNull();
+        }
+        else
+        {
+            var error = window.Dialogs.Question!;
+            await Assert.That(error.AccountId).IsEqualTo(Bob);
+            await Assert.That(error.Text).Contains("Invite expired");
+            await Assert.That(second.HasPendingInvites).IsTrue();
+        }
+        await Assert.That(shared.Draft).IsEqualTo("From Alice");
+        await window.CloseAsync();
+    }
+
+    [Test]
+    public async Task AcceptFromPendingSkipsTheInvitedAccountsPreviousRoomUntilTheDestinationArrives()
+    {
+        using var alice = new DesktopTestContext { UserId = Alice };
+        using var bob = new DesktopTestContext { UserId = Bob };
+        var window = await StartPairAsync(alice, bob);
+        var first = window.Accounts[0].Chat!;
+        var second = window.Accounts[1].Chat!;
+        var previous = OpenSharedRoom(second);
+        var visible = OpenSharedRoom(first);
+        var shared = new TestRoom(LastRoom, "Shared");
+        second.Client.CacheMessage(shared, "$unseen", "Hello");
+        previous.Model.ReadState.Add("$unseen", isOwn: false, isMessage: true, isThreadReply: false);
+        second.Receive(shared, second.Message(shared, "$unseen", first.CurrentUser, "Hello"));
+
+        const string destination = "!project:example.org";
+        ReceiveInvite(second, bob, destination);
+        var question = window.Dialogs.Question!;
+        await question.AnswerCommand.ExecuteAsync(question.Choices.Single(c => c.Text == "Later"));
+        var pending = window.Navigation.OfType<SidebarEntry>().Select(e => e.Item).OfType<PendingRoomViewModel>().Single();
+        var response = bob.DelayResponse($"/join/{destination}");
+        pending.OpenCommand.Execute(null);
+        var reopened = window.Dialogs.Question!;
+        await Assert.That(reopened.AccountId).IsEqualTo(Bob);
+        var accepting = reopened.AnswerCommand.ExecuteAsync(reopened.Choices.Single(c => c.Text == "Accept"));
+        await Assert.That(window.Chat?.SelectedConversation).IsSameReferenceAs(visible);
+        response.SetResult(DesktopTestContext.Json(new { room_id = destination }));
+        await accepting;
+        await Assert.That(window.Chat?.SelectedConversation).IsSameReferenceAs(visible);
+        second.Join(new TestRoom(destination, "Project"));
+        await Assert.That(window.Chat?.SelectedConversation?.Room.RoomId).IsEqualTo(destination);
+        await Assert.That(previous.Model.ReadState.ReceiptEventId).IsNull();
+        await Assert.That(bob.Context.Requests.Any(r => r.Path.Contains("/receipt/"))).IsFalse();
+        await window.CloseAsync();
+    }
+
+    [Test]
+    public async Task DisconnectDropsQueuedQuestionsOnlyForThatSession()
+    {
+        using var alice = new DesktopTestContext { UserId = Alice };
+        using var bob = new DesktopTestContext { UserId = Bob };
+        var window = await StartPairAsync(alice, bob);
+        var first = window.Accounts[0].Chat!;
+        var second = window.Accounts[1].Chat!;
+        window.OpenManageAccountsCommand.Execute(null);
+        ReceiveInvite(second, bob, LastRoom);
+        ReceiveInvite(first, alice, LastRoom);
+        await window.DisconnectAccountCommand.ExecuteAsync(window.Accounts[1]);
+        window.ManageAccounts!.CloseCommand.Execute(null);
+        var question = window.Dialogs.Question!;
+        await Assert.That(question.AccountId).IsEqualTo(Alice);
+        await question.AnswerCommand.ExecuteAsync(question.Choices[0]);
+        await Assert.That(window.Dialogs.IsOpen).IsFalse();
+        await window.CloseAsync();
+    }
+
+    [Test]
+    public async Task NestedAccountSettingsKeepTheConversationAndQueueInvitationsFromBothAccounts()
+    {
+        using var alice = new DesktopTestContext { UserId = Alice };
+        using var bob = new DesktopTestContext { UserId = Bob };
+        var window = await StartPairAsync(alice, bob);
+        var visible = window.Accounts[0].Chat!;
+        OpenSharedRoom(visible).Draft = "From Alice";
         var second = window.Accounts[1];
         var hidden = second.Chat!;
-        hidden.Join(new TestRoom(LastRoom, "Project"));
-        hidden.AskToLeave(hidden.Rooms.Single());
-        var roomQuestion = hidden.Question;
         window.OpenManageAccountsCommand.Execute(null);
         window.ManageAccounts!.OpenAccountSettingsCommand.Execute(second);
-        await Assert.That(window.AccountDialogOwner?.AccountSettings?.Chat).IsSameReferenceAs(hidden);
+        var settings = hidden.AccountSettings!;
+        await Assert.That(settings.Chat).IsSameReferenceAs(hidden);
         await Assert.That(window.Chat).IsSameReferenceAs(visible);
         await Assert.That(visible.CanSeeChat).IsFalse();
-        hidden.AccountSettings!.Devices.AskToResetEncryptionCommand.Execute(null);
-        var question = window.AccountDialogOwner!.AccountQuestion!;
+        ReceiveInvite(hidden, bob, "!project:example.org");
+        await Assert.That(window.Dialogs.Question).IsNull();
+        settings.Devices.AskToResetEncryptionCommand.Execute(null);
+        var question = window.Dialogs.Question!;
+        ReceiveInvite(visible, alice, "!project:example.org");
         await Assert.That(question.AccountId).IsEqualTo(Bob);
         await Assert.That(question.IsPassword).IsTrue();
         await question.AnswerCommand.ExecuteAsync(question.Choices[0]);
-        await Assert.That(window.AccountDialogOwner).IsSameReferenceAs(hidden);
-        hidden.AccountSettings.CloseCommand.Execute(null);
-        await Assert.That(window.AccountDialogOwner).IsNull();
-        await Assert.That(hidden.Question).IsSameReferenceAs(roomQuestion);
+        await Assert.That(window.Dialogs.Top?.Content).IsSameReferenceAs(settings);
+        await Assert.That(window.Dialogs.Question).IsNull();
+        settings.CloseCommand.Execute(null);
+        foreach (var accountId in new[] { Bob, Alice })
+        {
+            var invite = window.Dialogs.Question!;
+            await Assert.That(invite.AccountId).IsEqualTo(accountId);
+            await Assert.That(visible.CanSeeChat).IsFalse();
+            await invite.AnswerCommand.ExecuteAsync(invite.Choices.Single(c => c.Text == "Later"));
+        }
+        await Assert.That(window.Dialogs.IsOpen).IsFalse();
         await Assert.That(visible.CanSeeChat).IsTrue();
         await Assert.That(window.Chat!.SelectedConversation?.Draft).IsEqualTo("From Alice");
         await Assert.That(_data.LoadSettings().LastUserId).IsEqualTo(Alice);
@@ -923,6 +1191,8 @@ public sealed class WindowAccountTests : IDisposable
         using var alice = new DesktopTestContext { UserId = Alice };
         using var bob = new DesktopTestContext { UserId = Bob };
         var window = await StartPairAsync(alice, bob);
+        OpenSharedRoom(window.Accounts[1].Chat!);
+        OpenSharedRoom(window.Accounts[0].Chat!);
         var target = window.Accounts[activeFirst ? 0 : 1];
         var remaining = window.Accounts[activeFirst ? 1 : 0];
         if (!activeFirst)
@@ -934,10 +1204,10 @@ public sealed class WindowAccountTests : IDisposable
             window.OpenManageAccountsCommand.Execute(null);
             window.ManageAccounts!.SignOutCommand.Execute(account);
             await Assert.That(window.Chat).IsSameReferenceAs(selected);
-            var question = window.AccountDialogOwner!.AccountQuestion!;
+            var question = window.Dialogs.Question!;
             await Assert.That(question.Title).IsEqualTo($"Sign out {account.UserId}?");
             await question.AnswerCommand.ExecuteAsync(question.Choices.Single(c => c.IsAccent));
-            await Assert.That(window.AccountDialogOwner).IsNull();
+            await Assert.That(window.Dialogs.IsOpen).IsFalse();
         }
 
         var otherChat = remaining.Chat!;
@@ -958,7 +1228,7 @@ public sealed class WindowAccountTests : IDisposable
         using var alice = new DesktopTestContext { UserId = Alice };
         using var bob = new DesktopTestContext { UserId = Bob };
         var window = await StartPairAsync(alice, bob);
-        var first = window.Chat!;
+        var first = window.Accounts[0].Chat!;
         var second = window.Accounts[1].Chat!;
         var shared = new TestRoom(LastRoom, "Shared");
         first.Join(shared);
@@ -966,7 +1236,6 @@ public sealed class WindowAccountTests : IDisposable
         first.SelectedConversation.Draft = "From Alice";
         second.Join(shared with { HasUnread = true, NotificationCount = 1 });
         var skipped = second.Rooms.Single();
-        second.SelectedConversation = skipped;
         var project = new TestRoom("!project:example.org", "Project");
         second.Join(project);
         second.ApplySpaces([second.Space("!space:example.org", "Work", [project.RoomId])]);
@@ -976,17 +1245,20 @@ public sealed class WindowAccountTests : IDisposable
         window.ToggleAccountCommand.Execute(account);
         await Assert.That(window.Chat).IsSameReferenceAs(first);
         SidebarEntry Entry(ChatViewModel chat, string name) => window.Navigation.OfType<SidebarEntry>()
-            .Single(row => row.Chat == chat && row.Item is RoomViewModel room && room.Name == name);
+            .Single(row => row.Chat == chat && !row.IsOpenRoom && row.Item is RoomViewModel room && room.Name == name);
         var space = second.SidebarEntries.Select(e => e.Item).OfType<RoomGroupViewModel>().Single(g => g.IsSpace);
         if (space.IsCollapsed)
             space.ToggleCollapseCommand.Execute(null);
         window.OpenEntry(Entry(second, "Project"));
 
         await Assert.That(window.Chat).IsSameReferenceAs(second);
+        await Assert.That(first.SelectedConversation).IsNull();
         await Assert.That(second.SelectedConversation?.Title).IsEqualTo("Project");
         await Assert.That(skipped.HasUnread).IsTrue();
         await Assert.That(skipped.Model.ReadState.ReceiptEventId).IsNull();
-        await Assert.That(window.Navigation.OfType<SidebarEntry>().Single(row => row.IsSelected)).IsSameReferenceAs(Entry(second, "Project"));
+        var selected = window.Navigation.OfType<SidebarEntry>().Single(row => row.IsSelected);
+        await Assert.That(selected.IsOpenRoom).IsTrue();
+        await Assert.That(selected.Item).IsSameReferenceAs(Entry(second, "Project").Item);
         await Assert.That(alice.Context.Requests.Last(r => r.Path.Contains("/typing/")).Body).Contains("false");
         await Assert.That(_data.LoadSettings().LastUserId).IsEqualTo(Bob);
 
@@ -996,13 +1268,31 @@ public sealed class WindowAccountTests : IDisposable
         window.OpenEntry(Entry(first, "Shared"));
         await Assert.That(window.Chat!.SelectedConversation?.Draft).IsEqualTo("From Alice");
         second.Receive(shared, second.Message(shared, "$alert", first.CurrentUser, "Hello", mentionsMe: true));
-        await Assert.That(window.WindowTitle).IsEqualTo("* Shared");
-        window.IsWindowActive = false;
-        window.IsWindowActive = true;
-        await Assert.That(window.WindowTitle).IsEqualTo("* Shared");
+        await Assert.That(window.WindowTitle).IsEqualTo("Shared");
         window.OpenEntry(Entry(second, "Shared"));
         await Assert.That(window.WindowTitle).IsEqualTo("Shared");
         await Assert.That(window.Chat!.SelectedConversation?.Draft).IsEqualTo("From Bob");
+        await window.CloseAsync();
+    }
+
+    [Test]
+    public async Task RefocusingClearsTheTitleAlertEvenWithoutASelectedRoom()
+    {
+        using var alice = new DesktopTestContext { UserId = Alice };
+        using var bob = new DesktopTestContext { UserId = Bob };
+        var window = await StartPairAsync(alice, bob);
+        var chat = window.Accounts[1].Chat!;
+        var room = new TestRoom(LastRoom, "Project");
+        chat.Join(room);
+        window.IsWindowActive = false;
+        chat.Receive(room, chat.Message(room, "$quiet", window.Accounts[0].Chat!.CurrentUser, "Hello"));
+        await Assert.That(window.WindowTitle).IsEqualTo("Matrix");
+        chat.Receive(room, chat.Message(room, "$mention", window.Accounts[0].Chat!.CurrentUser, "Hi Bob", mentionsMe: true));
+        await Assert.That(window.WindowTitle).IsEqualTo("* Matrix");
+        window.IsWindowActive = true;
+        await Assert.That(window.WindowTitle).IsEqualTo("Matrix");
+        await Assert.That(window.Chat).IsNull();
+        await Assert.That(chat.Rooms.Single().IsSeen).IsFalse();
         await window.CloseAsync();
     }
 
@@ -1016,18 +1306,21 @@ public sealed class WindowAccountTests : IDisposable
         chat.Join(new TestRoom(LastRoom, "Project") { ThreadUnreadCounts = new Dictionary<string, Models.UnreadCount> { ["$root"] = new(1, 0) } });
         var room = chat.Rooms.Single();
         var thread = room.GetOrCreateThread("$root");
+        var other = window.Accounts[0].Chat!;
+        var shared = OpenSharedRoom(other);
+        other.OpenJoinRoomsCommand.Execute(null);
         chat.SelectedConversation = thread;
-        chat.OpenManageRoomsCommand.Execute(null);
-        window.ActivateChat(chat);
-        chat.AskToLeave(room);
-        await chat.AnswerCommand.ExecuteAsync(chat.Question!.Choices[0]);
+        other.AskToLeave(shared);
+        var question = window.Dialogs.Question!;
+        await Assert.That(question.AccountId).IsEqualTo(Alice);
+        await question.AnswerCommand.ExecuteAsync(question.Choices[0]);
         window.IsWindowActive = false;
         window.IsWindowActive = true;
         await Assert.That(thread.HasUnread).IsTrue();
         await Assert.That(bob.Context.Requests.Any(r => r.Path.Contains("/receipt/"))).IsFalse();
 
         bob.RespondOnce("/m.thread", new { chunk = new[] { DesktopTestContext.TextEvent("$reply", "Hi", "$root") } });
-        chat.ManageRooms!.CloseCommand.Execute(null);
+        other.JoinRooms!.CloseCommand.Execute(null);
         await Wait.UntilAsync(() => room.Model.ReadState.GetThreadReceipt("$root") == "$reply");
         await Assert.That(thread.HasUnread).IsFalse();
         await window.CloseAsync();
@@ -1039,23 +1332,26 @@ public sealed class WindowAccountTests : IDisposable
         using var alice = new DesktopTestContext { UserId = Alice };
         using var bob = new DesktopTestContext { UserId = Bob };
         var window = await StartPairAsync(alice, bob);
-        var chat = window.Chat!;
+        var chat = window.Accounts[0].Chat!;
         var project = new TestRoom(LastRoom, "Project");
         chat.Join(project);
         var room = chat.Rooms.Single();
         chat.SelectedConversation = room;
         window.OpenAboutCommand.Execute(null);
         await Assert.That(room.IsSeen).IsFalse();
-        chat.AskToLeave(room);
+        ReceiveInvite(window.Accounts[1].Chat!, bob, LastRoom);
+        await Assert.That(window.Dialogs.Question).IsNull();
         window.About!.CloseCommand.Execute(null);
+        var question = window.Dialogs.Question!;
+        await Assert.That(question.AccountId).IsEqualTo(Bob);
         chat.Client.CacheMessage(project, "$alert", "Hello");
         room.Model.ReadState.Add("$alert", isOwn: false, isMessage: true, isThreadReply: false);
         chat.Receive(project, chat.Message(project, "$alert", window.Accounts[1].Chat!.CurrentUser, "Hello", mentionsMe: true));
-        await Assert.That(chat.HasMessagesWhileAway).IsTrue();
+        await Assert.That(window.WindowTitle).IsEqualTo("Project");
         await Assert.That(room.Model.ReadState.ReceiptEventId).IsNull();
-        await chat.AnswerCommand.ExecuteAsync(chat.Question!.Choices[0]);
+        await question.AnswerCommand.ExecuteAsync(question.Choices.Single(c => c.Text == "Later"));
         await Wait.UntilAsync(() => room.Model.ReadState.ReceiptEventId == "$alert");
-        await Assert.That(chat.HasMessagesWhileAway).IsFalse();
+        await Assert.That(bob.Context.Requests.Any(r => r.Path.Contains("/receipt/"))).IsFalse();
         await window.CloseAsync();
     }
 
@@ -1065,25 +1361,23 @@ public sealed class WindowAccountTests : IDisposable
         using var alice = new DesktopTestContext { UserId = Alice };
         using var bob = new DesktopTestContext { UserId = Bob };
         var window = await StartPairAsync(alice, bob);
-        var visible = window.Chat!;
+        var visible = window.Accounts[0].Chat!;
         var hidden = window.Accounts[1].Chat!;
         var shared = new TestRoom(LastRoom, "Shared", HasUnread: true, NotificationCount: 1);
         visible.Join(shared);
         hidden.Join(shared with { ThreadUnreadCounts = new Dictionary<string, Models.UnreadCount> { ["$root"] = new(1, 0) } });
         visible.SelectedConversation = visible.Rooms.Single();
         var room = hidden.Rooms.Single();
-        hidden.SelectedConversation = room;
-        await Assert.That(room.HasUnread).IsTrue();
         var thread = room.GetOrCreateThread("$root");
-        hidden.SelectedConversation = thread;
         window.IsWindowActive = false;
         window.IsWindowActive = true;
+        await Assert.That(room.HasUnread).IsTrue();
         await Assert.That(thread.HasUnread).IsTrue();
         await Assert.That(room.Model.ReadState.ReceiptEventId).IsNull();
         await Assert.That(bob.Context.Requests.Any(r => r.Path.Contains("/receipt/"))).IsFalse();
         window.IsWindowActive = false;
-        window.OpenManageAccountsCommand.Execute(null);
-        window.ManageAccounts!.SwitchCommand.Execute(window.Accounts[1]);
+        hidden.SelectedConversation = thread;
+        await Assert.That(visible.SelectedConversation).IsNull();
         await Assert.That(thread.HasUnread).IsTrue();
         thread.IsAtNewest = false;
         window.IsWindowActive = true;
@@ -1097,17 +1391,14 @@ public sealed class WindowAccountTests : IDisposable
     }
 
     [Test]
-    public async Task AccountDividersAndDisplayNamesFollowAccountState()
+    public async Task AccountDisplayNamesFollowAccountState()
     {
         using var alice = new DesktopTestContext { UserId = Alice };
         using var bob = new DesktopTestContext { UserId = Bob };
         var window = await StartPairAsync(alice, bob);
-        await Assert.That(window.Accounts[0].ShowDivider).IsFalse();
-        await Assert.That(window.Accounts[1].ShowDivider).IsTrue();
         await Assert.That(window.Accounts[0].DisplayName).IsEqualTo(alice.Client.CurrentUser.DisplayName);
 
-        window.OpenManageAccountsCommand.Execute(null);
-        await window.ManageAccounts!.DisconnectCommand.ExecuteAsync(window.Accounts[0]);
+        await window.DisconnectAccountCommand.ExecuteAsync(window.Accounts[0]);
         await Assert.That(window.Accounts[0].DisplayName).IsEqualTo(Alice);
 
         await window.CloseAsync();

@@ -23,6 +23,7 @@ public sealed partial class RoomViewModel : ConversationViewModel
     private int _reloadCount;
     private Preview? _preview;
     private bool _isSeen;
+    private bool? _pendingFavourite;
     private MessageViewModel? _newestSeenWhileScrolledUp;
 
     public RoomViewModel(Room model, ChatViewModel chat)
@@ -30,7 +31,6 @@ public sealed partial class RoomViewModel : ConversationViewModel
     {
         Model = model;
         HasMoreHistory = true;
-        MoreThreads = new MoreThreadsViewModel(this);
         Refresh();
         Timeline.Messages.ReplyTargetMissing += eventId => _ = LoadReplyTargetAsync(eventId);
     }
@@ -51,6 +51,8 @@ public sealed partial class RoomViewModel : ConversationViewModel
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(Title), nameof(DirectChatNote), nameof(ComposerPlaceholder))]
     public partial string Name { get; private set; } = "";
+
+    partial void OnNameChanged(string value) => Chat.OnRoomNameChanged(this);
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CardDetailText), nameof(CanEnableEncryption), nameof(ShowEnableEncryption),
@@ -400,7 +402,31 @@ public sealed partial class RoomViewModel : ConversationViewModel
     private Task MarkAsRead() => Chat.MarkRoomsAsReadAsync([this]);
 
     [RelayCommand]
-    private Task ToggleFavourite() => Chat.SetFavouriteAsync(this, !IsFavourite);
+    private async Task ToggleFavouriteAsync()
+    {
+        // The menu toggles immediately. Keep the star and Close in step while waiting for sync.
+        var favourite = !IsFavourite;
+        _pendingFavourite = favourite;
+        IsFavourite = favourite;
+        Chat.RefreshSidebar();
+        try
+        {
+            await Model.SetPriorityAsync(favourite ? RoomPriority.Favourite : RoomPriority.Normal, Chat.Lifetime);
+        }
+        catch (OperationCanceledException) when (Chat.Lifetime.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            Chat.ReportIssue(favourite ? $"Adding {Name} to favourites failed: {ex.Message}" : $"Removing {Name} from favourites failed: {ex.Message}", this);
+        }
+        finally
+        {
+            _pendingFavourite = null;
+            if (!Chat.Lifetime.IsCancellationRequested && Chat.FindRoom(RoomId) == this)
+                Chat.RefreshRoom(this, RoomChange.Priority);
+        }
+    }
 
     [RelayCommand]
     private Task SetNotificationMode(RoomNotificationMode mode) => Chat.SetNotificationModeAsync(this, mode);
@@ -413,22 +439,15 @@ public sealed partial class RoomViewModel : ConversationViewModel
     public partial string? TypingText { get; internal set; }
 
     [ObservableProperty]
-    public partial ChatUser? PreviewSender { get; private set; }
-
-    [ObservableProperty]
     public partial string LastMessagePreview { get; private set; } = "";
 
     [ObservableProperty]
     public partial DateTimeOffset LastActivity { get; private set; }
 
-    internal bool HasThreads => _threadsByRootId.Count > 0;
-
-    /// <summary>Threads with at least one reply, most recently active first.</summary>
-    public IEnumerable<ThreadViewModel> ActiveThreads
-        => _threadsByRootId.Values.Where(t => t.HasReplies).OrderByDescending(t => t.LastActivity);
-
-    /// <summary>The sidebar entry for threads that don't fit below the room.</summary>
-    public MoreThreadsViewModel MoreThreads { get; }
+    // A live reply can be unread locally even when the server didn't notify us about the thread.
+    internal IEnumerable<ThreadViewModel> SidebarThreads => _threadsByRootId.Values
+        .Where(t => t == Chat.SelectedConversation || t.HasUnread && ThreadUnreadCounts.ContainsKey(t.RootEventId))
+        .OrderByDescending(t => t.LastActivity);
 
     internal void Refresh(RoomChange? change = null)
     {
@@ -456,7 +475,7 @@ public sealed partial class RoomViewModel : ConversationViewModel
         else if (change is RoomChange.Name or RoomChange.CanonicalAlias)
             RefreshName();
         if (change is null or RoomChange.Priority)
-            IsFavourite = Model.Priority == RoomPriority.Favourite;
+            IsFavourite = _pendingFavourite ?? Model.Priority == RoomPriority.Favourite;
         if (change is null or RoomChange.ServerNotice)
             IsServerNoticeRoom = Model.IsServerNoticeRoom;
         if (change is null or RoomChange.Members or RoomChange.Encryption)
@@ -996,11 +1015,9 @@ public sealed partial class RoomViewModel : ConversationViewModel
         var filtered = !isMine && !message.Content.IsDeleted && Chat.MessageFilters.Matches(message.Content.Body, message.Sender.UserId);
         if (filtered && Chat.MessageFilters.Mode == MessageFilterMode.Hide)
         {
-            PreviewSender = null;
             LastMessagePreview = "";
             return;
         }
-        PreviewSender = IsDirect && !isMine ? null : message.Sender;
         var preview = MessageViewModel.FormatPreview(message.Content, filtered);
         LastMessagePreview = IsDirect && !isMine ? preview : $"{(isMine ? "You" : message.Sender.DisplayName)}: {preview}";
     }

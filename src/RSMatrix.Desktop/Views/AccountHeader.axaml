@@ -5,22 +5,19 @@
              xmlns:controls="using:RSMatrix.Desktop.Controls"
              x:Class="RSMatrix.Desktop.Views.AccountHeader"
              x:DataType="vm:AccountEntry" x:Name="Header" controls:MediaImageView.Loader="{Binding Chat.Media, FallbackValue={x:Null}}">
-  <StackPanel>
-    <Border Classes="accountDivider" IsVisible="{Binding ShowDivider}" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,1,0,0" Margin="14,10,14,0" />
-    <Grid Margin="6,0" MinHeight="56" ColumnDefinitions="*,Auto">
-      <Button Classes="navigation" MinHeight="52" Command="{Binding $parent[views:NavigationView].((vm:MainWindowViewModel)DataContext).ToggleAccountCommand}"
-              CommandParameter="{Binding}" ToolTip.Tip="{Binding UserId}" ToolTip.Placement="Right">
+  <Border Classes="accountCard header" Classes.closed="{Binding !HasVisibleRows}">
+    <Grid Margin="12,0,2,0" MinHeight="56" ColumnDefinitions="*,Auto" Background="Transparent"
+          controls:HoverCard.Content="{Binding Chat}" controls:HoverCard.OpensOnClick="False" controls:HoverCard.PlacementMode="RightEdgeAlignedTop">
+      <Button Classes="navigation headerAction" MinHeight="52" Command="{Binding $parent[views:NavigationView].((vm:MainWindowViewModel)DataContext).ToggleAccountCommand}"
+              CommandParameter="{Binding}">
         <Panel>
-          <StackPanel Margin="14,0" VerticalAlignment="Center" IsVisible="{Binding Chat, Converter={x:Static ObjectConverters.IsNull}}">
-            <TextBlock FontWeight="SemiBold" Text="{Binding UserId}" TextTrimming="CharacterEllipsis" />
+          <StackPanel VerticalAlignment="Center" IsVisible="{Binding Chat, Converter={x:Static ObjectConverters.IsNull}}"
+                      ToolTip.Tip="{Binding UserId}" ToolTip.Placement="Right">
+            <TextBlock Classes="title" Text="{Binding UserId}" TextTrimming="CharacterEllipsis" />
             <TextBlock Classes="caption secondary" Text="{Binding ConnectionText}" TextTrimming="CharacterEllipsis" />
           </StackPanel>
-          <Grid ColumnDefinitions="30,32,*,Auto" IsVisible="{Binding Chat, Converter={x:Static ObjectConverters.IsNotNull}}">
-            <Panel IsVisible="{Binding Chat.SecurityScreen, Converter={x:Static ObjectConverters.IsNull}, FallbackValue=False}">
-              <Path Classes="icon" Width="11" Height="6" Data="{StaticResource ChevronDownIcon}" IsVisible="{Binding IsExpanded}" />
-              <Path Classes="icon" Width="6" Height="11" Data="{StaticResource ChevronRightIcon}" IsVisible="{Binding !IsExpanded}" />
-            </Panel>
-            <Panel Grid.Column="1" VerticalAlignment="Center">
+          <Grid ColumnDefinitions="32,*,Auto,Auto" IsVisible="{Binding Chat, Converter={x:Static ObjectConverters.IsNotNull}}">
+            <Panel VerticalAlignment="Center">
               <controls:AvatarView Width="32" Height="32" DisplayName="{Binding DisplayName}"
                                    ColorSeed="{Binding UserId}" AvatarUrl="{Binding Chat.CurrentUser.AvatarUrl, FallbackValue={x:Null}}" />
               <Ellipse Classes="presenceDot" IsVisible="{Binding Chat.ShowPresence, FallbackValue=False}"
@@ -28,54 +25,65 @@
               <Ellipse Classes="unreadDot" IsVisible="{Binding Chat.HasPendingInvites, FallbackValue=False}"
                        ToolTip.Tip="{Binding Chat.PendingInviteCount, StringFormat='Pending invitations: {0}', FallbackValue={x:Null}}" />
             </Panel>
-            <StackPanel Grid.Column="2" Margin="10,0,4,0" VerticalAlignment="Center" Spacing="1" DataContext="{Binding Chat}" x:DataType="vm:ChatViewModel">
-              <TextBlock Text="{Binding CurrentUser.DisplayName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
-                         controls:NameColor.Overrides="{Binding UserColors}" controls:NameColor.UserId="{Binding CurrentUser.UserId}"
-                         controls:HoverCard.Content="{Binding}" controls:HoverCard.OpensOnClick="False" controls:HoverCard.PlacementMode="RightEdgeAlignedTop" />
-              <TextBlock Classes="caption secondary" Text="{Binding ConnectionText}" IsVisible="{Binding !ShowPresence}"
-                         TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding ConnectionText}" />
-              <Button x:Name="PresenceButton" Classes="presenceLine" IsVisible="{Binding ShowPresence}" ToolTip.Tip="{Binding Presence.LineToolTip}">
-                <TextBlock Classes="caption secondary" Text="{Binding Presence.LineText}" TextTrimming="CharacterEllipsis" />
+            <StackPanel Grid.Column="1" Margin="10,0,4,0" VerticalAlignment="Center" Spacing="1" DataContext="{Binding Chat}" x:DataType="vm:ChatViewModel">
+              <TextBlock Text="{Binding CurrentUser.DisplayName}" Classes="title" TextTrimming="CharacterEllipsis"
+                         controls:NameColor.Overrides="{Binding UserColors}" controls:NameColor.UserId="{Binding CurrentUser.UserId}" />
+              <TextBlock Classes="caption secondary" Text="{Binding ConnectionText}" IsVisible="{Binding !IsOnline}" TextTrimming="CharacterEllipsis" />
+              <Button x:Name="PresenceButton" Classes="presenceLine" IsVisible="{Binding IsOnline}">
+                <Panel>
+                  <TextBlock Classes="caption secondary" Text="{Binding Presence.LineText}" TextTrimming="CharacterEllipsis" IsVisible="{Binding ShowPresence}" />
+                  <TextBlock Classes="caption secondary" Text="{Binding ConnectionText}" TextTrimming="CharacterEllipsis" IsVisible="{Binding !ShowPresence}" />
+                </Panel>
                 <Button.Flyout>
                   <Flyout Placement="BottomEdgeAlignedLeft" Opening="OnPresenceMenuOpening">
                     <StackPanel Width="250" Spacing="2">
-                      <RadioButton IsChecked="{Binding Presence.IsOnlineMode}">
-                        <StackPanel Orientation="Horizontal" Spacing="8">
-                          <Ellipse Classes="presenceMark online" />
-                          <TextBlock Text="Online" />
-                        </StackPanel>
-                      </RadioButton>
-                      <RadioButton IsChecked="{Binding Presence.IsAwayMode}">
-                        <StackPanel Orientation="Horizontal" Spacing="8">
-                          <Ellipse Classes="presenceMark away" />
-                          <TextBlock Text="Away" />
-                        </StackPanel>
-                      </RadioButton>
-                      <RadioButton IsChecked="{Binding Presence.IsInvisibleMode}">
-                        <StackPanel Orientation="Horizontal" Spacing="8">
-                          <Ellipse Classes="presenceMark" />
-                          <TextBlock Text="Invisible" />
-                        </StackPanel>
-                      </RadioButton>
-                      <Separator Margin="0,6" />
-                      <TextBlock Classes="caption secondary" Text="Status" Margin="0,0,0,4" />
-                      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
-                        <TextBox KeyDown="OnStatusBoxKeyDown" Text="{Binding Presence.StatusDraft}" PlaceholderText="What are you up to?"
-                                 MaxLength="100" ToolTip.Tip="Enter saves" />
-                        <Button Grid.Column="1" Classes="icon" Padding="6" Command="{Binding Presence.ClearStatusCommand}"
-                                ToolTip.Tip="Clear the status">
-                          <Path Classes="icon" Width="12" Height="12" Data="{StaticResource CloseIcon}" />
-                        </Button>
-                      </Grid>
+                      <TextBlock Classes="caption secondary" Text="Presence is unavailable on this server." TextWrapping="Wrap"
+                                 IsVisible="{Binding !ShowPresence}" Margin="0,0,0,6" />
+                      <StackPanel IsEnabled="{Binding ShowPresence}" Spacing="2">
+                        <TextBlock Classes="caption secondary" Text="{Binding Presence.DeviceNote}" TextWrapping="Wrap"
+                                   IsVisible="{Binding Presence.DeviceNote, Converter={x:Static ObjectConverters.IsNotNull}}" Margin="0,0,0,6" />
+                        <RadioButton IsChecked="{Binding Presence.IsOnlineMode}">
+                          <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Ellipse Classes="presenceMark online" />
+                            <TextBlock Text="Online" />
+                          </StackPanel>
+                        </RadioButton>
+                        <RadioButton IsChecked="{Binding Presence.IsAwayMode}">
+                          <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Ellipse Classes="presenceMark away" />
+                            <TextBlock Text="Away" />
+                          </StackPanel>
+                        </RadioButton>
+                        <RadioButton IsChecked="{Binding Presence.IsInvisibleMode}">
+                          <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Ellipse Classes="presenceMark" />
+                            <TextBlock Text="Invisible" />
+                          </StackPanel>
+                        </RadioButton>
+                        <Separator Margin="0,6" />
+                        <TextBlock Classes="caption secondary" Text="Status" Margin="0,0,0,4" />
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
+                          <TextBox KeyDown="OnStatusBoxKeyDown" Text="{Binding Presence.StatusDraft}" PlaceholderText="What are you up to?"
+                                   MaxLength="100" ToolTip.Tip="Enter saves" />
+                          <Button Grid.Column="1" Classes="icon" Padding="6" Command="{Binding Presence.ClearStatusCommand}"
+                                  ToolTip.Tip="Clear the status">
+                            <Path Classes="icon" Width="12" Height="12" Data="{StaticResource CloseIcon}" />
+                          </Button>
+                        </Grid>
+                      </StackPanel>
                     </StackPanel>
                   </Flyout>
                 </Button.Flyout>
               </Button>
             </StackPanel>
-            <Panel Grid.Column="3" IsVisible="{Binding !IsExpanded}">
-              <Border Classes="badge" VerticalAlignment="Center" IsVisible="{Binding Chat.AllRoomsGroup.HasUnread, FallbackValue=False}">
-                <TextBlock Text="{Binding Chat.AllRoomsGroup.UnreadRoomCount, FallbackValue=0}" />
+            <Panel Grid.Column="2" IsVisible="{Binding !IsExpanded}">
+              <Border Classes="badge" VerticalAlignment="Center" IsVisible="{Binding Chat.JoinedRoomsGroup.HasUnread, FallbackValue=False}">
+                <TextBlock Text="{Binding Chat.JoinedRoomsGroup.UnreadRoomCount, FallbackValue=0}" />
               </Border>
+            </Panel>
+            <Panel Grid.Column="3" Width="26" IsVisible="{Binding Chat.SecurityScreen, Converter={x:Static ObjectConverters.IsNull}, FallbackValue=False}">
+              <Path Classes="icon" Width="11" Height="6" Data="{StaticResource ChevronDownIcon}" IsVisible="{Binding IsExpanded}" />
+              <Path Classes="icon" Width="6" Height="11" Data="{StaticResource ChevronRightIcon}" IsVisible="{Binding !IsExpanded}" />
             </Panel>
           </Grid>
         </Panel>
@@ -86,46 +94,36 @@
                 ToolTip.Tip="Server key backup doesn't match this device's recovery key. Click to review.">
           <Path Classes="icon shieldWarning" Width="13" Height="13" Data="{StaticResource ShieldWarningIcon}" />
         </Button>
-        <Button Classes="icon" IsVisible="{Binding ShowAccountWarning}" Click="OnActivateChat"
+        <Button Classes="icon" IsVisible="{Binding ShowAccountWarning}" Click="OnShowSecurity"
                 ToolTip.Tip="{Binding #Header.((vm:AccountEntry)DataContext).ConnectionText}">
           <Path Classes="icon warning" Width="14" Height="14" Data="{StaticResource WarningIcon}" />
-        </Button>
-        <Button Classes="icon" ToolTip.Tip="Account menu" Width="36" Height="36" IsVisible="{Binding SecurityScreen, Converter={x:Static ObjectConverters.IsNull}}">
-          <Path Classes="icon" Data="{StaticResource MoreIcon}" />
-          <Button.Flyout>
+          <FlyoutBase.AttachedFlyout>
             <MenuFlyout Placement="BottomEdgeAlignedRight">
               <MenuItem IsEnabled="False">
                 <MenuItem.Header>
-                  <TextBlock Classes="caption secondary" FontWeight="SemiBold" Text="{Binding CurrentUser.UserId}" TextWrapping="Wrap" MaxWidth="320" />
+                  <TextBlock Text="{Binding IncomingUserVerification?.PromptText}" TextWrapping="Wrap" MaxWidth="320" />
                 </MenuItem.Header>
               </MenuItem>
               <Separator />
-              <views:RoomActionMenuItem Header="Direct message…" Command="{Binding AskToOpenDirectChatCommand}" />
-              <views:RoomActionMenuItem Header="Join room…" Command="{Binding OpenJoinRoomsCommand}" />
-              <views:RoomActionMenuItem Header="Manage rooms…" Command="{Binding OpenManageRoomsCommand}" />
-              <Separator />
-              <MenuItem Header="Mark all rooms as read" Command="{Binding AllRoomsGroup.MarkAsReadCommand}" IsEnabled="{Binding AllRoomsGroup.CanMarkAsRead}" />
-              <MenuItem Header="Show spaces at top level" ToggleType="CheckBox" IsChecked="{Binding ShowSpacesAtTopLevel, Mode=TwoWay}" />
+              <MenuItem Header="Accept" Command="{Binding IncomingUserVerification?.AcceptCommand}" />
+              <MenuItem Header="Decline" Command="{Binding IncomingUserVerification?.DeclineCommand}" />
+            </MenuFlyout>
+          </FlyoutBase.AttachedFlyout>
+        </Button>
+        <Button Classes="icon headerAction" AutomationProperties.Name="Account menu" ToolTip.Tip="Account menu" Width="36" Height="36"
+                IsVisible="{Binding SecurityScreen, Converter={x:Static ObjectConverters.IsNull}}">
+          <Path Classes="icon more" />
+          <Button.Flyout>
+            <MenuFlyout Placement="BottomEdgeAlignedRight">
+              <MenuItem Header="Mark all as read" Command="{Binding JoinedRoomsGroup.MarkAsReadCommand}" IsEnabled="{Binding JoinedRoomsGroup.CanMarkAsRead}" />
               <Separator />
               <MenuItem Header="Account settings…" Command="{Binding OpenAccountSettingsCommand}" />
+              <MenuItem Header="Disconnect" CommandParameter="{Binding #Header.DataContext}"
+                        Command="{Binding $parent[views:MainWindow].((vm:MainWindowViewModel)DataContext).DisconnectAccountCommand}" />
             </MenuFlyout>
           </Button.Flyout>
         </Button>
       </StackPanel>
     </Grid>
-    <Button Classes="navigation" Click="OnJoinRoom" Margin="8,0,8,0" MinHeight="36">
-      <Button.IsVisible>
-        <MultiBinding Converter="{x:Static BoolConverters.And}">
-          <Binding Path="IsExpanded" />
-          <Binding Path="Chat.IsInitialSyncDone" FallbackValue="False" />
-          <Binding Path="Chat.SecurityScreen" Converter="{x:Static ObjectConverters.IsNull}" FallbackValue="False" />
-          <Binding Path="!Chat.SidebarEntries.Count" FallbackValue="False" />
-        </MultiBinding>
-      </Button.IsVisible>
-      <Grid ColumnDefinitions="26,*">
-        <Path Classes="icon" Width="12" Height="12" Data="{StaticResource AddIcon}" />
-        <TextBlock Grid.Column="1" VerticalAlignment="Center" Text="Join room…" Foreground="{DynamicResource LinkBrush}" />
-      </Grid>
-    </Button>
-  </StackPanel>
+  </Border>
 </UserControl>

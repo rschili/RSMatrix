@@ -1,4 +1,5 @@
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using RSMatrix.Desktop.ViewModels;
@@ -24,16 +25,13 @@ public partial class AccountHeader : UserControl
         PresenceButton.Flyout?.Hide();
     }
 
-    private void OnActivateChat(object? sender, RoutedEventArgs e) => ActivateChat();
-
-    private void OnJoinRoom(object? sender, RoutedEventArgs e) => ActivateChat(joinRoom: true);
-
-    private void ActivateChat(bool joinRoom = false)
+    private void OnShowSecurity(object? sender, RoutedEventArgs e)
     {
         if (DataContext is not AccountEntry { Chat: { } chat } || TopLevel.GetTopLevel(this)?.DataContext is not MainWindowViewModel window)
             return;
-        if (joinRoom)
-            chat.OpenJoinRoomsCommand.Execute(null);
-        window.ActivateChat(chat);
+        if (chat.SecurityScreen != null)
+            window.ShowSecurity(chat);
+        else if (chat.IncomingUserVerification != null && sender is Button button)
+            FlyoutBase.ShowAttachedFlyout(button);
     }
 }

@@ -38,7 +38,7 @@
 
         <StackPanel Classes="dialogContent" Spacing="22" IsVisible="{Binding !#Licenses.IsVisible}">
           <Grid ColumnDefinitions="Auto,*">
-            <Border Width="48" Height="48" CornerRadius="24" Background="{DynamicResource MentionBackgroundBrush}">
+            <Border Width="48" Height="48" CornerRadius="24" Background="{DynamicResource SubtleAccentBrush}">
               <Path Classes="icon" Width="24" Height="24" Data="{StaticResource InfoIcon}" Stroke="{DynamicResource MentionForegroundBrush}" />
             </Border>
             <StackPanel Grid.Column="1" Margin="14,0,0,0" VerticalAlignment="Center" Spacing="3">

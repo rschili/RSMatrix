@@ -19,7 +19,7 @@ public partial class RoomPreviewDialog : UserControl
         base.OnAttachedToVisualTree(e);
         Dispatcher.UIThread.Post(() =>
         {
-            if (ReasonBox.IsVisible)
+            if (ReasonBox.IsEffectivelyVisible)
                 ReasonBox.Focus();
             else
                 Focus();

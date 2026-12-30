@@ -196,7 +196,7 @@ public sealed partial class ChatViewModel
                 break;
             case ClientIssue issue:
                 _logger?.LogWarning(issue.Exception, "Client issue: {Kind}", issue.Kind);
-                ReportIssue(issue.Kind == ClientIssueKind.DecryptionFailed
+                ShowIssueBanner(issue.Kind == ClientIssueKind.DecryptionFailed
                     ? "Some messages couldn't be decrypted, so they aren't shown." : issue.Message,
                     issue.Room == null ? null : _roomsById.GetValueOrDefault(issue.Room.RoomId.Full));
                 break;
@@ -264,9 +264,9 @@ public sealed partial class ChatViewModel
             _ = ReturnToLoginAsync();
         if (!IsInitialSyncDone && state is ConnectionState.Online or ConnectionState.Reconnecting)
         {
+            SortInitialFavourites();
             IsInitialSyncDone = true;
-            SelectedConversation ??= (RoomIdToOpenAtStart is { } roomId ? _roomsById.GetValueOrDefault(roomId) : null)
-                ?? Rooms.FirstOrDefault();
+            RestoreConversation();
         }
     }
 

@@ -344,6 +344,8 @@ public partial class ChatView : UserControl
         {
             _viewModel.ComposerFocusRequested += OnComposerFocusRequested;
             _viewModel.PropertyChanging += OnMemberListChanging;
+            if (_viewModel.SelectedConversation != null)
+                Dispatcher.UIThread.Post(OnComposerFocusRequested, DispatcherPriority.Loaded);
         }
     }
 
@@ -393,14 +395,6 @@ public partial class ChatView : UserControl
 
     internal void FocusOnWindowActivated(IInputElement? previousFocus)
     {
-        if (FindTopDialog() is { } dialog)
-        {
-            if (MainWindow.CanRestoreFocus(previousFocus, dialog))
-                previousFocus!.Focus();
-            else
-                dialog.Focus();
-            return;
-        }
         if (Viewer.IsVisible)
         {
             if (MainWindow.CanRestoreFocus(previousFocus, Viewer))
@@ -419,18 +413,12 @@ public partial class ChatView : UserControl
             Composer.Focus();
     }
 
-    /// <summary>While a dialog is open, the focus goes back there, so Esc still closes it.</summary>
     private void OnComposerFocusRequested()
     {
         if (TopLevel.GetTopLevel(this) is Window { IsActive: false })
             return;
         if (TopLevel.GetTopLevel(this) is MainWindow { HasOverlay: true })
             return;
-        if (FindTopDialog() is { } dialog)
-        {
-            dialog.Focus();
-            return;
-        }
         if (Viewer.IsVisible)
         {
             Viewer.Focus();
@@ -438,16 +426,6 @@ public partial class ChatView : UserControl
         }
         if (Composer.IsEffectivelyVisible && Composer.IsEffectivelyEnabled)
             Composer.Focus();
-    }
-
-    private Control? FindTopDialog()
-    {
-        for (var i = DialogHosts.Children.Count - 1; i >= 0; i--)
-        {
-            if (DialogHosts.Children[i] is ContentControl { Content: not null, Presenter.Child: { } dialog })
-                return dialog;
-        }
-        return null;
     }
 
     /// <summary>The suggestions follow the caret, which also moves while typing.</summary>

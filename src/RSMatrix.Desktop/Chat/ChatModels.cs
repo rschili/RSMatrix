@@ -62,7 +62,6 @@ public sealed record ChatSpaceInfo(Room Space, IReadOnlyList<string> RoomIds, IR
     public string SpaceId => Space.RoomId.Full;
     public string Name => Space.DisplayName;
     public string? AvatarUrl => Space.AvatarUrl;
-    public string? Topic => Space.Topic;
     public bool IsUpgraded => Space.ReplacementRoomId != null;
     public RoomPermissions Permissions => Space.Permissions;
 }

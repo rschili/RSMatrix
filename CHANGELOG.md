@@ -2,6 +2,16 @@
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
+## [4.5.0] - 2026-12-30
+
+Redesigned the Desktop sidebar.
+I’m in a lot of rooms across several accounts, but I usually only follow a handful of conversations. With the new Desktop sidebar I can keep **Joined rooms** folded and work from **Open rooms** most of the time.
+
+### Changed
+- **Open rooms** keeps favourites at the top.
+- **Pending** lists invitations and requests to join.
+- **Joined rooms** shows all your rooms and spaces. The **+** menu and the context menus replace the older dedicated **Manage rooms** dialog.
+
 ## [4.4.0] - 2026-12-29
 
 This release was driven by real-world testing in rooms on `matrix.org` and `continuwuity.rocks`. Joining public rooms, browsing large member lists and reading federated message history uncovered a number of interoperability and usability issues.

@@ -125,15 +125,3 @@ public sealed partial class ThreadViewModel : ConversationViewModel
         OnPropertyChanged(nameof(ReplyCountText));
     }
 }
-
-/// <summary>Sidebar entry that opens the threads of a room that don't fit below it.</summary>
-public sealed partial class MoreThreadsViewModel(RoomViewModel room) : ObservableObject
-{
-    public RoomViewModel Room { get; } = room;
-
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(Text))]
-    public partial IReadOnlyList<ThreadViewModel> Threads { get; internal set; } = [];
-
-    public string Text => Threads.Count == 1 ? "1 more thread" : $"{Threads.Count} more threads";
-}

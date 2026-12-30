@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:RSMatrix.Desktop.ViewModels"
+             xmlns:controls="using:RSMatrix.Desktop.Controls"
              x:Class="RSMatrix.Desktop.Views.CreateRoomDialog"
              x:DataType="vm:CreateRoomViewModel" Focusable="True">
   <Panel Classes="dialogBackdrop">
@@ -18,6 +19,7 @@
           <StackPanel Classes="dialogContent" Spacing="12">
             <StackPanel Spacing="2">
               <TextBlock Classes="title" Text="{Binding DialogTitle}" />
+              <controls:AccountIdView DataContext="{Binding AccountId}" />
               <TextBlock Classes="caption secondary" Text="{Binding ParentSpaceNote}" IsVisible="{Binding HasParentSpace}" />
             </StackPanel>
             <StackPanel Spacing="6" IsEnabled="{Binding !IsCreating}">

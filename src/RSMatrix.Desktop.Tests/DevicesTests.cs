@@ -32,13 +32,13 @@ public class DevicesTests
         await Assert.That(laptop.IsInactive).IsTrue();
 
         laptop.RenameCommand.Execute(null);
-        await Assert.That(chat.AccountQuestion!.InputPlaceholder).IsEqualTo("OLDLAPTOP");
-        await Assert.That(chat.AccountQuestion.InputText).IsEmpty();
-        await chat.AccountQuestion!.AnswerCommand.ExecuteAsync(chat.AccountQuestion.Choices[0]);
+        await Assert.That(chat.Question!.InputPlaceholder).IsEqualTo("OLDLAPTOP");
+        await Assert.That(chat.Question.InputText).IsEmpty();
+        await chat.Question!.AnswerCommand.ExecuteAsync(chat.Question.Choices[0]);
 
         laptop.SignOutCommand.Execute(null);
-        await Assert.That(chat.AccountQuestion!.Title).IsEqualTo("Sign out OLDLAPTOP?");
-        await Assert.That(chat.AccountQuestion.IsPassword).IsTrue();
+        await Assert.That(chat.Question!.Title).IsEqualTo("Sign out OLDLAPTOP?");
+        await Assert.That(chat.Question.IsPassword).IsTrue();
     }
 
     [Test]
@@ -52,7 +52,7 @@ public class DevicesTests
         await devices.LoadAsync();
 
         devices.OtherDevices.Single().SignOutCommand.Execute(null);
-        await Assert.That(chat.AccountQuestion).IsNull();
+        await Assert.That(chat.Question).IsNull();
         await Assert.That(opened?.AbsoluteUri).IsEqualTo("https://auth.example.org/account/?action=org.matrix.device_delete&device_id=PHONE");
     }
 
@@ -93,11 +93,11 @@ public class DevicesTests
         await using var chat = new ChatViewModel(context.Client, _ => { });
         var devices = new DevicesViewModel(chat);
         devices.AskToResetEncryptionCommand.Execute(null);
-        await Assert.That(chat.AccountQuestion!.HasInput).IsEqualTo(!browser);
-        await Assert.That(chat.AccountQuestion.IsPassword).IsEqualTo(!browser);
-        await Assert.That(chat.AccountQuestion.HasWarning).IsTrue();
+        await Assert.That(chat.Question!.HasInput).IsEqualTo(!browser);
+        await Assert.That(chat.Question.IsPassword).IsEqualTo(!browser);
+        await Assert.That(chat.Question.HasWarning).IsTrue();
         if (!browser)
-            chat.AccountQuestion.InputText = "secret";
-        await Assert.That(chat.AccountQuestion.EnterChoice).IsNull();
+            chat.Question.InputText = "secret";
+        await Assert.That(chat.Question.EnterChoice).IsNull();
     }
 }

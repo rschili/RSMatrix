@@ -126,12 +126,12 @@ public class EditAndDeleteTests
 
         room.DeleteCommand.Execute(mine);
         await Assert.That(chat.Question?.Quote).IsEqualTo("Hello");
-        await chat.AnswerCommand.ExecuteAsync(chat.Question!.Choices[0]);
+        await chat.Question!.AnswerCommand.ExecuteAsync(chat.Question!.Choices[0]);
         await Assert.That(chat.Question).IsNull();
         await Assert.That(mine.IsDeleted).IsFalse();
 
         room.DeleteCommand.Execute(mine);
-        await chat.AnswerCommand.ExecuteAsync(chat.Question!.Choices.Single(c => c.IsAccent));
+        await chat.Question!.AnswerCommand.ExecuteAsync(chat.Question!.Choices.Single(c => c.IsAccent));
         await Assert.That(mine.IsDeleted).IsTrue();
         await Assert.That(chat.Question).IsNull();
     }
@@ -145,7 +145,7 @@ public class EditAndDeleteTests
 
         room.DeleteCommand.Execute(alices);
         await Assert.That(chat.Question?.Title).IsEqualTo("Delete Alice's message?");
-        await chat.AnswerCommand.ExecuteAsync(chat.Question!.Choices[0]);
+        await chat.Question!.AnswerCommand.ExecuteAsync(chat.Question!.Choices[0]);
 
         chat.UpdateRoom(Room with { RestrictedEvents = ["m.room.redaction"] });
         await Assert.That(room.CanDelete(alices)).IsFalse();
@@ -164,6 +164,7 @@ public class EditAndDeleteTests
         using var session = new DesktopTestContext();
         await using var chat = Chat(session);
         var room = chat.Rooms.Single();
+        chat.SelectedConversation = room;
         var mine = Find(room, "$mine");
         var response = session.DelayResponse(delete ? "/redact/$mine" : "/send/m.room.message");
         Task changing;
@@ -187,7 +188,7 @@ public class EditAndDeleteTests
         await Assert.That(room.CanDelete(mine)).IsTrue();
         await Assert.That(mine.IsEdited).IsEqualTo(newerEdit);
         await Assert.That(mine.Body).IsEqualTo(newerEdit ? "Server edit" : "Hello");
-        await Assert.That(room.Issue).Contains("Refused.");
+        await Assert.That(chat.Issue).Contains("Refused.");
     }
 
     [Test]

@@ -171,7 +171,7 @@
             </Button.IsVisible>
           </Button>
           <Button Classes="icon" ToolTip.Tip="More" Click="OnMessageMenuClick">
-            <Path Classes="icon" Data="{StaticResource MoreIcon}" />
+            <Path Classes="icon more" />
           </Button>
         </StackPanel>
       </Border>

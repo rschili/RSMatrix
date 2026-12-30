@@ -67,7 +67,7 @@ public sealed class ComposerTextPresenter : TextPresenter
 
         var emojiFont = this.TryFindResource("EmojiFontFamily", ActualThemeVariant, out var font) ? font as FontFamily : null;
         var mentionForeground = FindBrush("MentionForegroundBrush");
-        var mentionBackground = FindBrush("MentionBackgroundBrush");
+        var mentionBackground = FindBrush("SubtleAccentBrush");
         var selectionStart = Math.Min(SelectionStart, SelectionEnd);
         var selectionEnd = Math.Max(SelectionStart, SelectionEnd);
 

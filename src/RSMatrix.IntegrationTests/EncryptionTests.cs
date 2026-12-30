@@ -146,8 +146,9 @@ public class EncryptionTests
         var (carolUser, carol) = await server.RegisterClientAsync("carol", Path.Combine(server.StoreRoot, "carol"));
         var bobRoom = await bob.CreateRoomAsync("Backup", invite: [carol.CurrentUser.UserId], encrypted: true,
             cancellationToken: server.CancellationToken);
-        await AcceptInviteAsync(carol, bobRoom.RoomId.Full, server.CancellationToken);
-        await ReceiveJoinedRoomAsync(carol, bobRoom.RoomId.Full, server.CancellationToken);
+        await carol.JoinRoomAsync(bobRoom.RoomId.Full, server.CancellationToken);
+        await ReceiveUpdateAsync<RoomChanged>(bob, c => c.Room == bobRoom &&
+            bobRoom.Users.TryGetValue(carol.CurrentUser.UserId, out var member) && member.Membership == Membership.Join, server.CancellationToken);
 
         var eventId = await bobRoom.SendMessageAsync("before the new device");
         // Sync uploads received room keys before publishing timeline updates.

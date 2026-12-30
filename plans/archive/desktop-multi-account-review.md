@@ -38,4 +38,4 @@ I want to be able to work in either account without disturbing the other convers
 - Keep Mark all as read as it is. Capturing exact receipt targets at click time adds complexity for a rare timing issue.
 - The five-second clipboard timeout in `ChatView` covers the Wayland image fallback only. Text currently goes through Avalonia's paste after the destination check. Leave it alone unless a simple single-read approach preserves normal text editing behavior.
 - Verification between two accounts in the same window can be started, but the dialog prevents switching sides. Use another device to finish. No special same-window verification flow planned.
-- Packaging changes are out of scope. Browser registration through local MAS remains in [the original plan](../desktop-multiple-accounts.md). Review discovery on real homeservers separately.
+- Packaging changes are out of scope. Review discovery on real homeservers separately.

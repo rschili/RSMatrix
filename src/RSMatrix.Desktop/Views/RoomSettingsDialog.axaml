@@ -8,8 +8,10 @@
     <Border Classes="dialog settingsDialog">
       <DockPanel>
         <Border DockPanel.Dock="Bottom" Classes="dialogButtons">
-          <Button Classes="wide" HorizontalAlignment="Right" Content="Close"
-                  Command="{Binding CloseCommand}" ToolTip.Tip="Esc" />
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+            <controls:AccountIdView DataContext="{Binding AccountId}" />
+            <Button Grid.Column="1" Classes="wide" Content="Close" Command="{Binding CloseCommand}" ToolTip.Tip="Esc" />
+          </Grid>
         </Border>
 
         <!-- Pages -->

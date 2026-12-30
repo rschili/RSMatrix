@@ -18,6 +18,7 @@
 
         <StackPanel DockPanel.Dock="Top" Margin="20,16,20,12" Spacing="10">
           <TextBlock Classes="title" Text="{Binding Title}" />
+          <controls:AccountIdView DataContext="{Binding AccountId}" />
           <TextBlock Classes="secondary" TextWrapping="Wrap"
                      Text="You can also leave rooms that belong to this space."
                      IsVisible="{Binding HasChildren}" />

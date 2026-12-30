@@ -20,8 +20,11 @@
     <DataTemplate DataType="vm:RoomSettingsViewModel">
       <views:RoomSettingsDialog />
     </DataTemplate>
-    <DataTemplate DataType="vm:ManageRoomsViewModel">
-      <views:ManageRoomsDialog />
+    <DataTemplate DataType="vm:JoinRoomsViewModel">
+      <views:JoinRoomsDialog />
+    </DataTemplate>
+    <DataTemplate DataType="vm:AddToSpaceViewModel">
+      <views:AddToSpaceDialog />
     </DataTemplate>
     <DataTemplate DataType="vm:RoomPreviewViewModel">
       <views:RoomPreviewDialog />

@@ -209,7 +209,7 @@ public class RoomManagementTests
         session.RespondOnce("/upgrade", new { replacement_room = UpgradedRoom.RoomId });
         UpgradedRoom.Apply(chat);
         settings.Room.Model.IsReplaced = true;
-        await chat.AnswerCommand.ExecuteAsync(upgradeChoice).WaitAsync(TimeSpan.FromSeconds(5));
+        await chat.Question!.AnswerCommand.ExecuteAsync(upgradeChoice).WaitAsync(TimeSpan.FromSeconds(5));
 
         await Assert.That(chat.RoomSettings).IsNull();
 
@@ -294,7 +294,7 @@ public class RoomManagementTests
         dm.AskToEnableEncryptionCommand.Execute(null);
         await Assert.That(chat.Question).IsNotNull();
         await Assert.That(chat.Question!.Warning).IsNull();
-        await chat.AnswerCommand.ExecuteAsync(chat.Question.Choices.Single(c => c.Text == "Cancel"));
+        await chat.Question!.AnswerCommand.ExecuteAsync(chat.Question.Choices.Single(c => c.Text == "Cancel"));
 
         // Once encrypted, the option hides and active search on the selected room closes.
         chat.SelectedConversation = dm;
@@ -312,7 +312,7 @@ public class RoomManagementTests
         settings.AskToEnableEncryptionCommand.Execute(null);
         await Assert.That(chat.Question).IsNotNull();
         await Assert.That(chat.Question!.Warning).Contains("Anyone can join");
-        await chat.AnswerCommand.ExecuteAsync(chat.Question.Choices.Single(c => c.Text == "Cancel"));
+        await chat.Question!.AnswerCommand.ExecuteAsync(chat.Question.Choices.Single(c => c.Text == "Cancel"));
         chat.UpdateRoom(publicInfo with { IsEncrypted = true });
         await Assert.That(settings.CanEnableEncryption).IsFalse();
 

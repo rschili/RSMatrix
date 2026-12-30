@@ -9,6 +9,9 @@ public class DirectProfileTests
     private static readonly ChatUser Alice = new("@alice:example.org", "Room Alice", "mxc://example.org/room");
     private static readonly TestRoom Dm = new("!dm:example.org", "", IsDirect: true, JoinedMemberCount: 2) { Members = [Alice] };
 
+    private static string JoinedRoomNames(ChatViewModel chat) => string.Join(", ", chat.SidebarEntries
+        .Where(entry => entry.Parent == chat.JoinedRoomsGroup).Select(entry => entry.Item).OfType<RoomViewModel>().Select(room => room.Name));
+
     [Test]
     public async Task MissingMembership_UsesTheProfileFromPresenceWithoutFetching()
     {
@@ -24,6 +27,8 @@ public class DirectProfileTests
         await Assert.That(dm.Model.DisplayName).IsEqualTo(Alice.UserId);
         await Assert.That(dm.Title).IsEqualTo("Alice");
         await Assert.That(dm.AvatarUrl).IsEqualTo("mxc://example.org/global");
+        chat.Join(new TestRoom("!alison:example.org", "Alison"));
+        await Assert.That(JoinedRoomNames(chat)).IsEqualTo("Alice, Alison");
         await Assert.That(session.Context.Requests.Any(r => r.Path.Contains("/profile/"))).IsFalse();
 
         await session.Context.Process("""
@@ -31,6 +36,23 @@ public class DirectProfileTests
             """);
         await chat.ApplyPendingUpdatesAsync();
         await Assert.That(dm.Title).IsEqualTo("Ally");
+        await Assert.That(JoinedRoomNames(chat)).IsEqualTo("Alison, Ally");
+    }
+
+    [Test]
+    public async Task MemberRenameReordersJoinedRoomsWithoutMovingOpenRooms()
+    {
+        using var session = new DesktopTestContext();
+        await using var chat = new ChatViewModel(session.Client, _ => { });
+        chat.Join(Dm);
+        chat.Join(new TestRoom("!middle:example.org", "Middle"));
+        chat.SelectedConversation = chat.Rooms.Single(r => r.Name == "Middle");
+        await Assert.That(JoinedRoomNames(chat)).IsEqualTo("Middle, Room Alice");
+
+        var renamed = Dm with { Members = [new ChatUser(Alice.UserId, "Alice")] };
+        chat.ApplyRoomChange(renamed.Apply(chat), RoomChange.Members);
+        await Assert.That(JoinedRoomNames(chat)).IsEqualTo("Alice, Middle");
+        await Assert.That(chat.SidebarEntries.Single(row => row.IsOpenRoom).Item).IsSameReferenceAs(chat.SelectedConversation);
     }
 
     [Test]

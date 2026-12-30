@@ -17,13 +17,15 @@ public sealed partial class LeaveSpaceViewModel : ObservableObject, IDisposable
     public LeaveSpaceViewModel(ChatViewModel chat, Room space, IReadOnlyList<LeaveSpaceItemViewModel> children, Action close)
     {
         _space = space;
+        AccountId = chat.CurrentUser.UserId;
         Title = $"Leave {space.DisplayName}?";
         _close = close;
         _lifetime = CancellationTokenSource.CreateLinkedTokenSource(chat.Lifetime);
         Items = children;
-        _ = CheckLastOwnersAsync(chat.CurrentUser.UserId);
+        _ = CheckLastOwnersAsync(AccountId);
     }
 
+    public string AccountId { get; }
     public string Title { get; }
     public IReadOnlyList<LeaveSpaceItemViewModel> Items { get; }
     public bool HasChildren => Items.Count > 0;

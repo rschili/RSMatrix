@@ -24,16 +24,36 @@
         </Border>
         <ScrollViewer>
           <StackPanel Classes="dialogContent" Spacing="12">
-            <Grid ColumnDefinitions="*,Auto" HorizontalAlignment="Left" ColumnSpacing="2"
-                  IsVisible="{Binding AccountId, Converter={x:Static ObjectConverters.IsNotNull}}">
-              <SelectableTextBlock Text="{Binding AccountId}" TextWrapping="Wrap" VerticalAlignment="Center" />
-              <controls:CopyButton Grid.Column="1" Text="{Binding AccountId}" ToolTip.Tip="Copy Matrix ID" />
-            </Grid>
+            <controls:AccountIdView DataContext="{Binding AccountId}" IsVisible="{Binding Converter={x:Static ObjectConverters.IsNotNull}}" />
             <TextBlock Classes="title" Text="{Binding Title}" TextWrapping="Wrap" />
             <Border CornerRadius="6" Padding="12,8" Background="{DynamicResource CodeBackgroundBrush}" IsVisible="{Binding HasQuote}">
               <TextBlock Text="{Binding Quote}" TextWrapping="Wrap" MaxLines="3" TextTrimming="CharacterEllipsis" />
             </Border>
-            <TextBlock Classes="secondary" TextWrapping="Wrap" Text="{Binding Text}" />
+            <ContentControl Content="{Binding PendingRoom}" IsVisible="{Binding PendingRoom, Converter={x:Static ObjectConverters.IsNotNull}}">
+              <ContentControl.ContentTemplate>
+                <DataTemplate DataType="vm:PendingRoomViewModel">
+                  <StackPanel Spacing="12">
+                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+                      <controls:AvatarView Width="48" Height="48" VerticalAlignment="Top" IsSquare="{Binding !IsDirect}"
+                                           DisplayName="{Binding Name}" ColorSeed="{Binding ColorSeed}" AvatarUrl="{Binding AvatarUrl}" />
+                      <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                        <TextBlock FontWeight="SemiBold" Text="{Binding Name}" TextWrapping="Wrap" IsVisible="{Binding HasName}" />
+                        <Grid ColumnDefinitions="*,Auto" HorizontalAlignment="Left" ColumnSpacing="2">
+                          <SelectableTextBlock Classes="secondary" Text="{Binding Address}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                          <controls:CopyButton Grid.Column="1" Text="{Binding Address}" ToolTip.Tip="Copy address" />
+                        </Grid>
+                      </StackPanel>
+                    </Grid>
+                    <TextBlock Text="{Binding Topic}" TextWrapping="Wrap" IsVisible="{Binding Topic, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                    <Grid ColumnDefinitions="*,Auto" HorizontalAlignment="Left" ColumnSpacing="2" IsVisible="{Binding IsInvite}">
+                      <SelectableTextBlock Classes="secondary" Text="{Binding InviterId, StringFormat='Invited by {0}'}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                      <controls:CopyButton Grid.Column="1" Text="{Binding InviterId}" ToolTip.Tip="Copy Matrix ID" />
+                    </Grid>
+                  </StackPanel>
+                </DataTemplate>
+              </ContentControl.ContentTemplate>
+            </ContentControl>
+            <TextBlock Classes="secondary" TextWrapping="Wrap" Text="{Binding Text}" IsVisible="{Binding Text, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
             <StackPanel Spacing="12" IsVisible="{Binding Report, Converter={x:Static ObjectConverters.IsNotNull}}">
               <Expander Header="Show technical details" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
                 <controls:IssueDetailsView DataContext="{Binding Report}" />
