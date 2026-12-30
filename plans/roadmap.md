@@ -26,7 +26,7 @@ These are ideas I’d pick up as the need arises. See the [feature table](../REA
 
 Start with key backup. Sync holds the `EncryptionEngine` lock while uploading every pending batch. Until the first restore succeeds, each sync can repeat the backup checks and download. Reading `m.key_backup` can retry indefinitely on transient errors, and even requests with `retry: false` wait and retry on HTTP 429. Let uploads and restore retries run independently of sync and encrypted sends. Back off after failures and distinguish a missing or mismatched backup from a temporary outage.
 
-Keep the first restore attempt before processing messages that might need those keys. We don't retry decryption when keys arrive later. Test a large restore separately: the full backup download has no pagination. For other network requests, check for changes to the device list or room membership while a request was in flight before using the result.
+Keep the first restore attempt before processing messages that might need those keys. We don't currently retry decryption when keys arrive later. Test a large restore separately: the full backup download has no pagination. For other network requests, check for changes to the device list or room membership while a request was in flight before using the result.
 
 ### Sending videos
 
@@ -44,6 +44,8 @@ Keep the first restore attempt before processing messages that might need those 
 
 - **Distribution:** revisit Flathub at some point (`io.github.rschili.RSMatrix`, AppStream, offline NuGet manifest, sandbox and portals). Linux arm64 AppImage, AUR, winget and Scoop if requested; Velopack if manual updates get annoying.
 - **Storage:** consider a persistent room and timeline cache if startup or offline access matters. Split `encryption.json` or consider SQLite only if full rewrites cause measurable save latency or disk churn.
+- **[Timeline placeholders](timeline-placeholders.md):** show where an unreadable or unsupported event interrupted the conversation, including when scrolling through history.
+- **Late room keys:** revisit automatic retries if live messages go missing because their keys arrive in a later sync, or if we move the initial backup restore off the sync path. We already process keys first within each sync. Explore fetching the affected event by ID. Check ordering and duplicate delivery for bots.
 - **History sharing (v1.19):** invite-time `m.room_key_bundle` with inviter attribution, `shared_history` on room keys and in backups.
 - **Delayed and sticky events:** consider server-scheduled sends for bots and temporary room state for [MatrixRTC](matrixrtc-calls.md).
 - **Calls:** [MatrixRTC exploration](matrixrtc-calls.md).
