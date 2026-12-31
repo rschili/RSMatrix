@@ -27,7 +27,8 @@ public partial class TimelineView : UserControl
         AvaloniaProperty.Register<TimelineView, MessageLayout>(nameof(MessageLayout));
 
     private const double BottomTolerance = 40;
-    private const double LoadMoreThreshold = 400;
+    private const double LoadNewerThreshold = 400;
+    private const int HistoryPreloadThreshold = 10;
     // How far below the top a conversation opened at a message shows it, leaving room for the "New" line and some context.
     private const double OpenAtViewportShare = 0.25;
     private const double OpenAtMinTop = 80;
@@ -292,11 +293,28 @@ public partial class TimelineView : UserControl
         if (_conversation is not { } conversation)
             return;
         var offset = Scroller.Offset.Y;
-        if (offset < LoadMoreThreshold && conversation.HasMoreHistory && conversation.LoadOlderMessagesCommand.CanExecute(null))
+        if (conversation.HasMoreHistory && conversation.LoadOlderMessagesCommand.CanExecute(null) && IsNearHistoryStart())
             conversation.LoadOlderMessagesCommand.Execute(null);
-        if (offset > Scroller.Extent.Height - Scroller.Viewport.Height - LoadMoreThreshold && conversation.HasNewerMessages
+        if (offset > Scroller.Extent.Height - Scroller.Viewport.Height - LoadNewerThreshold && conversation.HasNewerMessages
             && conversation.LoadNewerMessagesCommand.CanExecute(null))
             conversation.LoadNewerMessagesCommand.Execute(null);
+    }
+
+    private bool IsNearHistoryStart()
+    {
+        if (Scroller.Offset.Y < 2 * Scroller.Viewport.Height)
+            return true;
+
+        // With mixed row heights, the estimated offset can still be several screens when the oldest message appears.
+        if (Items.ItemsPanelRoot is not VirtualizingStackPanel { FirstRealizedIndex: >= 0 } panel)
+            return false;
+        var messagesAbove = 0;
+        for (var i = 0; i < panel.FirstRealizedIndex; i++)
+        {
+            if (Items.Items[i] is MessageViewModel && ++messagesAbove > HistoryPreloadThreshold)
+                return false;
+        }
+        return true;
     }
 
     // Mouse wheels jump by a whole step, so we glide there instead. Touchpads send fractional steps, which are smooth already.
