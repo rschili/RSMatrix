@@ -27,6 +27,12 @@ For a room spanning S servers, each server normally receives each remote message
 
 These are logical message deliveries. [Federation transactions](https://spec.matrix.org/v1.20/server-server-api/#transactions) can batch events. Membership changes, receipts, typing notifications, retries, history requests and local client sync all add work. The examples don't establish a safe room size or predict CPU and storage requirements.
 
+## Can the phone sleep through a busy room?
+
+Yes. The homeserver still receives the supplier's 100,000 updates. With a server-side mute, the app can sleep through them and [resume sync](https://spec.matrix.org/v1.20/client-server-api/#syncing) with a limited recent timeline. Older messages can wait until the reader scrolls back. Muting alone doesn't filter an active sync.
+
+For battery use we'd ask how often the phone has to wake. [Push rules](https://spec.matrix.org/v1.20/client-server-api/#push-notifications) let the homeserver decide when to notify a sleeping device. A room mute works even with encryption. A mention inside encrypted content is harder: the phone may have to fetch and decrypt a message just to decide whether to show an alert. The [Matrix Rust SDK notification client](https://github.com/matrix-org/matrix-rust-sdk/blob/main/crates/matrix-sdk-ui/src/notification_client.rs) can fetch just the affected room and retrieve missing keys separately.
+
 ## What if Matrix had a million servers?
 
 The question that changed our assessment was how many of those servers would share each conversation. Take 1,000 people on separate homeservers, each sending ten messages a day in one room. Keep the same 10,000 messages and vary only the grouping:

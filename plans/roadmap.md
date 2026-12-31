@@ -10,13 +10,14 @@ These are ideas I’d pick up as the need arises. See the [feature table](../REA
 | Area | What I’d like to improve |
 | --- | --- |
 | [Joining public rooms](join-public-rooms.md) | Show progress across homeservers and handle missing previews and empty reactions without misleading warnings. |
+| [Classic sync: resolved room state](../notes/matrix-feature-discovery.md#classic-sync-which-state-won) | Request `use_state_after=true` on login, resume and live sync. Use the server's resolved changes even when `state_after` is empty. Keep today's handling when it's absent. Test conflicting state and late arrivals. |
 | [Encryption responsiveness](#encryption-responsiveness) | Keep sync and sends moving when one server or a large backup is slow. |
 | Encryption | Rotate the outbound Megolm session before the next send when history visibility changes between `joined`/`invited` and `shared`/`world_readable`. This applies even without invite-time history sharing. |
 | People | Search the user directory when starting a DM or inviting people. Fetch profiles on demand. |
-| Profiles | Set a room-specific name and avatar in Room settings via membership events. Keep the account badge global. Check `m.profile_fields` for optional fields like timezone (`m.tz`). |
+| Profiles | Set a room-specific name and avatar in Room settings via membership events. Check [how global profile changes affect rooms](../notes/matrix-feature-discovery.md#per-room-profiles-what-happens-when-the-global-name-changes). Keep the account badge global. Check `m.profile_fields` for optional fields like timezone (`m.tz`). |
 | [Sending videos](#sending-videos) | Send videos as `m.video`, with a preview when available. |
 | Media previews | Respect global and per-room [`m.media_preview_config`](https://spec.matrix.org/v1.20/client-server-api/#media-preview-configuration) preferences for automatic previews and invite avatars. For `private`, treat missing or unknown join rules as public. |
-| Link previews | Add `GET /_matrix/client/v1/media/preview_url` and optional timeline cards. Respect `m.preview_url` (assume available if absent). Decide when it's safe to share URLs with the homeserver, especially in encrypted rooms. |
+| Link previews | Add `GET /_matrix/client/v1/media/preview_url` and optional timeline cards. Respect `m.preview_url` (assume available if absent). Consider [sender-supplied previews and opt-outs](../notes/matrix-feature-discovery.md#message-features-to-check-before-designing-apis) before sharing URLs with the homeserver, especially in encrypted rooms. |
 | SDK extensions | Read and write global and per-room account data. Send and receive custom room events for bots and apps. |
 | Personalization | Choose an accent color in App settings. Possibly choose notification sounds globally or per room or user. |
 
@@ -36,13 +37,14 @@ Keep the first restore attempt before processing messages that might need those 
 ## Checks for upcoming releases
 
 - **[Redistribution notices](../packaging/licenses/README.md):** review dependency changes. Before publishing Linux, check `--appimage-version` and decide how to offer the corresponding runtime sources and relinking materials for libfuse. See [AppImage source distribution](archive/redistribution-notices.md#appimage-source-distribution).
-- **Matrix spec:** review breaking changes, clarifications and new features against the SDK and Desktop. Update `CurrentSpecVersion` and README coverage together. Revisit the minimum separately if core features need a newer server.
+- **Matrix spec:** review breaking changes, clarifications and new features against the SDK and Desktop. Update `CurrentSpecVersion` and README coverage together. Revisit the minimum separately if core features need a newer server. Check [accepted proposals](../notes/matrix-feature-discovery.md) that affect upcoming SDK work.
 - **On a Mac:** check `RSMatrix.app` with `codesign --verify --deep --strict` and inspect startup logs. Try the first launch from a browser download, Apple Color Emoji, switching apps during chat, quitting with ⌘Q and resuming the session. Room search currently requires Ctrl+F even on macOS. **About Avalonia** in the macOS application menu is expected.
 - **On GNOME Wayland:** check XWayland scaling at 125% and 150%.
 
 ## Parked ideas
 
 - **Distribution:** revisit Flathub at some point (`io.github.rschili.RSMatrix`, AppStream, offline NuGet manifest, sandbox and portals). Linux arm64 AppImage, AUR, winget and Scoop if requested; Velopack if manual updates get annoying.
+- **[Sliding Sync](sliding-sync.md):** compare classic and Simplified Sliding Sync responses on both local servers before choosing how Desktop should load rooms.
 - **Storage:** consider a persistent room and timeline cache if startup or offline access matters. Split `encryption.json` or consider SQLite only if full rewrites cause measurable save latency or disk churn.
 - **[Timeline placeholders](timeline-placeholders.md):** show where an unreadable or unsupported event interrupted the conversation, including when scrolling through history.
 - **Late room keys:** revisit automatic retries if live messages go missing because their keys arrive in a later sync, or if we move the initial backup restore off the sync path. We already process keys first within each sync. Explore fetching the affected event by ID. Check ordering and duplicate delivery for bots.
@@ -57,7 +59,7 @@ Keep the first restore attempt before processing messages that might need those 
 - **People and rooms:** reporting content, peeking at world-readable rooms, server ACL editing, policy lists and `m.policy` rooms.
 - **Messages and media:** recent emoji (v1.18), caption editing, image packs and stickers, `m.location` details, polls, voice messages, widgets, OS thumbnailers (`IShellItemImageFactory`, `qlmanage`).
 - **Accounts and encryption:** QR verification display, QR login, key export/import files, dehydrated devices, `/logout/all`.
-- **Protocol:** `M_USER_LIMIT_EXCEEDED` fields, `/timestamp_to_event`, sliding sync.
+- **Protocol:** `M_USER_LIMIT_EXCEEDED` fields, `/timestamp_to_event`.
 
 ## What I’ve decided against
 
