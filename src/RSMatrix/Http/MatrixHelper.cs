@@ -211,12 +211,13 @@ internal static class MatrixHelper
         return await HttpClientHelper.SendAsync<FilterResponse>(parameters, path, HttpMethod.Post, content).ConfigureAwait(false);
     }
 
-    public static async Task<PresenceResponse> GetPresenceAsync(HttpClientParameters parameters, MatrixId user)
+    public static async Task<PresenceResponse> GetPresenceAsync(HttpClientParameters parameters, MatrixId user,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(parameters);
         ArgumentNullException.ThrowIfNull(user);
         string path = $"/_matrix/client/v3/presence/{Uri.EscapeDataString(user.Full)}/status";
-        return await HttpClientHelper.SendAsync<PresenceResponse>(parameters, path,
+        return await HttpClientHelper.SendAsync<PresenceResponse>(parameters, path, cancellationToken: cancellationToken,
             isExpectedError: ex => ex.StatusCode == System.Net.HttpStatusCode.Forbidden).ConfigureAwait(false);
     }
 

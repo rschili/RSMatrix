@@ -20,8 +20,8 @@ public sealed class MatrixClient : IAsyncDisposable
 {
     internal ILogger Logger => HttpClientParameters.Logger;
     /// <summary>
-    /// The logged-in user. Its presence and status text are what the server reports, which is what others see; they can
-    /// differ from what <see cref="SetPresenceAsync"/> asked for, for example while another device of the user is online.
+    /// The logged-in user. The account's last reported presence can differ from what this device requested with
+    /// <see cref="SetPresenceAsync"/>, for example while another device is online.
     /// </summary>
     public User CurrentUser { get; }
 
@@ -725,6 +725,14 @@ public sealed class MatrixClient : IAsyncDisposable
             return Task.CompletedTask;
         _requestedPresence = presence;
         return PutPresenceAsync(cancellationToken);
+    }
+
+    /// <summary>Reads the account's presence from the homeserver without changing this device's preference or the sync snapshot.</summary>
+    public async Task<Presence> GetOwnPresenceAsync(CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed != 0, this);
+        var response = await MatrixHelper.GetPresenceAsync(HttpClientParameters, CurrentUser.UserId, cancellationToken).ConfigureAwait(false);
+        return response.Presence;
     }
 
     /// <summary>Sets a text others see with the current user's presence, like "lunch". Null clears it.</summary>

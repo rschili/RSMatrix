@@ -79,6 +79,21 @@ public class PresenceTests
     }
 
     [Test]
+    public async Task GetOwnPresence_ReadsTheAccountWithoutChangingSyncOrDevicePreference()
+    {
+        using var context = new MatrixTestContext();
+        await context.Process(Presence("@bot:example.org", """{"presence":"unavailable","status_msg":"lunch"}"""));
+        await context.Client.SetPresenceAsync(Models.Presence.Offline);
+        context.Send = (_, _) => Task.FromResult(MatrixTestContext.Json("""{"presence":"online"}"""));
+
+        await Assert.That(await context.Client.GetOwnPresenceAsync()).IsEqualTo(Models.Presence.Online);
+        await Assert.That(context.Client.CurrentUser.Presence).IsEqualTo(Models.Presence.Unavailable);
+        await Assert.That(context.Client.CurrentUser.StatusMessage).IsEqualTo("lunch");
+        await context.Client.SetStatusMessageAsync("back soon");
+        await Assert.That(context.Requests.Last().Body).Contains("offline");
+    }
+
+    [Test]
     public async Task SetPresence_KeepsTheStatusText_AndSetStatus_KeepsThePresence()
     {
         using var context = new MatrixTestContext();

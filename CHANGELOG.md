@@ -4,9 +4,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-### Changed
+### Added
+- SDK: `MatrixClient.GetOwnPresenceAsync()` checks own presence without waiting for sync.
 
-- Desktop app: more eager preloading of older messages to make scrolling back work smoothly.
+### Changed
+- Desktop app: preload older messages sooner for smoother scrolling.
+- Desktop app: the sidebar shows your account’s presence, or **Connected** when presence is unavailable. The menu shows this device’s preference. If they differ, **Reset status** sets this device to match your account without clearing your status message.
+
+### Fixed
+- Desktop app: horizontal scrollbars no longer cover text in code blocks.
 
 ## [4.5.0] - 2026-12-30
 

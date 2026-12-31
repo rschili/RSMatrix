@@ -18,8 +18,8 @@ public sealed partial class OwnPresenceViewModel : ObservableObject
     private readonly Action<string> _showIssueBanner;
     private readonly CancellationToken _lifetime;
     private DateTimeOffset _lastActivity;
-    private ChatPresence? _reported;
-    private int _differenceCheck;
+    private int _change;
+    private bool _seenActivePresence;
 
     public OwnPresenceViewModel(MatrixClient client, Func<DateTimeOffset> getNow, Action<string> reportIssue,
         Action<string> showIssueBanner, CancellationToken lifetime)
@@ -30,23 +30,20 @@ public sealed partial class OwnPresenceViewModel : ObservableObject
         _showIssueBanner = showIssueBanner;
         _lifetime = lifetime;
         _lastActivity = getNow();
-        _reported = ChatPresence.From(client.CurrentUser);
-        StatusMessage = _reported?.StatusMessage;
+        IsUnavailable = client.IsOwnPresenceUnavailable;
+        if (ChatPresence.From(client.CurrentUser) is { } presence)
+            ApplyReported(presence);
     }
 
-    /// <summary>
-    /// How long a difference between what we asked for and what others see must last before it shows. Sending a
-    /// message while away shows the user online for a moment.
-    /// </summary>
-    internal TimeSpan DifferenceDelay { get; init; } = TimeSpan.FromSeconds(3);
+    internal TimeSpan ConfirmationDelay { get; init; } = TimeSpan.FromSeconds(3);
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsOnlineMode), nameof(IsAwayMode), nameof(IsInvisibleMode))]
+    [NotifyPropertyChangedFor(nameof(IsOnlineMode), nameof(IsAwayMode), nameof(IsInvisibleMode), nameof(CanReset))]
     [NotifyPropertyChangedFor(nameof(RequestedState), nameof(IsOnline), nameof(IsAway), nameof(IsOffline), nameof(StateText), nameof(LineText))]
     public partial PresenceMode Mode { get; private set; }
 
-    /// <summary>The user was inactive for <see cref="IdleMinutes"/> in <see cref="PresenceMode.Online"/>; others see them away.</summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanReset))]
     [NotifyPropertyChangedFor(nameof(RequestedState), nameof(IsOnline), nameof(IsAway), nameof(IsOffline), nameof(StateText), nameof(LineText))]
     public partial bool IsIdle { get; private set; }
 
@@ -61,13 +58,17 @@ public sealed partial class OwnPresenceViewModel : ObservableObject
     [ObservableProperty]
     public partial string StatusDraft { get; set; } = "";
 
-    /// <summary>
-    /// Set while others see something else than <see cref="RequestedState"/>, usually because another device of the user is
-    /// online.
-    /// </summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(LineText), nameof(DeviceNote))]
-    public partial Presence? OthersSee { get; private set; }
+    [NotifyPropertyChangedFor(nameof(CanReset))]
+    public partial bool IsUnavailable { get; private set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsOnline), nameof(IsAway), nameof(IsOffline), nameof(StateText), nameof(LineText), nameof(CanReset))]
+    public partial bool IsPending { get; private set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsOnline), nameof(IsAway), nameof(IsOffline), nameof(StateText), nameof(LineText), nameof(CanReset), nameof(ResetHint))]
+    private partial Presence? ReportedState { get; set; }
 
     public Presence RequestedState => Mode switch
     {
@@ -76,27 +77,38 @@ public sealed partial class OwnPresenceViewModel : ObservableObject
         _ => IsIdle ? Presence.Unavailable : Presence.Online,
     };
 
-    public bool IsOnline => RequestedState == Presence.Online;
+    private Presence DisplayedState => IsPending ? RequestedState : ReportedState ?? RequestedState;
 
-    public bool IsAway => RequestedState == Presence.Unavailable;
+    public bool IsOnline => DisplayedState == Presence.Online;
+    public bool IsAway => DisplayedState == Presence.Unavailable;
+    public bool IsOffline => DisplayedState == Presence.Offline;
 
-    public bool IsOffline => RequestedState == Presence.Offline;
-
-    public string StateText => Mode switch
+    public string StateText => DisplayedState switch
     {
-        PresenceMode.Away => "Away",
-        PresenceMode.Invisible => "Invisible",
-        _ => IsIdle ? "Idle" : "Online",
+        Presence.Unavailable => IsIdle ? "Idle" : "Away",
+        Presence.Offline => Mode == PresenceMode.Invisible ? "Invisible" : "Offline",
+        _ => "Online",
     };
 
-    /// <summary>The line below the user's name, like "Online · lunch".</summary>
-    public string LineText => OthersSee is { } othersSee
-        ? $"{StateText} · others see you {PresenceText.StateName(othersSee)}"
-        : StatusMessage is { } status ? $"{StateText} · {status}" : StateText;
+    public string LineText => StatusMessage is { } status ? $"{StateText} · {status}" : StateText;
 
-    public string? DeviceNote => OthersSee is { } othersSee
-        ? $"Another of your devices is {PresenceText.StateName(othersSee)}, so others see you {PresenceText.StateName(othersSee)}."
-        : null;
+    public bool CanReset => !IsUnavailable && !IsPending && !IsIdle && ReportedState is { } state && state != RequestedState;
+
+    private PresenceMode ResetMode => ReportedState switch
+    {
+        Presence.Unavailable => PresenceMode.Away,
+        Presence.Offline => PresenceMode.Invisible,
+        _ => PresenceMode.Online,
+    };
+
+    public string ResetHint => $"Switch this device to {ResetMode}";
+
+    [RelayCommand]
+    private void ResetStatus()
+    {
+        if (CanReset)
+            SetMode(ResetMode);
+    }
 
     // For the radio buttons in the presence menu: checking one selects its mode, unchecking does nothing.
     public bool IsOnlineMode
@@ -160,18 +172,21 @@ public sealed partial class OwnPresenceViewModel : ObservableObject
     /// <summary>Makes the user idle once the idle time has passed. Called regularly.</summary>
     public void CheckIdle()
     {
-        if (_client.IsOwnPresenceUnavailable || Mode != PresenceMode.Online || IsIdle || IdleMinutes <= 0 || _getNow() - _lastActivity < TimeSpan.FromMinutes(IdleMinutes))
+        if (IsUnavailable || Mode != PresenceMode.Online || IsIdle || IdleMinutes <= 0 || _getNow() - _lastActivity < TimeSpan.FromMinutes(IdleMinutes))
             return;
         IsIdle = true;
         Send(_showIssueBanner);
     }
 
-    /// <summary>What the server reports for the current user, which is what others see.</summary>
     public void ApplyReported(ChatPresence presence)
     {
-        _reported = presence;
         StatusMessage = presence.StatusMessage;
-        UpdateOthersSee();
+        if (presence.State != Presence.Offline || presence.State == RequestedState)
+            IsUnavailable = false;
+        _seenActivePresence |= presence.State != Presence.Offline;
+        ReportedState = presence.State;
+        if (presence.State == RequestedState)
+            IsPending = false;
     }
 
     /// <summary>Fills the text field when the presence menu opens.</summary>
@@ -197,11 +212,19 @@ public sealed partial class OwnPresenceViewModel : ObservableObject
 
     private void Send(Action<string> onError)
     {
-        if (_client.IsOwnPresenceUnavailable)
+        if (IsUnavailable)
             return;
+        var change = ++_change;
         var state = RequestedState;
-        UpdateOthersSee();
-        _ = RunAsync(() => _client.SetPresenceAsync(state, _lifetime), "Couldn't set your presence", onError);
+        IsPending = state != ReportedState;
+        _ = RunAsync(() => _client.SetPresenceAsync(state, _lifetime), "Couldn't set your presence", message =>
+        {
+            if (change == _change)
+                IsPending = false;
+            onError(message);
+        });
+        if (IsPending)
+            _ = ConfirmAsync(change);
     }
 
     private async Task RunAsync(Func<Task> request, string failure, Action<string> onError)
@@ -219,39 +242,38 @@ public sealed partial class OwnPresenceViewModel : ObservableObject
         }
     }
 
-    // Hides the difference right away when it's gone, but shows it only once it lasts.
-    private void UpdateOthersSee()
-    {
-        var check = ++_differenceCheck;
-        if (GetDifference() is not { } difference)
-        {
-            OthersSee = null;
-            return;
-        }
-        if (OthersSee != null)
-        {
-            OthersSee = difference;
-            return;
-        }
-        _ = ShowDifferenceLaterAsync(check);
-    }
-
-    private async Task ShowDifferenceLaterAsync(int check)
+    private async Task ConfirmAsync(int change)
     {
         try
         {
-            await Task.Delay(DifferenceDelay, _lifetime);
-        }
-        catch (OperationCanceledException)
-        {
-            return;
-        }
-        if (check == _differenceCheck)
-            OthersSee = GetDifference();
-    }
+            await Task.Delay(ConfirmationDelay, _lifetime);
+            if (change != _change || !IsPending)
+                return;
+            var previous = ReportedState;
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_lifetime);
+            timeout.CancelAfter(TimeSpan.FromSeconds(3));
+            var state = await _client.GetOwnPresenceAsync(timeout.Token);
+            if (change != _change || !IsPending || ReportedState != previous || timeout.IsCancellationRequested)
+                return;
 
-    private Presence? GetDifference()
-        => _reported is { } reported && reported.State != RequestedState ? reported.State : null;
+            // Synapse with presence disabled always answers offline, even after an online sync.
+            if (!_seenActivePresence && RequestedState == Presence.Online &&
+                ReportedState == Presence.Offline && state == Presence.Offline)
+                IsUnavailable = true;
+            _seenActivePresence |= state != Presence.Offline;
+            ReportedState = state;
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception)
+        {
+            // Keep the last sync report if the confirmation request failed.
+        }
+        finally
+        {
+            if (change == _change && !_lifetime.IsCancellationRequested)
+                IsPending = false;
+        }
+    }
 }
 
 /// <summary>
