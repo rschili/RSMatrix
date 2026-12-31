@@ -10,7 +10,6 @@ These are ideas I’d pick up as the need arises. See the [feature table](../REA
 | Area | What I’d like to improve |
 | --- | --- |
 | [Joining public rooms](join-public-rooms.md) | Show progress across homeservers and handle missing previews and empty reactions without misleading warnings. |
-| [Classic sync: resolved room state](../notes/matrix-feature-discovery.md#classic-sync-which-state-won) | Request `use_state_after=true` on login, resume and live sync. Use the server's resolved changes even when `state_after` is empty. Keep today's handling when it's absent. Test conflicting state and late arrivals. |
 | [Encryption responsiveness](#encryption-responsiveness) | Keep sync and sends moving when one server or a large backup is slow. |
 | Encryption | Rotate the outbound Megolm session before the next send when history visibility changes between `joined`/`invited` and `shared`/`world_readable`. This applies even without invite-time history sharing. |
 | People | Search the user directory when starting a DM or inviting people. Fetch profiles on demand. |
@@ -38,13 +37,14 @@ Keep the first restore attempt before processing messages that might need those 
 
 - **[Redistribution notices](../packaging/licenses/README.md):** review dependency changes. Before publishing Linux, check `--appimage-version` and decide how to offer the corresponding runtime sources and relinking materials for libfuse. See [AppImage source distribution](archive/redistribution-notices.md#appimage-source-distribution).
 - **Matrix spec:** review breaking changes, clarifications and new features against the SDK and Desktop. Update `CurrentSpecVersion` and README coverage together. Revisit the minimum separately if core features need a newer server. Check [accepted proposals](../notes/matrix-feature-discovery.md) that affect upcoming SDK work.
+- **[Traditional sync: resolved room state](../notes/matrix-feature-discovery.md#traditional-sync-which-state-won):** before enabling `use_state_after` on login, resume and live sync, retest [concurrent room creation](../notes/sync-spike.md#continuwuity-can-omit-state-during-room-creation) on a newer Continuwuity release.
 - **On a Mac:** check `RSMatrix.app` with `codesign --verify --deep --strict` and inspect startup logs. Try the first launch from a browser download, Apple Color Emoji, switching apps during chat, quitting with ⌘Q and resuming the session. Room search currently requires Ctrl+F even on macOS. **About Avalonia** in the macOS application menu is expected.
 - **On GNOME Wayland:** check XWayland scaling at 125% and 150%.
 
 ## Parked ideas
 
+- **[Sync alternatives](sliding-sync.md):** revisit Simplified Sliding Sync, Paginated Sync and newer proposals around June 2027. Can Desktop keep badges and room details current without receiving timelines for closed rooms?
 - **Distribution:** revisit Flathub at some point (`io.github.rschili.RSMatrix`, AppStream, offline NuGet manifest, sandbox and portals). Linux arm64 AppImage, AUR, winget and Scoop if requested; Velopack if manual updates get annoying.
-- **[Sliding Sync](sliding-sync.md):** compare classic and Simplified Sliding Sync responses on both local servers before choosing how Desktop should load rooms.
 - **Storage:** consider a persistent room and timeline cache if startup or offline access matters. Split `encryption.json` or consider SQLite only if full rewrites cause measurable save latency or disk churn.
 - **[Timeline placeholders](timeline-placeholders.md):** show where an unreadable or unsupported event interrupted the conversation, including when scrolling through history.
 - **Late room keys:** revisit automatic retries if live messages go missing because their keys arrive in a later sync, or if we move the initial backup restore off the sync path. We already process keys first within each sync. Explore fetching the affected event by ID. Check ordering and duplicate delivery for bots.

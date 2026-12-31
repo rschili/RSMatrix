@@ -21,8 +21,10 @@ RSMatrix saves the sync position but keeps room state in memory. On resume, the 
 
 Synapse [caches sync responses for two minutes by default](https://github.com/element-hq/synapse/blob/v1.167.1/synapse/config/cache.py#L222-L228). The [cache key](https://github.com/element-hq/synapse/blob/v1.167.1/synapse/rest/client/sync.py#L219-L229) includes the user, device, filter and `since` value. The initial state requests at 0 and 90 seconds matched and returned the same `next_batch` token. The cached state predated both changes, while the saved sync position already included them. The incremental sync therefore had neither change to replay.
 
+The [sync spike](sync-spike.md#encryption-and-resolved-state) reproduced stale snapshots at limit one with and without `use_state_after`. A snapshot can predate encryption being enabled. When an encryption store is available, [the SDK remembers previously encrypted rooms](../src/RSMatrix/Crypto/EncryptionEngine.cs) across restarts.
+
 ## Decision
 
-We accept this limitation. We expect few users to change room membership or state and resume the same device again within the cache window. The time between closing and reopening the app alone doesn’t determine whether this happens.
+We accept this limitation for room listings. We expect few users to change room membership or state and resume the same device again within the cache window. The time between closing and reopening the app alone doesn’t determine whether this happens.
 
 We tried adding a unique field to the initial sync filter on every resume. That fixed the reproduction, but it prevented Synapse from reusing a cached response even when the room state was still current. Recomputing and caching another snapshot can be expensive for accounts with many rooms. We also don’t know how other homeservers handle an unknown filter field. We kept the standard filter.
