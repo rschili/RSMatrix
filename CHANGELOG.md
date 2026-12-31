@@ -2,6 +2,12 @@
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
+## [Unreleased]
+
+### Changed
+
+- Desktop app: more eager preloading of older messages to make scrolling back work smoothly.
+
 ## [4.5.0] - 2026-12-30
 
 Redesigned the Desktop sidebar.
