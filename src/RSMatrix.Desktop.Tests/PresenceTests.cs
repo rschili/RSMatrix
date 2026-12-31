@@ -24,7 +24,7 @@ public class PresenceTests
         chat.Presence.CheckIdle();
         await Assert.That(chat.IsOnline).IsTrue();
         await Assert.That(chat.ShowPresence).IsFalse();
-        await Assert.That(chat.ConnectionText).IsEqualTo("Connected · Presence unavailable");
+        await Assert.That(chat.ConnectionText).IsEqualTo("Connected");
         await Assert.That(context.Requests.Count).IsEqualTo(1);
 
         chat.Apply(new Models.ConnectionChanged(false, null));
@@ -97,29 +97,66 @@ public class PresenceTests
     }
 
     [Test]
-    public async Task What_Others_See_Shows_Only_When_It_Lasts()
+    public async Task HeaderShowsAccountPresenceButKeepsDevicePreferenceUntilReset()
     {
         using var context = new MatrixTestContext();
-        var presence = new OwnPresenceViewModel(context.Client, () => Noon, _ => { }, _ => { }, CancellationToken.None)
+        var reply = new TaskCompletionSource<HttpResponseMessage>();
+        context.Send = (request, _) => request.Method == HttpMethod.Get ? reply.Task : Task.FromResult(MatrixTestContext.Json("{}"));
+        var presence = new OwnPresenceViewModel(context.Client, () => Noon, _ => { }, _ => { }, context.Lifetime.Token)
         {
-            DifferenceDelay = TimeSpan.FromMilliseconds(50),
+            ConfirmationDelay = TimeSpan.Zero,
         };
-        presence.Start(new PresenceSettings { Mode = PresenceMode.Invisible });
-
-        // Another device keeps the user online.
-        presence.ApplyReported(new ChatPresence(Models.Presence.Online));
-        await Assert.That(presence.LineText).IsEqualTo("Invisible");
-        await Wait.UntilAsync(() => presence.OthersSee != null);
-        await Assert.That(presence.LineText).IsEqualTo("Invisible · others see you online");
-
-        presence.ApplyReported(new ChatPresence(Models.Presence.Offline, "lunch"));
-        await Assert.That(presence.LineText).IsEqualTo("Invisible · lunch");
-
-        // A short blip doesn't show.
         presence.ApplyReported(new ChatPresence(Models.Presence.Online, "lunch"));
-        presence.ApplyReported(new ChatPresence(Models.Presence.Offline, "lunch"));
-        await Task.Delay(150);
-        await Assert.That(presence.OthersSee).IsNull();
+        presence.IsInvisibleMode = true;
+        await Assert.That(presence.IsPending).IsTrue();
+        await Assert.That(presence.LineText).IsEqualTo("Invisible · lunch");
+        await Assert.That(presence.CanReset).IsFalse();
+
+        reply.SetResult(MatrixTestContext.Json("""{"presence":"online"}"""));
+        await Wait.UntilAsync(() => !presence.IsPending);
+        await Assert.That(presence.LineText).IsEqualTo("Online · lunch");
+        await Assert.That(presence.IsOnline).IsTrue();
+        await Assert.That(presence.IsInvisibleMode).IsTrue();
+        await Assert.That(presence.CanReset).IsTrue();
+        presence.ResetStatusCommand.Execute(null);
+        await Assert.That(presence.IsOnlineMode).IsTrue();
+        await Assert.That(presence.CanReset).IsFalse();
+        await Assert.That(presence.StatusMessage).IsEqualTo("lunch");
+        await Assert.That(context.Requests.Last().Body).Contains("online");
+    }
+
+    [Test]
+    public async Task SyncConfirmsChangeAndLaterUpdatesOnlyTheHeader()
+    {
+        using var context = new MatrixTestContext();
+        var presence = new OwnPresenceViewModel(context.Client, () => Noon, _ => { }, _ => { }, context.Lifetime.Token);
+        presence.IsInvisibleMode = true;
+        presence.ApplyReported(new ChatPresence(Models.Presence.Offline));
+        await Assert.That(presence.IsPending).IsFalse();
+        await Assert.That(presence.StateText).IsEqualTo("Invisible");
+        presence.ApplyReported(new ChatPresence(Models.Presence.Unavailable));
+        await Assert.That(presence.StateText).IsEqualTo("Away");
+        await Assert.That(presence.IsInvisibleMode).IsTrue();
+        await Assert.That(presence.CanReset).IsTrue();
+        await Assert.That(context.Requests.Count).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task RepeatedOfflineWhileRequestingOnlineHidesPresenceUntilSyncShowsActivity()
+    {
+        using var context = new MatrixTestContext();
+        context.Send = (_, _) => Task.FromResult(MatrixTestContext.Json("""{"presence":"offline"}"""));
+        await context.Client.FetchOwnPresenceAsync();
+        var presence = new OwnPresenceViewModel(context.Client, () => Noon, _ => { }, _ => { }, context.Lifetime.Token)
+        {
+            ConfirmationDelay = TimeSpan.Zero,
+        };
+        presence.Start(new PresenceSettings { Mode = PresenceMode.Online });
+        await Wait.UntilAsync(() => presence.IsUnavailable);
+        await Assert.That(context.Requests.Count).IsEqualTo(2);
+        presence.ApplyReported(new ChatPresence(Models.Presence.Online));
+        await Assert.That(presence.IsUnavailable).IsFalse();
+        await Assert.That(presence.StateText).IsEqualTo("Online");
     }
 
     [Test]

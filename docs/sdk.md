@@ -211,6 +211,8 @@ The store directory is required to use [encryption](https://github.com/rschili/R
 
 Every login creates a device on the account. `LoginAsync` takes a `deviceDisplayName` for it; resuming keeps the device.
 
+`SetPresenceAsync` requests a state for this device. Another device can keep the account online even when you request `Presence.Offline`. `client.CurrentUser.Presence` holds the last state received at startup or through sync. `await client.GetOwnPresenceAsync(cancellationToken)` asks the homeserver directly without updating `CurrentUser`. Some servers with presence disabled always report `Offline`.
+
 ```cs
 foreach (var device in await client.GetDevicesAsync(cancellationToken))
     Console.WriteLine($"{device.DisplayName ?? device.DeviceId} verified: {device.IsVerified}, last seen: {device.LastSeen}");

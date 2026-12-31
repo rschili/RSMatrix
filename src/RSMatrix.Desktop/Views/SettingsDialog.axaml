@@ -194,7 +194,7 @@
             <StackPanel Classes="settingsPage">
               <TextBlock Classes="title" Text="Presence" />
               <TextBlock Classes="secondary" TextWrapping="Wrap"
-                         Text="Activity anywhere in RSMatrix keeps all your online accounts active. Accounts set to Away or Invisible stay that way." />
+                         Text="Activity anywhere in RSMatrix keeps accounts set to Online active. It leaves your Away and Invisible choices unchanged. Other devices can affect your account’s presence." />
               <StackPanel Spacing="6">
                 <TextBlock Text="Show me as idle after" />
                 <ComboBox Width="240" ItemsSource="{Binding IdleTimes}" SelectedItem="{Binding IdleTime}">

@@ -34,6 +34,6 @@ public enum PresenceMode
     /// <summary>Away until the user changes it.</summary>
     Away,
 
-    /// <summary>Offline to others until the user changes it.</summary>
+    /// <summary>Ask to appear offline on this device.</summary>
     Invisible,
 }

@@ -5,6 +5,11 @@
              xmlns:controls="using:RSMatrix.Desktop.Controls"
              x:Class="RSMatrix.Desktop.Views.AccountHeader"
              x:DataType="vm:AccountEntry" x:Name="Header" controls:MediaImageView.Loader="{Binding Chat.Media, FallbackValue={x:Null}}">
+  <UserControl.Styles>
+    <Style Selector="Ellipse.presenceDot.pending, TextBlock.pending">
+      <Setter Property="Opacity" Value="0.55" />
+    </Style>
+  </UserControl.Styles>
   <Border Classes="accountCard header" Classes.closed="{Binding !HasVisibleRows}">
     <Grid Margin="12,0,2,0" MinHeight="56" ColumnDefinitions="*,Auto" Background="Transparent"
           controls:HoverCard.Content="{Binding Chat}" controls:HoverCard.OpensOnClick="False" controls:HoverCard.PlacementMode="RightEdgeAlignedTop">
@@ -21,6 +26,7 @@
               <controls:AvatarView Width="32" Height="32" DisplayName="{Binding DisplayName}"
                                    ColorSeed="{Binding UserId}" AvatarUrl="{Binding Chat.CurrentUser.AvatarUrl, FallbackValue={x:Null}}" />
               <Ellipse Classes="presenceDot" IsVisible="{Binding Chat.ShowPresence, FallbackValue=False}"
+                       Classes.pending="{Binding Chat.Presence.IsPending, FallbackValue=False}"
                        Classes.online="{Binding Chat.Presence.IsOnline, FallbackValue=False}" Classes.away="{Binding Chat.Presence.IsAway, FallbackValue=False}" />
               <Ellipse Classes="unreadDot" IsVisible="{Binding Chat.HasPendingInvites, FallbackValue=False}"
                        ToolTip.Tip="{Binding Chat.PendingInviteCount, StringFormat='Pending invitations: {0}', FallbackValue={x:Null}}" />
@@ -31,7 +37,7 @@
               <TextBlock Classes="caption secondary" Text="{Binding ConnectionText}" IsVisible="{Binding !IsOnline}" TextTrimming="CharacterEllipsis" />
               <Button x:Name="PresenceButton" Classes="presenceLine" IsVisible="{Binding IsOnline}">
                 <Panel>
-                  <TextBlock Classes="caption secondary" Text="{Binding Presence.LineText}" TextTrimming="CharacterEllipsis" IsVisible="{Binding ShowPresence}" />
+                  <TextBlock Classes="caption secondary" Text="{Binding Presence.LineText}" Classes.pending="{Binding Presence.IsPending}" TextTrimming="CharacterEllipsis" IsVisible="{Binding ShowPresence}" />
                   <TextBlock Classes="caption secondary" Text="{Binding ConnectionText}" TextTrimming="CharacterEllipsis" IsVisible="{Binding !ShowPresence}" />
                 </Panel>
                 <Button.Flyout>
@@ -39,27 +45,27 @@
                     <StackPanel Width="250" Spacing="2">
                       <TextBlock Classes="caption secondary" Text="Presence is unavailable on this server." TextWrapping="Wrap"
                                  IsVisible="{Binding !ShowPresence}" Margin="0,0,0,6" />
-                      <StackPanel IsEnabled="{Binding ShowPresence}" Spacing="2">
-                        <TextBlock Classes="caption secondary" Text="{Binding Presence.DeviceNote}" TextWrapping="Wrap"
-                                   IsVisible="{Binding Presence.DeviceNote, Converter={x:Static ObjectConverters.IsNotNull}}" Margin="0,0,0,6" />
-                        <RadioButton IsChecked="{Binding Presence.IsOnlineMode}">
+                      <StackPanel IsVisible="{Binding ShowPresence}" Spacing="2">
+                        <RadioButton IsChecked="{Binding Presence.IsOnlineMode}" IsEnabled="{Binding !Presence.IsPending}">
                           <StackPanel Orientation="Horizontal" Spacing="8">
                             <Ellipse Classes="presenceMark online" />
                             <TextBlock Text="Online" />
                           </StackPanel>
                         </RadioButton>
-                        <RadioButton IsChecked="{Binding Presence.IsAwayMode}">
+                        <RadioButton IsChecked="{Binding Presence.IsAwayMode}" IsEnabled="{Binding !Presence.IsPending}">
                           <StackPanel Orientation="Horizontal" Spacing="8">
                             <Ellipse Classes="presenceMark away" />
                             <TextBlock Text="Away" />
                           </StackPanel>
                         </RadioButton>
-                        <RadioButton IsChecked="{Binding Presence.IsInvisibleMode}">
+                        <RadioButton IsChecked="{Binding Presence.IsInvisibleMode}" IsEnabled="{Binding !Presence.IsPending}">
                           <StackPanel Orientation="Horizontal" Spacing="8">
                             <Ellipse Classes="presenceMark" />
                             <TextBlock Text="Invisible" />
                           </StackPanel>
                         </RadioButton>
+                        <Button Classes="link" Content="Reset status" Command="{Binding Presence.ResetStatusCommand}"
+                                IsVisible="{Binding Presence.CanReset}" ToolTip.Tip="{Binding Presence.ResetHint}" />
                         <Separator Margin="0,6" />
                         <TextBlock Classes="caption secondary" Text="Status" Margin="0,0,0,4" />
                         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">

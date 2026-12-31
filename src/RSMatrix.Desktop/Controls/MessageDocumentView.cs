@@ -99,6 +99,7 @@ public sealed class MessageDocumentView : StackPanel
             HorizontalAlignment = HorizontalAlignment.Stretch,
             Child = new ScrollViewer
             {
+                AllowAutoHide = false,
                 HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
                 VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
                 Content = text,

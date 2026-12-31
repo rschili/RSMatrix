@@ -51,6 +51,11 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         Media = new MediaLoader(Client, avatarCache);
         Presence = new OwnPresenceViewModel(Client, _getNow, message => ReportIssue(message),
             message => ShowIssueBanner(message, null), _lifetimeToken);
+        Presence.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(OwnPresenceViewModel.IsUnavailable))
+                OnPropertyChanged(nameof(ShowPresence));
+        };
         Search = new SearchViewModel(this);
         PinnedMessages = new PinnedMessagesViewModel(this);
         Threads = new ThreadsPopupViewModel(this);
@@ -234,14 +239,13 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
 
     public bool IsOnline => ConnectionState == ConnectionState.Online;
 
-    public bool ShowPresence => IsOnline && !Client.IsOwnPresenceUnavailable;
+    public bool ShowPresence => IsOnline && !Presence.IsUnavailable;
 
     public bool IsStopped => ConnectionState == ConnectionState.Stopped;
 
     public string ConnectionText => ConnectionState switch
     {
         ConnectionState.Connecting => "Connecting…",
-        ConnectionState.Online when Client.IsOwnPresenceUnavailable => "Connected · Presence unavailable",
         ConnectionState.Online => "Connected",
         ConnectionState.Reconnecting => "Reconnecting…",
         ConnectionState.Locked => "Account locked",
