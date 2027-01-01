@@ -35,4 +35,4 @@ The [retry delay for failed event fetches](https://forgejo.ellis.link/continuwua
 
 Separately, if [resolving a federation destination fails](https://forgejo.ellis.link/continuwuation/continuwuity/src/commit/a028c8ef6a00523a90ffe766d391ca9d6fe3690e/src/service/federation/execute.rs#L157), Continuwuity can suspend outgoing requests to that server for 90 days. [An authenticated incoming request from that peer](https://forgejo.ellis.link/continuwuation/continuwuity/src/commit/a028c8ef6a00523a90ffe766d391ca9d6fe3690e/src/api/router/auth.rs#L155) clears the delay. This could interfere with fetching missing events, but doesn't block incoming deliveries. We don't know the public server's revision, settings or whether either delay applied.
 
-No RSMatrix change planned. If a similar report comes up, compare the same room ID and raw history pages before investigating client sync or rendering.
+We reported the discrepancy in the Continuwuity support channel and are awaiting a response. No RSMatrix change planned. If a similar report comes up, compare the same room ID and raw history pages before investigating client sync or rendering.

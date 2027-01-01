@@ -9,7 +9,7 @@ Use Avalonia Headless 12.2.1 with Skia and Inter, a 700 × 570 window containing
 After the first page, step upwards by 50 logical pixels, running layout between steps. Release each response once the offset falls to 350 or less. Record the first visible message and its Y position before and after each step and each prepend. Compare the position of the *same* message, even when an older one becomes visible above it. Check the sequence of loaded IDs separately.
 
 - With 421–630 loaded, message 421 started 563 pixels below the viewport top while the scroll offset was still 4,050. One step up brought message 509 to the top. The delayed request couldn't have caused that step. Injecting wheel events also reproduced a jump (541 to 629).
-- In the 50-pixel run the saved message returned to its original Y after all 20 prepends settled. Intermediate `ScrollChanged` events showed different messages. We didn't measure which intermediate states reached the display. [TimelineView](../src/RSMatrix.Desktop/Views/TimelineView.axaml.cs) drops the wheel target, calls `ScrollIntoView` and corrects the offset in a later dispatcher callback.
+- In the 50-pixel run the saved message returned to its original Y after all 20 prepends settled. Intermediate `ScrollChanged` events showed different messages. We didn't measure which intermediate states reached the display. [TimelineView](../src/RSMatrix.Desktop/Views/TimelineView.axaml.cs) drops the wheel target on prepend and restores the saved position after layout.
 - `VirtualizingStackPanel` estimates the height of unseen rows. Its offset can also reach zero too early. Triggering loads near the first six messages alone still let a step from offset 24 to zero jump from 618 to 601. Increasing the panel cache reduced some jumps but left others.
 - As a control, a plain `StackPanel` kept the expected movement throughout the same 630-message run. Keeping every loaded message control alive would also load offscreen media and grow with history. Keep a bounded window of measured rows as a fallback if earlier loading and anchoring with the current panel prove insufficient.
 
@@ -29,7 +29,19 @@ In the same 20-page probe, simulate the reader moving another eight 50-pixel ste
 
 Count a movement when the previous top message disappears or moves by more than one pixel from its expected position. These are synthetic runs with different page arrival points, not rates or guarantees. With 16 steps of delay, even the combined trigger let the first page hit zero and jump. Short rows can put a fresh 30-message page within two viewports of the top immediately.
 
-Desktop now uses the combined trigger for older history. It counts message rows before the first realized item, skipping separators. Repeating the probe with the actual request timing and eight steps of delay produced no unexpected movements in either layout. With immediate responses the 570-pixel window opened at the newest message with 60 loaded in the examples tested. Forward pagination after a jump still uses 400 pixels.
+Desktop uses the combined trigger in both directions. It counts message rows between the realized range and the relevant edge, skipping separators. Repeating the upward probe with the actual request timing and eight steps of delay produced no unexpected movements in either layout. With immediate responses the 570-pixel window opened at the newest message with 60 loaded in the examples tested.
+
+## Jumping to a search result
+
+In the same window, start at the end of messages 1001–1029. Call `JumpToMessageAsync` for message 500 with 15 messages on either side in `/context`. Hold both `/messages` responses. With short messages the old view put the target 143 pixels from the top. With mixed heights the first visible message was 510. `ScrollIntoView` returned without a container for 500 and the offset correction gave up. This can happen before either page arrives.
+
+Desktop lays out and positions the row before rendering, checks visibility and retries once from item zero if necessary. It centers explicit jumps using the measured height, aligning oversized messages at the top. Opening at the first unread message still leaves room for the unread line.
+
+The top progress bar means older messages are loading. Preloading immediately after a jump can prepend a page just as the reader finds the result. Desktop waits until the reader scrolls to start normal preloading, except at an edge where there is no room to scroll. The selected message stays the anchor while surrounding pages arrive. Switching immediately to the first visible row lost the target in four of 80 trials with small contexts. Once the reader scrolls, the first visible message takes over. The search highlight has a separate lifetime: it follows the selection until the next search or close.
+
+For 80 targets numbered `9000 - 101 * i`, try 15 messages on each side, then `3 + target % 13` on each side, with immediate 30-message pages. All 160 targets settled within one pixel of the desired position, as did 100 jumps within loaded history. From message 500, scroll down in 50-pixel steps, delaying each forward page by eight steps. Track the row crossing Y = 300 so it stays on screen during a step. In both layouts there were no unexpected movements over 741 steps and 15 pages. These probes measure settled positions.
+
+To catch intermediate jumps, use `1 + target % 6` messages on either side. Delay older pages by 20 ms and newer ones by 45 ms. Invalidate a sibling control on scroll and collection changes and record the target position in its `Render` method while driving the headless render timer. Five of 80 jumps lost the target in an intermediate render even though all 80 ended with the target visible. When the centering correction reaches the panel's estimated end, Avalonia can anchor on the last row and discard the target. Desktop now stops just inside the estimated end to measure more rows before finishing the correction. In both layouts the target stayed visible in all 152 render samples per run. With very little initial context it can still move towards the center as more rows arrive. A manual retest in the Continuwuity support room confirmed that jumping from search now works.
 
 ## Keeping the reader in place
 
@@ -50,7 +62,7 @@ In the same headless window, load 90 short messages with alternating senders eve
 
 The scroll offset stayed constant. When the row disappeared we scrolled it back into view to measure its new height. [MediaImageView](../src/RSMatrix.Desktop/Controls/MediaImageView.cs) reserves space when dimensions are known, then sizes from the decoded bitmap. [VideoView](../src/RSMatrix.Desktop/Controls/VideoView.cs) reveals the preview only on success. Reactions wrap onto additional lines. The original scrollback jump also reproduced with static text, so resizing is a separate way to trigger a jump.
 
-Earlier fetching left these stationary resize results unchanged. In a real room, scrolling worked well with preloading alone. Apparent gaps filled in as images downloaded into reserved space. Leave anchoring and wheel animation alone for now. If jumps recur while reading, use the stationary resize case to test them separately from pagination.
+Earlier fetching left these stationary resize results unchanged. In a real room, apparent gaps filled in as images downloaded into reserved space. After an explicit jump, Desktop now restores the selected message on size changes with no offset change. Repeating the four updates after `JumpToMessageAsync` for message 46 kept it centered in both layouts. Ordinary scrolling still uses the panel's own handling for these resizes.
 
 ## What cached history can tell us
 

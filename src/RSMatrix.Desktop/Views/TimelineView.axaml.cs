@@ -27,7 +27,6 @@ public partial class TimelineView : UserControl
         AvaloniaProperty.Register<TimelineView, MessageLayout>(nameof(MessageLayout));
 
     private const double BottomTolerance = 40;
-    private const double LoadNewerThreshold = 400;
     private const int HistoryPreloadThreshold = 10;
     // How far below the top a conversation opened at a message shows it, leaving room for the "New" line and some context.
     private const double OpenAtViewportShare = 0.25;
@@ -40,8 +39,7 @@ public partial class TimelineView : UserControl
     private ConversationViewModel? _conversation;
     private bool _isAtBottom = true;
     private bool _isRestorePending;
-    // The first visible message and its distance from the top of the viewport, as of the last scroll.
-    private (MessageViewModel Item, double Top)? _anchor;
+    private ScrollPosition? _anchor;
     // Where a wheel scroll is heading, and the offset it set last, to notice when something else moves the view.
     private double? _wheelTarget;
     private double _wheelOffset;
@@ -49,7 +47,8 @@ public partial class TimelineView : UserControl
     // Where the reader left each conversation that wasn't at the newest message.
     private readonly ConditionalWeakTable<ConversationViewModel, ScrollPosition> _leftPositions = [];
 
-    private sealed record ScrollPosition(MessageViewModel Item, double Top);
+    // A jump centers the message once its height is known. Otherwise keep its previous distance from the top.
+    private sealed record ScrollPosition(MessageViewModel Item, double? Top);
 
     public TimelineView()
     {
@@ -89,7 +88,7 @@ public partial class TimelineView : UserControl
             _conversation.PropertyChanged -= OnConversationPropertyChanged;
             _leftPositions.Remove(_conversation);
             if (!_isAtBottom && _anchor is { } left)
-                _leftPositions.Add(_conversation, new ScrollPosition(left.Item, left.Top));
+                _leftPositions.Add(_conversation, left);
         }
         _conversation = DataContext as ConversationViewModel;
         _wheelTarget = null;
@@ -97,23 +96,19 @@ public partial class TimelineView : UserControl
             return;
         _conversation.Timeline.Items.CollectionChanged += OnItemsChanged;
         _conversation.PropertyChanged += OnConversationPropertyChanged;
+        if (_conversation.ScrollTarget is { } target)
+        {
+            _conversation.ScrollTarget = null;
+            OpenAtMessage(target, center: true);
+            return;
+        }
         if (_leftPositions.TryGetValue(_conversation, out var position) && _conversation.Timeline.Items.Contains(position.Item))
         {
             _conversation.OpenAt = null;
             _isAtBottom = false;
             _conversation.IsAtNewest = false;
-            _anchor = (position.Item, position.Top);
-            if (!_isRestorePending)
-            {
-                _isRestorePending = true;
-                Dispatcher.UIThread.Post(BringAnchorIntoView, DispatcherPriority.Loaded);
-            }
-            return;
-        }
-        if (_conversation.ScrollTarget is { } target)
-        {
-            _conversation.ScrollTarget = null;
-            OpenAtMessage(target);
+            _anchor = position;
+            RestoreAfterLayout();
             return;
         }
         if (_conversation.OpenAt is { } openAt)
@@ -141,7 +136,7 @@ public partial class TimelineView : UserControl
         if (e.PropertyName == nameof(ConversationViewModel.ScrollTarget) && _conversation?.ScrollTarget is { } target)
         {
             _conversation.ScrollTarget = null;
-            OpenAtMessage(target);
+            OpenAtMessage(target, center: true);
             return;
         }
         // The loaded messages reached the newest one while the reader is at the end.
@@ -160,7 +155,7 @@ public partial class TimelineView : UserControl
             _conversation.OpenAt = null;
     }
 
-    private void OpenAtMessage(MessageViewModel message)
+    private void OpenAtMessage(MessageViewModel message, bool center = false)
     {
         _conversation!.OpenAt = null;
         _wheelTarget = null;
@@ -173,11 +168,8 @@ public partial class TimelineView : UserControl
             Dispatcher.UIThread.Post(ScrollToTop, DispatcherPriority.Loaded);
             return;
         }
-        _anchor = (message, Math.Max(Scroller.Viewport.Height * OpenAtViewportShare, OpenAtMinTop));
-        if (_isRestorePending)
-            return;
-        _isRestorePending = true;
-        Dispatcher.UIThread.Post(BringAnchorIntoView, DispatcherPriority.Loaded);
+        _anchor = new ScrollPosition(message, center ? null : Math.Max(Scroller.Viewport.Height * OpenAtViewportShare, OpenAtMinTop));
+        RestoreAfterLayout();
     }
 
     private void ScrollToTop()
@@ -202,49 +194,92 @@ public partial class TimelineView : UserControl
             if (_isAtBottom || e.NewItems!.OfType<MessageViewModel>().Any(m => m.IsPending))
             {
                 _isAtBottom = true;
-                ScrollToEndAfterLayout();
+                if (!_isRestorePending)
+                    ScrollToEndAfterLayout();
+                return;
             }
-            return;
+            // Newer history can make room to center a jump near the end of the context.
+            if (_anchor is not { Top: null } || _conversation?.HasNewerMessages != true)
+                return;
         }
         _wheelTarget = null;
+        RestoreAfterLayout();
+    }
+
+    private void RestoreAfterLayout()
+    {
         if (_isRestorePending)
             return;
         _isRestorePending = true;
-        Dispatcher.UIThread.Post(BringAnchorIntoView, DispatcherPriority.Loaded);
+        // Lay out the new rows and restore the anchor before the first frame with those rows.
+        Dispatcher.UIThread.Post(BringAnchorIntoView, DispatcherPriority.Normal);
     }
 
     private void BringAnchorIntoView()
     {
-        var index = _anchor is { } anchor ? Items.Items.IndexOf(anchor.Item) : -1;
-        if (_isAtBottom || index < 0)
+        UpdateLayout();
+        var anchor = _anchor;
+        var index = anchor == null ? -1 : Items.Items.IndexOf(anchor.Item);
+        if (_isAtBottom || anchor == null || index < 0)
         {
             _isRestorePending = false;
             if (_isAtBottom)
                 Scroller.ScrollToEnd();
             return;
         }
-        // The anchor moved down by the inserted items and may not be realized anymore.
-        Items.ScrollIntoView(index);
-        Dispatcher.UIThread.Post(RestoreAnchorPosition, DispatcherPriority.Loaded);
+        var positioned = TryPositionAnchor(index, anchor);
+        if (!positioned)
+        {
+            // With mixed row heights the panel can stay at the end after ScrollIntoView.
+            // Retry from the known origin instead of estimating backwards from the last row.
+            Items.ScrollIntoView(0);
+            UpdateLayout();
+            positioned = TryPositionAnchor(index, anchor);
+        }
+        _isRestorePending = false;
+        if (positioned)
+            UpdateScrollPosition(scrolled: false);
+        else
+            LoadMoreNearEdges();
     }
 
-    private void RestoreAnchorPosition()
+    private bool TryPositionAnchor(int index, ScrollPosition anchor)
     {
-        _isRestorePending = false;
-        if (_anchor is not { } anchor || !ScrollAnchor.Restore(Items, Scroller, anchor))
-            return;
-        // A message close to the end can't move up that far, which leaves the reader at the newest message.
-        if (Scroller.Offset.Y >= Scroller.Extent.Height - Scroller.Viewport.Height - BottomTolerance && _conversation?.HasNewerMessages != true)
+        if (Items.ContainerFromIndex(index) == null)
         {
-            _isAtBottom = true;
-            _conversation?.IsAtNewest = true;
+            Items.ScrollIntoView(index);
+            UpdateLayout();
         }
-        LoadMoreNearEdges();
+        if (Items.ContainerFromIndex(index) is not { } container)
+            return false;
+        var top = anchor.Top ?? Math.Max(0, (Scroller.Viewport.Height - container.Bounds.Height) / 2);
+        // At the estimated end the virtualizer starts from the last row, losing the target.
+        // Keep an overlap until layout measures the rows below it.
+        if (anchor.Top == null && Items.ItemsPanelRoot is VirtualizingStackPanel panel && panel.LastRealizedIndex < Items.Items.Count - 1
+            && container.TranslatePoint(default, Scroller) is { } current)
+        {
+            var remaining = Scroller.Extent.Height - Scroller.Viewport.Height - Scroller.Offset.Y - Items.Padding.Bottom;
+            if (remaining > 1 && current.Y - top >= remaining)
+            {
+                Scroller.Offset = new Vector(Scroller.Offset.X, Scroller.Offset.Y + remaining - 1);
+                UpdateLayout();
+            }
+        }
+        if (!ScrollAnchor.Restore(Items, Scroller, (anchor.Item, top)))
+            return false;
+        UpdateLayout();
+        if (Items.ContainerFromIndex(index) is not { } row || row.TranslatePoint(default, Scroller) is not { } position)
+            return false;
+        var viewport = Scroller.Viewport.Height;
+        if (anchor.Top == null)
+            return position.Y >= -1 && position.Y + Math.Min(row.Bounds.Height, viewport) <= viewport + 1;
+        return position.Y < viewport && position.Y + row.Bounds.Height > 0;
     }
 
     private void OnJumpToNewestClick(object? sender, RoutedEventArgs e)
     {
         _wheelTarget = null;
+        _anchor = null;
         _isAtBottom = true;
         _conversation?.ShowNewest();
         Scroller.ScrollToEnd();
@@ -276,11 +311,24 @@ public partial class TimelineView : UserControl
             return;
         }
 
+        // A preview or reaction can change the realized rows without moving the scrollbar.
+        if (!_isAtBottom && e.OffsetDelta.Y == 0 && _anchor is { Top: null })
+        {
+            RestoreAfterLayout();
+            return;
+        }
+        UpdateScrollPosition(scrolled: true);
+    }
+
+    private void UpdateScrollPosition(bool scrolled)
+    {
         // Loaded messages that end before the newest one never hold the reader at the bottom.
-        var isAtEnd = offset >= extent - viewport - BottomTolerance;
+        var isAtEnd = Scroller.Offset.Y >= Scroller.Extent.Height - Scroller.Viewport.Height - BottomTolerance;
         _isAtBottom = isAtEnd && _conversation?.HasNewerMessages != true;
         _conversation?.IsAtNewest = _isAtBottom;
-        _anchor = FindFirstVisibleMessage();
+        // Keep the selected message centered as context arrives until the reader scrolls.
+        if (scrolled || _anchor is not { Top: null })
+            _anchor = FindFirstVisibleMessage();
         if (!_isAtBottom && FindLastSeenMessage() is { } lastSeen)
             _conversation?.ReportSeen(lastSeen);
 
@@ -292,26 +340,30 @@ public partial class TimelineView : UserControl
     {
         if (_conversation is not { } conversation)
             return;
-        var offset = Scroller.Offset.Y;
-        if (conversation.HasMoreHistory && conversation.LoadOlderMessagesCommand.CanExecute(null) && IsNearHistoryStart())
+        if (conversation.HasMoreHistory && conversation.LoadOlderMessagesCommand.CanExecute(null) && IsNearHistoryEdge(older: true))
             conversation.LoadOlderMessagesCommand.Execute(null);
-        if (offset > Scroller.Extent.Height - Scroller.Viewport.Height - LoadNewerThreshold && conversation.HasNewerMessages
-            && conversation.LoadNewerMessagesCommand.CanExecute(null))
+        if (conversation.HasNewerMessages && conversation.LoadNewerMessagesCommand.CanExecute(null) && IsNearHistoryEdge(older: false))
             conversation.LoadNewerMessagesCommand.Execute(null);
     }
 
-    private bool IsNearHistoryStart()
+    private bool IsNearHistoryEdge(bool older)
     {
-        if (Scroller.Offset.Y < 2 * Scroller.Viewport.Height)
+        var distance = older ? Scroller.Offset.Y : Scroller.Extent.Height - Scroller.Viewport.Height - Scroller.Offset.Y;
+        // Let the reader start scrolling before preloading around a jump, unless we're already at the edge.
+        if (_anchor is { Top: null })
+            return distance <= 1;
+        if (distance < 2 * Scroller.Viewport.Height)
             return true;
 
-        // With mixed row heights, the estimated offset can still be several screens when the oldest message appears.
+        // With mixed row heights the estimated distance can still be several screens at either edge.
         if (Items.ItemsPanelRoot is not VirtualizingStackPanel { FirstRealizedIndex: >= 0 } panel)
             return false;
-        var messagesAbove = 0;
-        for (var i = 0; i < panel.FirstRealizedIndex; i++)
+        var messages = 0;
+        var start = older ? 0 : panel.LastRealizedIndex + 1;
+        var end = older ? panel.FirstRealizedIndex : Items.Items.Count;
+        for (var i = start; i < end; i++)
         {
-            if (Items.Items[i] is MessageViewModel && ++messagesAbove > HistoryPreloadThreshold)
+            if (Items.Items[i] is MessageViewModel && ++messages > HistoryPreloadThreshold)
                 return false;
         }
         return true;
@@ -369,22 +421,10 @@ public partial class TimelineView : UserControl
             container.TranslatePoint(default, Scroller) is { } position)
         {
             _wheelTarget = null;
-            _anchor = (message, position.Y);
-            if (!_isRestorePending)
-            {
-                _isRestorePending = true;
-                Dispatcher.UIThread.Post(RestoreOrBringAnchorIntoView, DispatcherPriority.Loaded);
-            }
+            _anchor = new ScrollPosition(message, position.Y);
+            RestoreAfterLayout();
         }
         message.ToggleRevealCommand.Execute(null);
-    }
-
-    private void RestoreOrBringAnchorIntoView()
-    {
-        if (_anchor is { } anchor && Items.ContainerFromItem(anchor.Item) != null)
-            RestoreAnchorPosition();
-        else
-            BringAnchorIntoView();
     }
 
     private void OnAddReactionClick(object? sender, RoutedEventArgs e)
@@ -480,6 +520,6 @@ public partial class TimelineView : UserControl
         return last?.Item;
     }
 
-    private (MessageViewModel Item, double Top)? FindFirstVisibleMessage()
-        => ScrollAnchor.FirstVisible<MessageViewModel>(Items, Scroller);
+    private ScrollPosition? FindFirstVisibleMessage()
+        => ScrollAnchor.FirstVisible<MessageViewModel>(Items, Scroller) is { } first ? new ScrollPosition(first.Item, first.Top) : null;
 }

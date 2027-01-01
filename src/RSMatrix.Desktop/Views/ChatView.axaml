@@ -483,7 +483,7 @@
                 <ItemsControl ItemsSource="{Binding Search.Results}">
                   <ItemsControl.ItemTemplate>
                     <DataTemplate x:DataType="vm:SearchResultViewModel">
-                      <Button Classes="searchResult" CommandParameter="{Binding}"
+                      <Button Classes="searchResult" Classes.selected="{Binding IsSelected}" CommandParameter="{Binding}"
                               Command="{Binding $parent[views:ChatView].((vm:ChatViewModel)DataContext).Search.OpenResultCommand}">
                         <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
                           <controls:AvatarView Width="28" Height="28" VerticalAlignment="Top" Margin="0,2,0,0"

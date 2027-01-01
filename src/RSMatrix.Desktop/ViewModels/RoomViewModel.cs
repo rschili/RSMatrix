@@ -801,7 +801,9 @@ public sealed partial class RoomViewModel : ConversationViewModel
     /// Shows a message of the main timeline, like a search result: scrolls to it when it's loaded, otherwise replaces
     /// the loaded messages with the ones around it. Newer messages then load as the reader scrolls down.
     /// </summary>
-    internal override async Task JumpToMessageAsync(string eventId)
+    internal override Task JumpToMessageAsync(string eventId) => JumpToMessageAsync(eventId, Chat.Lifetime);
+
+    internal async Task JumpToMessageAsync(string eventId, CancellationToken cancellationToken)
     {
         var request = ++_jumpRequest;
         if (Timeline.Messages.Find(eventId) is { } loaded && Timeline.Items.Contains(loaded))
@@ -813,7 +815,7 @@ public sealed partial class RoomViewModel : ConversationViewModel
         IReadOnlyList<Message> messages;
         try
         {
-            messages = await MessageDocument.PrepareAsync(Model.GetMessagesAroundAsync(eventId, HistoryPageSize, Chat.Lifetime));
+            messages = await MessageDocument.PrepareAsync(Model.GetMessagesAroundAsync(eventId, HistoryPageSize, cancellationToken));
         }
         catch (OperationCanceledException)
         {
@@ -824,7 +826,7 @@ public sealed partial class RoomViewModel : ConversationViewModel
             Chat.ReportIssue($"Couldn't load the message: {ex.Message}", this);
             return;
         }
-        if (request != _jumpRequest)
+        if (request != _jumpRequest || cancellationToken.IsCancellationRequested)
             return;
 
         _reloadCount++;
@@ -1024,6 +1026,7 @@ public sealed partial class RoomViewModel : ConversationViewModel
 
     protected override void OnMessageShown(MessageViewModel message)
     {
+        message.IsSelectedSearchResult = Chat.Search.IsSelected(this, message.EventId);
         if (_threadsByRootId.TryGetValue(message.EventId, out var thread))
             LinkThread(message, thread);
     }

@@ -2,6 +2,14 @@
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
+## [Unreleased]
+
+### Changed
+- Desktop app: the selected search result and its message stay highlighted until you select another result, run a new search or close search.
+
+### Fixed
+- Desktop app: fixed jumping to messages from search results which often arrived at a different position.
+
 ## [4.5.1] - 2027-01-01
 
 ### Added

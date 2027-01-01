@@ -261,9 +261,15 @@ public sealed partial class MessageViewModel : TimelineItemViewModel
     [ObservableProperty]
     public partial UploadProgressViewModel? Upload { get; internal set; }
 
-    /// <summary>The message lights up for a moment after jumping to it.</summary>
     [ObservableProperty]
-    public partial bool IsHighlighted { get; set; }
+    [NotifyPropertyChangedFor(nameof(IsHighlighted))]
+    internal partial bool IsSelectedSearchResult { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsHighlighted))]
+    internal partial bool IsJumpHighlighted { get; set; }
+
+    public bool IsHighlighted => IsSelectedSearchResult || IsJumpHighlighted;
 
     /// <summary>Why the server didn't take a message of this client. It stays in the timeline as "Not sent".</summary>
     [ObservableProperty]

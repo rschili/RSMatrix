@@ -121,9 +121,74 @@ public class SearchTests
         chat.Search.Query = "reply";
         await chat.Search.SearchCommand.ExecuteAsync(null);
 
-        chat.Search.OpenResultCommand.Execute(chat.Search.Results.Single());
+        var result = chat.Search.Results.Single();
+        await chat.Search.OpenResultCommand.ExecuteAsync(result);
 
-        await Wait.UntilAsync(() => chat.Rooms.Single().ScrollTarget?.EventId == "$root");
+        var root = chat.Rooms.Single().ScrollTarget!;
+        await Assert.That(root.EventId).IsEqualTo("$root");
+        await Assert.That(root.IsHighlighted).IsTrue();
+        chat.Search.Close();
+        await Assert.That(root.IsHighlighted).IsFalse();
+        await Assert.That(result.IsSelected).IsFalse();
+    }
+
+    [Test]
+    public async Task SearchSelectionFollowsTheResultAcrossPagesUntilTheNextSearch()
+    {
+        using var session = new DesktopTestContext();
+        session.RespondOnce("/search", SearchPage("$one", nextBatch: "more"));
+        session.RespondOnce("/context/$one", new
+        {
+            @event = TextEvent("$one", "First"), events_after = new[] { TextEvent("$two", "Second") },
+        });
+        session.RespondOnce("/search", SearchPage("$two"));
+        await using var chat = CreateChat(session);
+        var search = chat.Search;
+        search.Query = "result";
+        await search.SearchCommand.ExecuteAsync(null);
+        var first = search.Results.Single();
+        await search.OpenResultCommand.ExecuteAsync(first);
+        var room = chat.Rooms.Single();
+        var firstMessage = room.ScrollTarget!;
+
+        await search.LoadMoreCommand.ExecuteAsync(null);
+        await Assert.That(first.IsSelected).IsTrue();
+        await Assert.That(firstMessage.IsHighlighted).IsTrue();
+
+        var second = search.Results.Last();
+        await search.OpenResultCommand.ExecuteAsync(second);
+        var secondMessage = room.ScrollTarget!;
+        await Assert.That(first.IsSelected).IsFalse();
+        await Assert.That(firstMessage.IsHighlighted).IsFalse();
+        await Assert.That(second.IsSelected).IsTrue();
+        await Assert.That(secondMessage.IsHighlighted).IsTrue();
+
+        search.Query = "new query";
+        await Assert.That(second.IsSelected).IsTrue();
+        await search.SearchCommand.ExecuteAsync(null);
+        await Assert.That(second.IsSelected).IsFalse();
+        await Assert.That(secondMessage.IsHighlighted).IsFalse();
+    }
+
+    [Test]
+    public async Task ClosingSearchWhileLoadingContextPreventsALateJump()
+    {
+        using var session = new DesktopTestContext();
+        session.RespondOnce("/search", SearchPage("$old"));
+        var context = session.DelayResponse("/context/$old");
+        await using var chat = CreateChat(session);
+        chat.Search.Query = "old";
+        await chat.Search.SearchCommand.ExecuteAsync(null);
+        var result = chat.Search.Results.Single();
+        var opening = chat.Search.OpenResultCommand.ExecuteAsync(result);
+        await Assert.That(result.IsSelected).IsTrue();
+
+        chat.Search.Close();
+        context.SetResult(Json(new { @event = TextEvent("$old", "Old") }));
+        await opening;
+
+        await Assert.That(result.IsSelected).IsFalse();
+        await Assert.That(chat.Rooms.Single().ScrollTarget).IsNull();
     }
 
     [Test]

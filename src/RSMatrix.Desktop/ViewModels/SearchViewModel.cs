@@ -16,6 +16,7 @@ public sealed partial class SearchViewModel(ChatViewModel chat) : ObservableObje
     private CancellationTokenSource? _search;
     private RoomViewModel? _room;
     private MessageSearchPage? _lastPage;
+    private SearchResultViewModel? _selectedResult;
     private IReadOnlyList<string> _words = [];
 
     /// <summary>What the user typed in the search box.</summary>
@@ -117,13 +118,34 @@ public sealed partial class SearchViewModel(ChatViewModel chat) : ObservableObje
     }
 
     /// <summary>Shows the message in the room. A reply in a thread shows the message that started the thread.</summary>
-    [RelayCommand]
-    private void OpenResult(SearchResultViewModel? result)
+    [RelayCommand(AllowConcurrentExecutions = true)]
+    private async Task OpenResultAsync(SearchResultViewModel? result)
     {
-        if (result == null || _room == null)
+        if (result == null || _room == null || _search == null)
             return;
         chat.SelectedConversation = _room;
-        _ = _room.JumpToMessageAsync(result.ThreadRootId ?? result.EventId);
+        SelectResult(result);
+        await _room.JumpToMessageAsync(result.TargetEventId, _search.Token);
+    }
+
+    internal bool IsSelected(RoomViewModel room, string eventId)
+        => room == _room && _selectedResult?.TargetEventId == eventId;
+
+    private void SelectResult(SearchResultViewModel? result)
+    {
+        if (result == _selectedResult)
+            return;
+        SetSelected(_selectedResult, false);
+        _selectedResult = result;
+        SetSelected(result, true);
+    }
+
+    private void SetSelected(SearchResultViewModel? result, bool selected)
+    {
+        if (result == null)
+            return;
+        result.IsSelected = selected;
+        _room?.Timeline.Messages.Find(result.TargetEventId)?.IsSelectedSearchResult = selected;
     }
 
     /// <summary>
@@ -151,6 +173,7 @@ public sealed partial class SearchViewModel(ChatViewModel chat) : ObservableObje
             previous.Cancel();
             previous.Dispose();
         }
+        SelectResult(null);
         _lastPage = null;
         Results.Clear();
         SummaryText = null;
@@ -185,7 +208,7 @@ public sealed partial class SearchViewModel(ChatViewModel chat) : ObservableObje
 }
 
 /// <summary>A matching message in the search results: who wrote it, when, and the part of the text around the match.</summary>
-public sealed class SearchResultViewModel
+public sealed partial class SearchResultViewModel : ObservableObject
 {
     // How much text before the first match the fragment keeps, and how long it gets at most.
     private const int ContextBeforeMatch = 60;
@@ -207,6 +230,11 @@ public sealed class SearchResultViewModel
     public string? ThreadRootId { get; }
 
     public bool IsInThread => ThreadRootId != null;
+
+    internal string TargetEventId => ThreadRootId ?? EventId;
+
+    [ObservableProperty]
+    public partial bool IsSelected { get; internal set; }
 
     public ChatUser Sender { get; }
 

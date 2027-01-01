@@ -521,14 +521,15 @@ public abstract partial class ConversationViewModel : ObservableObject
     {
         IsAtNewest = false;
         ScrollTarget = message;
-        _ = HighlightAsync(message);
+        if (!message.IsSelectedSearchResult)
+            _ = HighlightAsync(message);
     }
 
     private static async Task HighlightAsync(MessageViewModel message)
     {
-        message.IsHighlighted = true;
+        message.IsJumpHighlighted = true;
         await Task.Delay(HighlightDuration);
-        message.IsHighlighted = false;
+        message.IsJumpHighlighted = false;
     }
 
     /// <summary>
