@@ -33,6 +33,13 @@ internal static class Appearance
         ("FontSizeEmojiVerification", 32),
     ];
 
+    public static double MessageFontSize(double textSize, int offset, double defaultSize = AppearanceSettings.DefaultFontSize)
+    {
+        var size = Math.Round(defaultSize * textSize / AppearanceSettings.DefaultFontSize, 1);
+        // At the smallest text sizes, timestamps can already be below 9.
+        return Math.Max(Math.Min(9, size), size + offset);
+    }
+
     public static void Apply(Application application, AppearanceSettings appearance)
     {
         AppThemes.Apply(appearance);
@@ -45,9 +52,16 @@ internal static class Appearance
         var scale = appearance.FontSize / AppearanceSettings.DefaultFontSize;
         foreach (var (key, size) in FontSizes)
             resources[key] = Math.Round(size * scale, 1);
-        // Name column of the classic message layout
-        resources["ClassicNameWidth"] = Math.Round(120 * scale);
 
+        var nameSize = MessageFontSize(appearance.FontSize, appearance.SenderNameOffset);
+        var timeSize = MessageFontSize(appearance.FontSize, appearance.TimestampOffset);
+        resources["SenderNameSize"] = nameSize;
+        resources["ClassicTimeSize"] = timeSize;
+        resources["HeaderTimeSize"] = MessageFontSize(appearance.FontSize, appearance.TimestampOffset, 12);
+        resources["HoverTimeSize"] = MessageFontSize(appearance.FontSize, appearance.TimestampOffset, 11);
+        // Keep the two columns centered on the first line of a multiline message.
+        resources["ClassicNameMargin"] = new Thickness(0, 2 + (appearance.FontSize - nameSize) / 2, 10, 0);
+        resources["ClassicTimeMargin"] = new Thickness(0, 2 + (appearance.FontSize - timeSize) / 2, 12, 0);
         resources["MessageLayout"] = appearance.MessageLayout;
 
         resources["ShowRoomIcons"] = appearance.ShowRoomIcons;

@@ -13,7 +13,7 @@
       </ItemsControl.ItemsPanel>
       <ItemsControl.ItemTemplate>
         <DataTemplate x:DataType="x:String">
-          <Button Classes="emoji" Content="{Binding}" ToolTip.Tip="{Binding}" Click="OnEmojiClick" />
+          <Button Classes="emoji" Content="{Binding}" Click="OnEmojiClick" />
         </DataTemplate>
       </ItemsControl.ItemTemplate>
     </ItemsControl>

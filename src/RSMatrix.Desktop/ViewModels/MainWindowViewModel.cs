@@ -353,6 +353,23 @@ public sealed partial class MainWindowViewModel : ObservableObject
         CollectionSync.Apply(Navigation, rows);
     }
 
+    private double? _draggedNameWidth;
+
+    public double ClassicNameWidth
+    {
+        get => _draggedNameWidth ?? _settings.ClassicNameWidth ?? Math.Round(120 * _settings.Appearance.FontSize / AppearanceSettings.DefaultFontSize);
+        internal set => SetProperty(ref _draggedNameWidth, Math.Clamp(value, AppSettings.MinClassicNameWidth, AppSettings.MaxClassicNameWidth));
+    }
+
+    internal void SaveClassicNameWidth()
+    {
+        if (_draggedNameWidth is not { } width)
+            return;
+        _draggedNameWidth = null;
+        _settings.ClassicNameWidth = width;
+        SaveSettings();
+    }
+
     public double? RoomListWidth
     {
         get => _settings.RoomListWidth;
@@ -654,12 +671,27 @@ public sealed partial class MainWindowViewModel : ObservableObject
         {
             Troubleshooting = Troubleshooting,
             ShowIssueWarnings = settings.ShowIssueWarnings,
+            CheckForUpdates = settings.CheckForUpdates,
             LogDirectory = Path.GetFullPath(_localData.LogDirectory),
             DebugLogging = settings.DebugLogging,
             DebugLoggingStartsRemaining = settings.DebugLoggingStartsRemaining,
             Verbose = _localData.Verbose,
         };
     }
+
+    [ObservableProperty]
+    public partial bool UpdateAvailable { get; private set; }
+
+    internal async Task CheckForUpdatesAsync()
+    {
+        if (!_settings.CheckForUpdates)
+            return;
+        var available = await UpdateChecker.IsUpdateAvailableAsync(_localData.Directory, _loggerFactory.CreateLogger<MainWindowViewModel>());
+        UpdateAvailable = _settings.CheckForUpdates && available;
+    }
+
+    [RelayCommand]
+    private void OpenLatestRelease() => _openBrowser?.Invoke(new Uri(AboutViewModel.RepositoryUrl + "/releases/latest"));
 
     [RelayCommand]
     private void OpenAbout() => About ??= new AboutViewModel(() =>
@@ -701,6 +733,13 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
         var settings = _settings;
         settings.Appearance = result.Appearance;
+        OnPropertyChanged(nameof(ClassicNameWidth));
+        if (settings.CheckForUpdates != result.CheckForUpdates)
+        {
+            settings.CheckForUpdates = result.CheckForUpdates;
+            UpdateAvailable = false;
+            _ = CheckForUpdatesAsync();
+        }
         settings.Presence = settings.Presence with { IdleMinutes = result.IdleMinutes };
         settings.PlaySound = result.PlaySound;
         settings.DebugLogging = result.DebugLogging;

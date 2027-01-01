@@ -18,6 +18,8 @@ public partial class NavigationView : UserControl
     public NavigationView()
     {
         InitializeComponent();
+        // Position the menu in window coordinates, independent of screen scaling and window manager placement.
+        ((MenuFlyout)AppMenuButton.Flyout!).Popup.ShouldUseOverlayLayer = true;
         LayoutUpdated += OnLayoutUpdated;
     }
 

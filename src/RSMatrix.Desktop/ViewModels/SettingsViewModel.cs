@@ -26,6 +26,8 @@ public sealed partial class SettingsViewModel : ObservableObject
         MessageLayout = appearance.MessageLayout;
         FontFamily = appearance.FontFamily;
         FontSize = appearance.FontSize;
+        SenderNameOffset = appearance.SenderNameOffset;
+        TimestampOffset = appearance.TimestampOffset;
         ShowRoomIcons = appearance.ShowRoomIcons;
         ShowRoomPreviews = appearance.ShowRoomPreviews;
         var normalizedFilters = (filters ?? new()).Normalized();
@@ -38,7 +40,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     public IReadOnlyList<ThemeOption> Themes => ThemeOption.All;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsComfortableLayout), nameof(IsClassicLayout))]
+    [NotifyPropertyChangedFor(nameof(IsComfortableLayout), nameof(IsClassicLayout), nameof(PreviewTimestampSize))]
     public partial MessageLayout MessageLayout { get; set; }
 
     // For radio buttons: checking one selects its layout, unchecking does nothing.
@@ -77,7 +79,21 @@ public sealed partial class SettingsViewModel : ObservableObject
     public partial string FontFamily { get; set; }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(PreviewSenderNameSize), nameof(PreviewTimestampSize))]
     public partial double FontSize { get; set; }
+
+    public IReadOnlyList<int> FontOffsets => AppearanceSettings.FontOffsets;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(PreviewSenderNameSize))]
+    public partial int SenderNameOffset { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(PreviewTimestampSize))]
+    public partial int TimestampOffset { get; set; }
+
+    public double PreviewSenderNameSize => Appearance.MessageFontSize(FontSize, SenderNameOffset);
+    public double PreviewTimestampSize => Appearance.MessageFontSize(FontSize, TimestampOffset, IsClassicLayout ? AppearanceSettings.DefaultFontSize : 12);
 
     public FontFamily PreviewFontFamily => Appearance.ToFontFamily(FontFamily);
 
@@ -105,6 +121,9 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     [ObservableProperty]
     public partial bool PlaySound { get; set; }
+
+    [ObservableProperty]
+    public partial bool CheckForUpdates { get; set; } = true;
 
     public Troubleshooting Troubleshooting { get; init; } = new();
 
@@ -207,13 +226,15 @@ public sealed partial class SettingsViewModel : ObservableObject
         MessageLayout = MessageLayout,
         FontFamily = FontFamily,
         FontSize = FontSize,
+        SenderNameOffset = SenderNameOffset,
+        TimestampOffset = TimestampOffset,
         ShowRoomIcons = ShowRoomIcons,
         ShowRoomPreviews = ShowRoomPreviews,
     }, IdleTime.Minutes, PlaySound, OpenRoomsAtFirstUnread, new MessageFilterSettings
     {
         Mode = FilterMode,
         Rules = FilterRules.ToList(),
-    }.Normalized(), DebugLogging, ShowIssueWarnings));
+    }.Normalized(), DebugLogging, ShowIssueWarnings, CheckForUpdates));
 
     [RelayCommand]
     private void Cancel() => _onClosed(null);
@@ -241,5 +262,6 @@ public sealed record IdleTimeOption(int Minutes, string Label);
 /// <param name="Filters">See <see cref="AppSettings.Filters"/>.</param>
 /// <param name="DebugLogging">The saved preference, independent of <c>--verbose</c>.</param>
 /// <param name="ShowIssueWarnings">See <see cref="AppSettings.ShowIssueWarnings"/>.</param>
+/// <param name="CheckForUpdates">See <see cref="AppSettings.CheckForUpdates"/>.</param>
 public sealed record SettingsDialogResult(AppearanceSettings Appearance, int IdleMinutes, bool PlaySound, bool OpenRoomsAtFirstUnread,
-    MessageFilterSettings? Filters = null, bool DebugLogging = false, bool ShowIssueWarnings = false);
+    MessageFilterSettings? Filters = null, bool DebugLogging = false, bool ShowIssueWarnings = false, bool CheckForUpdates = true);
