@@ -110,22 +110,8 @@
               </MenuItem.IsVisible>
             </MenuItem>
             <MenuItem Header="{Binding $parent[views:NavigationRow].((vm:SidebarEntry)DataContext).NewWindowLabel}" Click="OnOpenInNewWindow"
-                      ToolTip.Tip="Shift+click the room">
-              <MenuItem.IsVisible>
-                <MultiBinding Converter="{x:Static BoolConverters.And}">
-                  <Binding Path="!IsDetached" />
-                  <Binding Path="!$parent[views:NavigationRow].((vm:SidebarEntry)DataContext).Chat.NavigationState.SeparateChatWindows" />
-                </MultiBinding>
-              </MenuItem.IsVisible>
-            </MenuItem>
-            <MenuItem Header="Move back into main window" Click="OnMoveBack">
-              <MenuItem.IsVisible>
-                <MultiBinding Converter="{x:Static BoolConverters.And}">
-                  <Binding Path="IsDetached" />
-                  <Binding Path="!$parent[views:NavigationRow].((vm:SidebarEntry)DataContext).Chat.NavigationState.SeparateChatWindows" />
-                </MultiBinding>
-              </MenuItem.IsVisible>
-            </MenuItem>
+                      IsVisible="{Binding CanOpenInNewWindow}" ToolTip.Tip="Shift+click the room" />
+            <MenuItem Header="Move back into main window" Click="OnMoveBack" IsVisible="{Binding CanMoveBack}" />
             <MenuItem Header="Close" Command="{Binding $parent[views:NavigationRow].((vm:SidebarEntry)DataContext).CloseRoomCommand}"
                       IsVisible="{Binding $parent[views:NavigationRow].((vm:SidebarEntry)DataContext).CanCloseRoom}" />
             <MenuItem Header="Mark as read" Command="{Binding MarkAsReadCommand}" IsEnabled="{Binding CanMarkAsRead}" />
@@ -181,14 +167,7 @@
                         Data="{StaticResource ShieldWarningIcon}" IsVisible="{Binding HasEncryptionWarning}" ToolTip.Tip="{Binding EncryptionShieldToolTip}" />
                 </Panel>
                 <Path Grid.Column="2" Classes="icon" Margin="6,0,0,0" Width="12" Height="12" Data="{StaticResource DetachIcon}"
-                      ToolTip.Tip="Open in a separate window">
-                  <Path.IsVisible>
-                    <MultiBinding Converter="{x:Static BoolConverters.And}">
-                      <Binding Path="IsDetached" />
-                      <Binding Path="!$parent[views:NavigationRow].((vm:SidebarEntry)DataContext).Chat.NavigationState.SeparateChatWindows" />
-                    </MultiBinding>
-                  </Path.IsVisible>
-                </Path>
+                      IsVisible="{Binding CanMoveBack}" ToolTip.Tip="Open in a separate window" />
               </Grid>
               <TextBlock Classes="preview caption secondary" MinHeight="18" Text="{Binding LastMessagePreview}" TextTrimming="CharacterEllipsis" MaxLines="1" />
             </StackPanel>

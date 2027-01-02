@@ -405,6 +405,10 @@
     <Setter Property="BorderThickness" Value="2,0,0,0" />
     <Setter Property="Background" Value="Transparent" />
   </Style>
+  <Style Selector="Border.message.directedAtMe">
+    <Setter Property="Background" Value="{DynamicResource SubtleAccentBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource AccentFillColorDefaultBrush}" />
+  </Style>
   <Style Selector="Border.message:pointerover">
     <Setter Property="Background" Value="{DynamicResource MessageHoverBrush}" />
   </Style>
@@ -552,11 +556,7 @@
   <Style Selector="Border.message.pinned">
     <Setter Property="Background" Value="{DynamicResource MessageHoverBrush}" />
   </Style>
-  <Style Selector="Border.message.directedAtMe, Border.threadRoot.directedAtMe">
-    <Setter Property="Background" Value="{DynamicResource SubtleAccentBrush}" />
-    <Setter Property="BorderBrush" Value="{DynamicResource AccentFillColorDefaultBrush}" />
-  </Style>
-  <Style Selector="Border.message.highlighted, Border.threadRoot.highlighted">
+  <Style Selector="Border.message.highlighted">
     <Setter Property="Background" Value="{DynamicResource MessageHighlightBrush}" />
   </Style>
 
@@ -646,6 +646,15 @@
     <Setter Property="Padding" Value="24,16,90,14" />
     <Setter Property="BorderBrush" Value="{DynamicResource DividerBrush}" />
     <Setter Property="BorderThickness" Value="0,0,0,1" />
+  </Style>
+  <Style Selector="Border.threadRoot.directedAtMe">
+    <Setter Property="Padding" Value="22,16,90,15" />
+    <Setter Property="Background" Value="{DynamicResource SubtleAccentBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource AccentFillColorDefaultBrush}" />
+    <Setter Property="BorderThickness" Value="2,0,0,0" />
+  </Style>
+  <Style Selector="Border.threadRoot.highlighted">
+    <Setter Property="Background" Value="{DynamicResource MessageHighlightBrush}" />
   </Style>
   <Style Selector="Path.threadConnector">
     <Setter Property="Data" Value="M 14 -12 V 4 Q 14 9 19 9 H 28" />

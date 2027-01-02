@@ -18,6 +18,7 @@ public partial class MainWindow : Window
     private const double RoomListMinWidth = 240;
     private double? _previousWidth;
     private double? _roomListWindowWidth;
+    private bool _isRoomListWindow;
     private bool _wasMaximized;
     private bool _isClosing;
     private bool _isSessionClosed;
@@ -56,7 +57,7 @@ public partial class MainWindow : Window
 
     private void OnWorkspaceChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (sender is MainWindowViewModel workspace && e.PropertyName is nameof(workspace.IsRoomListOnly)
+        if (sender is MainWindowViewModel workspace && e.PropertyName is nameof(workspace.SeparateChatWindows)
             or nameof(workspace.IsWorkspaceVisible) or nameof(workspace.IsWorkspaceEnabled))
             UpdateRoomListWindow(workspace);
     }
@@ -64,14 +65,15 @@ public partial class MainWindow : Window
     private void UpdateRoomListWindow(MainWindowViewModel workspace)
     {
         var sidebar = Workspace.ColumnDefinitions[0];
-        Grid.SetColumnSpan(Navigation, workspace.IsRoomListOnly ? 2 : 1);
+        Grid.SetColumnSpan(Navigation, workspace.SeparateChatWindows ? 2 : 1);
         // A saved splitter width must not clip the menu when the window gets narrower.
-        sidebar.SharedSizeGroup = workspace.IsRoomListOnly ? null : "Navigation";
-        sidebar.MaxWidth = workspace.IsRoomListOnly ? RoomListMinWidth : 500;
-        if (workspace.IsRoomListOnly && workspace.IsWorkspaceVisible && workspace.IsWorkspaceEnabled)
+        sidebar.SharedSizeGroup = workspace.SeparateChatWindows ? null : "Navigation";
+        sidebar.MaxWidth = workspace.SeparateChatWindows ? RoomListMinWidth : 500;
+        if (workspace.SeparateChatWindows && workspace.IsWorkspaceVisible && workspace.IsWorkspaceEnabled)
         {
-            if (MinWidth == RoomListMinWidth)
+            if (_isRoomListWindow)
                 return;
+            _isRoomListWindow = true;
             if (_previousWidth == null)
             {
                 _wasMaximized = WindowState == WindowState.Maximized;
@@ -84,13 +86,14 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (MinWidth == RoomListMinWidth)
+        if (_isRoomListWindow)
         {
+            _isRoomListWindow = false;
             _roomListWindowWidth = Width;
             MinWidth = WorkspaceMinWidth;
             Width = Math.Max(MinWidth, _roomListWindowWidth.Value);
         }
-        if (!workspace.IsRoomListOnly && _previousWidth is { } previous)
+        if (!workspace.SeparateChatWindows && _previousWidth is { } previous)
         {
             _previousWidth = null;
             Width = previous;
@@ -126,22 +129,10 @@ public partial class MainWindow : Window
 
     private void ShowRoomWindow(ConversationPaneViewModel pane, bool activate)
     {
-        try
-        {
-            var window = new RoomWindow(this, pane) { ShowActivated = activate };
-            window.Closed += (_, _) => _roomWindows.Remove(pane);
-            _roomWindows.Add(pane, window);
-            window.Show();
-        }
-        catch
-        {
-            _roomWindows.Remove(pane);
-            if (pane.Chat.NavigationState.SeparateChatWindows)
-                pane.Show(null);
-            else
-                pane.MoveToMainWindow();
-            throw;
-        }
+        var window = new RoomWindow(this, pane) { ShowActivated = activate };
+        window.Closed += (_, _) => _roomWindows.Remove(pane);
+        _roomWindows.Add(pane, window);
+        window.Show();
     }
 
     internal void MoveBack(ConversationPaneViewModel pane)

@@ -53,6 +53,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         _openBrowser = openBrowser;
         Dialogs.VisibilityChanged += OnWindowDialogChanged;
         RoomNavigation.SelectionChanged += OnSelectionChanged;
+        RoomNavigation.DetachedPanePropertyChanged += OnPanePropertyChanged;
         RoomNavigation.SeparateChatWindows = _settings.SeparateChatWindows;
     }
 
@@ -82,8 +83,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public WorkspaceDialogs Dialogs { get; } = new();
     internal WorkspaceNavigation RoomNavigation { get; } = new();
     public ChatViewModel? Chat => RoomNavigation.SelectedConversation?.Chat;
-    public bool IsRoomListOnly => RoomNavigation.SeparateChatWindows;
-    public ConversationPaneViewModel? ChatContent => IsRoomListOnly ? null : (Chat ?? (Accounts.Count == 1 ? Accounts[0].Chat : null))?.MainPane;
+    public bool SeparateChatWindows => RoomNavigation.SeparateChatWindows;
+    public ConversationPaneViewModel? ChatContent => SeparateChatWindows ? null : (Chat ?? (Accounts.Count == 1 ? Accounts[0].Chat : null))?.MainPane;
 
     [ObservableProperty]
     public partial DeviceSecurityViewModel? SecurityScreen { get; private set; }
@@ -742,14 +743,18 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     internal void SetSeparateChatWindows(bool enabled)
     {
-        if (IsRoomListOnly == enabled)
+        if (SeparateChatWindows == enabled)
             return;
         _settings.SeparateChatWindows = enabled;
         RoomNavigation.SeparateChatWindows = enabled;
-        if (enabled)
-            foreach (var chat in Chats)
+        foreach (var chat in Chats)
+        {
+            if (enabled)
                 chat.OpenFavouriteWindows();
-        OnPropertyChanged(nameof(IsRoomListOnly));
+            foreach (var room in chat.Rooms)
+                room.RefreshWindowActions();
+        }
+        OnPropertyChanged(nameof(SeparateChatWindows));
         OnPropertyChanged(nameof(ChatContent));
     }
 

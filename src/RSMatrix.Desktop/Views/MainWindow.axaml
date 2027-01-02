@@ -19,12 +19,12 @@
         <ColumnDefinition Width="*" />
       </Grid.ColumnDefinitions>
       <views:NavigationView x:Name="Navigation" />
-      <GridSplitter Width="5" HorizontalAlignment="Right" IsVisible="{Binding !IsRoomListOnly}" ResizeDirection="Columns" ResizeBehavior="CurrentAndNext"
+      <GridSplitter Width="5" HorizontalAlignment="Right" IsVisible="{Binding !SeparateChatWindows}" ResizeDirection="Columns" ResizeBehavior="CurrentAndNext"
                     Background="Transparent" DragCompleted="OnNavigationResized" />
       <Border Grid.Column="1" Classes="conversationCard">
         <Border.IsVisible>
           <MultiBinding Converter="{x:Static BoolConverters.And}">
-            <Binding Path="!IsRoomListOnly" />
+            <Binding Path="!SeparateChatWindows" />
             <Binding Path="ChatContent" Converter="{x:Static ObjectConverters.IsNull}" />
           </MultiBinding>
         </Border.IsVisible>

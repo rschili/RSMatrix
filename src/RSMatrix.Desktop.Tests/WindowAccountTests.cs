@@ -833,6 +833,11 @@ public sealed class WindowAccountTests : IDisposable
         var saved = _data.LoadSettings();
         await Assert.That(saved.MemberSort).IsEqualTo(MemberSort.LastActive);
         await Assert.That(saved.MemberListWidth).IsEqualTo(300);
+
+        var detached = window.OpenInNewWindow(OpenSharedRoom(selected))!;
+        detached.MemberSort = MemberSort.Name;
+        await Assert.That(hidden.MainPane.MemberSort).IsEqualTo(MemberSort.Name);
+        await Assert.That(_data.LoadSettings().MemberSort).IsEqualTo(MemberSort.Name);
         await window.CloseAsync();
     }
 
@@ -985,8 +990,13 @@ public sealed class WindowAccountTests : IDisposable
         await Assert.That(pane.SelectedConversation).IsSameReferenceAs(thread);
         pane.MoveToMainWindow();
         await Assert.That(room.DetachedPane).IsSameReferenceAs(pane);
+        await Assert.That(room.CanMoveBack).IsFalse();
 
+        var changes = new List<string?>();
+        room.PropertyChanged += (_, e) => changes.Add(e.PropertyName);
         window.SetSeparateChatWindows(false);
+        await Assert.That(changes).Contains(nameof(room.CanMoveBack));
+        await Assert.That(room.CanMoveBack).IsTrue();
         await Assert.That(room.DetachedPane).IsSameReferenceAs(pane);
         await Assert.That(favourite.IsDetached).IsTrue();
         pane.MoveToMainWindow();

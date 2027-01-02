@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 
 namespace RSMatrix.Desktop.ViewModels;
@@ -10,6 +11,7 @@ public sealed partial class WorkspaceNavigation : ObservableObject
     public ConversationViewModel? SelectedConversation { get; private set; }
 
     internal event Action<ConversationViewModel?>? SelectionChanged;
+    internal event PropertyChangedEventHandler? DetachedPanePropertyChanged;
     internal Action<ConversationPaneViewModel>? ActivatePane { get; set; }
     internal Action<ConversationPaneViewModel, bool>? ShowWindow { get; set; }
 
@@ -92,6 +94,7 @@ public sealed partial class WorkspaceNavigation : ObservableObject
             MemberSort = main.MemberSort,
             MemberListWidth = main.MemberListWidth,
         };
+        pane.PropertyChanged += (sender, e) => DetachedPanePropertyChanged?.Invoke(sender, e);
         pane.Show(conversation);
         ShowWindow?.Invoke(pane, activate);
         return pane;

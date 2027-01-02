@@ -594,11 +594,19 @@ public sealed partial class RoomViewModel : ConversationViewModel
 
     /// <summary>The pane displaying this room or one of its threads, if any.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsDetached))]
+    [NotifyPropertyChangedFor(nameof(CanOpenInNewWindow), nameof(CanMoveBack))]
     internal partial ConversationPaneViewModel? Pane { get; set; }
 
     internal ConversationPaneViewModel? DetachedPane => Pane == Chat.MainPane ? null : Pane;
     public bool IsDetached => DetachedPane != null;
+    public bool CanOpenInNewWindow => !IsDetached && !Chat.NavigationState.SeparateChatWindows;
+    public bool CanMoveBack => IsDetached && !Chat.NavigationState.SeparateChatWindows;
+
+    internal void RefreshWindowActions()
+    {
+        OnPropertyChanged(nameof(CanOpenInNewWindow));
+        OnPropertyChanged(nameof(CanMoveBack));
+    }
 
     /// <summary>Hide the room badge while the reader is looking at its main timeline.</summary>
     internal bool IsSeen => Pane is { CanSeeChat: true } && Pane.SelectedConversation == this;
