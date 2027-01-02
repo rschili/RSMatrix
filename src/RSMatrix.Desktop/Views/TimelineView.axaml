@@ -145,7 +145,7 @@
               </ItemsControl.ItemsPanel>
               <ItemsControl.ItemTemplate>
                 <DataTemplate x:DataType="x:String">
-                  <Button Classes="emoji" Content="{Binding}" CommandParameter="{Binding}" ToolTip.Tip="{Binding}"
+                  <Button Classes="emoji" Content="{Binding}" CommandParameter="{Binding}"
                           Command="{Binding $parent[ItemsControl].((vm:MessageViewModel)DataContext).ToggleReactionCommand}" />
                 </DataTemplate>
               </ItemsControl.ItemTemplate>
@@ -182,12 +182,13 @@
       <Border Classes="message classic" Classes.pending="{Binding IsPending}" Classes.highlighted="{Binding IsHighlighted}" Padding="24,0,18,0">
         <Grid ColumnDefinitions="Auto,Auto,*,Auto" RowDefinitions="Auto,*">
           <!-- The invisible widest time gives every row the same column width. Tabular digits are all equally wide. -->
-          <Panel Grid.Row="1" Margin="0,2,12,0">
-            <TextBlock Opacity="0" IsHitTestVisible="False" FontFeatures="tnum" Text="{x:Static vm:MessageViewModel.WidestTimeText}" />
-            <TextBlock Classes="tertiary" FontFeatures="tnum" Text="{Binding TimeText}" ToolTip.Tip="{Binding FullTimeText}" />
+          <Panel Grid.Row="1" Margin="{DynamicResource ClassicTimeMargin}">
+            <TextBlock Opacity="0" IsHitTestVisible="False" FontSize="{DynamicResource ClassicTimeSize}" FontFeatures="tnum" Text="{x:Static vm:MessageViewModel.WidestTimeText}" />
+            <TextBlock Classes="tertiary" FontSize="{DynamicResource ClassicTimeSize}" FontFeatures="tnum" Text="{Binding TimeText}" ToolTip.Tip="{Binding FullTimeText}" />
           </Panel>
-          <Grid Grid.Row="1" Grid.Column="1" Width="{DynamicResource ClassicNameWidth}" Margin="0,2,10,0" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="2">
-            <TextBlock FontWeight="SemiBold" TextAlignment="Right" TextTrimming="CharacterEllipsis" VerticalAlignment="Top"
+          <Grid Grid.Row="1" Grid.Column="1" Width="{Binding $parent[views:MainWindow].((vm:MainWindowViewModel)DataContext).ClassicNameWidth}"
+                Margin="{DynamicResource ClassicNameMargin}" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="2">
+            <TextBlock FontSize="{DynamicResource SenderNameSize}" FontWeight="SemiBold" TextAlignment="Right" TextTrimming="CharacterEllipsis" VerticalAlignment="Top"
                        controls:NameColor.AvatarUserId="{Binding Sender.UserId}"
                        Text="{Binding Sender.DisplayName}" controls:HoverCard.Content="{Binding Sender}" />
             <Button Grid.Column="1" Classes="shieldIcon" VerticalAlignment="Top" Margin="0,1,0,0"
@@ -203,7 +204,11 @@
             <ContentControl Grid.Column="2" VerticalAlignment="Top" Margin="0,1,0,0" IsVisible="{Binding ShowBackupInfo}"
                             Content="{Binding}" ContentTemplate="{StaticResource BackupInfo}" />
           </Grid>
-          <Border Grid.Column="2" Grid.RowSpan="2" Classes="classicDivider" />
+          <Border Grid.Column="2" Grid.RowSpan="2" HorizontalAlignment="Left" Width="9" Margin="-4,0,0,0"
+                  Background="Transparent" Cursor="SizeWestEast" PointerPressed="OnDividerPressed"
+                  PointerMoved="OnDividerMoved" PointerCaptureLost="OnDividerReleased">
+            <Border Width="1" Background="{DynamicResource DividerBrush}" />
+          </Border>
 
           <!-- The message this one replies to -->
           <Button Grid.Column="2" Classes="replyPreview" Focusable="False" Margin="11,2,0,0"
@@ -245,7 +250,7 @@
                                        controls:HoverCard.Content="{Binding Sender}" />
               <StackPanel Grid.Column="1" Spacing="2">
                 <StackPanel Orientation="Horizontal" Spacing="6">
-                  <TextBlock FontWeight="SemiBold" Text="{Binding Sender.DisplayName}" controls:NameColor.UserId="{Binding Sender.UserId}" controls:HoverCard.Content="{Binding Sender}" VerticalAlignment="Center" />
+                  <TextBlock FontSize="{DynamicResource SenderNameSize}" FontWeight="SemiBold" Text="{Binding Sender.DisplayName}" controls:NameColor.UserId="{Binding Sender.UserId}" controls:HoverCard.Content="{Binding Sender}" VerticalAlignment="Center" />
                   <Button Classes="shieldIcon" IsVisible="{Binding ShowSenderEncryptionWarning}"
                           Command="{Binding $parent[views:TimelineView].((vm:ConversationViewModel)DataContext).ReviewSenderEncryptionCommand}"
                           CommandParameter="{Binding}" ToolTip.Tip="{Binding SenderEncryptionWarningToolTip}">
@@ -257,7 +262,7 @@
                   </Border>
                   <ContentControl IsVisible="{Binding ShowBackupInfo}" VerticalAlignment="Center"
                                   Content="{Binding}" ContentTemplate="{StaticResource BackupInfo}" />
-                  <TextBlock Classes="caption tertiary" VerticalAlignment="Bottom" Margin="2,0,0,1"
+                  <TextBlock Classes="tertiary" FontSize="{DynamicResource HeaderTimeSize}" VerticalAlignment="Center" Margin="2,0,0,0"
                              Text="{Binding TimeText}" ToolTip.Tip="{Binding FullTimeText}" />
                 </StackPanel>
                 <ContentControl Content="{Binding}" ContentTemplate="{StaticResource MessageBody}" />
@@ -321,11 +326,13 @@
                                        IsVisible="{Binding IsGroupStart}"
                                        DisplayName="{Binding Sender.DisplayName}" ColorSeed="{Binding Sender.UserId}" AvatarUrl="{Binding Sender.AvatarUrl}"
                                        controls:HoverCard.Content="{Binding Sender}" />
-                  <TextBlock Grid.Row="1" Classes="hoverTime tertiary" FontSize="{DynamicResource FontSizeSmall}" VerticalAlignment="Top" Margin="0,3,0,0"
-                             IsVisible="{Binding !IsGroupStart}" Text="{Binding TimeText}" ToolTip.Tip="{Binding FullTimeText}" />
+                  <Viewbox Grid.Row="1" StretchDirection="DownOnly" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="0,3,4,0"
+                           IsVisible="{Binding !IsGroupStart}" ToolTip.Tip="{Binding FullTimeText}">
+                    <TextBlock Classes="hoverTime tertiary" FontSize="{DynamicResource HoverTimeSize}" Text="{Binding TimeText}" />
+                  </Viewbox>
                   <StackPanel Grid.Row="1" Grid.Column="1" Spacing="2">
                     <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding IsGroupStart}">
-                      <TextBlock FontWeight="SemiBold" Text="{Binding Sender.DisplayName}" controls:NameColor.UserId="{Binding Sender.UserId}" controls:HoverCard.Content="{Binding Sender}" VerticalAlignment="Center" />
+                      <TextBlock FontSize="{DynamicResource SenderNameSize}" FontWeight="SemiBold" Text="{Binding Sender.DisplayName}" controls:NameColor.UserId="{Binding Sender.UserId}" controls:HoverCard.Content="{Binding Sender}" VerticalAlignment="Center" />
                       <Button Classes="shieldIcon" IsVisible="{Binding ShowSenderEncryptionWarning}"
                               Command="{Binding $parent[views:TimelineView].((vm:ConversationViewModel)DataContext).ReviewSenderEncryptionCommand}"
                               CommandParameter="{Binding}" ToolTip.Tip="{Binding SenderEncryptionWarningToolTip}">
@@ -337,7 +344,7 @@
                       </Border>
                       <ContentControl IsVisible="{Binding ShowBackupInfo}" VerticalAlignment="Center"
                                       Content="{Binding}" ContentTemplate="{StaticResource BackupInfo}" />
-                      <TextBlock Classes="caption tertiary" VerticalAlignment="Bottom" Margin="2,0,0,1"
+                      <TextBlock Classes="tertiary" FontSize="{DynamicResource HeaderTimeSize}" VerticalAlignment="Center" Margin="2,0,0,0"
                                  Text="{Binding TimeText}" ToolTip.Tip="{Binding FullTimeText}" />
                     </StackPanel>
                     <ContentControl Content="{Binding}" ContentTemplate="{StaticResource MessageBody}" />

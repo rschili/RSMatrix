@@ -2,12 +2,18 @@
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
-## [Unreleased]
+## [4.5.2] - 2027-01-02
+
+### Added
+- Desktop app: adjust sender name and timestamp text sizes in **App settings → Text**
+- Desktop app: added a drag divider after sender names in Classic Layout
+- Desktop app: on startup, Desktop checks GitHub for updates
 
 ### Changed
 - Desktop app: the selected search result and its message stay highlighted until you select another result, run a new search or close search.
 
 ### Fixed
+- Desktop app: gave reaction emoji more room to prevent clipping on macOS.
 - Desktop app: fixed jumping to messages from search results which often arrived at a different position.
 
 ## [4.5.1] - 2027-01-01

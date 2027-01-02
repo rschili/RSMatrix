@@ -79,6 +79,30 @@ public partial class TimelineView : UserControl
             Items.ItemTemplate = MessageLayout == MessageLayout.Classic ? (IDataTemplate)Resources["ClassicMessageTemplate"]! : null;
     }
 
+    private double _nameColumnStart;
+
+    private void OnDividerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (sender is not Control edge || !e.GetCurrentPoint(edge).Properties.IsLeftButtonPressed ||
+            TopLevel.GetTopLevel(this)?.DataContext is not MainWindowViewModel window)
+            return;
+        _nameColumnStart = e.GetPosition(this).X - window.ClassicNameWidth;
+        e.Pointer.Capture(edge);
+        e.Handled = true;
+    }
+
+    private void OnDividerMoved(object? sender, PointerEventArgs e)
+    {
+        if (e.Pointer.Captured == sender && TopLevel.GetTopLevel(this)?.DataContext is MainWindowViewModel window)
+            window.ClassicNameWidth = Math.Round(e.GetPosition(this).X - _nameColumnStart);
+    }
+
+    private void OnDividerReleased(object? sender, PointerCaptureLostEventArgs e)
+    {
+        if (TopLevel.GetTopLevel(this)?.DataContext is MainWindowViewModel window)
+            window.SaveClassicNameWidth();
+    }
+
     protected override void OnDataContextChanged(EventArgs e)
     {
         base.OnDataContextChanged(e);

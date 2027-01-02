@@ -530,10 +530,6 @@
   <Style Selector="Border.message.groupStart">
     <Setter Property="Margin" Value="0,10,0,0" />
   </Style>
-  <Style Selector="Border.classicDivider">
-    <Setter Property="BorderBrush" Value="{DynamicResource DividerBrush}" />
-    <Setter Property="BorderThickness" Value="1,0,0,0" />
-  </Style>
   <Style Selector="Border.message.pending">
     <Setter Property="Opacity" Value="0.55" />
   </Style>
@@ -662,7 +658,13 @@
     <Setter Property="FontFamily" Value="{DynamicResource EmojiFontFamily}" />
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="BorderThickness" Value="0" />
-    <Setter Property="Padding" Value="5,2" />
+    <!-- Apple Color Emoji glyphs can extend past the measured text width. Leave room inside the text block. -->
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="ContentTemplate">
+      <DataTemplate x:DataType="x:String">
+        <TextBlock Text="{Binding}" Padding="5,2" ClipToBounds="False" />
+      </DataTemplate>
+    </Setter>
     <Setter Property="CornerRadius" Value="6" />
     <Setter Property="FontSize" Value="{DynamicResource FontSizeEmoji}" />
     <Setter Property="HorizontalContentAlignment" Value="Center" />

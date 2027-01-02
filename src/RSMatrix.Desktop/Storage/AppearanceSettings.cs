@@ -10,6 +10,8 @@ public sealed record AppearanceSettings
 
     public static IReadOnlyList<double> FontSizes { get; } = [10, 11, 12, 13, 14, 15, 16, 17, 18, 20, 22, 24];
 
+    public static IReadOnlyList<int> FontOffsets { get; } = [-4, -3, -2, -1, 0, 1, 2];
+
     public AppTheme WhenSystemIsLight { get; init; } = AppTheme.Light;
 
     public AppTheme WhenSystemIsDark { get; init; } = AppTheme.WarmGrey;
@@ -32,6 +34,10 @@ public sealed record AppearanceSettings
 
     public double FontSize { get; init; } = DefaultFontSize;
 
+    public int SenderNameOffset { get; init; }
+
+    public int TimestampOffset { get; init; }
+
     public bool ShowRoomIcons { get; init; } = true;
 
     /// <summary>Shows the latest message below each room name.</summary>
@@ -45,6 +51,8 @@ public sealed record AppearanceSettings
         MessageLayout = Enum.IsDefined(MessageLayout) ? MessageLayout : MessageLayout.Comfortable,
         FontFamily = string.IsNullOrWhiteSpace(FontFamily) ? DefaultFontFamily : FontFamily,
         FontSize = FontSizes.Contains(FontSize) ? FontSize : DefaultFontSize,
+        SenderNameOffset = FontOffsets.Contains(SenderNameOffset) ? SenderNameOffset : 0,
+        TimestampOffset = FontOffsets.Contains(TimestampOffset) ? TimestampOffset : 0,
     };
 
     private static bool ValidTheme(AppTheme theme) => theme != AppTheme.Unspecified && Enum.IsDefined(theme);

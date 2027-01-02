@@ -10,7 +10,9 @@ My personal Matrix chat app built on the RSMatrix SDK and [Avalonia](https://ava
 
 ## Running it
 
-I am publishing it via github releases. For now just download the binary and run it, or build it yourself!
+Download the binary from [GitHub Releases](https://github.com/rschili/RSMatrix/releases/latest) and run it, or build it yourself.
+
+On startup, Desktop asks GitHub for the latest release and caches the result for 24 hours. You can turn off these checks in **App settings → Notifications**.
 
 From the repository, with the .NET 11 SDK:
 

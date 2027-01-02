@@ -25,6 +25,8 @@ public class SettingsTests
                 WhenSystemIsDark = AppTheme.Dark,
                 FontFamily = "Hack",
                 FontSize = 16,
+                SenderNameOffset = 1,
+                TimestampOffset = -3,
                 ShowRoomIcons = false,
             };
             localData.SaveSettings(settings);
@@ -176,6 +178,19 @@ public class SettingsTests
     }
 
     [Test]
+    public async Task Message_Preview_Uses_The_Layout_Defaults_And_Limits_Small_Text()
+    {
+        var settings = new SettingsViewModel(new AppearanceSettings { SenderNameOffset = 2, TimestampOffset = -4 }, 5, false, false, ["Inter"], _ => { });
+        await Assert.That(settings.PreviewSenderNameSize).IsEqualTo(16);
+        await Assert.That(settings.PreviewTimestampSize).IsEqualTo(9);
+        settings.IsClassicLayout = true;
+        await Assert.That(settings.PreviewTimestampSize).IsEqualTo(10);
+        settings.FontSize = 20;
+        await Assert.That(settings.PreviewSenderNameSize).IsEqualTo(22);
+        await Assert.That(settings.PreviewTimestampSize).IsEqualTo(16);
+    }
+
+    [Test]
     public async Task Settings_Change_Only_On_Save()
     {
         var results = new List<SettingsDialogResult?>();
@@ -186,6 +201,9 @@ public class SettingsTests
         settings.CancelCommand.Execute(null);
         settings.ShowRoomPreviews = false;
         settings.IsClassicLayout = true;
+        settings.SenderNameOffset = 2;
+        settings.TimestampOffset = -4;
+        settings.CheckForUpdates = false;
         settings.IdleTime = settings.IdleTimes.Single(t => t.Label == "Never");
         settings.PlaySound = false;
         settings.DebugLogging = true;
@@ -195,8 +213,9 @@ public class SettingsTests
         await Assert.That(results.Count).IsEqualTo(2);
         await Assert.That(results[0]).IsNull();
         await Assert.That(results[1]).IsEqualTo(new SettingsDialogResult(
-            new AppearanceSettings { FontFamily = "Hack", ShowRoomPreviews = false, MessageLayout = MessageLayout.Classic }, 0,
-            PlaySound: false, OpenRoomsAtFirstUnread: true, Filters: new MessageFilterSettings(), DebugLogging: true, ShowIssueWarnings: true));
+            new AppearanceSettings { FontFamily = "Hack", ShowRoomPreviews = false, MessageLayout = MessageLayout.Classic, SenderNameOffset = 2, TimestampOffset = -4 }, 0,
+            PlaySound: false, OpenRoomsAtFirstUnread: true, Filters: new MessageFilterSettings(), DebugLogging: true, ShowIssueWarnings: true,
+            CheckForUpdates: false));
         await Assert.That(settings.IsComfortableLayout).IsFalse();
     }
 

@@ -53,6 +53,8 @@ public sealed class LocalData
         settings.Appearance = settings.Appearance?.Normalized() ?? new();
         settings.Presence = settings.Presence?.Normalized() ?? new();
         settings.Filters = settings.Filters?.Normalized() ?? new();
+        if (settings.ClassicNameWidth is not (>= AppSettings.MinClassicNameWidth and <= AppSettings.MaxClassicNameWidth))
+            settings.ClassicNameWidth = null;
         if (settings.RoomListWidth is not (> 0 and < 10000))
             settings.RoomListWidth = null;
         if (settings.MemberListWidth is not (> 0 and < 10000))
@@ -183,6 +185,8 @@ public sealed class AppSettings
     /// <summary>Plays a sound for messages that notify.</summary>
     public bool PlaySound { get; set; } = true;
 
+    public bool CheckForUpdates { get; set; } = true;
+
     public bool ShowIssueWarnings { get; set; }
 
     /// <summary>Opens rooms at the "New" line instead of the newest message, when it's close enough.</summary>
@@ -205,6 +209,11 @@ public sealed class AppSettings
 
     /// <summary>The room list's width the user picked by dragging its edge. Null uses the default.</summary>
     public double? RoomListWidth { get; set; }
+
+    internal const double MinClassicNameWidth = 48;
+    internal const double MaxClassicNameWidth = 300;
+
+    public double? ClassicNameWidth { get; set; }
 }
 
 public enum MemberSort

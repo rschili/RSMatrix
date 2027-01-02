@@ -46,6 +46,7 @@ public sealed class App : Application
             desktop.MainWindow = mainWindow;
             desktop.Exit += (_, _) => loggerFactory.Dispose();
             viewModel.Start(Options);
+            _ = viewModel.CheckForUpdatesAsync();
         }
         base.OnFrameworkInitializationCompleted();
     }

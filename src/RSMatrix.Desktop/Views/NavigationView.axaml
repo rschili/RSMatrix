@@ -29,14 +29,21 @@
   </UserControl.Styles>
   <DockPanel Background="{DynamicResource SidebarBackgroundBrush}">
     <Border DockPanel.Dock="Bottom" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,1,0,0" Padding="8,5">
-      <Grid ColumnDefinitions="*,Auto">
-        <Button Classes="navigation" Command="{Binding AddAccountCommand}">
+      <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto">
+        <Button Grid.ColumnSpan="2" Classes="navigation" MinHeight="32" IsVisible="{Binding UpdateAvailable}"
+                Command="{Binding OpenLatestReleaseCommand}">
+          <Grid ColumnDefinitions="38,*">
+            <Path Classes="icon" Width="14" Height="14" Stroke="{DynamicResource LinkBrush}" Data="{StaticResource DownloadIcon}" />
+            <TextBlock Grid.Column="1" Foreground="{DynamicResource LinkBrush}" VerticalAlignment="Center" Text="Update available…" />
+          </Grid>
+        </Button>
+        <Button Grid.Row="1" Classes="navigation" Command="{Binding AddAccountCommand}">
           <Grid ColumnDefinitions="38,*">
             <Path Classes="icon" Width="14" Height="14" Data="{StaticResource AddIcon}" />
             <TextBlock Grid.Column="1" Classes="secondary" VerticalAlignment="Center" Text="Add account…" />
           </Grid>
         </Button>
-        <Button Grid.Column="1" Classes="icon" Width="40" Height="36" ToolTip.Tip="App menu">
+        <Button x:Name="AppMenuButton" Grid.Row="1" Grid.Column="1" Classes="icon" Width="40" Height="36" ToolTip.Tip="App menu">
           <Path Classes="icon" Width="18" Height="18" Data="{StaticResource MenuIcon}" />
           <Button.Flyout>
             <MenuFlyout Placement="TopEdgeAlignedRight">
