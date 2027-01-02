@@ -68,8 +68,26 @@ public class NotificationSoundTests
         Receive(chat, AliceChat, "$3");
         await Assert.That(_sounds).IsEqualTo(1);
 
-        chat.IsWindowActive = false;
+        chat.MainPane.IsWindowActive = false;
         Receive(chat, AliceChat, "$4", threadRootId: "$1");
+        await Assert.That(_sounds).IsEqualTo(2);
+    }
+
+    [Test]
+    public async Task OnlyTheConversationInTheFocusedPaneSuppressesSounds()
+    {
+        using var session = new DesktopTestContext();
+        await using var chat = CreateChat(session);
+        chat.SelectedConversation = chat.Rooms.Single(r => r.RoomId == Lounge.RoomId);
+        var second = chat.NavigationState.Detach(chat.Rooms.Single(r => r.RoomId == AliceChat.RoomId));
+        Receive(chat, AliceChat, "$1");
+        await Assert.That(_sounds).IsEqualTo(1);
+
+        chat.MainPane.IsWindowActive = false;
+        second.IsWindowActive = true;
+        Receive(chat, AliceChat, "$2");
+        await Assert.That(_sounds).IsEqualTo(1);
+        Receive(chat, Lounge, "$3", mentionsMe: true);
         await Assert.That(_sounds).IsEqualTo(2);
     }
 
@@ -134,7 +152,7 @@ public class NotificationSoundTests
     {
         using var session = new DesktopTestContext();
         await using var chat = CreateChat(session);
-        chat.IsWindowActive = false;
+        chat.MainPane.IsWindowActive = false;
 
         session.SetPushRules(new { sender = new[] { new { rule_id = Alice.UserId } } });
         Receive(chat, AliceChat, "$1", mentionsMe: true);
@@ -151,7 +169,7 @@ public class NotificationSoundTests
     public async Task Filtered_Messages_Stay_Silent_Unless_Filters_Are_Off()
     {
         await using var chat = CreateChat(new DesktopTestContext());
-        chat.IsWindowActive = false;
+        chat.MainPane.IsWindowActive = false;
         chat.ApplyMessageFilters(new MessageFilterSettings { Mode = MessageFilterMode.Collapse, Rules = [new("🟩")] });
 
         Receive(chat, AliceChat, "$1", body: "Wordle 🟩🟩🟩");

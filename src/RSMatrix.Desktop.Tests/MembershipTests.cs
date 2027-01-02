@@ -156,7 +156,7 @@ public class MembershipTests
         await chat.Question!.AnswerCommand.ExecuteAsync(Choice(chat, "Start chat"));
 
         await Assert.That(session.Context.Requests).IsEmpty();
-        await Assert.That(chat.Issue).IsEqualTo("You can't start a direct chat with yourself.");
+        await Assert.That(chat.MainPane.Issue).IsEqualTo("You can't start a direct chat with yourself.");
     }
 
     [Test]

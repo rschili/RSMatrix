@@ -414,7 +414,7 @@ public class SpaceAndThreadTests
         root.Unsigned = new() { Relations = new() { Thread = thread } };
         session.RespondOnce("/threads", new { chunk = new[] { root } });
         await using var chat = new ChatViewModel(session.Client, _ => { });
-        chat.IsWindowActive = true;
+        chat.MainPane.IsWindowActive = true;
         chat.Join(new TestRoom("!room:example.org", "General")
         {
             ThreadUnreadCounts = new Dictionary<string, UnreadCount>(StringComparer.Ordinal)
@@ -429,19 +429,19 @@ public class SpaceAndThreadTests
         await Assert.That(room.HasUnreadThreads).IsTrue();
         await Assert.That(room.UnreadThreadCount).IsEqualTo(1);
 
-        chat.Threads.ToggleCommand.Execute(null);
-        await Wait.UntilAsync(() => !chat.Threads.IsLoading);
-        await Assert.That(chat.Threads.IsOpen).IsTrue();
-        var item = chat.Threads.Items.Single();
+        chat.MainPane.Threads.ToggleCommand.Execute(null);
+        await Wait.UntilAsync(() => !chat.MainPane.Threads.IsLoading);
+        await Assert.That(chat.MainPane.Threads.IsOpen).IsTrue();
+        var item = chat.MainPane.Threads.Items.Single();
         await Assert.That(item.UnreadCount).IsEqualTo(2);
         await Assert.That(item.HasMention).IsTrue();
         await Assert.That(item.LatestReplyText).EndsWith(": Ready!");
         await Assert.That(item.ReplyCountText).IsEqualTo("2 replies");
 
         session.RespondOnce("/m.thread", new { chunk = new[] { thread.LatestEvent } });
-        chat.Threads.OpenThreadCommand.Execute(item);
+        chat.MainPane.Threads.OpenThreadCommand.Execute(item);
         await Assert.That(room.Model.ReadState.GetThreadReceipt("$root1")).IsEqualTo("$r2");
-        await Assert.That(chat.Threads.IsOpen).IsFalse();
+        await Assert.That(chat.MainPane.Threads.IsOpen).IsFalse();
         await Assert.That(chat.SelectedConversation).IsTypeOf<ThreadViewModel>();
         var opened = (ThreadViewModel)chat.SelectedConversation!;
         await Assert.That(opened.Root?.Body).IsEqualTo("Deploy plan");
@@ -460,18 +460,18 @@ public class SpaceAndThreadTests
         chat.Join(new TestRoom("!room:example.org", "General"));
         chat.SelectedConversation = chat.Rooms.Single();
 
-        chat.Threads.ToggleCommand.Execute(null);
-        await Wait.UntilAsync(() => !chat.Threads.IsLoading && chat.Threads.Items.Count == 1);
-        await Assert.That(chat.Threads.HasMore).IsTrue();
+        chat.MainPane.Threads.ToggleCommand.Execute(null);
+        await Wait.UntilAsync(() => !chat.MainPane.Threads.IsLoading && chat.MainPane.Threads.Items.Count == 1);
+        await Assert.That(chat.MainPane.Threads.HasMore).IsTrue();
 
-        await chat.Threads.LoadMoreCommand.ExecuteAsync(null);
-        await Assert.That(chat.Threads.Items.Select(i => i.RootEventId).ToList())
+        await chat.MainPane.Threads.LoadMoreCommand.ExecuteAsync(null);
+        await Assert.That(chat.MainPane.Threads.Items.Select(i => i.RootEventId).ToList())
             .IsEquivalentTo(["$t1", "$t2"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
-        await Assert.That(chat.Threads.HasMore).IsFalse();
+        await Assert.That(chat.MainPane.Threads.HasMore).IsFalse();
 
-        chat.Threads.ParticipatedOnly = true;
-        await Wait.UntilAsync(() => !chat.Threads.IsLoading);
-        await Assert.That(chat.Threads.Items.Single().RootEventId).IsEqualTo("$mine");
+        chat.MainPane.Threads.ParticipatedOnly = true;
+        await Wait.UntilAsync(() => !chat.MainPane.Threads.IsLoading);
+        await Assert.That(chat.MainPane.Threads.Items.Single().RootEventId).IsEqualTo("$mine");
         await Assert.That(session.Context.Requests.Last(r => r.Path.Contains("/threads")).Path).Contains("include=participated");
     }
 
@@ -516,7 +516,7 @@ public class SpaceAndThreadTests
         chat.Leave(space.SpaceId, new Models.RoomRemoval(TestRoomExtensions.ToRoomUser(space.Space, Bob), "cleaning up", IsBanned: true));
         chat.ApplySpaces([]);
 
-        await Assert.That(chat.Issue).IsEqualTo("Bob banned you from Team: cleaning up");
+        await Assert.That(chat.MainPane.Issue).IsEqualTo("Bob banned you from Team: cleaning up");
         await Assert.That(chat.RoomSettings).IsNull();
         space.Space.Name = "After";
         spaceSettings.Room.Refresh();

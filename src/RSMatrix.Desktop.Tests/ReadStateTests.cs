@@ -30,7 +30,7 @@ public class ReadStateTests
 
         chat.UpdateRoom(Lounge with { NotificationCount = 1 });
         await Assert.That(lounge.HasBadge).IsFalse();
-        chat.IsWindowActive = false;
+        chat.MainPane.IsWindowActive = false;
         await Assert.That(lounge.HasBadge).IsTrue();
     }
 
@@ -53,11 +53,37 @@ public class ReadStateTests
         lounge.IsAtNewest = true;
         await Assert.That(state.ReceiptEventId).IsEqualTo("$3");
 
-        chat.IsWindowActive = false;
+        chat.MainPane.IsWindowActive = false;
         Receive(chat, "$4");
         await Assert.That(state.ReceiptEventId).IsEqualTo("$3");
-        chat.IsWindowActive = true;
+        chat.MainPane.IsWindowActive = true;
         await Assert.That(state.ReceiptEventId).IsEqualTo("$4");
+    }
+
+    [Test]
+    public async Task OnlyTheActivePaneReadsNewMessagesOnTheSameAccount()
+    {
+        await using var chat = CreateChat();
+        var lounge = chat.Rooms.Single(r => r.RoomId == Lounge.RoomId);
+        var builds = chat.Rooms.Single(r => r.RoomId == Builds.RoomId);
+        chat.SelectedConversation = builds;
+        var second = chat.NavigationState.Detach(lounge);
+        Receive(chat, "$first");
+        await Assert.That(lounge.Model.ReadState.ReceiptEventId).IsNull();
+        await Assert.That(builds.IsSeen).IsTrue();
+
+        chat.MainPane.IsWindowActive = false;
+        second.IsWindowActive = true;
+        await Assert.That(lounge.Model.ReadState.ReceiptEventId).IsEqualTo("$first");
+        await Assert.That(builds.IsSeen).IsFalse();
+        Receive(chat, "$second");
+        await Assert.That(lounge.Model.ReadState.ReceiptEventId).IsEqualTo("$second");
+
+        second.IsWindowActive = false;
+        chat.MainPane.IsWindowActive = true;
+        Receive(chat, "$third");
+        await Assert.That(lounge.Model.ReadState.ReceiptEventId).IsEqualTo("$second");
+        await Assert.That(chat.SelectedConversation).IsEqualTo(builds);
     }
 
     [Test]
@@ -103,15 +129,15 @@ public class ReadStateTests
         await Assert.That(state.ReceiptEventId).IsEqualTo("$2");
 
         chat.SelectedConversation = lounge;
-        chat.IsWindowActive = false;
+        chat.MainPane.IsWindowActive = false;
         lounge.ReportSeen(Find("$3"));
-        chat.IsWindowActive = true;
+        chat.MainPane.IsWindowActive = true;
         chat.SelectedConversation = builds;
         await Assert.That(state.ReceiptEventId).IsEqualTo("$2");
 
         chat.SelectedConversation = lounge;
         lounge.ReportSeen(Find("$3"));
-        chat.IsWindowActive = false;
+        chat.MainPane.IsWindowActive = false;
         await Assert.That(state.ReceiptEventId).IsEqualTo("$3");
     }
 
@@ -149,13 +175,13 @@ public class ReadStateTests
         await Assert.That(lounge.Timeline.FirstUnreadEventId).IsEqualTo("$2");
 
         // Read now, so coming back to the window with nothing new keeps the line.
-        chat.IsWindowActive = false;
-        chat.IsWindowActive = true;
+        chat.MainPane.IsWindowActive = false;
+        chat.MainPane.IsWindowActive = true;
         await Assert.That(lounge.Timeline.FirstUnreadEventId).IsEqualTo("$2");
 
-        chat.IsWindowActive = false;
+        chat.MainPane.IsWindowActive = false;
         Receive(chat, "$4");
-        chat.IsWindowActive = true;
+        chat.MainPane.IsWindowActive = true;
         await Assert.That(lounge.Timeline.FirstUnreadEventId).IsEqualTo("$4");
 
         chat.SelectedConversation = builds;
@@ -348,8 +374,8 @@ public class ReadStateTests
         await Assert.That(lounge.Model.ReadState.ReceiptEventId).IsNull();
 
         // Even if the window deactivates and activates while the lookup is in flight, the room still isn't marked read early.
-        chat.IsWindowActive = false;
-        chat.IsWindowActive = true;
+        chat.MainPane.IsWindowActive = false;
+        chat.MainPane.IsWindowActive = true;
         await Assert.That(lounge.Model.ReadState.ReceiptEventId).IsNull();
 
         lookup.SetResult(Json(TextEvent("$unread", "Unread")));
@@ -368,7 +394,7 @@ public class ReadStateTests
         session.RespondOnce("/event/$unread", TextEvent("$unread", "First unread"));
         await using var chat = new ChatViewModel(session.Client, _ => { }, getNow: () => Noon)
         {
-            IsWindowActive = false,
+            MainPane = { IsWindowActive = false },
             OpenRoomsAtFirstUnread = true,
             RoomIdToOpenAtStart = Lounge.RoomId,
         };
@@ -380,7 +406,7 @@ public class ReadStateTests
         await Assert.That(lounge.Model.ReadState.ReceiptEventId).IsNull();
         await Assert.That(lounge.HasUnread).IsTrue();
 
-        chat.IsWindowActive = true;
+        chat.MainPane.IsWindowActive = true;
         await Assert.That(lounge.IsOpening).IsTrue();
         await Assert.That(lounge.Model.ReadState.ReceiptEventId).IsNull();
         history.SetResult(Json(new { start = "latest", chunk = new[] { TextEvent("$21", "Newer"), TextEvent("$unread", "First unread") } }));

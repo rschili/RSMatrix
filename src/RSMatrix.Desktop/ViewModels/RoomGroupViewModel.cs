@@ -183,6 +183,7 @@ public sealed partial class SidebarEntry : ObservableObject
     internal RoomGroupViewModel? Parent { get; }
     public string? ParentSpaceId => Parent?.SpaceId;
     public bool IsOpenRoom => Parent == Chat.OpenRoomsGroup && Item is RoomViewModel;
+    public string NewWindowLabel => IsOpenRoom ? "Move to new window" : "Open in new window";
 
     [ObservableProperty]
     public partial bool CanCloseRoom { get; internal set; }

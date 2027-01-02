@@ -52,7 +52,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
         _loggerFactory = loggerFactory;
         _openBrowser = openBrowser;
         Dialogs.VisibilityChanged += OnWindowDialogChanged;
-        _navigationState.SelectionChanged += OnSelectionChanged;
+        RoomNavigation.SelectionChanged += OnSelectionChanged;
+        RoomNavigation.DetachedPanePropertyChanged += OnPanePropertyChanged;
+        RoomNavigation.SeparateChatWindows = _settings.SeparateChatWindows;
     }
 
     /// <summary>Whether the main window currently has focus. Tracked from startup so a resumed session doesn't mark rooms read in the background.</summary>
@@ -63,7 +65,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         {
             field = value;
             Dialogs.CanShowIncoming = value && !HasWindowDialog;
-            Chat?.IsWindowActive = CanSeeConversation;
+            Chat?.MainPane.IsWindowActive = CanSeeConversation;
             if (value)
             {
                 HasAlertsWhileAway = false;
@@ -79,9 +81,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
     }
 
     public WorkspaceDialogs Dialogs { get; } = new();
-    private readonly WorkspaceNavigation _navigationState = new();
-    public ChatViewModel? Chat => _navigationState.SelectedConversation?.Chat;
-    public ChatViewModel? ChatContent => Chat ?? (Accounts.Count == 1 ? Accounts[0].Chat : null);
+    internal WorkspaceNavigation RoomNavigation { get; } = new();
+    public ChatViewModel? Chat => RoomNavigation.SelectedConversation?.Chat;
+    public bool SeparateChatWindows => RoomNavigation.SeparateChatWindows;
+    public ConversationPaneViewModel? ChatContent => SeparateChatWindows ? null : (Chat ?? (Accounts.Count == 1 ? Accounts[0].Chat : null))?.MainPane;
 
     [ObservableProperty]
     public partial DeviceSecurityViewModel? SecurityScreen { get; private set; }
@@ -100,7 +103,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             return;
         Dialogs.CanShowIncoming = IsWindowActive && !HasWindowDialog;
         OnPropertyChanged(nameof(IsWorkspaceEnabled));
-        Chat?.IsWindowActive = CanSeeConversation;
+        Chat?.MainPane.IsWindowActive = CanSeeConversation;
     }
 
     partial void OnSecurityScreenChanged(DeviceSecurityViewModel? value) => OnWindowDialogChanged();
@@ -404,7 +407,17 @@ public sealed partial class MainWindowViewModel : ObservableObject
         if (!Navigation.Contains(entry))
             return;
         entry.Chat.SelectEntry(entry);
-        entry.Chat.RequestComposerFocus();
+    }
+
+    internal ConversationPaneViewModel? OpenInNewWindow(RoomViewModel room)
+    {
+        if (_closing || !IsWorkspaceEnabled || room.Chat.SecurityScreen != null || !Chats.Contains(room.Chat) ||
+            room.Chat.FindRoom(room.RoomId) != room)
+            return null;
+
+        // Hand off focus before selecting a fallback room so it doesn't send a read receipt.
+        IsWindowActive = false;
+        return RoomNavigation.Detach(room);
     }
 
     private void OnSelectionChanged(ConversationViewModel? previous)
@@ -413,22 +426,22 @@ public sealed partial class MainWindowViewModel : ObservableObject
             return;
         if (previous != null && previous.Chat != Chat)
         {
-            previous.Chat.IsWindowActive = false;
+            previous.Chat.MainPane.IsWindowActive = false;
             _accounts.FirstOrDefault(a => a.Chat == previous.Chat)?.Settings.LastRoomId = null;
         }
-        if (_navigationState.SelectedConversation is { } current)
+        if (RoomNavigation.SelectedConversation is { } current)
         {
             var account = _accounts.First(a => a.Chat == current.Chat);
             _settings.LastUserId = account.UserId;
             _settings.LastHomeserver = null;
             account.Settings.LastRoomId = current.Room.RoomId;
-            current.Chat.IsWindowActive = CanSeeConversation;
+            current.Chat.MainPane.IsWindowActive = CanSeeConversation;
         }
         SaveSettings();
         OnPropertyChanged(nameof(Chat));
         OnPropertyChanged(nameof(ChatContent));
         OnPropertyChanged(nameof(WindowTitle));
-        Chat?.RequestComposerFocus();
+        Chat?.MainPane.RequestComposerFocus();
     }
 
     private void RefreshWorkspace()
@@ -464,7 +477,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             if (SecurityScreen != screen || !screen.CanSignOut)
                 return;
             if (Chat?.SecurityScreen == screen)
-                _navigationState.RemoveAccount(Chat);
+                RoomNavigation.RemoveAccount(Chat);
             SecurityScreen = null;
         } : null;
     }
@@ -478,18 +491,22 @@ public sealed partial class MainWindowViewModel : ObservableObject
             collapsedGroups: account.Settings.CollapsedGroups)
         {
             OpenRoomsAtFirstUnread = _settings.OpenRoomsAtFirstUnread,
-            MemberSort = _settings.MemberSort,
-            MemberListWidth = _settings.MemberListWidth,
-            IsMemberListOpen = _settings.IsMemberListOpen,
+            MainPane =
+            {
+                MemberSort = _settings.MemberSort,
+                MemberListWidth = _settings.MemberListWidth,
+                IsMemberListOpen = _settings.IsMemberListOpen,
+            },
             UserColors = _settings.UserColors,
             Dialogs = Dialogs,
-            NavigationState = _navigationState,
+            NavigationState = RoomNavigation,
             RoomIdToOpenAtStart = account.UserId == _restoreUserId ? account.Settings.LastRoomId : null,
             RecordIssue = issue => RecordIssue(account, issue),
         };
         chat.ApplyMessageFilters(_settings.Filters);
         chat.Presence.Start(_settings.Presence with { Mode = account.Settings.PresenceMode });
         chat.PropertyChanged += OnChatPropertyChanged;
+        chat.MainPane.PropertyChanged += OnPanePropertyChanged;
         return chat;
     }
 
@@ -503,10 +520,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private void DetachChat(AccountEntry account, ChatViewModel chat)
     {
         chat.PropertyChanged -= OnChatPropertyChanged;
+        chat.MainPane.PropertyChanged -= OnPanePropertyChanged;
         account.Chat = null;
         if (_closing)
             return;
-        _navigationState.RemoveAccount(chat);
+        RoomNavigation.RemoveAccount(chat);
         Dialogs.Clear(chat);
     }
 
@@ -535,7 +553,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         {
             ManageAccounts = null;
             Login?.RequestInputFocus();
-            Chat?.RequestComposerFocus();
+            Chat?.MainPane.RequestComposerFocus();
         });
     }
 
@@ -616,7 +634,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     {
         AccountLogin = null;
         Login?.RequestInputFocus();
-        Chat?.RequestComposerFocus();
+        Chat?.MainPane.RequestComposerFocus();
     }
 
     private void RecordIssue(AccountEntry account, Models.ClientIssue issue)
@@ -669,6 +687,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         Settings ??= new SettingsViewModel(settings.Appearance, settings.Presence.IdleMinutes, settings.PlaySound,
             settings.OpenRoomsAtFirstUnread, Appearance.GetFontFamilies(), CloseSettings, settings.Filters)
         {
+            SeparateChatWindows = settings.SeparateChatWindows,
             Troubleshooting = Troubleshooting,
             ShowIssueWarnings = settings.ShowIssueWarnings,
             CheckForUpdates = settings.CheckForUpdates,
@@ -698,7 +717,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     {
         About = null;
         Login?.RequestInputFocus();
-        Chat?.RequestComposerFocus();
+        Chat?.MainPane.RequestComposerFocus();
     });
 
     private void OpenForgotPassword(string? initialServer)
@@ -722,13 +741,30 @@ public sealed partial class MainWindowViewModel : ObservableObject
         ForgotPassword = dialog;
     }
 
+    internal void SetSeparateChatWindows(bool enabled)
+    {
+        if (SeparateChatWindows == enabled)
+            return;
+        _settings.SeparateChatWindows = enabled;
+        RoomNavigation.SeparateChatWindows = enabled;
+        foreach (var chat in Chats)
+        {
+            if (enabled)
+                chat.OpenFavouriteWindows();
+            foreach (var room in chat.Rooms)
+                room.RefreshWindowActions();
+        }
+        OnPropertyChanged(nameof(SeparateChatWindows));
+        OnPropertyChanged(nameof(ChatContent));
+    }
+
     private void CloseSettings(SettingsDialogResult? result)
     {
         if (result == null)
         {
             Settings = null;
             Login?.RequestInputFocus();
-            Chat?.RequestComposerFocus();
+            Chat?.MainPane.RequestComposerFocus();
             return;
         }
         var settings = _settings;
@@ -745,6 +781,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         settings.DebugLogging = result.DebugLogging;
         SetIssueWarnings(result.ShowIssueWarnings);
         settings.OpenRoomsAtFirstUnread = result.OpenRoomsAtFirstUnread;
+        SetSeparateChatWindows(result.SeparateChatWindows);
         if (result.Filters != null)
             settings.Filters = result.Filters;
         SaveSettings();
@@ -758,7 +795,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 chat.ApplyMessageFilters(result.Filters);
         }
         Login?.RequestInputFocus();
-        Chat?.RequestComposerFocus();
+        Chat?.MainPane.RequestComposerFocus();
     }
 
     private void OnChatPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -775,33 +812,45 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 foreach (var other in Chats)
                     other.UserColors = chat.UserColors;
                 break;
-            case nameof(ChatViewModel.IsMemberListOpen) when _settings.IsMemberListOpen != chat.IsMemberListOpen:
-                _settings.IsMemberListOpen = chat.IsMemberListOpen;
-                foreach (var other in Chats)
-                    other.IsMemberListOpen = chat.IsMemberListOpen;
-                break;
-            case nameof(ChatViewModel.MemberSort) when _settings.MemberSort != chat.MemberSort:
-                _settings.MemberSort = chat.MemberSort;
-                foreach (var other in Chats)
-                    other.MemberSort = chat.MemberSort;
-                break;
-            case nameof(ChatViewModel.MemberListWidth) when _settings.MemberListWidth != chat.MemberListWidth:
-                _settings.MemberListWidth = chat.MemberListWidth;
-                foreach (var other in Chats)
-                    other.MemberListWidth = chat.MemberListWidth;
-                break;
             case nameof(ChatViewModel.SecurityScreen):
                 RefreshWorkspace();
                 if (chat == Chat && chat.SecurityScreen != null)
                 {
                     ShowSecurity(chat);
                     if (SecurityScreen != chat.SecurityScreen)
-                        _navigationState.RemoveAccount(chat);
+                        RoomNavigation.RemoveAccount(chat);
                 }
                 return;
             case nameof(ChatViewModel.SidebarEntries):
                 RefreshNavigation();
                 return;
+            default:
+                return;
+        }
+        SaveSettings();
+    }
+
+    private void OnPanePropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (sender is not ConversationPaneViewModel pane)
+            return;
+        switch (e.PropertyName)
+        {
+            case nameof(ConversationPaneViewModel.IsMemberListOpen) when _settings.IsMemberListOpen != pane.IsMemberListOpen:
+                _settings.IsMemberListOpen = pane.IsMemberListOpen;
+                foreach (var other in Chats)
+                    other.MainPane.IsMemberListOpen = pane.IsMemberListOpen;
+                break;
+            case nameof(ConversationPaneViewModel.MemberSort) when _settings.MemberSort != pane.MemberSort:
+                _settings.MemberSort = pane.MemberSort;
+                foreach (var other in Chats)
+                    other.MainPane.MemberSort = pane.MemberSort;
+                break;
+            case nameof(ConversationPaneViewModel.MemberListWidth) when _settings.MemberListWidth != pane.MemberListWidth:
+                _settings.MemberListWidth = pane.MemberListWidth;
+                foreach (var other in Chats)
+                    other.MainPane.MemberListWidth = pane.MemberListWidth;
+                break;
             default:
                 return;
         }
@@ -816,7 +865,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         var message = $"Something went wrong: {exception.Message}";
         if ((AccountLogin ?? Login) is { } login)
             login.ShowError(message);
-        else if (ChatContent is { } chat)
+        else if (ChatContent?.Chat is { } chat)
             chat.ReportIssue(message);
         else
             Dialogs.Ask(null, new QuestionViewModel("Something went wrong", exception.Message, [QuestionChoice.Cancel("Close")]), incoming: true);

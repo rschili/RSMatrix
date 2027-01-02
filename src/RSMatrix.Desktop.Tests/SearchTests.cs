@@ -57,18 +57,18 @@ public class SearchTests
         session.RespondOnce("/search", SearchPage("$first", count: 5, nextBatch: "page-2"));
         session.RespondOnce("/search", SearchPage("$second"));
         await using var chat = CreateChat(session);
-        chat.Search.Query = "result";
+        chat.MainPane.Search.Query = "result";
 
-        await chat.Search.SearchCommand.ExecuteAsync(null);
-        await Assert.That(chat.Search.IsOpen).IsTrue();
-        await Assert.That(chat.Search.SummaryText).IsEqualTo("About 5 results");
-        await Assert.That(chat.Search.HasMore).IsTrue();
-        await Assert.That(chat.Search.Results.Single().Highlights).Contains("highlight");
+        await chat.MainPane.Search.SearchCommand.ExecuteAsync(null);
+        await Assert.That(chat.MainPane.Search.IsOpen).IsTrue();
+        await Assert.That(chat.MainPane.Search.SummaryText).IsEqualTo("About 5 results");
+        await Assert.That(chat.MainPane.Search.HasMore).IsTrue();
+        await Assert.That(chat.MainPane.Search.Results.Single().Highlights).Contains("highlight");
 
-        await chat.Search.LoadMoreCommand.ExecuteAsync(null);
-        await Assert.That(chat.Search.Results.Select(result => result.EventId).ToList())
+        await chat.MainPane.Search.LoadMoreCommand.ExecuteAsync(null);
+        await Assert.That(chat.MainPane.Search.Results.Select(result => result.EventId).ToList())
             .IsEquivalentTo(["$first", "$second"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
-        await Assert.That(chat.Search.HasMore).IsFalse();
+        await Assert.That(chat.MainPane.Search.HasMore).IsFalse();
     }
 
     [Test]
@@ -77,18 +77,18 @@ public class SearchTests
         using var session = new DesktopTestContext();
         session.RespondOnce("/search", SearchPage("$one"));
         await using var chat = CreateChat(session, OtherRoom, EncryptedRoom);
-        chat.Search.Query = "one";
-        await chat.Search.SearchCommand.ExecuteAsync(null);
-        await Assert.That(chat.Search.SummaryText).IsEqualTo("1 result");
+        chat.MainPane.Search.Query = "one";
+        await chat.MainPane.Search.SearchCommand.ExecuteAsync(null);
+        await Assert.That(chat.MainPane.Search.SummaryText).IsEqualTo("1 result");
 
         chat.SelectedConversation = chat.Rooms.Single(r => r.RoomId == OtherRoom.RoomId);
-        await Assert.That(chat.Search.Results).IsEmpty();
-        await Assert.That(chat.Search.Query).IsEqualTo("one");
-        await Assert.That(chat.Search.IsOpen).IsTrue();
+        await Assert.That(chat.MainPane.Search.Results).IsEmpty();
+        await Assert.That(chat.MainPane.Search.Query).IsEqualTo("one");
+        await Assert.That(chat.MainPane.Search.IsOpen).IsTrue();
 
         chat.SelectedConversation = chat.Rooms.Single(r => r.RoomId == EncryptedRoom.RoomId);
-        await Assert.That(chat.Search.Query).IsEqualTo("");
-        await Assert.That(chat.Search.IsOpen).IsFalse();
+        await Assert.That(chat.MainPane.Search.Query).IsEqualTo("");
+        await Assert.That(chat.MainPane.Search.IsOpen).IsFalse();
     }
 
     [Test]
@@ -97,18 +97,18 @@ public class SearchTests
         using var session = new DesktopTestContext();
         var pending = session.DelayResponse("/search");
         await using var chat = CreateChat(session);
-        chat.Search.Query = "result";
-        var searching = chat.Search.SearchCommand.ExecuteAsync(null);
-        await Assert.That(chat.Search.IsOpen).IsTrue();
+        chat.MainPane.Search.Query = "result";
+        var searching = chat.MainPane.Search.SearchCommand.ExecuteAsync(null);
+        await Assert.That(chat.MainPane.Search.IsOpen).IsTrue();
 
         chat.SidebarEntries.Single(row => row.IsOpenRoom).CloseRoomCommand.Execute(null);
         pending.SetResult(Json(SearchPage("$late")));
         await searching;
 
         await Assert.That(chat.SelectedConversation).IsNull();
-        await Assert.That(chat.Search.IsOpen).IsFalse();
-        await Assert.That(chat.Search.Query).IsEmpty();
-        await Assert.That(chat.Search.Results).IsEmpty();
+        await Assert.That(chat.MainPane.Search.IsOpen).IsFalse();
+        await Assert.That(chat.MainPane.Search.Query).IsEmpty();
+        await Assert.That(chat.MainPane.Search.Results).IsEmpty();
     }
 
     [Test]
@@ -118,16 +118,16 @@ public class SearchTests
         session.RespondOnce("/search", SearchPage("$reply", threadRootId: "$root"));
         session.RespondOnce("/context/$root", new { @event = TextEvent("$root", "Root") });
         await using var chat = CreateChat(session);
-        chat.Search.Query = "reply";
-        await chat.Search.SearchCommand.ExecuteAsync(null);
+        chat.MainPane.Search.Query = "reply";
+        await chat.MainPane.Search.SearchCommand.ExecuteAsync(null);
 
-        var result = chat.Search.Results.Single();
-        await chat.Search.OpenResultCommand.ExecuteAsync(result);
+        var result = chat.MainPane.Search.Results.Single();
+        await chat.MainPane.Search.OpenResultCommand.ExecuteAsync(result);
 
         var root = chat.Rooms.Single().ScrollTarget!;
         await Assert.That(root.EventId).IsEqualTo("$root");
         await Assert.That(root.IsHighlighted).IsTrue();
-        chat.Search.Close();
+        chat.MainPane.Search.Close();
         await Assert.That(root.IsHighlighted).IsFalse();
         await Assert.That(result.IsSelected).IsFalse();
     }
@@ -143,7 +143,7 @@ public class SearchTests
         });
         session.RespondOnce("/search", SearchPage("$two"));
         await using var chat = CreateChat(session);
-        var search = chat.Search;
+        var search = chat.MainPane.Search;
         search.Query = "result";
         await search.SearchCommand.ExecuteAsync(null);
         var first = search.Results.Single();
@@ -177,13 +177,13 @@ public class SearchTests
         session.RespondOnce("/search", SearchPage("$old"));
         var context = session.DelayResponse("/context/$old");
         await using var chat = CreateChat(session);
-        chat.Search.Query = "old";
-        await chat.Search.SearchCommand.ExecuteAsync(null);
-        var result = chat.Search.Results.Single();
-        var opening = chat.Search.OpenResultCommand.ExecuteAsync(result);
+        chat.MainPane.Search.Query = "old";
+        await chat.MainPane.Search.SearchCommand.ExecuteAsync(null);
+        var result = chat.MainPane.Search.Results.Single();
+        var opening = chat.MainPane.Search.OpenResultCommand.ExecuteAsync(result);
         await Assert.That(result.IsSelected).IsTrue();
 
-        chat.Search.Close();
+        chat.MainPane.Search.Close();
         context.SetResult(Json(new { @event = TextEvent("$old", "Old") }));
         await opening;
 
@@ -192,21 +192,48 @@ public class SearchTests
     }
 
     [Test]
+    public async Task OpeningALateSearchResultLeavesTheOtherPanesThreadAndQueryAlone()
+    {
+        using var session = new DesktopTestContext();
+        var pending = session.DelayResponse("/search");
+        session.RespondOnce("/context/$match", new { @event = TextEvent("$match", "Match") });
+        await using var chat = CreateChat(session, OtherRoom);
+        var room = chat.SelectedConversation!.Room;
+        var other = chat.Rooms.Single(r => r.RoomId == OtherRoom.RoomId);
+        var otherThread = other.GetOrCreateThread("$other");
+        chat.SelectedConversation = otherThread;
+        var second = chat.NavigationState.Detach(room);
+        chat.SelectedConversation = room.GetOrCreateThread("$thread");
+        second.Search.Query = "match";
+        var searching = second.Search.SearchCommand.ExecuteAsync(null);
+        chat.MainPane.Search.Query = "another query";
+        pending.SetResult(Json(SearchPage("$match")));
+        await searching;
+        await second.Search.OpenResultCommand.ExecuteAsync(second.Search.Results.Single());
+
+        await Assert.That(second.SelectedConversation).IsEqualTo(room);
+        await Assert.That(room.ScrollTarget?.EventId).IsEqualTo("$match");
+        await Assert.That(chat.SelectedConversation).IsEqualTo(otherThread);
+        await Assert.That(chat.MainPane.Search.Query).IsEqualTo("another query");
+        await Assert.That(chat.MainPane.Search.Results).IsEmpty();
+    }
+
+    [Test]
     public async Task SearchThatCompletesAfterSwitchingRoomsDoesNotShowStaleResults()
     {
         using var session = new DesktopTestContext();
         var pending = session.DelayResponse("/search");
         await using var chat = CreateChat(session, OtherRoom);
-        chat.Search.Query = "stale";
+        chat.MainPane.Search.Query = "stale";
 
-        var searching = chat.Search.SearchCommand.ExecuteAsync(null);
-        await Assert.That(chat.Search.IsSearching).IsTrue();
+        var searching = chat.MainPane.Search.SearchCommand.ExecuteAsync(null);
+        await Assert.That(chat.MainPane.Search.IsSearching).IsTrue();
         chat.SelectedConversation = chat.Rooms.Single(r => r.RoomId == OtherRoom.RoomId);
         pending.SetResult(Json(SearchPage("$old")));
         await searching;
 
-        await Assert.That(chat.Search.Results).IsEmpty();
-        await Assert.That(chat.Search.SummaryText).IsNull();
+        await Assert.That(chat.MainPane.Search.Results).IsEmpty();
+        await Assert.That(chat.MainPane.Search.SummaryText).IsNull();
     }
 
     private static ChatViewModel CreateChat(DesktopTestContext session, params TestRoom[] otherRooms)

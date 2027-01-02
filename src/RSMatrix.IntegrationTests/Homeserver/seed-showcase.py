@@ -8,6 +8,7 @@ import hashlib
 import hmac
 import importlib
 import math
+import os
 import struct
 import urllib.parse
 import uuid
@@ -30,6 +31,7 @@ def register_synapse(name):
 
 class User(seed.User):
     def __init__(self, name, display_name):
+        name += os.environ.get("SEED_SUFFIX", "")
         if seed.SEED_SERVER == "synapse":
             register_synapse(name)
         super().__init__(name)
@@ -249,7 +251,7 @@ def main():
     sam = User("sam", "Sam")
     if sam.call("GET", sam.account_data_path(SEEDED_MARKER), missing_ok=True) is not None:
         sam.logout()
-        print("The showcase was seeded before. Recreate the server with make matrix-down matrix-up.")
+        print(f"Using the existing showcase for {sam.id}.")
         return
     maya, jonas, lena, theo = User("maya", "Maya"), User("jonas", "Jonas"), User("lena", "Lena"), User("theo", "Theo")
     bot = User("buildbot", "Build Bot")
@@ -271,7 +273,7 @@ def main():
         for user in (sam, sammy, bot):
             user.logout()
 
-    print(f"Seeded the showcase on {seed.BASE}. Sign in as @sam:{SERVER} or @sammy:{SERVER} with password {PASSWORD}.")
+    print(f"Seeded the showcase on {seed.BASE}. Sign in as {sam.id} or {sammy.id} with password {PASSWORD}.")
 
 
 if __name__ == "__main__":

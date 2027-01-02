@@ -15,7 +15,7 @@ public class ChatUpdateTests
         using var context = new MatrixTestContext();
         await context.Process("""{"next_batch":"start"}""");
         var sounds = 0;
-        await using var chat = new ChatViewModel(context.Client, _ => { }, onAlert: () => sounds++) { IsWindowActive = false };
+        await using var chat = new ChatViewModel(context.Client, _ => { }, onAlert: () => sounds++) { MainPane = { IsWindowActive = false } };
         if (!buffered)
             await chat.ApplyPendingUpdatesAsync();
         await context.Process("""
@@ -63,7 +63,7 @@ public class ChatUpdateTests
         context.Room(room.RoomId).IsJoined = true;
         context.Client.CacheMessage(room, "$cached", "Cached");
         context.Client.UpdateWriter.TryWrite(new ConnectionChanged(false, new HttpRequestException("Offline")));
-        await using var chat = new ChatViewModel(context.Client, _ => { }) { IsWindowActive = false };
+        await using var chat = new ChatViewModel(context.Client, _ => { }) { MainPane = { IsWindowActive = false } };
         await chat.ApplyPendingUpdatesAsync();
 
         await Assert.That(chat.Rooms.Single().LastMessagePreview).Contains("Cached");
@@ -112,7 +112,7 @@ public class ChatUpdateTests
     {
         using var context = new MatrixTestContext();
         await context.Process("""{"next_batch":"start","rooms":{"join":{"!room:example.org":{}}}}""");
-        await using var chat = new ChatViewModel(context.Client, _ => { }) { IsWindowActive = false };
+        await using var chat = new ChatViewModel(context.Client, _ => { }) { MainPane = { IsWindowActive = false } };
         await chat.ApplyPendingUpdatesAsync();
         var room = chat.Rooms.Single();
 

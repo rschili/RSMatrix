@@ -103,7 +103,8 @@
           <StackPanel Orientation="Horizontal" Spacing="8">
             <Path Classes="icon" Width="14" Height="14" Data="{StaticResource ThreadIcon}" />
             <TextBlock Classes="replies" Text="{Binding Thread.ReplyCountText, FallbackValue={x:Null}}" />
-            <TextBlock Classes="caption tertiary" VerticalAlignment="Center" Text="{Binding Thread.LastReplyText, FallbackValue={x:Null}}" />
+            <TextBlock Classes="caption tertiary" VerticalAlignment="Center" IsVisible="{DynamicResource ShowTimestamps}"
+                       Text="{Binding Thread.LastReplyText, FallbackValue={x:Null}}" />
           </StackPanel>
         </Button>
       </StackPanel>
@@ -179,14 +180,15 @@
 
     <!-- One line per message: time, name and text in columns -->
     <DataTemplate x:Key="ClassicMessageTemplate" x:DataType="vm:MessageViewModel">
-      <Border Classes="message classic" Classes.pending="{Binding IsPending}" Classes.highlighted="{Binding IsHighlighted}" Padding="24,0,18,0">
+      <Border Classes="message classic" Classes.pending="{Binding IsPending}" Classes.directedAtMe="{Binding IsDirectedAtMe}"
+              Classes.highlighted="{Binding IsHighlighted}" Padding="22,0,18,0">
         <Grid ColumnDefinitions="Auto,Auto,*,Auto" RowDefinitions="Auto,*">
           <!-- The invisible widest time gives every row the same column width. Tabular digits are all equally wide. -->
-          <Panel Grid.Row="1" Margin="{DynamicResource ClassicTimeMargin}">
+          <Panel Grid.Row="1" Margin="{DynamicResource ClassicTimeMargin}" IsVisible="{DynamicResource ShowTimestamps}">
             <TextBlock Opacity="0" IsHitTestVisible="False" FontSize="{DynamicResource ClassicTimeSize}" FontFeatures="tnum" Text="{x:Static vm:MessageViewModel.WidestTimeText}" />
             <TextBlock Classes="tertiary" FontSize="{DynamicResource ClassicTimeSize}" FontFeatures="tnum" Text="{Binding TimeText}" ToolTip.Tip="{Binding FullTimeText}" />
           </Panel>
-          <Grid Grid.Row="1" Grid.Column="1" Width="{Binding $parent[views:MainWindow].((vm:MainWindowViewModel)DataContext).ClassicNameWidth}"
+          <Grid Grid.Row="1" Grid.Column="1" Width="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ClassicNameWidth}"
                 Margin="{DynamicResource ClassicNameMargin}" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="2">
             <TextBlock FontSize="{DynamicResource SenderNameSize}" FontWeight="SemiBold" TextAlignment="Right" TextTrimming="CharacterEllipsis" VerticalAlignment="Top"
                        controls:NameColor.AvatarUserId="{Binding Sender.UserId}"
@@ -241,7 +243,8 @@
     <ScrollViewer x:Name="Scroller" HorizontalScrollBarVisibility="Disabled" BringIntoViewOnFocusChange="False">
       <StackPanel>
         <!-- The message that started the thread -->
-        <Border Classes="threadRoot" Classes.highlighted="{Binding ThreadRoot.IsHighlighted, FallbackValue=False}" IsVisible="{Binding IsThread}">
+        <Border Classes="threadRoot" Classes.directedAtMe="{Binding ThreadRoot.IsDirectedAtMe, FallbackValue=False}"
+                Classes.highlighted="{Binding ThreadRoot.IsHighlighted, FallbackValue=False}" IsVisible="{Binding IsThread}">
           <StackPanel Spacing="12">
             <Grid ColumnDefinitions="52,*" DataContext="{Binding ThreadRoot}" x:DataType="vm:MessageViewModel"
                   IsVisible="{Binding $parent[views:TimelineView].((vm:ConversationViewModel)DataContext).ThreadRoot, Converter={x:Static ObjectConverters.IsNotNull}}">
@@ -263,7 +266,7 @@
                   <ContentControl IsVisible="{Binding ShowBackupInfo}" VerticalAlignment="Center"
                                   Content="{Binding}" ContentTemplate="{StaticResource BackupInfo}" />
                   <TextBlock Classes="tertiary" FontSize="{DynamicResource HeaderTimeSize}" VerticalAlignment="Center" Margin="2,0,0,0"
-                             Text="{Binding TimeText}" ToolTip.Tip="{Binding FullTimeText}" />
+                             IsVisible="{DynamicResource ShowTimestamps}" Text="{Binding TimeText}" ToolTip.Tip="{Binding FullTimeText}" />
                 </StackPanel>
                 <ContentControl Content="{Binding}" ContentTemplate="{StaticResource MessageBody}" />
                 <ItemsControl Classes="reactions" ItemsSource="{Binding Reactions}">
@@ -307,7 +310,8 @@
 
             <!-- Avatar and name above the text, consecutive messages grouped -->
             <DataTemplate DataType="vm:MessageViewModel">
-              <Border Classes="message" Classes.groupStart="{Binding IsGroupStart}" Classes.pending="{Binding IsPending}" Classes.highlighted="{Binding IsHighlighted}" Padding="24,3,18,3">
+              <Border Classes="message" Classes.groupStart="{Binding IsGroupStart}" Classes.pending="{Binding IsPending}" Classes.directedAtMe="{Binding IsDirectedAtMe}"
+                      Classes.highlighted="{Binding IsHighlighted}" Padding="22,3,18,3">
                 <Grid ColumnDefinitions="52,*,72" RowDefinitions="Auto,*">
                   <!-- The message this one replies to -->
                   <Path Classes="replyCurve" IsVisible="{Binding IsReply}" />
@@ -328,7 +332,7 @@
                                        controls:HoverCard.Content="{Binding Sender}" />
                   <Viewbox Grid.Row="1" StretchDirection="DownOnly" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="0,3,4,0"
                            IsVisible="{Binding !IsGroupStart}" ToolTip.Tip="{Binding FullTimeText}">
-                    <TextBlock Classes="hoverTime tertiary" FontSize="{DynamicResource HoverTimeSize}" Text="{Binding TimeText}" />
+                    <TextBlock Classes="hoverTime tertiary" IsVisible="{DynamicResource ShowTimestamps}" FontSize="{DynamicResource HoverTimeSize}" Text="{Binding TimeText}" />
                   </Viewbox>
                   <StackPanel Grid.Row="1" Grid.Column="1" Spacing="2">
                     <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding IsGroupStart}">
@@ -345,7 +349,7 @@
                       <ContentControl IsVisible="{Binding ShowBackupInfo}" VerticalAlignment="Center"
                                       Content="{Binding}" ContentTemplate="{StaticResource BackupInfo}" />
                       <TextBlock Classes="tertiary" FontSize="{DynamicResource HeaderTimeSize}" VerticalAlignment="Center" Margin="2,0,0,0"
-                                 Text="{Binding TimeText}" ToolTip.Tip="{Binding FullTimeText}" />
+                                 IsVisible="{DynamicResource ShowTimestamps}" Text="{Binding TimeText}" ToolTip.Tip="{Binding FullTimeText}" />
                     </StackPanel>
                     <ContentControl Content="{Binding}" ContentTemplate="{StaticResource MessageBody}" />
                     <ContentControl Content="{Binding}" ContentTemplate="{StaticResource MessageFooter}" IsVisible="{Binding ShowContent}" />

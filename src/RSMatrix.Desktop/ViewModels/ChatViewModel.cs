@@ -17,15 +17,12 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
 {
     private static readonly TimeSpan VerificationCancelTimeout = TimeSpan.FromSeconds(1);
     private readonly Action<string?> _onSessionEnded;
-    private readonly Func<DateTimeOffset> _getNow;
     private readonly Action _onAlert;
     private readonly Action<Uri>? _openBrowser;
     private readonly Dictionary<string, RoomViewModel> _roomsById = new(StringComparer.Ordinal);
     private readonly CancellationTokenSource _lifetime = new();
     private readonly CancellationToken _lifetimeToken;
     private bool _disposed;
-    // A room selected while the conversation was hidden, opened once visible.
-    private RoomViewModel? _roomToOpen;
     private Dictionary<string, ChatSpaceInfo> _spacesById = new(StringComparer.Ordinal);
     private HashSet<string> _roomIdsInSpaces = new(StringComparer.Ordinal);
 
@@ -46,21 +43,18 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         _logger = logger;
         ServerName = Client.CurrentUser.UserId.Domain.ToString();
         _onSessionEnded = onSessionEnded;
-        _getNow = getNow ?? (() => DateTimeOffset.Now);
+        GetNow = getNow ?? (() => DateTimeOffset.Now);
         _lifetimeToken = _lifetime.Token;
         Media = new MediaLoader(Client, avatarCache);
-        Presence = new OwnPresenceViewModel(Client, _getNow, message => ReportIssue(message),
+        Presence = new OwnPresenceViewModel(Client, GetNow, message => ReportIssue(message),
             message => ShowIssueBanner(message, null), _lifetimeToken);
         Presence.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName == nameof(OwnPresenceViewModel.IsUnavailable))
                 OnPropertyChanged(nameof(ShowPresence));
         };
-        Search = new SearchViewModel(this);
-        PinnedMessages = new PinnedMessagesViewModel(this);
-        Threads = new ThreadsPopupViewModel(this);
+        MainPane = new ConversationPaneViewModel(this) { IsWindowActive = isWindowActive };
         RefreshKnockedRooms();
-        IsWindowActive = isWindowActive;
         _security = client.EncryptionState;
         KeyBackupState = client.KeyBackupState;
         ShowSecurityScreen(null);
@@ -113,6 +107,8 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     {
         if (value == null)
             Dialogs.ShowNext();
+        else
+            CloseDetachedPanes();
         OnChatVisibilityChanged();
         RestoreConversation();
     }
@@ -169,29 +165,29 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     /// <summary>Canceled when the chat closes.</summary>
     internal CancellationToken Lifetime => _lifetimeToken;
 
-    internal DateOnly GetToday() => DateOnly.FromDateTime(_getNow().LocalDateTime);
+    internal Func<DateTimeOffset> GetNow { get; }
+
+    internal DateOnly GetToday() => DateOnly.FromDateTime(GetNow().LocalDateTime);
+
+    public ConversationPaneViewModel MainPane { get; }
+
+    private IEnumerable<ConversationPaneViewModel> DisplayedPanes => _openRooms.Select(room => room.Pane).OfType<ConversationPaneViewModel>();
+
+    private void OnChatVisibilityChanged()
+    {
+        MainPane.OnChatVisibilityChanged();
+        foreach (var pane in DisplayedPanes)
+            if (pane != MainPane)
+                pane.OnChatVisibilityChanged();
+    }
 
     public RecentReactions RecentReactions { get; } = new();
-
-    /// <summary>The search box above the selected room and its results.</summary>
-    public SearchViewModel Search { get; }
-
-    /// <summary>The pinned messages popup for the selected room.</summary>
-    public PinnedMessagesViewModel PinnedMessages { get; }
-
-    /// <summary>The threads popup for the selected room.</summary>
-    public ThreadsPopupViewModel Threads { get; }
-
-    /// <summary>Asks the view to put the keyboard focus into the composer.</summary>
-    public event Action? ComposerFocusRequested;
-
-    internal void RequestComposerFocus() => ComposerFocusRequested?.Invoke();
 
     internal void ReportIssue(string message, RoomViewModel? room = null)
     {
         var bannerVisible = room != null
-            ? SelectedConversation?.Room == room
-            : SelectedConversation != null || !Dialogs.HasMultipleAccounts;
+            ? room.Pane != null
+            : DisplayedPanes.Any() || !Dialogs.HasMultipleAccounts && !NavigationState.SeparateChatWindows;
         if (bannerVisible)
             ShowIssueBanner(message, room);
         else
@@ -204,8 +200,8 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         if (room != null)
             room.Issue = message;
         else
-            _generalIssue = message;
-        OnPropertyChanged(nameof(Issue));
+            GeneralIssue = message;
+        RefreshBanners();
     }
 
     public string ServerName { get; }
@@ -220,10 +216,25 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     /// <summary>Reopen the last selected room after the first sync if it is still joined.</summary>
     public string? RoomIdToOpenAtStart { get; init; }
 
+    private bool _restoredConversations;
+
     private void RestoreConversation()
     {
-        if (IsInitialSyncDone && SecurityScreen == null && !NavigationState.HasNavigated && RoomIdToOpenAtStart is { } roomId)
+        if (_restoredConversations || !IsInitialSyncDone || SecurityScreen != null)
+            return;
+        _restoredConversations = true;
+        if (NavigationState.SeparateChatWindows)
+            OpenFavouriteWindows();
+        else if (!NavigationState.HasNavigated && RoomIdToOpenAtStart is { } roomId)
             SelectedConversation = FindRoom(roomId);
+    }
+
+    internal void OpenFavouriteWindows()
+    {
+        if (!IsInitialSyncDone || SecurityScreen != null)
+            return;
+        foreach (var room in _openRooms.Where(room => room.IsFavourite))
+            NavigationState.Detach(room, activate: false);
     }
 
     public string WindowTitle => SelectedConversation?.Room.Name is { Length: > 0 } roomName ? roomName
@@ -272,7 +283,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     /// </summary>
     private bool ShouldAlert(RoomViewModel room, Models.Message message)
     {
-        if (CanSeeChat && IsShowing(room, message.ThreadRoot?.Id))
+        if (room.Pane is { CanSeeChat: true } pane && pane.SelectedConversation?.ThreadRootId == message.ThreadRoot?.Id)
             return false;
         var settings = Client.NotificationSettings;
         if (!settings.Enabled)
@@ -299,10 +310,6 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             || !message.IsDeleted && MessageFilters.Matches(MessageDocument.DisplayBody(message), senderId.Full);
     }
 
-    private bool IsShowing(RoomViewModel room, string? threadRootId) => threadRootId == null
-        ? SelectedConversation == room
-        : SelectedConversation is ThreadViewModel thread && thread.Room == room && thread.ThreadRootId == threadRootId;
-
     internal async Task SetNotificationModeAsync(RoomViewModel room, RoomNotificationMode mode)
     {
         try
@@ -315,68 +322,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         }
     }
 
-    internal bool CanSeeChat { get; private set; } = true;
-
-    /// <summary>The conversation is in the foreground with no window dialog in front.</summary>
-    [ObservableProperty]
-    public partial bool IsWindowActive { get; set; } = true;
-
-    partial void OnIsWindowActiveChanged(bool value) => OnChatVisibilityChanged();
-
-    private void OnChatVisibilityChanged()
-    {
-        var visible = !_disposed && IsWindowActive && SecurityScreen == null && !Dialogs.IsOpen;
-        if (CanSeeChat == visible)
-            return;
-        CanSeeChat = visible;
-        if (!visible && SelectedConversation is RoomViewModel previous)
-            _ = previous.MarkSeenAsReadAsync();
-        UpdateSeenRoom();
-        if (!CanSeeChat)
-            return;
-        if (SelectedConversation != null)
-        {
-            _ = LoadDirectProfileAsync(SelectedConversation.Room);
-            _ = LoadSmallRoomMembersAsync(SelectedConversation.Room);
-        }
-        if (SelectedConversation is not RoomViewModel room)
-        {
-            MarkSelectedRoomAsReadIfSeen();
-            return;
-        }
-        if (_roomToOpen == room)
-        {
-            _roomToOpen = null;
-            _ = room.OpenAsync(atFirstUnread: OpenRoomsAtFirstUnread);
-        }
-        else
-        {
-            _ = room.OpenAsync(atFirstUnread: false, keepLine: true);
-        }
-    }
-
-    /// <summary>
-    /// Marks the selected room as read while the user can see its newest message: the room's main timeline is open,
-    /// scrolled to the bottom, and the window has focus.
-    /// </summary>
-    internal void MarkSelectedRoomAsReadIfSeen()
-    {
-        if (!CanSeeChat)
-            return;
-        if (SelectedConversation is RoomViewModel { IsAtNewest: true, IsOpening: false } room)
-            _ = MarkAsReadAsync(room);
-        else if (SelectedConversation is ThreadViewModel { IsAtNewest: true } thread)
-        {
-            if (thread.HasUnread)
-            {
-                thread.ClearUnread();
-                RefreshSidebarUnread();
-            }
-            _ = MarkAsReadAsync(thread.Room, thread.RootEventId);
-        }
-    }
-
-    private async Task MarkAsReadAsync(RoomViewModel room, string? threadRootId = null)
+    internal async Task MarkAsReadAsync(RoomViewModel room, string? threadRootId = null)
     {
         try
         {
@@ -412,17 +358,6 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         _ => "Several people are typing",
     };
 
-    private void UpdateSeenRoom()
-    {
-        foreach (var room in Rooms)
-            room.IsSeen = CanSeeChat && room == SelectedConversation;
-        RefreshSidebar();
-    }
-
-    /// <summary>Shows the members of the selected room on the right.</summary>
-    [ObservableProperty]
-    public partial bool IsMemberListOpen { get; set; }
-
     internal void OnProfileSaved()
     {
         OnPropertyChanged(nameof(CurrentUser));
@@ -431,9 +366,9 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
 
     private readonly HashSet<Models.MatrixId> _requestedProfiles = [];
 
-    private async Task LoadDirectProfileAsync(RoomViewModel room)
+    internal async Task LoadDirectProfileAsync(RoomViewModel room)
     {
-        if (!CanSeeChat || room.DirectPartner is not { } partner)
+        if (room.Pane?.CanSeeChat != true || room.DirectPartner is not { } partner)
             return;
         var id = partner.MatrixId;
         if (!string.IsNullOrWhiteSpace(Client.GetKnownUser(id)?.ProfileName) || !_requestedProfiles.Add(id))
@@ -466,8 +401,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
                 if (room.DirectPartner == previous)
                     continue;
             }
-            if (room == _membersRoom)
-                RefreshMemberList();
+            room.Pane?.RefreshMemberList();
         }
     }
 
@@ -762,7 +696,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     {
         _roomToOpenOnJoin = null;
         if (_roomsById.TryGetValue(roomId, out var room))
-            SelectedConversation = room;
+            NavigationState.Open(room);
         else if (_spacesById.ContainsKey(roomId))
             OpenJoinRooms();
         else
@@ -775,7 +709,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             : Rooms.FirstOrDefault(r => r.Model.CanonicalAlias == target || r.Model.AltAliases?.Contains(target) == true);
         if (room == null)
             return false;
-        SelectedConversation = room;
+        NavigationState.Open(room);
         return true;
     }
 
@@ -934,7 +868,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     partial void OnUserColorsChanged(Dictionary<string, string> oldValue, Dictionary<string, string> newValue)
     {
         bool HasOverrideChanged(string id) => oldValue.ContainsKey(id) != newValue.ContainsKey(id);
-        foreach (var member in _memberRows.Values)
+        foreach (var member in DisplayedPanes.SelectMany(pane => pane.AllMembers))
             if (HasOverrideChanged(member.User.UserId))
                 member.RefreshColor();
         foreach (var room in Rooms)
@@ -963,7 +897,8 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         foreach (var room in Rooms)
             room.RefreshNotificationMode();
         RefreshSidebarUnread();
-        RefreshMemberList();
+        foreach (var pane in DisplayedPanes)
+            pane.RefreshMemberList();
         AccountSettings?.RefreshNotifications();
     }
 
@@ -998,7 +933,8 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             if (room.IsDirect)
                 room.RefreshDirectPartnerVerification();
         }
-        RefreshMemberList();
+        foreach (var pane in DisplayedPanes)
+            pane.RefreshMemberList();
         AccountSettings?.RefreshIgnoredUsers();
     }
 
@@ -1055,10 +991,10 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     private static string? NullIfBlank(string? text) => string.IsNullOrWhiteSpace(text) ? null : text.Trim();
 
     internal void AskToDelete(ConversationViewModel conversation, MessageViewModel message)
-        => Ask(new QuestionViewModel(message.IsOwn ? "Delete message?" : $"Delete {message.Sender.DisplayName}'s message?",
+        => (conversation.Room.Pane?.Dialogs ?? Dialogs).Ask(this, new QuestionViewModel(message.IsOwn ? "Delete message?" : $"Delete {message.Sender.DisplayName}'s message?",
             "Others will see that a message was deleted here.",
             [QuestionChoice.Cancel(), new("Delete", () => conversation.DeleteAsync(message), IsAccent: true)],
-            quote: message.PreviewText));
+            quote: message.PreviewText), incoming: false);
 
     [RelayCommand]
     private void AskToSignOut()
@@ -1102,29 +1038,25 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         }
     }
 
-    private string? _generalIssue;
+    internal string? GeneralIssue { get; private set; }
     private readonly Dictionary<string, List<ServerNoticeBanner>> _serverNoticesByRoom = new(StringComparer.Ordinal);
     private readonly HashSet<string> _dismissedServerNoticeIds = new(StringComparer.Ordinal);
     private readonly Dictionary<string, int> _serverNoticeLoadGenerations = new(StringComparer.Ordinal);
 
-    /// <summary>The latest problem of the open room, or else the latest one that concerns no room, until dismissed.</summary>
-    public string? Issue => SelectedConversation?.Room.Issue ?? _generalIssue;
-
-    /// <summary>Active notices pinned in the user's server notices room, shown across all rooms until unpinned or dismissed.</summary>
-    public IReadOnlyList<ServerNoticeBanner> ServerNotices
+    private void RefreshBanners()
     {
-        get
-        {
-            var selectedRoomId = SelectedConversation?.Room.RoomId;
-            return _serverNoticesByRoom.Values
-                .SelectMany(list => list)
-                .Where(notice => !_dismissedServerNoticeIds.Contains(notice.EventId))
-                .Select(notice => notice with { ShowOpenRoom = selectedRoomId != notice.RoomId })
-                .ToList();
-        }
+        MainPane.RefreshBanners();
+        foreach (var pane in DisplayedPanes)
+            if (pane.IsDetached)
+                pane.RefreshBanners();
     }
 
-    private WeakReference<MemberViewModel>? _standaloneUserCard;
+    internal IReadOnlyList<ServerNoticeBanner> GetServerNotices(RoomViewModel? room)
+        => _serverNoticesByRoom.Values
+            .SelectMany(list => list)
+            .Where(notice => !_dismissedServerNoticeIds.Contains(notice.EventId))
+            .Select(notice => notice with { ShowOpenRoom = room?.RoomId != notice.RoomId })
+            .ToList();
 
     internal ChatUserEncryption? GetUserEncryption(ChatUser user)
         => Client.GetKnownUser(user.MatrixId) is { } known ? ChatUserEncryption.From(known) : null;
@@ -1186,10 +1118,8 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     {
         var userId = user.UserId.Full;
         var encryption = ChatUserEncryption.From(user);
-        if (_memberRows.TryGetValue(userId, out var member))
-            member.Encryption = encryption;
-        if (_standaloneUserCard?.TryGetTarget(out var card) == true && card.User.UserId == userId)
-            card.Encryption = encryption;
+        foreach (var pane in DisplayedPanes)
+            pane.ApplyUserEncryption(userId, encryption);
         foreach (var room in _roomsById.Values)
         {
             if (room.IsEncrypted && room.Model.Users.ContainsKey(user.UserId))
@@ -1204,50 +1134,6 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     {
         var text = $"{removal.RemovedBy.DisplayName} {(removal.IsBanned ? "banned" : "removed")} you from {name}";
         return removal.Reason is { } reason ? $"{text}: {reason}" : $"{text}.";
-    }
-
-    private void OnSelectedConversationChanged(ConversationViewModel? oldValue, ConversationViewModel? value)
-    {
-        oldValue?.StopTyping();
-        if (oldValue is RoomViewModel left && CanSeeChat)
-            _ = left.MarkSeenAsReadAsync();
-        if (value != null)
-            OpenRoom(value.Room);
-        UpdateSeenRoom();
-        if (value is ThreadViewModel)
-        {
-            _roomToOpen = null;
-            MarkSelectedRoomAsReadIfSeen();
-        }
-        else if (value is RoomViewModel room)
-        {
-            if (CanSeeChat)
-            {
-                _roomToOpen = null;
-                _ = room.OpenAsync(atFirstUnread: OpenRoomsAtFirstUnread);
-            }
-            else
-            {
-                _roomToOpen = room;
-            }
-        }
-        else
-        {
-            _roomToOpen = null;
-        }
-        Search.OnRoomSelected(value?.Room);
-        PinnedMessages.OnRoomSelected(value?.Room);
-        Threads.OnRoomSelected(value?.Room);
-        if (IsMemberListOpen && value?.Room != _membersRoom)
-            ShowMembers(value?.Room);
-        if (value == null)
-            return;
-        _ = LoadDirectProfileAsync(value.Room);
-        _ = LoadSmallRoomMembersAsync(value.Room);
-        // Fill the view with some history if the sync delivered only a few messages.
-        if (value.Timeline.MessageCount < 20 && value.HasMoreHistory && value.LoadOlderMessagesCommand.CanExecute(null))
-            value.LoadOlderMessagesCommand.Execute(null);
-        RequestComposerFocus();
     }
 
     internal void ApplySpaces(IReadOnlyList<ChatSpaceInfo> spaces)
@@ -1316,14 +1202,13 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         RoomPreview?.RefreshAccess(knocksChanged: true);
     }
 
-    [RelayCommand]
-    private void DismissIssue()
+    internal void DismissIssue(RoomViewModel? room)
     {
-        if (SelectedConversation?.Room is { Issue: not null } room)
+        if (room?.Issue != null)
             room.Issue = null;
         else
-            _generalIssue = null;
-        OnPropertyChanged(nameof(Issue));
+            GeneralIssue = null;
+        RefreshBanners();
     }
 
     [RelayCommand]
@@ -1332,7 +1217,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         if (notice == null)
             return;
         _dismissedServerNoticeIds.Add(notice.EventId);
-        OnPropertyChanged(nameof(ServerNotices));
+        RefreshBanners();
     }
 
     [RelayCommand]
@@ -1340,7 +1225,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     {
         if (notice == null || !_roomsById.TryGetValue(notice.RoomId, out var room))
             return;
-        SelectedConversation = room;
+        NavigationState.Open(room);
     }
 
     private async Task RefreshServerNoticesAsync(RoomViewModel room)
@@ -1351,7 +1236,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         {
             room.SetServerNoticeIds([]);
             if (_serverNoticesByRoom.Remove(room.RoomId))
-                OnPropertyChanged(nameof(ServerNotices));
+                RefreshBanners();
             return;
         }
 
@@ -1378,8 +1263,8 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
                 _serverNoticesByRoom[room.RoomId] = notices;
             else
                 _serverNoticesByRoom.Remove(room.RoomId);
-            OnPropertyChanged(nameof(ServerNotices));
-            PinnedMessages.OnRoomUpdated(room);
+            RefreshBanners();
+            room.Pane?.PinnedMessages.OnRoomUpdated(room);
         }
         catch (OperationCanceledException) when (_lifetimeToken.IsCancellationRequested)
         {
@@ -1389,11 +1274,6 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             ShowIssueBanner($"Couldn't load server notices: {ex.Message}", room);
         }
     }
-
-    [RelayCommand]
-    private void ToggleMemberList() => IsMemberListOpen = !IsMemberListOpen;
-
-    partial void OnIsMemberListOpenChanged(bool value) => ShowMembers(value ? SelectedConversation?.Room : null);
 
     private async Task ReloadMessageAsync(RoomViewModel room, MessageViewModel target, bool reactionsOnly)
     {
@@ -1427,33 +1307,11 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         }
     }
 
-    /// <summary>Reuse the member row when available, otherwise show what we know about this sender.</summary>
-    internal MemberViewModel? GetUserCard(ChatUser user)
-    {
-        if (SelectedConversation?.Room is not { } room)
-            return null;
-        if (room == _membersRoom && _memberRows.TryGetValue(user.UserId, out var listed))
-            return listed;
-        var details = room.Model.Users.TryGetValue(user.MatrixId, out var member)
-            ? ToMember(member, room.Model, room.Model.Permissions) : new ChatMember(user, IsInvited: false);
-        var card = new MemberViewModel(details, _getNow, this, room);
-        _standaloneUserCard = new WeakReference<MemberViewModel>(card);
-        return card;
-    }
-
     /// <summary>The card for the user's own badge, without a room.</summary>
     internal MemberViewModel GetOwnCard()
-        => new(new ChatMember(CurrentUser, IsInvited: false, ChatPresence.From(Client.CurrentUser)), _getNow, this);
+        => new(new ChatMember(CurrentUser, IsInvited: false, ChatPresence.From(Client.CurrentUser)), GetNow, this);
 
-    /// <summary>The preview card for a referenced message. Null when hidden by a filter or there's no open conversation.</summary>
-    internal ReplyCardViewModel? GetReplyCard(MessageViewModel target)
-    {
-        if (SelectedConversation is not { } conversation || target.IsCollapsedByFilter || target.IsHiddenCompletely)
-            return null;
-        return new ReplyCardViewModel(target, GetToday(), () => _ = conversation.JumpToMessageAsync(target.EventId));
-    }
-
-    private ChatMember ToMember(Models.RoomUser member, Models.Room room, Models.RoomPermissions permissions)
+    internal ChatMember ToMember(Models.RoomUser member, Models.Room room, Models.RoomPermissions permissions)
     {
         var id = member.User.UserId;
         // Senders known only from history have no membership yet. They may still be in the room.
@@ -1476,6 +1334,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         if (_disposed)
             return;
         _disposed = true;
+        CloseDetachedPanes();
         Dialogs.Clear(this);
         await _lifetime.CancelAsync();
         if (SecurityScreen is { } screen)
@@ -1507,7 +1366,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         room.Refresh(change);
         var threadsChanged = !ReferenceEquals(threadCounts, room.ThreadUnreadCounts);
         if (threadsChanged)
-            Threads.OnRoomUpdated(room);
+            room.Pane?.Threads.OnRoomUpdated(room);
         if (change == RoomChange.Unread && !threadsChanged)
         {
             RefreshSidebarUnread();
@@ -1517,15 +1376,15 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             OpenRoom(room);
         if (threadsChanged || change is null or RoomChange.Direct or RoomChange.Priority)
             RefreshSidebar();
-        if (room == SelectedConversation?.Room)
+        if (room.Pane is { } pane)
         {
             if (!wasEncrypted && room.IsEncrypted)
-                Search.Close();
+                pane.Search.Close();
             if (change is RoomChange.Direct or RoomChange.Members)
                 _ = LoadDirectProfileAsync(room);
         }
-        if (room == _membersRoom && change is (null or RoomChange.Members or RoomChange.PowerLevels or RoomChange.Direct))
-            RefreshMemberList();
+        if (change is null or RoomChange.Members or RoomChange.PowerLevels or RoomChange.Direct)
+            room.Pane?.RefreshMemberList();
         if (change is null or RoomChange.Members)
         {
             SyncRoomJoinRequestCountFromServer(room, room.PendingJoinRequestCount);
@@ -1535,7 +1394,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         if (change is null or RoomChange.Direct)
             AddToSpace?.Refresh();
         if (change is null or RoomChange.PinnedMessages or RoomChange.PowerLevels or RoomChange.ServerNotice)
-            PinnedMessages.OnRoomUpdated(room);
+            room.Pane?.PinnedMessages.OnRoomUpdated(room);
         if (change is null or RoomChange.ServerNotice || change == RoomChange.PinnedMessages && room.IsServerNoticeRoom)
             _ = RefreshServerNoticesAsync(room);
     }
@@ -1570,11 +1429,11 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     {
         if (RoomSettings?.Room == room)
             RoomSettings.CloseCommand.Execute(null);
-        PinnedMessages.OnRoomRemoved(room);
-        Threads.OnRoomRemoved(room);
+        room.Pane?.PinnedMessages.OnRoomRemoved(room);
+        room.Pane?.Threads.OnRoomRemoved(room);
         _serverNoticeLoadGenerations.Remove(room.RoomId);
         if (_serverNoticesByRoom.Remove(room.RoomId))
-            OnPropertyChanged(nameof(ServerNotices));
+            RefreshBanners();
         _roomsById.Remove(room.RoomId);
         Rooms.Remove(room);
         SyncRoomJoinRequestCountFromServer(room, 0);
@@ -1591,13 +1450,13 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         if (message.ThreadRoot?.Id is { } rootId && room.GetOrCreateThread(rootId) is var thread &&
             IsInitialSyncDone && !message.IsOwn)
         {
-            if (thread == SelectedConversation && CanSeeChat && thread.IsAtNewest)
-                MarkSelectedRoomAsReadIfSeen();
+            if (room.Pane is { CanSeeChat: true } pane && thread == pane.SelectedConversation && thread.IsAtNewest)
+                pane.MarkSelectedRoomAsReadIfSeen();
             else if (!room.ThreadUnreadCounts.ContainsKey(rootId))
                 thread.CountUnread();
         }
-        if (room == SelectedConversation)
-            MarkSelectedRoomAsReadIfSeen();
+        if (room.Pane?.SelectedConversation == room)
+            room.Pane.MarkSelectedRoomAsReadIfSeen();
         if (IsInitialSyncDone && !message.IsOwn)
         {
             if (!room.IsMuted && !IsMutedOrFiltered(message))

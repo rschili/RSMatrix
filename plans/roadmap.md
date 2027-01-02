@@ -9,6 +9,7 @@ These are ideas I’d pick up as the need arises. See the [feature table](../REA
 
 | Area | What I’d like to improve |
 | --- | --- |
+| [Detachable chats](detachable-chats.md) | Move a conversation to its own window and back while keeping it in Open rooms. |
 | [Joining public rooms](join-public-rooms.md) | Show progress across homeservers and handle missing previews and empty reactions without misleading warnings. |
 | [Encryption responsiveness](#encryption-responsiveness) | Keep sync and sends moving when one server or a large backup is slow. |
 | Encryption | Rotate the outbound Megolm session before the next send when history visibility changes between `joined`/`invited` and `shared`/`world_readable`. This applies even without invite-time history sharing. |
@@ -46,7 +47,6 @@ Keep the first restore attempt before processing messages that might need those 
 
 ## Parked ideas
 
-- **Detachable chats:** should Desktop let you drag a conversation out of the sidebar into its own window and drop it back to dock it again? Revisit the single-window design and how drafts, scroll positions and read receipts would work across windows.
 - **[Sync alternatives](sliding-sync.md):** revisit Simplified Sliding Sync, Paginated Sync and newer proposals around June 2027. Can Desktop keep badges and room details current without receiving timelines for closed rooms?
 - **Distribution:** revisit Flathub at some point (`io.github.rschili.RSMatrix`, AppStream, offline NuGet manifest, sandbox and portals). Linux arm64 AppImage, AUR, winget and Scoop if requested; Velopack if manual updates get annoying.
 - **Storage:** consider a persistent room and timeline cache if startup or offline access matters. Split `encryption.json` or consider SQLite only if full rewrites cause measurable save latency or disk churn.

@@ -20,6 +20,7 @@ Make the smaller implementation decisions yourself and mention the ones that mat
 - Users can start local Synapse and Continuwuity with `make matrix-up`, then run `make test-integration`. With Cargo installed this includes interoperability tests against a peer using the Matrix Rust SDK.
 - You may run in a sandbox which has no access to docker/podman, the user often started matrix-up beforehand.
 - `make matrix-up` seeds both password servers. For a visual check, run `make desktop DESKTOP_USER=sam` for Synapse or add `DESKTOP_SERVER=continuwuity` for the independent Continuwuity showcase.
+- `make screenshots` renders the Desktop gallery headlessly with dedicated demo accounts on local Synapse. Use `make screenshots SCREENSHOT_OUT_DIR=temp/preview` for a visual check without changing the docs.
 - Alice, Bob and Carol have rooms for formatting, long history and encryption. Use the test server for development.
 - Focus tests on meaningful behavior, edge cases and interoperability rather than mirroring the implementation. Exploratory tests should be removed once they've served their purpose.
 - SDK unit tests and integration tests carry the main weight for protocol behavior.
@@ -45,7 +46,7 @@ We want to keep `session.json`, `encryption.json` and Desktop settings compatibl
 
 ### Consistent UI
 
-The desktop app should never open a second OS window.
+Only detached chats get their own OS windows. Keep dialogs and other auxiliary UI inside the app's existing windows.
 When designing new UI look around for similar existing elements.
 
 - **"…" after labels that open something** consistently, it indicates for the user whether something happens immediately after click, or just opens a UI.

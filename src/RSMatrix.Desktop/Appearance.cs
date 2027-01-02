@@ -64,6 +64,7 @@ internal static class Appearance
         resources["ClassicTimeMargin"] = new Thickness(0, 2 + (appearance.FontSize - timeSize) / 2, 12, 0);
         resources["MessageLayout"] = appearance.MessageLayout;
 
+        resources["ShowTimestamps"] = appearance.ShowTimestamps;
         resources["ShowRoomIcons"] = appearance.ShowRoomIcons;
         resources["ShowRoomPreviews"] = appearance.ShowRoomPreviews;
         resources["SidebarWidth"] = new Avalonia.Controls.GridLength(appearance.ShowRoomPreviews ? 296 : 256);

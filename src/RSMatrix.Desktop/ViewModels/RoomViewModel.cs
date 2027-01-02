@@ -22,7 +22,6 @@ public sealed partial class RoomViewModel : ConversationViewModel
     private int _jumpRequest;
     private int _reloadCount;
     private Preview? _preview;
-    private bool _isSeen;
     private bool? _pendingFavourite;
     private MessageViewModel? _newestSeenWhileScrolledUp;
 
@@ -446,7 +445,7 @@ public sealed partial class RoomViewModel : ConversationViewModel
 
     // A live reply can be unread locally even when the server didn't notify us about the thread.
     internal IEnumerable<ThreadViewModel> SidebarThreads => _threadsByRootId.Values
-        .Where(t => t == Chat.SelectedConversation || t.HasUnread && ThreadUnreadCounts.ContainsKey(t.RootEventId))
+        .Where(t => t == Pane?.SelectedConversation || t.HasUnread && ThreadUnreadCounts.ContainsKey(t.RootEventId))
         .OrderByDescending(t => t.LastActivity);
 
     internal void Refresh(RoomChange? change = null)
@@ -583,7 +582,7 @@ public sealed partial class RoomViewModel : ConversationViewModel
         ThreadUnreadCounts = counts;
         foreach (var (rootId, thread) in _threadsByRootId)
         {
-            if (Chat.SelectedConversation == thread && Chat.CanSeeChat && thread.IsAtNewest)
+            if (Pane is { CanSeeChat: true } && Pane.SelectedConversation == thread && thread.IsAtNewest)
                 continue;
             thread.ApplyServerUnread(counts.GetValueOrDefault(rootId));
         }
@@ -593,23 +592,28 @@ public sealed partial class RoomViewModel : ConversationViewModel
         OnPropertyChanged(nameof(ThreadsButtonToolTip));
     }
 
-    /// <summary>
-    /// The room is open and the window has focus. Its badge and bold name are hidden then, since the room is marked as
-    /// read right away and the counts drop a moment later.
-    /// </summary>
-    internal bool IsSeen
+    /// <summary>The pane displaying this room or one of its threads, if any.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanOpenInNewWindow), nameof(CanMoveBack))]
+    internal partial ConversationPaneViewModel? Pane { get; set; }
+
+    internal ConversationPaneViewModel? DetachedPane => Pane == Chat.MainPane ? null : Pane;
+    public bool IsDetached => DetachedPane != null;
+    public bool CanOpenInNewWindow => !IsDetached && !Chat.NavigationState.SeparateChatWindows;
+    public bool CanMoveBack => IsDetached && !Chat.NavigationState.SeparateChatWindows;
+
+    internal void RefreshWindowActions()
     {
-        get => _isSeen;
-        set
-        {
-            _isSeen = value;
-            ApplyReadState();
-        }
+        OnPropertyChanged(nameof(CanOpenInNewWindow));
+        OnPropertyChanged(nameof(CanMoveBack));
     }
+
+    /// <summary>Hide the room badge while the reader is looking at its main timeline.</summary>
+    internal bool IsSeen => Pane is { CanSeeChat: true } && Pane.SelectedConversation == this;
 
     internal override void ReportSeen(MessageViewModel message)
     {
-        if (!message.IsSent || !_isSeen)
+        if (!message.IsSent || !IsSeen)
             return;
         if (_newestSeenWhileScrolledUp is not { } newest || Timeline.Items.IndexOf(message) > Timeline.Items.IndexOf(newest))
             _newestSeenWhileScrolledUp = message;
@@ -666,7 +670,7 @@ public sealed partial class RoomViewModel : ConversationViewModel
             // After jumping to a message far back, the room opens where the reader left it.
             if (!atFirstUnread || HasNewerMessages || Timeline.FirstUnreadEventId is not { } eventId)
                 return;
-            while (request == _openRequest && Chat.SelectedConversation == this && !Timeline.Messages.Contains(eventId) &&
+            while (request == _openRequest && Pane?.SelectedConversation == this && !Timeline.Messages.Contains(eventId) &&
                    HasMoreHistory && HistoryError == null && Timeline.MessageCount < MaxMessagesToFirstUnread)
             {
                 // The view or the chat may have started loading already.
@@ -675,7 +679,7 @@ public sealed partial class RoomViewModel : ConversationViewModel
                 else
                     await LoadOlderMessagesCommand.ExecuteAsync(null);
             }
-            if (request == _openRequest && Chat.SelectedConversation == this && Timeline.Messages.Find(eventId) is { } message &&
+            if (request == _openRequest && Pane?.SelectedConversation == this && Timeline.Messages.Find(eventId) is { } message &&
                 Timeline.Items.Contains(message))
             {
                 IsAtNewest = false;
@@ -690,16 +694,17 @@ public sealed partial class RoomViewModel : ConversationViewModel
             if (request == _openRequest)
             {
                 _openRequest = null;
-                Chat.MarkSelectedRoomAsReadIfSeen();
+                if (Pane?.SelectedConversation == this)
+                    Pane.MarkSelectedRoomAsReadIfSeen();
             }
         }
     }
 
-    private void ApplyReadState()
+    internal void ApplyReadState()
     {
-        UnreadCount = _isSeen ? 0 : Model.NotificationCount;
-        HasUnread = !_isSeen && Model.HasUnread;
-        HasMention = !_isSeen && Model.MentionCount > 0;
+        UnreadCount = IsSeen ? 0 : Model.NotificationCount;
+        HasUnread = !IsSeen && Model.HasUnread;
+        HasMention = !IsSeen && Model.MentionCount > 0;
         OnPropertyChanged(nameof(CanMarkAsRead));
     }
 
@@ -723,7 +728,7 @@ public sealed partial class RoomViewModel : ConversationViewModel
 
     /// <summary>Shows an edit or deletion wherever the message appears.</summary>
     internal void ApplyMessageUpdate(Message message)
-        => ApplyMessageUpdate(message.Id, message.ThreadRoot?.Id, DisplayedMessageContent.From(message), fromServer: true);
+        => ApplyMessageUpdate(message.Id, message.ThreadRoot?.Id, DisplayedMessageContent.From(message, Chat.CurrentUser.UserId), fromServer: true);
 
     internal void ApplyMessageUpdate(string eventId, string? threadRootId, DisplayedMessageContent content, bool fromServer = true)
     {
@@ -873,7 +878,7 @@ public sealed partial class RoomViewModel : ConversationViewModel
         HasNewerMessages = false;
         HasMoreHistory = true;
         HistoryError = null;
-        if (Chat.SelectedConversation?.Room == this && LoadOlderMessagesCommand.CanExecute(null))
+        if (Pane != null && LoadOlderMessagesCommand.CanExecute(null))
             LoadOlderMessagesCommand.Execute(null);
     }
 
@@ -1005,7 +1010,7 @@ public sealed partial class RoomViewModel : ConversationViewModel
             return;
         if (_preview == null)
             LastActivity = latest.Timestamp;
-        SetPreview(new Preview(latest.Id, ChatUser.FromMember(Model, latest.Sender), DisplayedMessageContent.From(latest)));
+        SetPreview(new Preview(latest.Id, ChatUser.FromMember(Model, latest.Sender), DisplayedMessageContent.From(latest, Chat.CurrentUser.UserId)));
     }
 
     private readonly record struct Preview(string EventId, ChatUser Sender, DisplayedMessageContent Content);
@@ -1026,7 +1031,7 @@ public sealed partial class RoomViewModel : ConversationViewModel
 
     protected override void OnMessageShown(MessageViewModel message)
     {
-        message.IsSelectedSearchResult = Chat.Search.IsSelected(this, message.EventId);
+        message.IsSelectedSearchResult = Pane?.Search.IsSelected(this, message.EventId) == true;
         if (_threadsByRootId.TryGetValue(message.EventId, out var thread))
             LinkThread(message, thread);
     }

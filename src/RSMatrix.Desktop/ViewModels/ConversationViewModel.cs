@@ -6,6 +6,9 @@ using RSMatrix.Models;
 
 namespace RSMatrix.Desktop.ViewModels;
 
+/// <summary>Keep the message at this distance from the top, or center it after a jump.</summary>
+internal sealed record ScrollPosition(MessageViewModel Item, double? Top);
+
 /// <summary>A room's main timeline or one of its threads: messages with a composer below.</summary>
 public abstract partial class ConversationViewModel : ObservableObject
 {
@@ -18,6 +21,8 @@ public abstract partial class ConversationViewModel : ObservableObject
     protected internal ChatViewModel Chat { get; }
 
     public RoomTimeline Timeline { get; }
+
+    internal ScrollPosition? LeftPosition { get; set; }
 
     public abstract RoomViewModel Room { get; }
 
@@ -63,7 +68,8 @@ public abstract partial class ConversationViewModel : ObservableObject
         if (!value)
             return;
         NewBelowCount = 0;
-        Chat.MarkSelectedRoomAsReadIfSeen();
+        if (Room.Pane?.SelectedConversation == this)
+            Room.Pane.MarkSelectedRoomAsReadIfSeen();
     }
 
     /// <summary>
@@ -392,7 +398,7 @@ public abstract partial class ConversationViewModel : ObservableObject
             return;
         CancelEdit();
         ReplyingTo = message;
-        Chat.RequestComposerFocus();
+        Room.Pane?.RequestComposerFocus();
     }
 
     [RelayCommand]
@@ -409,7 +415,7 @@ public abstract partial class ConversationViewModel : ObservableObject
         Editing = message;
         Draft = message.Body;
         DraftMentions = message.Content.SourceMentions;
-        Chat.RequestComposerFocus();
+        Room.Pane?.RequestComposerFocus();
     }
 
     /// <summary>Edits the user's newest message in this conversation, for the Up key in an empty composer.</summary>
@@ -571,7 +577,7 @@ public abstract partial class ConversationViewModel : ObservableObject
             return;
         if (!sent.Displayed.IsDeleted && FindMedia(sent.Displayed.Content) is { } local)
         {
-            var serverContent = DisplayedMessageContent.From(echo);
+            var serverContent = DisplayedMessageContent.From(echo, Chat.CurrentUser.UserId);
             if (FindMedia(serverContent.Content) is { } server && Chat.Media.HandOverLocalFile(local.MxcUri, server.CacheKey))
             {
                 Room.ApplyMessageUpdate(echo.Id, echo.ThreadRoot?.Id, serverContent, fromServer: true);

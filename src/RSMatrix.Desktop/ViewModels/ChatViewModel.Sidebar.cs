@@ -9,16 +9,16 @@ public sealed partial class ChatViewModel
     private IReadOnlyList<RoomGroupViewModel> _rootGroups = [];
     private readonly List<RoomViewModel> _openRooms = [];
     private SidebarEntry? _selectedEntry;
-    private bool _applyingUpdates;
     private bool _sidebarChanged;
     private bool _unreadChanged;
 
+    internal bool IsApplyingUpdates { get; private set; }
     public WorkspaceNavigation NavigationState { get; init; } = new();
 
-    /// <summary>The conversation shown in the window, or null if it belongs to another account.</summary>
+    /// <summary>The main window's selection for this account. Navigation follows a room into its own pane.</summary>
     public ConversationViewModel? SelectedConversation
     {
-        get => NavigationState.SelectedConversation is { } selected && selected.Chat == this ? selected : null;
+        get => MainPane.SelectedConversation;
         set
         {
             if (!_disposed && value != SelectedConversation && (value == null || value.Chat == this && SecurityScreen == null))
@@ -26,13 +26,11 @@ public sealed partial class ChatViewModel
         }
     }
 
-    internal void NotifySelectionChanged(ConversationViewModel? previous, ConversationViewModel? current)
+    internal void ShowInMainPane(ConversationViewModel? current)
     {
-        OnSelectedConversationChanged(previous, current);
+        MainPane.Show(current);
         OnPropertyChanged(nameof(SelectedConversation));
         OnPropertyChanged(nameof(WindowTitle));
-        OnPropertyChanged(nameof(Issue));
-        OnPropertyChanged(nameof(ServerNotices));
     }
 
     internal bool HasSelectedRow => _selectedEntry != null;
@@ -62,10 +60,10 @@ public sealed partial class ChatViewModel
             return;
         if (OpenRoomsGroup.IsCollapsed)
             OpenRoomsGroup.ToggleCollapseCommand.Execute(null);
-        SelectedConversation = conversation;
+        NavigationState.Open(conversation);
     }
 
-    private void OpenRoom(RoomViewModel room)
+    internal void OpenRoom(RoomViewModel room)
     {
         if (!_openRooms.Contains(room))
             _openRooms.Add(room);
@@ -88,10 +86,17 @@ public sealed partial class ChatViewModel
     internal void CloseRoom(RoomViewModel room)
     {
         _openRooms.Remove(room);
-        var wasSelected = SelectedConversation?.Room == room;
-        NavigationState.CloseRoom(room);
-        if (!wasSelected)
+        var wasDisplayed = room.Pane != null;
+        room.DetachedPane?.Show(null);
+        NavigationState.RemoveFromMainWindow(room);
+        if (!wasDisplayed)
             RefreshSidebar();
+    }
+
+    private void CloseDetachedPanes()
+    {
+        foreach (var room in _openRooms)
+            room.DetachedPane?.Show(null);
     }
 
     private void UpdateSelection(IReadOnlyList<SidebarEntry> entries)
@@ -144,9 +149,9 @@ public sealed partial class ChatViewModel
         }
     }
 
-    private void RefreshSidebarUnread()
+    internal void RefreshSidebarUnread()
     {
-        if (_applyingUpdates)
+        if (IsApplyingUpdates)
         {
             _unreadChanged = true;
             return;
@@ -163,7 +168,7 @@ public sealed partial class ChatViewModel
 
     internal void RefreshSidebar()
     {
-        if (_applyingUpdates)
+        if (IsApplyingUpdates)
         {
             _sidebarChanged = true;
             return;

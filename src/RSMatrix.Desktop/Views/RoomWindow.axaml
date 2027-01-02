@@ -1,0 +1,19 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:views="using:RSMatrix.Desktop.Views"
+        xmlns:vm="using:RSMatrix.Desktop.ViewModels"
+        x:Class="RSMatrix.Desktop.Views.RoomWindow"
+        x:DataType="vm:MainWindowViewModel"
+        Icon="/Assets/icon.ico" Background="{DynamicResource SidebarBackgroundBrush}"
+        Width="780" Height="680" MinWidth="520" MinHeight="460">
+  <Window.Title>
+    <MultiBinding StringFormat="{}{0} — {1}">
+      <Binding Path="#Conversation.((vm:ConversationPaneViewModel)DataContext)?.SelectedConversation?.Room.Name" />
+      <Binding Path="#Conversation.((vm:ConversationPaneViewModel)DataContext)?.Chat.CurrentUser.UserId" />
+    </MultiBinding>
+  </Window.Title>
+  <Panel>
+    <views:ChatView x:Name="Conversation" IsEnabled="{Binding !#DialogHosts.ItemCount}" />
+    <ItemsControl x:Name="DialogHosts" Classes="dialogs" ItemsSource="{Binding #Conversation.((vm:ConversationPaneViewModel)DataContext)?.Dialogs.OpenDialogs}" />
+  </Panel>
+</Window>

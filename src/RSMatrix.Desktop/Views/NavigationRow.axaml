@@ -101,6 +101,17 @@
       <Panel Classes.openRoom="{Binding $parent[views:NavigationRow].((vm:SidebarEntry)DataContext).IsOpenRoom, FallbackValue=False}">
         <Panel.ContextMenu>
           <ContextMenu>
+            <MenuItem Header="Open" Click="OnOpenEntry">
+              <MenuItem.IsVisible>
+                <MultiBinding Converter="{x:Static BoolConverters.Or}">
+                  <Binding Path="!$parent[views:NavigationRow].((vm:SidebarEntry)DataContext).IsOpenRoom" />
+                  <Binding Path="$parent[views:NavigationRow].((vm:SidebarEntry)DataContext).Chat.NavigationState.SeparateChatWindows" />
+                </MultiBinding>
+              </MenuItem.IsVisible>
+            </MenuItem>
+            <MenuItem Header="{Binding $parent[views:NavigationRow].((vm:SidebarEntry)DataContext).NewWindowLabel}" Click="OnOpenInNewWindow"
+                      IsVisible="{Binding CanOpenInNewWindow}" ToolTip.Tip="Shift+click the room" />
+            <MenuItem Header="Move back into main window" Click="OnMoveBack" IsVisible="{Binding CanMoveBack}" />
             <MenuItem Header="Close" Command="{Binding $parent[views:NavigationRow].((vm:SidebarEntry)DataContext).CloseRoomCommand}"
                       IsVisible="{Binding $parent[views:NavigationRow].((vm:SidebarEntry)DataContext).CanCloseRoom}" />
             <MenuItem Header="Mark as read" Command="{Binding MarkAsReadCommand}" IsEnabled="{Binding CanMarkAsRead}" />
@@ -147,7 +158,7 @@
             <controls:AvatarView Grid.Column="1" Classes="roomAvatar" VerticalAlignment="Center" IsVisible="{DynamicResource ShowRoomIcons}"
                                  IsSquare="{Binding !IsDirect}" DisplayName="{Binding Name}" ColorSeed="{Binding RoomId}" AvatarUrl="{Binding AvatarUrl}" />
             <StackPanel Grid.Column="2" VerticalAlignment="Center" Spacing="2">
-              <Grid ColumnDefinitions="*,Auto" HorizontalAlignment="Left">
+              <Grid ColumnDefinitions="*,Auto,Auto" HorizontalAlignment="Left">
                 <TextBlock Classes="roomName" Classes.unread="{Binding HasUnread}" Text="{Binding Name}"
                            controls:NameColor.UserId="{Binding DirectPartnerUserId}" TextTrimming="CharacterEllipsis" />
                 <Panel Grid.Column="1" Margin="5,0,0,0" VerticalAlignment="Center" IsVisible="{Binding IsEncrypted}">
@@ -155,6 +166,8 @@
                   <Path Classes="icon shieldWarning" Classes.severe="{Binding HasSevereEncryptionNotice}" Width="12" Height="12"
                         Data="{StaticResource ShieldWarningIcon}" IsVisible="{Binding HasEncryptionWarning}" ToolTip.Tip="{Binding EncryptionShieldToolTip}" />
                 </Panel>
+                <Path Grid.Column="2" Classes="icon" Margin="6,0,0,0" Width="12" Height="12" Data="{StaticResource DetachIcon}"
+                      IsVisible="{Binding CanMoveBack}" ToolTip.Tip="Open in a separate window" />
               </Grid>
               <TextBlock Classes="preview caption secondary" MinHeight="18" Text="{Binding LastMessagePreview}" TextTrimming="CharacterEllipsis" MaxLines="1" />
             </StackPanel>

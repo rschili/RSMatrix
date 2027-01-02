@@ -1,7 +1,6 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:views="using:RSMatrix.Desktop.Views"
-        xmlns:controls="using:RSMatrix.Desktop.Controls"
         xmlns:vm="using:RSMatrix.Desktop.ViewModels"
         x:Class="RSMatrix.Desktop.Views.MainWindow"
         x:DataType="vm:MainWindowViewModel"
@@ -20,14 +19,20 @@
         <ColumnDefinition Width="*" />
       </Grid.ColumnDefinitions>
       <views:NavigationView x:Name="Navigation" />
-      <GridSplitter Width="5" HorizontalAlignment="Right" ResizeDirection="Columns" ResizeBehavior="CurrentAndNext"
+      <GridSplitter Width="5" HorizontalAlignment="Right" IsVisible="{Binding !SeparateChatWindows}" ResizeDirection="Columns" ResizeBehavior="CurrentAndNext"
                     Background="Transparent" DragCompleted="OnNavigationResized" />
-      <Border Grid.Column="1" Classes="conversationCard" IsVisible="{Binding ChatContent, Converter={x:Static ObjectConverters.IsNull}}">
+      <Border Grid.Column="1" Classes="conversationCard">
+        <Border.IsVisible>
+          <MultiBinding Converter="{x:Static BoolConverters.And}">
+            <Binding Path="!SeparateChatWindows" />
+            <Binding Path="ChatContent" Converter="{x:Static ObjectConverters.IsNull}" />
+          </MultiBinding>
+        </Border.IsVisible>
         <TextBlock Classes="secondary" HorizontalAlignment="Center" VerticalAlignment="Center" Text="Select a room" />
       </Border>
       <ContentControl x:Name="ChatHost" Grid.ColumnSpan="2" Content="{Binding ChatContent}">
         <ContentControl.ContentTemplate>
-          <DataTemplate DataType="vm:ChatViewModel">
+          <DataTemplate DataType="vm:ConversationPaneViewModel">
             <views:ChatView ShowSender="{Binding #Navigation.ShowSender}" />
           </DataTemplate>
         </ContentControl.ContentTemplate>
@@ -68,18 +73,6 @@
     <ContentControl Content="{Binding ManageAccounts}" />
     <ContentControl Content="{Binding Settings}" />
     <ContentControl Content="{Binding About}" />
-    <ItemsControl x:Name="DialogHosts" ItemsSource="{Binding Dialogs.OpenDialogs}">
-      <ItemsControl.ItemsPanel>
-        <ItemsPanelTemplate>
-          <Panel />
-        </ItemsPanelTemplate>
-      </ItemsControl.ItemsPanel>
-      <ItemsControl.ItemTemplate>
-        <DataTemplate DataType="vm:WorkspaceDialog">
-          <ContentControl Content="{Binding Content}" IsEnabled="{Binding IsTop}"
-                          controls:MediaImageView.Loader="{Binding Chat?.Media}" controls:NameColor.Overrides="{Binding Chat?.UserColors}" />
-        </DataTemplate>
-      </ItemsControl.ItemTemplate>
-    </ItemsControl>
+    <ItemsControl x:Name="DialogHosts" Classes="dialogs" ItemsSource="{Binding Dialogs.OpenDialogs}" />
   </Panel>
 </Window>

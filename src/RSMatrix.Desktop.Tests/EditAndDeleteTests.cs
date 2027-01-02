@@ -188,7 +188,7 @@ public class EditAndDeleteTests
         await Assert.That(room.CanDelete(mine)).IsTrue();
         await Assert.That(mine.IsEdited).IsEqualTo(newerEdit);
         await Assert.That(mine.Body).IsEqualTo(newerEdit ? "Server edit" : "Hello");
-        await Assert.That(chat.Issue).Contains("Refused.");
+        await Assert.That(chat.MainPane.Issue).Contains("Refused.");
     }
 
     [Test]

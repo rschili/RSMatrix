@@ -38,6 +38,8 @@ public sealed record AppearanceSettings
 
     public int TimestampOffset { get; init; }
 
+    public bool ShowTimestamps { get; init; } = true;
+
     public bool ShowRoomIcons { get; init; } = true;
 
     /// <summary>Shows the latest message below each room name.</summary>
