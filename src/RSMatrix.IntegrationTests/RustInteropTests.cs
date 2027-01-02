@@ -99,8 +99,8 @@ public class RustInteropTests
         await peer.WaitForLineAsync("cross-signed device", server.CancellationToken);
         var client = await server.LoginClientAsync(user, Path.Combine(storeRoot, "rsmatrix"), crossSign: false);
         await Assert.That(client.EncryptionState).IsEqualTo(EncryptionState.DeviceNotVerified);
-        // matrix-rust-sdk ignores requests from devices it hasn't queried yet. A person takes a few seconds
-        // before asking; give the peer that time to see our new device.
+        // Give the Rust peer time to start syncing. Our keys are published only when we request verification,
+        // so matrix-rust-sdk can still ignore the request if it arrives before the device list updates.
         await Task.Delay(TimeSpan.FromSeconds(3), server.CancellationToken);
 
         await using var verification = await client.RequestDeviceVerificationAsync(server.CancellationToken);
