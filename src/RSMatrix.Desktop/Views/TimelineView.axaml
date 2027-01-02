@@ -72,7 +72,8 @@
           <Button Classes="link" Focusable="False" FontSize="{DynamicResource FontSizeCaption}" Content="Show" Click="OnToggleRevealClick" VerticalAlignment="Center" />
         </StackPanel>
         <StackPanel Spacing="2" IsVisible="{Binding ShowContent}">
-          <controls:MessageDocumentView Document="{Binding Content}" Classes.notice="{Binding IsNotice}" Classes.deleted="{Binding IsDeleted}" />
+          <controls:MessageDocumentView Document="{Binding Content}" Classes.notice="{Binding IsNotice}" Classes.deleted="{Binding IsDeleted}"
+                                        AttachedToVisualTree="OnDocumentAttached" DetachedFromVisualTree="OnDocumentDetached" />
           <Button Classes="link" Focusable="False" FontSize="{DynamicResource FontSizeCaption}" HorizontalAlignment="Left" Content="Hide"
                   Click="OnToggleRevealClick" IsVisible="{Binding IsRevealedByFilter}" />
         </StackPanel>

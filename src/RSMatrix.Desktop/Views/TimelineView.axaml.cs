@@ -46,6 +46,7 @@ public partial class TimelineView : UserControl
 
     public TimelineView()
     {
+        _selection = new TextSelection(this);
         InitializeComponent();
         Scroller.ScrollChanged += OnScrollChanged;
         Scroller.AddHandler(PointerWheelChangedEvent, OnPointerWheelChanged, RoutingStrategies.Tunnel);
@@ -100,6 +101,7 @@ public partial class TimelineView : UserControl
     protected override void OnDataContextChanged(EventArgs e)
     {
         base.OnDataContextChanged(e);
+        _selection.Clear();
         if (_conversation != null)
         {
             _conversation.Timeline.Items.CollectionChanged -= OnItemsChanged;
@@ -313,6 +315,7 @@ public partial class TimelineView : UserControl
 
     private void OnScrollChanged(object? sender, ScrollChangedEventArgs e)
     {
+        _selection.OnScrolled();
         if (_isRestorePending)
             return;
 
@@ -482,7 +485,7 @@ public partial class TimelineView : UserControl
         }
         if (hasTopActions)
             menu.Items.Add(new Separator());
-        menu.Items.Add(CreateMenuItem("Copy text", "CopyIcon", () => CopyAsync(message.Body)));
+        menu.Items.Add(CreateMenuItem("Copy message", "CopyIcon", () => CopyAsync(message.Body)));
         menu.Items.Add(CreateMenuItem("Copy message ID", "IdIcon", () => CopyAsync(message.EventId)));
         menu.Items.Add(new Separator());
         var viewSource = CreateMenuItem("View source…", "CodeIcon", () =>

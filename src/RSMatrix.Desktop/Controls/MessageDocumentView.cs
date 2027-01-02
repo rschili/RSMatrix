@@ -36,17 +36,37 @@ public sealed class MessageDocumentView : StackPanel
             Rebuild(Document?.Blocks ?? []);
     }
 
+    // Flatten nested quotes, lists and tables in the same reading order as MessageTextSelection.
+    internal List<SelectableTextBlock> TextBlocks { get; } = [];
+
+    internal void SelectText(MessageTextSelection selection)
+    {
+        for (var i = 0; i < TextBlocks.Count; i++)
+        {
+            var text = TextBlocks[i];
+            var length = text is RichTextBlock rich ? rich.TextLength : text.Text?.Length ?? 0;
+            var start = selection.Start.OffsetIn(i, length);
+            var end = selection.End.OffsetIn(i, length);
+            if (text.SelectionStart != start)
+                text.SelectionStart = start;
+            if (text.SelectionEnd != end)
+                text.SelectionEnd = end;
+        }
+    }
+
     private void Rebuild(IReadOnlyList<MessageBlock> blocks)
     {
+        TextBlocks.Clear();
         Children.Clear();
         foreach (var block in blocks)
             Children.Add(CreateBlock(block));
     }
 
-    private static MessageDocumentView CreateNested(IReadOnlyList<MessageBlock> blocks)
+    private MessageDocumentView CreateNested(IReadOnlyList<MessageBlock> blocks)
     {
         var view = new MessageDocumentView();
         view.Rebuild(blocks);
+        TextBlocks.AddRange(view.TextBlocks);
         return view;
     }
 
@@ -65,10 +85,11 @@ public sealed class MessageDocumentView : StackPanel
         _ => new Control(),
     };
 
-    private static RichTextBlock CreateText(IReadOnlyList<MessageInline> inlines)
+    private RichTextBlock CreateText(IReadOnlyList<MessageInline> inlines)
     {
         var text = new RichTextBlock();
         text.SetContent(inlines);
+        TextBlocks.Add(text);
         return text;
     }
 
@@ -89,6 +110,7 @@ public sealed class MessageDocumentView : StackPanel
     private Border CreateCode(CodeBlock code)
     {
         var text = new SelectableTextBlock { Text = code.Code, TextWrapping = TextWrapping.NoWrap };
+        TextBlocks.Add(text);
         BindScaledFontSize(text, 13);
         text.Bind(TextBlock.FontFamilyProperty, this.GetResourceObservable("MonospaceFont"));
         var border = new Border
