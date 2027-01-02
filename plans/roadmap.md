@@ -16,7 +16,6 @@ These are ideas I’d pick up as the need arises. See the [feature table](../REA
 | People | Search the user directory when starting a DM or inviting people. Fetch profiles on demand. |
 | [Personal names](personal-names.md) | Give rooms and people local names shared across Desktop accounts. Show the original names on hover. |
 | [Message recording](message-recording.md) | Record selected rooms to local text files. Catch up after time offline and mark gaps in the file. |
-| [Timeline text selection](timeline-text-selection.md) | Drag or Shift+click across paragraphs and messages. Keep the selection when scrolling. |
 | Profiles | Set a room-specific name and avatar in Room settings via membership events. Check [how global profile changes affect rooms](../notes/matrix-feature-discovery.md#per-room-profiles-what-happens-when-the-global-name-changes). Keep the account badge global. Check `m.profile_fields` for optional fields like timezone (`m.tz`). |
 | [Sending videos](#sending-videos) | Send videos as `m.video`, with a preview when available. |
 | Media previews | Respect global and per-room [`m.media_preview_config`](https://spec.matrix.org/v1.20/client-server-api/#media-preview-configuration) preferences for automatic previews and invite avatars. For `private`, treat missing or unknown join rules as public. |

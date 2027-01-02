@@ -21,7 +21,10 @@ public sealed class RichTextBlock : SelectableTextBlock
     private static readonly Cursor TextCursor = new(StandardCursorType.Ibeam);
     private IReadOnlyList<MessageInline> _content = [];
     private readonly List<(int Start, int End, TextInline Inline)> _clickableRanges = [];
-    private readonly HashSet<TextInline> _revealedSpoilers = [];
+    private readonly HashSet<TextInline> _revealedSpoilers = new(ReferenceEqualityComparer.Instance);
+
+    internal int TextLength { get; private set; }
+    internal bool IsRevealed(TextInline inline) => _revealedSpoilers.Contains(inline);
 
     protected override Type StyleKeyOverride => typeof(SelectableTextBlock);
 
@@ -73,6 +76,7 @@ public sealed class RichTextBlock : SelectableTextBlock
                     break;
             }
         }
+        TextLength = position;
         Inlines = inlines;
     }
 

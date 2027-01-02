@@ -2,9 +2,10 @@
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
-## [Unreleased]
+## [4.6.1] - 2027-01-02
 
 ### Added
+- Desktop app: select and copy text across paragraphs and messages
 - Desktop app: preview and choose a message sound in **App settings → Notifications**, including new built-in sounds and your own WAV file.
 
 ## [4.6.0] - 2027-01-02

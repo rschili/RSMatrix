@@ -108,12 +108,23 @@ public sealed record MessageDocument(IReadOnlyList<MessageBlock> Blocks)
         return segments.Append(" ");
     }
 
-    private static IEnumerable<string> InlineText(IReadOnlyList<MessageInline> inlines)
+    internal static IEnumerable<string> InlineText(IReadOnlyList<MessageInline> inlines, int start = 0, int end = int.MaxValue,
+        Func<TextInline, bool>? isRevealed = null)
     {
         var inSpoiler = false;
+        var position = 0;
         foreach (var inline in inlines)
         {
-            if (inline is TextInline text && text.Style.HasFlag(InlineStyle.Spoiler))
+            if (position >= end)
+                yield break;
+            // An embedded image occupies one layout position regardless of its description.
+            var length = inline is TextInline run ? run.Text.Length : 1;
+            var left = Math.Max(0, start - position);
+            var right = Math.Min(length, end - position);
+            position += length;
+            if (left >= right)
+                continue;
+            if (inline is TextInline text && text.Style.HasFlag(InlineStyle.Spoiler) && isRevealed?.Invoke(text) != true)
             {
                 if (!inSpoiler)
                 {
@@ -124,7 +135,7 @@ public sealed record MessageDocument(IReadOnlyList<MessageBlock> Blocks)
             }
             inSpoiler = false;
             if (inline is TextInline plain)
-                yield return plain.Text;
+                yield return plain.Text[left..right];
             else if (inline is ImageInline image && image.Image.Description is { } description)
                 yield return description;
         }
