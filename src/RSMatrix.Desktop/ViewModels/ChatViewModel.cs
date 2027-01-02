@@ -17,7 +17,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
 {
     private static readonly TimeSpan VerificationCancelTimeout = TimeSpan.FromSeconds(1);
     private readonly Action<string?> _onSessionEnded;
-    private readonly Action _onAlert;
+    private readonly Action<RoomViewModel?>? _onAlert;
     private readonly Action<Uri>? _openBrowser;
     private readonly Dictionary<string, RoomViewModel> _roomsById = new(StringComparer.Ordinal);
     private readonly CancellationTokenSource _lifetime = new();
@@ -28,11 +28,11 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
 
     /// <param name="onSessionEnded">Called with an error message, or null when the user signed out.</param>
     public ChatViewModel(MatrixClient client, Action<string?> onSessionEnded, Func<DateTimeOffset>? getNow = null,
-        AvatarCache? avatarCache = null, Action? onAlert = null, Action<Uri>? openBrowser = null,
+        AvatarCache? avatarCache = null, Action<RoomViewModel?>? onAlert = null, Action<Uri>? openBrowser = null,
         string? recoveryKeyFile = null, ILogger? logger = null, bool isWindowActive = true,
         IReadOnlyDictionary<string, bool>? collapsedGroups = null)
     {
-        _onAlert = onAlert ?? (() => { });
+        _onAlert = onAlert;
         _openBrowser = openBrowser;
         Client = client;
         CollapsedGroups = collapsedGroups;
@@ -223,18 +223,8 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
         if (_restoredConversations || !IsInitialSyncDone || SecurityScreen != null)
             return;
         _restoredConversations = true;
-        if (NavigationState.SeparateChatWindows)
-            OpenFavouriteWindows();
-        else if (!NavigationState.HasNavigated && RoomIdToOpenAtStart is { } roomId)
+        if (!NavigationState.SeparateChatWindows && !NavigationState.HasNavigated && RoomIdToOpenAtStart is { } roomId)
             SelectedConversation = FindRoom(roomId);
-    }
-
-    internal void OpenFavouriteWindows()
-    {
-        if (!IsInitialSyncDone || SecurityScreen != null)
-            return;
-        foreach (var room in _openRooms.Where(room => room.IsFavourite))
-            NavigationState.Detach(room, activate: false);
     }
 
     public string WindowTitle => SelectedConversation?.Room.Name is { Length: > 0 } roomName ? roomName
@@ -534,7 +524,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
     private void NotifyRequest(Models.RoomUser from)
     {
         if (IsInitialSyncDone && Client.NotificationSettings.Enabled && !Client.NotificationSettings.MutedUsers.Contains(from.User.UserId))
-            _onAlert();
+            _onAlert?.Invoke(null);
     }
 
     private async Task AnswerInviteAsync(string roomId, bool? accept)
@@ -1462,7 +1452,7 @@ public sealed partial class ChatViewModel : ObservableObject, IAsyncDisposable
             if (!room.IsMuted && !IsMutedOrFiltered(message))
                 OpenRoom(room);
             if (ShouldAlert(room, message))
-                _onAlert();
+                _onAlert?.Invoke(room);
         }
         RefreshSidebar();
     }

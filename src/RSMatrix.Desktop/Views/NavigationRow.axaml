@@ -167,7 +167,7 @@
                         Data="{StaticResource ShieldWarningIcon}" IsVisible="{Binding HasEncryptionWarning}" ToolTip.Tip="{Binding EncryptionShieldToolTip}" />
                 </Panel>
                 <Path Grid.Column="2" Classes="icon" Margin="6,0,0,0" Width="12" Height="12" Data="{StaticResource DetachIcon}"
-                      IsVisible="{Binding CanMoveBack}" ToolTip.Tip="Open in a separate window" />
+                      IsVisible="{Binding IsDetached}" ToolTip.Tip="Open in a separate window" />
               </Grid>
               <TextBlock Classes="preview caption secondary" MinHeight="18" Text="{Binding LastMessagePreview}" TextTrimming="CharacterEllipsis" MaxLines="1" />
             </StackPanel>

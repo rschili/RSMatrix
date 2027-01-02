@@ -370,7 +370,7 @@ public class ChatViewModelTests
     }
 
     [Test]
-    public async Task SeparateWindowsOpenOnlyFavouritesAtStartupAndKeepClosedFavouritesPinned()
+    public async Task SeparateWindowsStartWithOnlyTheRoomListAndKeepClosedFavouritesPinned()
     {
         await using var chat = CreateChat(Lounge.RoomId);
         chat.NavigationState.SeparateChatWindows = true;
@@ -379,10 +379,11 @@ public class ChatViewModelTests
         chat.Join(Lounge);
         chat.SetConnection(ConnectionState.Online);
         var room = chat.FindRoom(favourite.RoomId)!;
-        await Assert.That(room.DetachedPane!.CanSeeChat).IsFalse();
+        await Assert.That(room.Pane).IsNull();
         await Assert.That(chat.FindRoom(Lounge.RoomId)!.Pane).IsNull();
+        chat.SelectEntry(chat.SidebarEntries.Single(row => row.Item == room && row.IsOpenRoom));
         room.Draft = "later";
-        room.DetachedPane.CloseDetachedWindow();
+        room.DetachedPane!.CloseDetachedWindow();
 
         chat.SetConnection(ConnectionState.Reconnecting);
         chat.SetConnection(ConnectionState.Online);

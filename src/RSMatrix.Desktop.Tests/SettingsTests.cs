@@ -210,6 +210,9 @@ public class SettingsTests
         settings.PlaySound = false;
         settings.DebugLogging = true;
         settings.OpenRoomsAtFirstUnread = true;
+        settings.SeparateChatWindows = true;
+        settings.OpenWindowOnNotification = true;
+        settings.FocusWindowOnNotification = true;
         settings.SaveCommand.Execute(null);
 
         await Assert.That(results.Count).IsEqualTo(2);
@@ -221,7 +224,7 @@ public class SettingsTests
                 SenderNameOffset = 2, TimestampOffset = -4, ShowTimestamps = false,
             }, 0,
             PlaySound: false, OpenRoomsAtFirstUnread: true, Filters: new MessageFilterSettings(), DebugLogging: true, ShowIssueWarnings: true,
-            CheckForUpdates: false));
+            CheckForUpdates: false, SeparateChatWindows: true, OpenWindowOnNotification: true, FocusWindowOnNotification: true));
         await Assert.That(settings.IsComfortableLayout).IsFalse();
     }
 

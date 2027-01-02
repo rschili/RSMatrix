@@ -7,7 +7,8 @@
         Icon="/Assets/icon.ico" Background="{DynamicResource SidebarBackgroundBrush}"
         Width="780" Height="680" MinWidth="520" MinHeight="460">
   <Window.Title>
-    <MultiBinding StringFormat="{}{0} — {1}">
+    <MultiBinding StringFormat="{}{0}{1} — {2}">
+      <Binding Path="#Conversation.((vm:ConversationPaneViewModel)DataContext)?.WindowTitlePrefix" />
       <Binding Path="#Conversation.((vm:ConversationPaneViewModel)DataContext)?.SelectedConversation?.Room.Name" />
       <Binding Path="#Conversation.((vm:ConversationPaneViewModel)DataContext)?.Chat.CurrentUser.UserId" />
     </MultiBinding>

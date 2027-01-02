@@ -117,12 +117,19 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(WindowTitle))]
     private partial bool HasAlertsWhileAway { get; set; }
 
-    private void OnAlert()
+    private void OnAlert(RoomViewModel? room)
     {
-        if (!IsWindowActive)
-            HasAlertsWhileAway = true;
         if (_settings.PlaySound)
             _playNotificationSound();
+
+        if (room != null && room.Pane == null && SeparateChatWindows && _settings.OpenWindowOnNotification &&
+            !_closing && IsWorkspaceEnabled && room.Chat.SecurityScreen == null)
+            RoomNavigation.Detach(room, activate: _settings.FocusWindowOnNotification);
+
+        if (room?.DetachedPane is { } pane)
+            pane.HasAlertsWhileAway = !pane.IsWindowActive;
+        else if (!IsWindowActive)
+            HasAlertsWhileAway = true;
     }
 
     public string WindowTitle
@@ -688,6 +695,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
             settings.OpenRoomsAtFirstUnread, Appearance.GetFontFamilies(), CloseSettings, settings.Filters)
         {
             SeparateChatWindows = settings.SeparateChatWindows,
+            OpenWindowOnNotification = settings.OpenWindowOnNotification,
+            FocusWindowOnNotification = settings.FocusWindowOnNotification,
             Troubleshooting = Troubleshooting,
             ShowIssueWarnings = settings.ShowIssueWarnings,
             CheckForUpdates = settings.CheckForUpdates,
@@ -748,12 +757,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
         _settings.SeparateChatWindows = enabled;
         RoomNavigation.SeparateChatWindows = enabled;
         foreach (var chat in Chats)
-        {
-            if (enabled)
-                chat.OpenFavouriteWindows();
             foreach (var room in chat.Rooms)
                 room.RefreshWindowActions();
-        }
         OnPropertyChanged(nameof(SeparateChatWindows));
         OnPropertyChanged(nameof(ChatContent));
     }
@@ -781,6 +786,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
         settings.DebugLogging = result.DebugLogging;
         SetIssueWarnings(result.ShowIssueWarnings);
         settings.OpenRoomsAtFirstUnread = result.OpenRoomsAtFirstUnread;
+        settings.OpenWindowOnNotification = result.OpenWindowOnNotification;
+        settings.FocusWindowOnNotification = result.FocusWindowOnNotification;
         SetSeparateChatWindows(result.SeparateChatWindows);
         if (result.Filters != null)
             settings.Filters = result.Filters;

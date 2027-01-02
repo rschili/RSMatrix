@@ -70,6 +70,7 @@ try
     Gallery.Save(Path.Combine(output, "desktop-chat.png"), (main, 0, 0));
 
     SetLayout(AppTheme.LightGrey, MessageLayout.Classic);
+    sammy.SelectedConversation = hiking;
     var back = chats.Single(w => w.Title!.StartsWith(general.Name, StringComparison.Ordinal));
     var front = chats.Single(w => w.Title!.StartsWith(hiking.Name, StringComparison.Ordinal));
     front.Activate();
