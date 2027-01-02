@@ -14,10 +14,14 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     /// <param name="onClosed">Called with the new settings after Save, or null after Cancel.</param>
     public SettingsViewModel(AppearanceSettings appearance, int idleMinutes, bool playSound, bool openRoomsAtFirstUnread,
-        IReadOnlyList<string> fontFamilies, Action<SettingsDialogResult?> onClosed, MessageFilterSettings? filters = null)
+        IReadOnlyList<string> fontFamilies, Action<SettingsDialogResult?> onClosed, MessageFilterSettings? filters = null,
+        SoundOption? sound = null, SoundOption? customSound = null)
     {
         _onClosed = onClosed;
         PlaySound = playSound;
+        if (customSound != null)
+            Sounds.Add(customSound);
+        Sound = sound ?? SoundOption.Default;
         OpenRoomsAtFirstUnread = openRoomsAtFirstUnread;
         IdleTime = IdleTimes.FirstOrDefault(t => t.Minutes == idleMinutes) ?? IdleTimes.First(t => t.Minutes == PresenceSettings.DefaultIdleMinutes);
         FontFamilies = fontFamilies.Contains(appearance.FontFamily) ? fontFamilies : [.. fontFamilies, appearance.FontFamily];
@@ -135,6 +139,34 @@ public sealed partial class SettingsViewModel : ObservableObject
     [ObservableProperty]
     public partial bool PlaySound { get; set; }
 
+    public ObservableCollection<SoundOption> Sounds { get; } = new(SoundOption.BuiltIn);
+
+    [ObservableProperty]
+    public partial SoundOption Sound { get; set; }
+
+    partial void OnSoundChanged(SoundOption value) => SoundError = null;
+
+    [ObservableProperty]
+    public partial string? SoundError { get; internal set; }
+
+    internal void SelectCustomSound(byte[] audio)
+    {
+        if (Sounds[^1].CustomAudio != null)
+            Sounds.RemoveAt(Sounds.Count - 1);
+        var custom = new SoundOption(audio);
+        Sounds.Add(custom);
+        Sound = custom;
+    }
+
+    [RelayCommand]
+    private async Task PreviewSoundAsync()
+    {
+        SoundError = null;
+        var sound = Sound;
+        if (!await NotificationSound.PlayAsync(sound) && Sound == sound)
+            SoundError = "Could not play the sound. Check your audio output.";
+    }
+
     [ObservableProperty]
     public partial bool CheckForUpdates { get; set; } = true;
 
@@ -249,7 +281,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         Mode = FilterMode,
         Rules = FilterRules.ToList(),
     }.Normalized(), DebugLogging, ShowIssueWarnings, CheckForUpdates, SeparateChatWindows,
-        OpenWindowOnNotification, FocusWindowOnNotification));
+        OpenWindowOnNotification, FocusWindowOnNotification) { Sound = Sound });
 
     [RelayCommand]
     private void Cancel() => _onClosed(null);
@@ -281,4 +313,7 @@ public sealed record IdleTimeOption(int Minutes, string Label);
 /// <param name="SeparateChatWindows">See <see cref="AppSettings.SeparateChatWindows"/>.</param>
 public sealed record SettingsDialogResult(AppearanceSettings Appearance, int IdleMinutes, bool PlaySound, bool OpenRoomsAtFirstUnread,
     MessageFilterSettings? Filters = null, bool DebugLogging = false, bool ShowIssueWarnings = false, bool CheckForUpdates = true,
-    bool SeparateChatWindows = false, bool OpenWindowOnNotification = false, bool FocusWindowOnNotification = false);
+    bool SeparateChatWindows = false, bool OpenWindowOnNotification = false, bool FocusWindowOnNotification = false)
+{
+    public SoundOption Sound { get; init; } = SoundOption.Default;
+}

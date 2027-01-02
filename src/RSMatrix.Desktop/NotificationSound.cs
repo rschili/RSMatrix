@@ -1,21 +1,38 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
-using Avalonia.Platform;
 
 namespace RSMatrix.Desktop;
 
-/// <summary>
-/// Plays the notification sound with what each system brings along, since .NET has no audio of its own: PlaySound on
-/// Windows, afplay on macOS, and on Linux the first of pw-play (PipeWire), paplay (PulseAudio) and aplay (ALSA) that is
-/// installed. Failures are ignored; a missing sound isn't worth a message.
-/// </summary>
+public sealed class SoundOption
+{
+    private const string SoundFolder = "Sounds/";
+
+    internal static IReadOnlyList<SoundOption> BuiltIn { get; } = typeof(SoundOption).Assembly.GetManifestResourceNames()
+        .Where(name => name.StartsWith(SoundFolder, StringComparison.Ordinal))
+        .Select(name => new SoundOption(name[SoundFolder.Length..], Path.GetFileNameWithoutExtension(name)))
+        .OrderByDescending(sound => sound.Id == "Default.wav")
+        .ThenBy(sound => sound.Label, StringComparer.OrdinalIgnoreCase)
+        .ToArray();
+
+    internal static SoundOption Default => BuiltIn[0];
+    internal string Id { get; }
+    public string Label { get; }
+    internal byte[]? CustomAudio { get; }
+
+    private SoundOption(string id, string label) => (Id, Label) = (id, label);
+    internal SoundOption(byte[] audio) : this("custom", "Custom") => CustomAudio = audio;
+
+    internal static SoundOption Resolve(string? id, SoundOption? custom)
+        => custom != null && custom.Id == id ? custom : BuiltIn.FirstOrDefault(sound => sound.Id == id) ?? Default;
+
+    internal Stream Open() => CustomAudio != null ? new MemoryStream(CustomAudio, writable: false)
+        : typeof(SoundOption).Assembly.GetManifestResourceStream(SoundFolder + Id)!;
+}
+
 internal static class NotificationSound
 {
     private static readonly string[] LinuxPlayers = ["pw-play", "paplay", "aplay"];
-    private static readonly Lock FileLock = new();
-    private static string? _filePath;
-    private static int _linuxPlayer;
 
     /// <summary>A burst across accounts after waking up or reconnecting sounds once.</summary>
     internal static Action OncePerSecond(Action play, Func<DateTimeOffset> getNow)
@@ -31,65 +48,61 @@ internal static class NotificationSound
         };
     }
 
-    public static void Play() => Task.Run(() =>
+    /// <summary>Only a user-requested preview reports playback failures.</summary>
+    internal static Task<bool> PlayAsync(SoundOption sound) => Task.Run(async () =>
     {
         try
         {
-            var path = GetFilePath();
-            if (OperatingSystem.IsWindows())
-                PlaySound(path, IntPtr.Zero, SndFileName | SndAsync | SndNoDefault);
-            else if (OperatingSystem.IsMacOS())
-                Start("afplay", path);
-            else
-                PlayOnLinux(path);
+            var directory = Directory.CreateTempSubdirectory("rsmatrix-sound-");
+            try
+            {
+                var path = Path.Combine(directory.FullName, "notification.wav");
+                using (var source = sound.Open())
+                using (var target = File.Create(path))
+                    source.CopyTo(target);
+
+                return await PlayFileAsync(path);
+            }
+            finally
+            {
+                directory.Delete(recursive: true);
+            }
         }
         catch (Exception)
         {
+            return false;
         }
     });
 
-    private static void PlayOnLinux(string path)
+    private static async Task<bool> PlayFileAsync(string path)
     {
-        while (_linuxPlayer < LinuxPlayers.Length)
+        if (OperatingSystem.IsWindows())
+            return PlaySound(path, IntPtr.Zero, SndFileName | SndNoDefault);
+        if (OperatingSystem.IsMacOS())
+            return await RunPlayerAsync("afplay", path);
+        foreach (var player in LinuxPlayers)
         {
             try
             {
-                Start(LinuxPlayers[_linuxPlayer], path);
-                return;
+                if (await RunPlayerAsync(player, path))
+                    return true;
             }
-            catch (Win32Exception)
-            {
-                // Not installed; the next one is tried, now and for later sounds.
-                _linuxPlayer++;
-            }
+            catch (Win32Exception) { }
         }
+        return false;
     }
 
-    private static void Start(string program, string path)
+    private static async Task<bool> RunPlayerAsync(string program, string path)
     {
         var startInfo = new ProcessStartInfo(program) { UseShellExecute = false };
         if (program == "aplay")
             startInfo.ArgumentList.Add("--quiet");
         startInfo.ArgumentList.Add(path);
-        using var process = Process.Start(startInfo);
+        using var process = Process.Start(startInfo)!;
+        await process.WaitForExitAsync();
+        return process.ExitCode == 0;
     }
 
-    /// <summary>The players need a file, so the sound is written to the temp folder once per run.</summary>
-    private static string GetFilePath()
-    {
-        lock (FileLock)
-        {
-            if (_filePath != null)
-                return _filePath;
-            var path = Path.Combine(Path.GetTempPath(), $"rsmatrix-{Environment.UserName}-notification.wav");
-            using (var source = AssetLoader.Open(new Uri("avares://RSMatrix.Desktop/Assets/Sounds/notification.wav")))
-            using (var target = File.Create(path))
-                source.CopyTo(target);
-            return _filePath = path;
-        }
-    }
-
-    private const uint SndAsync = 0x0001;
     private const uint SndNoDefault = 0x0002;
     private const uint SndFileName = 0x00020000;
 

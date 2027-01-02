@@ -110,3 +110,5 @@ For regular bugs and questions, please use the [public issue tracker](https://gi
 ## License
 
 MIT, see [LICENSE](LICENSE).
+
+Desktop notification sounds include work by [Kenney](packaging/licenses/Kenney.txt) (CC0) and [OtoLogic](packaging/licenses/OtoLogic.txt) (CC BY 4.0).

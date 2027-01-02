@@ -1,4 +1,4 @@
-Notification sound: drop_003.ogg, converted to WAV
+Notification sounds: drop_003.ogg (default), drop_001.ogg, glass_001.ogg, select_001.ogg and tick_004.ogg, converted to WAV
 Interface Sounds 1.0 by Kenney
 https://kenney.nl/assets/interface-sounds
 Creative Commons Zero (CC0 1.0)

@@ -1,0 +1,12 @@
+Notification sounds by OtoLogic (https://otologic.jp)
+Creative Commons Attribution 4.0 International (CC BY 4.0)
+https://creativecommons.org/licenses/by/4.0/
+
+Anime Motion 03.wav: アニメモーション03 (Anime_Motion03-3(High).mp3)
+https://otologic.jp/free/se/anime-motion01.html
+Anime Motion 29.wav: アニメモーション29 (Anime_Motion29-1(High).mp3)
+https://otologic.jp/free/se/anime-motion02.html
+Anime Motion 37.wav: アニメモーション37 (Anime_Motion37-5(Single).mp3)
+https://otologic.jp/free/se/anime-motion03.html
+
+Changes: trimmed leading and trailing silence, adjusted volume and converted to WAV.

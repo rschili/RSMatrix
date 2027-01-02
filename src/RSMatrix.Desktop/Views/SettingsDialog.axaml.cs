@@ -3,7 +3,9 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Platform.Storage;
 using Avalonia.Threading;
+using RSMatrix.Desktop.Storage;
 using RSMatrix.Desktop.ViewModels;
 
 namespace RSMatrix.Desktop.Views;
@@ -56,6 +58,36 @@ public partial class SettingsDialog : UserControl
             return;
         settings.CancelCommand.Execute(null);
         e.Handled = true;
+    }
+
+    private async void OnChooseSoundClick(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is not SettingsViewModel settings || TopLevel.GetTopLevel(this) is not { } topLevel)
+            return;
+        try
+        {
+            var files = await topLevel.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+            {
+                Title = "Choose a notification sound",
+                FileTypeFilter = [new FilePickerFileType("WAV audio")
+                {
+                    Patterns = ["*.wav", "*.WAV"], AppleUniformTypeIdentifiers = ["com.microsoft.waveform-audio"],
+                }],
+            });
+            if (files.Count == 0)
+                return;
+            using var file = files[0];
+            await using var stream = await file.OpenReadAsync();
+            settings.SelectCustomSound(await CustomSound.ImportAsync(stream));
+        }
+        catch (InvalidDataException)
+        {
+            settings.SoundError = CustomSound.Requirements;
+        }
+        catch (Exception)
+        {
+            settings.SoundError = "Could not read the sound file. Try another file.";
+        }
     }
 
     private async void OnOpenLogFolderClick(object? sender, RoutedEventArgs e)

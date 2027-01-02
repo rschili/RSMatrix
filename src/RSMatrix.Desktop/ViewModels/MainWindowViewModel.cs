@@ -20,7 +20,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private readonly Action<Uri>? _openBrowser;
     private readonly AppSettings _settings;
     private readonly ObservableCollection<AccountEntry> _accounts = [];
-    private readonly Action _playNotificationSound = NotificationSound.OncePerSecond(NotificationSound.Play, () => DateTimeOffset.UtcNow);
+    private readonly Action _playNotificationSound;
+    private SoundOption? _customSound;
+    private SoundOption SelectedSound => SoundOption.Resolve(_settings.NotificationSoundId, _customSound);
     private int _nextLogNumber;
     private bool _closing;
     private LoginViewModel? _initialLogin;
@@ -44,6 +46,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
     {
         _localData = localData;
         _settings = settings ?? localData.LoadSettings();
+        if (CustomSound.Load(localData.Directory) is { } audio)
+            _customSound = new SoundOption(audio);
+        _playNotificationSound = NotificationSound.OncePerSecond(() => _ = NotificationSound.PlayAsync(SelectedSound), () => DateTimeOffset.UtcNow);
         _accounts.CollectionChanged += (_, _) =>
         {
             Dialogs.HasMultipleAccounts = Accounts.Count > 1;
@@ -692,7 +697,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     {
         var settings = _settings;
         Settings ??= new SettingsViewModel(settings.Appearance, settings.Presence.IdleMinutes, settings.PlaySound,
-            settings.OpenRoomsAtFirstUnread, Appearance.GetFontFamilies(), CloseSettings, settings.Filters)
+            settings.OpenRoomsAtFirstUnread, Appearance.GetFontFamilies(), CloseSettings, settings.Filters, SelectedSound, _customSound)
         {
             SeparateChatWindows = settings.SeparateChatWindows,
             OpenWindowOnNotification = settings.OpenWindowOnNotification,
@@ -772,7 +777,21 @@ public sealed partial class MainWindowViewModel : ObservableObject
             Chat?.MainPane.RequestComposerFocus();
             return;
         }
+        if (result.Sound.CustomAudio is { } audio && result.Sound != _customSound)
+        {
+            try
+            {
+                CustomSound.Save(_localData.Directory, audio);
+                _customSound = result.Sound;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Settings!.SoundError = "Could not save the custom sound. Check the app’s data folder and try again.";
+                return;
+            }
+        }
         var settings = _settings;
+        settings.NotificationSoundId = result.Sound.Id;
         settings.Appearance = result.Appearance;
         OnPropertyChanged(nameof(ClassicNameWidth));
         if (settings.CheckForUpdates != result.CheckForUpdates)
