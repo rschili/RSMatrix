@@ -594,7 +594,7 @@ public sealed partial class RoomViewModel : ConversationViewModel
 
     /// <summary>The pane displaying this room or one of its threads, if any.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(CanOpenInNewWindow), nameof(CanMoveBack))]
+    [NotifyPropertyChangedFor(nameof(IsDetached), nameof(CanOpenInNewWindow), nameof(CanMoveBack))]
     internal partial ConversationPaneViewModel? Pane { get; set; }
 
     internal ConversationPaneViewModel? DetachedPane => Pane == Chat.MainPane ? null : Pane;

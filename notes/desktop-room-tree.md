@@ -16,6 +16,10 @@ Avalonia toggles the Favourite menu checkmark immediately, while `Room.SetPriori
 
 ## Detachable chats
 
+Open rooms is a working set. A user with 50 favourites can switch to separate windows without opening 50 chats. Closing a window keeps the room handy; closing it in the sidebar removes it from the working set. The window indicator distinguishes the two states in either mode.
+
+An ordinary message in a Mentions only room can add it to Open rooms. Only a message that passes `ShouldAlert` can open a window automatically, even when notification sounds are off. Requesting focus is a separate opt-in because changing windows mid-sentence can send text to the wrong room. Keep the title marker with the window that received the alert. Clearing it on activation is independent of read receipts.
+
 [Detachable chats](../plans/detachable-chats.md) starts with two rooms **on the same account**. The main selection no longer tells us what the user is reading. Check the room's pane instead. When moving a room, make sure a fallback selection in the main window doesn't briefly count as read before focus moves.
 
 A headless check with 100 messages saved the first visible message and its offset, then showed the conversation in a narrower, newly created `ChatView`. At normal dispatcher priority the new timeline stayed at the top even with the correct anchor. Waiting for the first layout at `Loaded` restored message 29 at −24 px. Keep normal priority when restoring within an already loaded timeline so earlier history doesn't flash at the wrong position. Both window types use the same `MainWindowViewModel` for Classic's name column width. The nested `ChatView` gets its own pane as data context.

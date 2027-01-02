@@ -136,7 +136,7 @@ public class NotificationSoundTests
     [Test]
     public async Task Messages_Of_The_First_Sync_And_Own_Messages_Stay_Silent()
     {
-        var chat = new ChatViewModel(new DesktopTestContext().Client, _ => { }, getNow: () => _now, onAlert: () => _sounds++);
+        var chat = new ChatViewModel(new DesktopTestContext().Client, _ => { }, getNow: () => _now, onAlert: _ => _sounds++);
         await using var _ = chat;
         chat.Join(AliceChat);
 
@@ -187,7 +187,8 @@ public class NotificationSoundTests
 
     private ChatViewModel CreateChat(DesktopTestContext session, Action? play = null)
     {
-        var chat = new ChatViewModel(session.Client, _ => { }, getNow: () => _now, onAlert: play ?? (() => _sounds++));
+        play ??= () => _sounds++;
+        var chat = new ChatViewModel(session.Client, _ => { }, getNow: () => _now, onAlert: _ => play());
         chat.Join(Lounge);
         chat.Join(AliceChat);
         chat.SetConnection(ConnectionState.Online);

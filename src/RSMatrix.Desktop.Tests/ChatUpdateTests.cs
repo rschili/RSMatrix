@@ -15,7 +15,7 @@ public class ChatUpdateTests
         using var context = new MatrixTestContext();
         await context.Process("""{"next_batch":"start"}""");
         var sounds = 0;
-        await using var chat = new ChatViewModel(context.Client, _ => { }, onAlert: () => sounds++) { MainPane = { IsWindowActive = false } };
+        await using var chat = new ChatViewModel(context.Client, _ => { }, onAlert: _ => sounds++) { MainPane = { IsWindowActive = false } };
         if (!buffered)
             await chat.ApplyPendingUpdatesAsync();
         await context.Process("""

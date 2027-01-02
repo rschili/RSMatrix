@@ -212,7 +212,14 @@
                 <CheckBox IsChecked="{Binding OpenRoomsAtFirstUnread}" Margin="0,8,0,0" Content="Open rooms at the first unread message" />
                 <CheckBox IsChecked="{Binding SeparateChatWindows}" Content="Open chats in separate windows" />
                 <TextBlock Classes="caption secondary" TextWrapping="Wrap" MaxWidth="460" HorizontalAlignment="Left"
-                           Text="The main window shows only the room list. Favourites open automatically at startup." />
+                           Text="The main window shows only the room list." />
+                <StackPanel Margin="24,0,0,0" Spacing="2" IsEnabled="{Binding SeparateChatWindows}">
+                  <CheckBox IsChecked="{Binding OpenWindowOnNotification}">
+                    <TextBlock TextWrapping="Wrap" Text="Immediately open a chat window when notifications arrive" />
+                  </CheckBox>
+                  <CheckBox Margin="24,0,0,0" IsEnabled="{Binding OpenWindowOnNotification}" IsChecked="{Binding FocusWindowOnNotification}"
+                            Content="Switch to the new chat window" />
+                </StackPanel>
               </StackPanel>
             </StackPanel>
           </ScrollViewer>

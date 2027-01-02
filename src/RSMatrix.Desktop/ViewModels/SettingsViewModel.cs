@@ -113,6 +113,12 @@ public sealed partial class SettingsViewModel : ObservableObject
     [ObservableProperty]
     public partial bool SeparateChatWindows { get; set; }
 
+    [ObservableProperty]
+    public partial bool OpenWindowOnNotification { get; set; }
+
+    [ObservableProperty]
+    public partial bool FocusWindowOnNotification { get; set; }
+
     public IReadOnlyList<IdleTimeOption> IdleTimes { get; } = PresenceSettings.IdleMinuteChoices
         .Select(minutes => new IdleTimeOption(minutes, minutes switch
         {
@@ -242,7 +248,8 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         Mode = FilterMode,
         Rules = FilterRules.ToList(),
-    }.Normalized(), DebugLogging, ShowIssueWarnings, CheckForUpdates, SeparateChatWindows));
+    }.Normalized(), DebugLogging, ShowIssueWarnings, CheckForUpdates, SeparateChatWindows,
+        OpenWindowOnNotification, FocusWindowOnNotification));
 
     [RelayCommand]
     private void Cancel() => _onClosed(null);
@@ -273,4 +280,5 @@ public sealed record IdleTimeOption(int Minutes, string Label);
 /// <param name="CheckForUpdates">See <see cref="AppSettings.CheckForUpdates"/>.</param>
 /// <param name="SeparateChatWindows">See <see cref="AppSettings.SeparateChatWindows"/>.</param>
 public sealed record SettingsDialogResult(AppearanceSettings Appearance, int IdleMinutes, bool PlaySound, bool OpenRoomsAtFirstUnread,
-    MessageFilterSettings? Filters = null, bool DebugLogging = false, bool ShowIssueWarnings = false, bool CheckForUpdates = true, bool SeparateChatWindows = false);
+    MessageFilterSettings? Filters = null, bool DebugLogging = false, bool ShowIssueWarnings = false, bool CheckForUpdates = true,
+    bool SeparateChatWindows = false, bool OpenWindowOnNotification = false, bool FocusWindowOnNotification = false);

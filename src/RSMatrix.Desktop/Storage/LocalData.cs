@@ -194,6 +194,10 @@ public sealed class AppSettings
 
     public bool SeparateChatWindows { get; set; }
 
+    public bool OpenWindowOnNotification { get; set; }
+
+    public bool FocusWindowOnNotification { get; set; }
+
     public bool DebugLogging { get; set; }
 
     /// <summary>Zero keeps debug logging on for the rest of this run.</summary>

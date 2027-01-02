@@ -942,7 +942,7 @@ public sealed class WindowAccountTests : IDisposable
     }
 
     [Test]
-    public async Task ClosingDetachedRoomsKeepsFavouritesAndLeavesTheMainSelectionAlone()
+    public async Task ClosingAWindowKeepsTheRoomUntilClosedInTheSidebar()
     {
         using var alice = new DesktopTestContext { UserId = Alice };
         using var bob = new DesktopTestContext { UserId = Bob };
@@ -959,16 +959,18 @@ public sealed class WindowAccountTests : IDisposable
         await Assert.That(chat.SelectedConversation).IsSameReferenceAs(selected);
 
         window.OpenInNewWindow(other)!.CloseDetachedWindow();
-        await Assert.That(chat.SidebarEntries.Any(e => e.IsOpenRoom && e.Item == other)).IsFalse();
+        await Assert.That(other.IsDetached).IsFalse();
+        await Assert.That(chat.SidebarEntries.Any(e => e.IsOpenRoom && e.Item == other)).IsTrue();
         var pane = window.OpenInNewWindow(other)!;
         chat.SidebarEntries.Single(e => e.IsOpenRoom && e.Item == other).CloseRoomCommand.Execute(null);
         await Assert.That(pane.SelectedConversation).IsNull();
+        await Assert.That(chat.SidebarEntries.Any(e => e.IsOpenRoom && e.Item == other)).IsFalse();
         await Assert.That(chat.SelectedConversation).IsSameReferenceAs(selected);
         await window.CloseAsync();
     }
 
     [Test]
-    public async Task SwitchingToSeparateWindowsMovesTheThreadAndOpensFavouritesAcrossAccounts()
+    public async Task SwitchingToSeparateWindowsMovesOnlyTheCurrentThread()
     {
         using var alice = new DesktopTestContext { UserId = Alice };
         using var bob = new DesktopTestContext { UserId = Bob };
@@ -985,7 +987,7 @@ public sealed class WindowAccountTests : IDisposable
         window.SetSeparateChatWindows(true);
         await Assert.That(window.ChatContent).IsNull();
         await Assert.That(previous.Pane).IsNull();
-        await Assert.That(favourite.IsDetached).IsTrue();
+        await Assert.That(favourite.IsDetached).IsFalse();
         var pane = room.DetachedPane!;
         await Assert.That(pane.SelectedConversation).IsSameReferenceAs(thread);
         pane.MoveToMainWindow();
@@ -998,7 +1000,7 @@ public sealed class WindowAccountTests : IDisposable
         await Assert.That(changes).Contains(nameof(room.CanMoveBack));
         await Assert.That(room.CanMoveBack).IsTrue();
         await Assert.That(room.DetachedPane).IsSameReferenceAs(pane);
-        await Assert.That(favourite.IsDetached).IsTrue();
+        await Assert.That(favourite.IsDetached).IsFalse();
         pane.MoveToMainWindow();
         await Assert.That(second.SelectedConversation).IsSameReferenceAs(thread);
         await window.CloseAsync();
@@ -1415,6 +1417,70 @@ public sealed class WindowAccountTests : IDisposable
         window.OpenEntry(Entry(second, "Shared"));
         await Assert.That(window.WindowTitle).IsEqualTo("Shared");
         await Assert.That(window.Chat!.SelectedConversation?.Draft).IsEqualTo("From Bob");
+        await window.CloseAsync();
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task OnlyNotificationsOpenNewWindowsAndNeverRefocusExistingOnes(bool focus)
+    {
+        using var alice = new DesktopTestContext { UserId = Alice };
+        var bob = new ChatUser(Bob, "Bob");
+        _data.SaveSettings(new AppSettings
+        {
+            Accounts = [new(Alice)], PlaySound = false, SeparateChatWindows = true,
+            OpenWindowOnNotification = true, FocusWindowOnNotification = focus,
+        });
+        var window = new MainWindowViewModel(_data, NullLoggerFactory.Instance)
+        {
+            ConnectLegacy = (_, _) => Task.FromResult(alice.Client),
+        };
+        var activations = new List<bool>();
+        window.RoomNavigation.ShowWindow = (_, activate) => activations.Add(activate);
+        window.RoomNavigation.ActivatePane = _ => activations.Add(true);
+        window.Start(_startup);
+        await Wait.UntilAsync(() => window.Accounts.Single().Chat?.IsOnline == true);
+        var chat = window.Accounts.Single().Chat!;
+        var room = new TestRoom(LastRoom, "Project");
+        chat.Join(room);
+        chat.Receive(room, chat.Message(room, "$quiet", bob, "Hello"));
+        await Assert.That(chat.SidebarEntries.Any(e => e.IsOpenRoom)).IsTrue();
+        await Assert.That(activations).IsEmpty();
+        chat.Receive(room, chat.Message(room, "$mention", bob, "Hi Alice", mentionsMe: true));
+        var pane = chat.Rooms.Single().DetachedPane!;
+        await Assert.That(pane.WindowTitlePrefix).IsEqualTo("* ");
+        chat.Receive(room, chat.Message(room, "$again", bob, "Alice?", mentionsMe: true));
+        await Assert.That(activations.Single()).IsEqualTo(focus);
+        pane.CloseDetachedWindow();
+        await Assert.That(chat.SidebarEntries.Any(e => e.IsOpenRoom)).IsTrue();
+        window.SetSeparateChatWindows(false);
+        chat.Receive(room, chat.Message(room, "$later", bob, "Hi", mentionsMe: true));
+        await Assert.That(activations.Count).IsEqualTo(1);
+        await window.CloseAsync();
+    }
+
+    [Test]
+    public async Task WindowTitleAlertsClearIndependentlyAcrossAccounts()
+    {
+        using var alice = new DesktopTestContext { UserId = Alice };
+        using var bob = new DesktopTestContext { UserId = Bob };
+        var window = await StartPairAsync(alice, bob);
+        var first = window.Accounts[0].Chat!;
+        var second = window.Accounts[1].Chat!;
+        var pane = window.OpenInNewWindow(OpenSharedRoom(first))!;
+        var room = new TestRoom(LastRoom, "Shared");
+        second.Join(room);
+        first.Receive(room, first.Message(room, "$alice", second.CurrentUser, "Hi Alice", mentionsMe: true));
+        await Assert.That(pane.WindowTitlePrefix).IsEqualTo("* ");
+        await Assert.That(window.WindowTitle).IsEqualTo("Matrix");
+        window.SetSeparateChatWindows(true);
+        second.Receive(room, second.Message(room, "$bob", first.CurrentUser, "Hi Bob", mentionsMe: true));
+        await Assert.That(second.Rooms.Single().Pane).IsNull();
+        await Assert.That(window.WindowTitle).IsEqualTo("* Matrix");
+        pane.IsWindowActive = true;
+        await Assert.That(pane.WindowTitlePrefix).IsEmpty();
+        await Assert.That(window.WindowTitle).IsEqualTo("* Matrix");
         await window.CloseAsync();
     }
 

@@ -51,12 +51,8 @@ public sealed partial class ConversationPaneViewModel : ObservableObject
 
     internal void CloseDetachedWindow()
     {
-        if (!IsDetached || SelectedConversation?.Room is not { } room)
-            return;
-        if (room.IsFavourite)
+        if (IsDetached)
             Show(null);
-        else
-            Chat.CloseRoom(room);
     }
 
     internal void Show(ConversationViewModel? conversation)
@@ -105,7 +101,18 @@ public sealed partial class ConversationPaneViewModel : ObservableObject
 
     internal bool CanSeeChat { get; private set; }
 
-    partial void OnIsWindowActiveChanged(bool value) => OnChatVisibilityChanged();
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(WindowTitlePrefix))]
+    internal partial bool HasAlertsWhileAway { get; set; }
+
+    public string WindowTitlePrefix => HasAlertsWhileAway ? "* " : "";
+
+    partial void OnIsWindowActiveChanged(bool value)
+    {
+        if (value)
+            HasAlertsWhileAway = false;
+        OnChatVisibilityChanged();
+    }
 
     internal void OnChatVisibilityChanged()
     {

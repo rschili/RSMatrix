@@ -7,7 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 - Desktop app: a subtle accent marks messages that mention you or reply to one of your messages.
 - Desktop app: Shift+click a room to open it in its own window.
-- Desktop app: choose **Open chats in separate windows** under App settings → Rooms to keep only the room list in the main window. Favourites open automatically at startup.
+- Desktop app: choose **Open chats in separate windows** under App settings → Rooms to keep only the room list in the main window.
 - Desktop app: hide message timestamps in either layout under App settings → Text.
 
 ## [4.5.2] - 2027-01-02
