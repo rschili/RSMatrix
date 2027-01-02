@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:RSMatrix.Desktop.ViewModels"
+             xmlns:desktop="using:RSMatrix.Desktop"
              xmlns:controls="using:RSMatrix.Desktop.Controls"
              xmlns:storage="using:RSMatrix.Desktop.Storage"
              x:Class="RSMatrix.Desktop.Views.SettingsDialog"
@@ -245,7 +246,26 @@
           <ScrollViewer>
             <StackPanel Classes="settingsPage">
               <TextBlock Classes="title" Text="Notifications" />
-              <CheckBox IsChecked="{Binding PlaySound}" Content="Play a sound for new messages" />
+              <StackPanel Spacing="6">
+                <CheckBox IsChecked="{Binding PlaySound}" Content="Play a sound for new messages" />
+                <StackPanel Margin="24,0,0,0" Spacing="6">
+                  <WrapPanel Orientation="Horizontal">
+                    <ComboBox Width="180" Margin="0,0,8,4" ItemsSource="{Binding Sounds}" SelectedItem="{Binding Sound}"
+                              AutomationProperties.Name="Notification sound">
+                      <ComboBox.ItemTemplate>
+                        <DataTemplate x:DataType="desktop:SoundOption">
+                          <TextBlock Text="{Binding Label}" />
+                        </DataTemplate>
+                      </ComboBox.ItemTemplate>
+                    </ComboBox>
+                    <Button Margin="0,0,8,4" Content="Preview" Command="{Binding PreviewSoundCommand}" />
+                    <Button Margin="0,0,0,4" Content="Choose file…" Click="OnChooseSoundClick" />
+                  </WrapPanel>
+                  <TextBlock Classes="caption secondary" TextWrapping="Wrap" Text="Custom sound: 16-bit PCM WAV, up to 5 seconds and 1 MiB." />
+                  <TextBlock Classes="error" TextWrapping="Wrap" Text="{Binding SoundError}"
+                             IsVisible="{Binding SoundError, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                </StackPanel>
+              </StackPanel>
               <CheckBox IsChecked="{Binding CheckForUpdates}" Content="Check GitHub for updates on startup" />
             </StackPanel>
           </ScrollViewer>

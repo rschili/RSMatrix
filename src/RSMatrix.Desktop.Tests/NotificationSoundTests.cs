@@ -16,6 +16,19 @@ public class NotificationSoundTests
     private int _sounds;
 
     [Test]
+    public async Task Bundled_Sounds_Open_By_Filename_And_Missing_Selections_Use_Default()
+    {
+        await Assert.That(SoundOption.Resolve("missing.wav", null).Label).IsEqualTo("Default");
+        foreach (var sound in SoundOption.BuiltIn)
+        {
+            var selected = SoundOption.Resolve(sound.Id, null);
+            await Assert.That(selected).IsEqualTo(sound);
+            using var audio = selected.Open();
+            await Assert.That(audio.Length).IsGreaterThan(0);
+        }
+    }
+
+    [Test]
     public async Task By_Default_Direct_Chats_And_Mentions_Sound_Other_Room_Messages_Not()
     {
         await using var chat = CreateChat(new DesktopTestContext());

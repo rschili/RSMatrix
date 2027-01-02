@@ -185,6 +185,8 @@ public sealed class AppSettings
     /// <summary>Plays a sound for messages that notify.</summary>
     public bool PlaySound { get; set; } = true;
 
+    public string NotificationSoundId { get; set; } = SoundOption.Default.Id;
+
     public bool CheckForUpdates { get; set; } = true;
 
     public bool ShowIssueWarnings { get; set; }
