@@ -129,10 +129,22 @@ public partial class MainWindow : Window
 
     private void ShowRoomWindow(ConversationPaneViewModel pane, bool activate)
     {
-        var window = new RoomWindow(this, pane) { ShowActivated = activate };
-        window.Closed += (_, _) => _roomWindows.Remove(pane);
-        _roomWindows.Add(pane, window);
-        window.Show();
+        try
+        {
+            var window = new RoomWindow(this, pane) { ShowActivated = activate };
+            window.Closed += (_, _) => _roomWindows.Remove(pane);
+            _roomWindows.Add(pane, window);
+            window.Show();
+        }
+        catch
+        {
+            _roomWindows.Remove(pane);
+            if (pane.Chat.NavigationState.SeparateChatWindows)
+                pane.Show(null);
+            else
+                pane.MoveToMainWindow();
+            throw;
+        }
     }
 
     internal void MoveBack(ConversationPaneViewModel pane)
