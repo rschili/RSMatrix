@@ -28,6 +28,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         FontSize = appearance.FontSize;
         SenderNameOffset = appearance.SenderNameOffset;
         TimestampOffset = appearance.TimestampOffset;
+        ShowTimestamps = appearance.ShowTimestamps;
         ShowRoomIcons = appearance.ShowRoomIcons;
         ShowRoomPreviews = appearance.ShowRoomPreviews;
         var normalizedFilters = (filters ?? new()).Normalized();
@@ -92,6 +93,9 @@ public sealed partial class SettingsViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(PreviewTimestampSize))]
     public partial int TimestampOffset { get; set; }
 
+    [ObservableProperty]
+    public partial bool ShowTimestamps { get; set; }
+
     public double PreviewSenderNameSize => Appearance.MessageFontSize(FontSize, SenderNameOffset);
     public double PreviewTimestampSize => Appearance.MessageFontSize(FontSize, TimestampOffset, IsClassicLayout ? AppearanceSettings.DefaultFontSize : 12);
 
@@ -105,6 +109,9 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     [ObservableProperty]
     public partial bool OpenRoomsAtFirstUnread { get; set; }
+
+    [ObservableProperty]
+    public partial bool SeparateChatWindows { get; set; }
 
     public IReadOnlyList<IdleTimeOption> IdleTimes { get; } = PresenceSettings.IdleMinuteChoices
         .Select(minutes => new IdleTimeOption(minutes, minutes switch
@@ -228,13 +235,14 @@ public sealed partial class SettingsViewModel : ObservableObject
         FontSize = FontSize,
         SenderNameOffset = SenderNameOffset,
         TimestampOffset = TimestampOffset,
+        ShowTimestamps = ShowTimestamps,
         ShowRoomIcons = ShowRoomIcons,
         ShowRoomPreviews = ShowRoomPreviews,
     }, IdleTime.Minutes, PlaySound, OpenRoomsAtFirstUnread, new MessageFilterSettings
     {
         Mode = FilterMode,
         Rules = FilterRules.ToList(),
-    }.Normalized(), DebugLogging, ShowIssueWarnings, CheckForUpdates));
+    }.Normalized(), DebugLogging, ShowIssueWarnings, CheckForUpdates, SeparateChatWindows));
 
     [RelayCommand]
     private void Cancel() => _onClosed(null);
@@ -263,5 +271,6 @@ public sealed record IdleTimeOption(int Minutes, string Label);
 /// <param name="DebugLogging">The saved preference, independent of <c>--verbose</c>.</param>
 /// <param name="ShowIssueWarnings">See <see cref="AppSettings.ShowIssueWarnings"/>.</param>
 /// <param name="CheckForUpdates">See <see cref="AppSettings.CheckForUpdates"/>.</param>
+/// <param name="SeparateChatWindows">See <see cref="AppSettings.SeparateChatWindows"/>.</param>
 public sealed record SettingsDialogResult(AppearanceSettings Appearance, int IdleMinutes, bool PlaySound, bool OpenRoomsAtFirstUnread,
-    MessageFilterSettings? Filters = null, bool DebugLogging = false, bool ShowIssueWarnings = false, bool CheckForUpdates = true);
+    MessageFilterSettings? Filters = null, bool DebugLogging = false, bool ShowIssueWarnings = false, bool CheckForUpdates = true, bool SeparateChatWindows = false);

@@ -2,11 +2,11 @@
 
 My personal Matrix chat app built on the RSMatrix SDK and [Avalonia](https://avaloniaui.net). It's how I use Matrix every day.
 
+Regular chat view in RSMatrix Desktop:
 ![Two accounts in the sidebar and a chat with a picture, a formatted list, reactions and a thread](images/desktop-chat.png)
 
-![A second account with formatted messages and a Markdown draft](images/desktop-accounts.png)
-
-![Appearance settings with themes and message layouts](images/desktop-settings.png)
+Multi window mode:
+![Two Classic chats in separate windows beside a compact room list for both accounts](images/desktop-accounts.png)
 
 ## Running it
 

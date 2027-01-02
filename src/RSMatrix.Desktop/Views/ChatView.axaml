@@ -6,9 +6,9 @@
              xmlns:controls="using:RSMatrix.Desktop.Controls"
              xmlns:chat="using:RSMatrix.Desktop.Chat"
              x:Class="RSMatrix.Desktop.Views.ChatView"
-             x:DataType="vm:ChatViewModel"
-             controls:NameColor.Overrides="{Binding UserColors}"
-             controls:MediaImageView.Loader="{Binding Media}">
+             x:DataType="vm:ConversationPaneViewModel"
+             controls:NameColor.Overrides="{Binding Chat.UserColors}"
+             controls:MediaImageView.Loader="{Binding Chat.Media}">
   <UserControl.Styles>
     <Style Selector="controls|TypingDots[IsVisible=True]">
       <Style.Animations>
@@ -24,7 +24,7 @@
     </Style>
 
     <!-- Narrow windows keep their width for the timeline: no member list, wherever it was left open. -->
-    <ContainerQuery Name="Chat" Query="max-width:1079">
+    <ContainerQuery Name="Chat" Query="max-width:739">
       <Style Selector="Panel.memberList, Button.memberListToggle">
         <Setter Property="IsVisible" Value="False" />
       </Style>
@@ -32,7 +32,7 @@
 
     <!-- Give the title and sender their own line when the side panels leave little space. -->
     <Style Selector="TextBox#SearchBox">
-      <Setter Property="Grid.Column" Value="5" />
+      <Setter Property="Grid.Column" Value="6" />
       <Setter Property="Margin" Value="20,0,-8,0" />
     </Style>
     <ContainerQuery Name="Conversation" Query="min-width:640">
@@ -44,27 +44,27 @@
       <Style Selector="TextBox#SearchBox">
         <Setter Property="Grid.Row" Value="1" />
         <Setter Property="Grid.Column" Value="0" />
-        <Setter Property="Grid.ColumnSpan" Value="6" />
+        <Setter Property="Grid.ColumnSpan" Value="7" />
         <Setter Property="Margin" Value="0,0,0,10" />
       </Style>
     </ContainerQuery>
   </UserControl.Styles>
 
   <!-- The image viewer covers the navigation as well as the conversation. -->
-  <Grid Container.Name="Chat" Container.Sizing="Width">
+  <Grid>
     <Grid.ColumnDefinitions>
       <ColumnDefinition Width="Auto" SharedSizeGroup="Navigation" />
       <ColumnDefinition Width="*" />
     </Grid.ColumnDefinitions>
 
     <Border Grid.Column="1" Classes="conversationCard">
-      <Grid x:Name="ChatLayout" ColumnDefinitions="*,Auto">
+      <Grid x:Name="ChatLayout" ColumnDefinitions="*,Auto" Container.Name="Chat" Container.Sizing="Width">
         <!-- Selected room -->
         <Grid x:Name="ConversationArea" RowDefinitions="Auto,Auto,*,Auto,Auto" DragDrop.AllowDrop="True"
               Container.Name="Conversation" Container.Sizing="Width">
           <Border Padding="24,0" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,0,1"
                   IsVisible="{Binding SelectedConversation, Converter={x:Static ObjectConverters.IsNotNull}}">
-            <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto,Auto" RowDefinitions="55,Auto">
+            <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto,Auto,Auto" RowDefinitions="55,Auto">
               <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,0,8,0" VerticalAlignment="Center" IsVisible="{Binding SelectedConversation.IsThread}">
                 <Button Classes="link headerRoom" controls:HoverCard.Content="{Binding SelectedConversation.Room}" controls:HoverCard.OpensOnClick="False"
                         Command="{Binding SelectedConversation.ShowRoomCommand}" ToolTip.Tip="Back to the room">
@@ -89,8 +89,8 @@
                   </Button>
                 </Panel>
                 <TextBlock Grid.Column="2" Classes="caption secondary" Margin="10,0,0,0" VerticalAlignment="Center"
-                           MaxWidth="144" TextTrimming="CharacterEllipsis" Text="{Binding CurrentUser.DisplayName, StringFormat='as {0}'}"
-                           IsVisible="{Binding $parent[views:ChatView].ShowSender}" Background="Transparent" controls:HoverCard.Content="{Binding}" />
+                           MaxWidth="144" TextTrimming="CharacterEllipsis" Text="{Binding Chat.CurrentUser.DisplayName, StringFormat='as {0}'}"
+                           IsVisible="{Binding $parent[views:ChatView].ShowSender}" Background="Transparent" controls:HoverCard.Content="{Binding Chat}" />
               </Grid>
               <Button x:Name="ThreadsButton" Grid.Column="2" Classes="icon" Classes.active="{Binding Threads.IsOpen}" Margin="12,0,0,0"
                       Command="{Binding Threads.ToggleCommand}" ToolTip.Tip="{Binding SelectedConversation.Room.ThreadsButtonToolTip}">
@@ -103,7 +103,7 @@
               <Popup PlacementTarget="{Binding #ThreadsButton}" Placement="BottomEdgeAlignedRight" VerticalOffset="6"
                      IsLightDismissEnabled="True" IsOpen="{Binding Threads.IsOpen, Mode=TwoWay}">
                 <Border x:Name="ThreadsPopupBorder" Classes="pinnedPopup" Width="440" MaxHeight="540"
-                        controls:MediaImageView.Loader="{Binding Media}">
+                        controls:MediaImageView.Loader="{Binding Chat.Media}">
                   <DockPanel>
                     <Border DockPanel.Dock="Top" Padding="16,12,12,12" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,0,1">
                       <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8">
@@ -152,7 +152,7 @@
                                       </Border>
                                       <Button Grid.Column="2" Classes="link" FontSize="{DynamicResource FontSizeCaption}" Content="Open"
                                               VerticalAlignment="Center" CommandParameter="{Binding}"
-                                              Command="{Binding $parent[ItemsControl].((vm:ChatViewModel)DataContext).Threads.OpenThreadCommand}" />
+                                              Command="{Binding $parent[ItemsControl].((vm:ConversationPaneViewModel)DataContext).Threads.OpenThreadCommand}" />
                                     </Grid>
                                     <TextBlock Text="{Binding RootPreview}" TextTrimming="CharacterEllipsis" MaxLines="2" TextWrapping="Wrap" />
                                     <StackPanel Orientation="Horizontal" Spacing="8">
@@ -186,7 +186,7 @@
               <Popup PlacementTarget="{Binding #PinnedButton}" Placement="BottomEdgeAlignedRight" VerticalOffset="6"
                      IsLightDismissEnabled="True" IsOpen="{Binding PinnedMessages.IsOpen, Mode=TwoWay}">
                 <Border x:Name="PinnedPopupBorder" Classes="pinnedPopup" Width="440" MaxHeight="540"
-                        controls:MediaImageView.Loader="{Binding Media}">
+                        controls:MediaImageView.Loader="{Binding Chat.Media}">
                   <DockPanel>
                     <Border DockPanel.Dock="Top" Padding="16,12,12,12" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,0,1">
                       <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
@@ -227,10 +227,10 @@
                                       </StackPanel>
                                       <Button Grid.Column="1" Classes="link" FontSize="{DynamicResource FontSizeCaption}" Content="Jump"
                                               VerticalAlignment="Center" CommandParameter="{Binding}"
-                                              Command="{Binding $parent[ItemsControl].((vm:ChatViewModel)DataContext).PinnedMessages.JumpToCommand}" />
+                                              Command="{Binding $parent[ItemsControl].((vm:ConversationPaneViewModel)DataContext).PinnedMessages.JumpToCommand}" />
                                       <Button Grid.Column="2" Classes="icon" Padding="4" VerticalAlignment="Center" ToolTip.Tip="Unpin"
                                               IsVisible="{Binding CanUnpin}" CommandParameter="{Binding}"
-                                              Command="{Binding $parent[ItemsControl].((vm:ChatViewModel)DataContext).PinnedMessages.UnpinCommand}">
+                                              Command="{Binding $parent[ItemsControl].((vm:ConversationPaneViewModel)DataContext).PinnedMessages.UnpinCommand}">
                                         <Path Classes="icon" Width="11" Height="11" Data="{StaticResource CloseIcon}" />
                                       </Button>
                                     </Grid>
@@ -250,13 +250,27 @@
                   </DockPanel>
                 </Border>
               </Popup>
-              <Button Grid.Column="4" Classes="icon memberListToggle" Classes.active="{Binding IsMemberListOpen}" Margin="4,0,-12,0"
+              <Button Grid.Column="4" Classes="icon memberListToggle" Classes.active="{Binding IsMemberListOpen}" Margin="4,0,0,0"
                       Command="{Binding ToggleMemberListCommand}" ToolTip.Tip="{Binding SelectedConversation.Room.MemberCountToolTip}">
                 <StackPanel Orientation="Horizontal" Spacing="5">
                   <Path Classes="icon" Data="{StaticResource MembersIcon}" />
                   <TextBlock Classes="caption secondary" Text="{Binding SelectedConversation.Room.JoinedMemberCount}" VerticalAlignment="Center"
                              IsVisible="{Binding SelectedConversation.Room.HasMemberCount}" />
                 </StackPanel>
+              </Button>
+              <Button Grid.Column="5" Classes="icon" Margin="4,0,-8,0" ToolTip.Tip="Move to new window"
+                      IsVisible="{Binding !IsDetached}" Click="OnMoveRoom">
+                <Path Classes="icon" Data="{StaticResource DetachIcon}" />
+              </Button>
+              <Button Grid.Column="5" Classes="icon" Margin="4,0,-8,0" ToolTip.Tip="Move back into main window"
+                      Click="OnMoveRoom">
+                <Button.IsVisible>
+                  <MultiBinding Converter="{x:Static BoolConverters.And}">
+                    <Binding Path="IsDetached" />
+                    <Binding Path="!Chat.NavigationState.SeparateChatWindows" />
+                  </MultiBinding>
+                </Button.IsVisible>
+                <Path Classes="icon" Data="{StaticResource MoveBackIcon}" />
               </Button>
               <!-- Servers can't search encrypted rooms. -->
               <TextBox x:Name="SearchBox" VerticalAlignment="Center"
@@ -277,11 +291,11 @@
           </Border>
 
           <StackPanel Grid.Row="1">
-            <Border Classes="banner" IsVisible="{Binding IsStopped}">
+            <Border Classes="banner" IsVisible="{Binding Chat.IsStopped}">
               <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
                 <Path Classes="icon warning" Data="{StaticResource WarningIcon}" />
-                <TextBlock Grid.Column="1" Text="{Binding ConnectionText}" TextWrapping="Wrap" VerticalAlignment="Center" />
-                <Button Grid.Column="2" Classes="link" Content="Back to sign in" Command="{Binding ReturnToLoginCommand}" />
+                <TextBlock Grid.Column="1" Text="{Binding Chat.ConnectionText}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                <Button Grid.Column="2" Classes="link" Content="Back to sign in" Command="{Binding Chat.ReturnToLoginCommand}" />
               </Grid>
             </Border>
             <ItemsControl ItemsSource="{Binding ServerNotices}">
@@ -300,10 +314,10 @@
                       </StackPanel>
                       <Button Grid.Column="2" Classes="link" Content="Open room" VerticalAlignment="Center"
                               IsVisible="{Binding ShowOpenRoom}"
-                              Command="{Binding $parent[views:ChatView].((vm:ChatViewModel)DataContext).OpenServerNoticeRoomCommand}"
+                              Command="{Binding $parent[views:ChatView].((vm:ConversationPaneViewModel)DataContext).Chat.OpenServerNoticeRoomCommand}"
                               CommandParameter="{Binding}" />
                       <Button Grid.Column="3" Classes="icon" Padding="4" ToolTip.Tip="Dismiss" VerticalAlignment="Center"
-                              Command="{Binding $parent[views:ChatView].((vm:ChatViewModel)DataContext).DismissServerNoticeCommand}"
+                              Command="{Binding $parent[views:ChatView].((vm:ConversationPaneViewModel)DataContext).Chat.DismissServerNoticeCommand}"
                               CommandParameter="{Binding}">
                         <Path Classes="icon" Width="12" Height="12" Data="{StaticResource CloseIcon}" />
                       </Button>
@@ -330,15 +344,15 @@
                         Command="{Binding SelectedConversation.Room.ReviewJoinRequestsCommand}" />
               </Grid>
             </Border>
-            <Border Classes="infoBanner" IsVisible="{Binding IncomingUserVerification, Converter={x:Static ObjectConverters.IsNotNull}}">
+            <Border Classes="infoBanner" IsVisible="{Binding Chat.IncomingUserVerification, Converter={x:Static ObjectConverters.IsNotNull}}">
               <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="10">
                 <Path Classes="icon encrypted" Data="{StaticResource EncryptedIcon}" VerticalAlignment="Center" />
-                <TextBlock Grid.Column="1" Text="{Binding IncomingUserVerification.PromptText, FallbackValue=''}"
+                <TextBlock Grid.Column="1" Text="{Binding Chat.IncomingUserVerification.PromptText, FallbackValue=''}"
                            TextWrapping="Wrap" VerticalAlignment="Center" />
                 <Button Grid.Column="2" Classes="wide" Content="Decline" VerticalAlignment="Center"
-                        Command="{Binding IncomingUserVerification.DeclineCommand, FallbackValue={x:Null}}" />
+                        Command="{Binding Chat.IncomingUserVerification.DeclineCommand, FallbackValue={x:Null}}" />
                 <Button Grid.Column="3" Classes="wide accent" Content="Accept" VerticalAlignment="Center"
-                        Command="{Binding IncomingUserVerification.AcceptCommand, FallbackValue={x:Null}}" />
+                        Command="{Binding Chat.IncomingUserVerification.AcceptCommand, FallbackValue={x:Null}}" />
               </Grid>
             </Border>
             <controls:NoteView Margin="20,10,20,0" Text="{Binding SelectedConversation.Room.DirectChatNote, FallbackValue={x:Null}}"
@@ -350,28 +364,28 @@
           </Panel>
           <Panel Grid.Row="2" IsVisible="{Binding SelectedConversation, Converter={x:Static ObjectConverters.IsNull}}">
             <TextBlock Classes="secondary" HorizontalAlignment="Center" VerticalAlignment="Center"
-                       Text="Select a room" IsVisible="{Binding !!Rooms.Count}" />
+                       Text="Select a room" IsVisible="{Binding !!Chat.Rooms.Count}" />
             <ScrollViewer>
               <ScrollViewer.IsVisible>
                 <MultiBinding Converter="{x:Static BoolConverters.And}">
-                  <Binding Path="IsInitialSyncDone" />
-                  <Binding Path="!Rooms.Count" />
+                  <Binding Path="Chat.IsInitialSyncDone" />
+                  <Binding Path="!Chat.Rooms.Count" />
                 </MultiBinding>
               </ScrollViewer.IsVisible>
               <StackPanel Margin="20" MaxWidth="320" VerticalAlignment="Center" Spacing="18">
-                <controls:AvatarView Width="56" Height="56" HorizontalAlignment="Center" DisplayName="{Binding CurrentUser.DisplayName}"
-                                     ColorSeed="{Binding CurrentUser.UserId}" AvatarUrl="{Binding CurrentUser.AvatarUrl}" />
+                <controls:AvatarView Width="56" Height="56" HorizontalAlignment="Center" DisplayName="{Binding Chat.CurrentUser.DisplayName}"
+                                     ColorSeed="{Binding Chat.CurrentUser.UserId}" AvatarUrl="{Binding Chat.CurrentUser.AvatarUrl}" />
                 <StackPanel Spacing="4">
                   <TextBlock Classes="title" Text="No rooms yet" HorizontalAlignment="Center" />
                   <Grid ColumnDefinitions="*,Auto" HorizontalAlignment="Center" ColumnSpacing="2">
-                    <SelectableTextBlock Classes="secondary" Text="{Binding CurrentUser.UserId}" TextWrapping="Wrap" VerticalAlignment="Center" />
-                    <controls:CopyButton Grid.Column="1" Text="{Binding CurrentUser.UserId}" ToolTip.Tip="Copy Matrix ID" />
+                    <SelectableTextBlock Classes="secondary" Text="{Binding Chat.CurrentUser.UserId}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                    <controls:CopyButton Grid.Column="1" Text="{Binding Chat.CurrentUser.UserId}" ToolTip.Tip="Copy Matrix ID" />
                   </Grid>
                 </StackPanel>
                 <StackPanel Spacing="8" MaxWidth="220">
-                  <Button Classes="wide accent" HorizontalAlignment="Stretch" Content="Join room…" Command="{Binding OpenJoinRoomsCommand}" />
-                  <Button Classes="wide" HorizontalAlignment="Stretch" Content="Create room…" Command="{Binding OpenCreateRoomDialogCommand}" />
-                  <Button Classes="wide" HorizontalAlignment="Stretch" Content="Direct message…" Command="{Binding AskToOpenDirectChatCommand}" />
+                  <Button Classes="wide accent" HorizontalAlignment="Stretch" Content="Join room…" Command="{Binding Chat.OpenJoinRoomsCommand}" />
+                  <Button Classes="wide" HorizontalAlignment="Stretch" Content="Create room…" Command="{Binding Chat.OpenCreateRoomDialogCommand}" />
+                  <Button Classes="wide" HorizontalAlignment="Stretch" Content="Direct message…" Command="{Binding Chat.AskToOpenDirectChatCommand}" />
                 </StackPanel>
               </StackPanel>
             </ScrollViewer>
@@ -424,7 +438,7 @@
                   <!-- Members to mention while the user types a name after "@" -->
                   <Popup PlacementTarget="{Binding #ComposerFrame}" Placement="TopEdgeAlignedLeft" VerticalOffset="-6"
                          IsOpen="{Binding SelectedConversation.HasMentionSuggestions, Mode=OneWay, FallbackValue=False}">
-                    <Border Classes="suggestions" controls:MediaImageView.Loader="{Binding Media}">
+                    <Border Classes="suggestions" controls:MediaImageView.Loader="{Binding Chat.Media}">
                       <ListBox Classes="sidebar suggestions" Focusable="False" Tapped="OnMentionSuggestionTapped"
                                ItemsSource="{Binding SelectedConversation.MentionSuggestions}"
                                SelectedItem="{Binding SelectedConversation.SelectedMentionSuggestion}">
@@ -484,7 +498,7 @@
                   <ItemsControl.ItemTemplate>
                     <DataTemplate x:DataType="vm:SearchResultViewModel">
                       <Button Classes="searchResult" Classes.selected="{Binding IsSelected}" CommandParameter="{Binding}"
-                              Command="{Binding $parent[views:ChatView].((vm:ChatViewModel)DataContext).Search.OpenResultCommand}">
+                              Command="{Binding $parent[views:ChatView].((vm:ConversationPaneViewModel)DataContext).Search.OpenResultCommand}">
                         <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
                           <controls:AvatarView Width="28" Height="28" VerticalAlignment="Top" Margin="0,2,0,0"
                                                DisplayName="{Binding Sender.DisplayName}" ColorSeed="{Binding Sender.UserId}" AvatarUrl="{Binding Sender.AvatarUrl}" />

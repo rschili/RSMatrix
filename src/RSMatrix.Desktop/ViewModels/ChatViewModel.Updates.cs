@@ -46,7 +46,7 @@ public sealed partial class ChatViewModel
         var (rooms, updates) = await Task.Run(() => ReadPendingUpdates(initial), Lifetime);
         Lifetime.ThrowIfCancellationRequested();
         // Publish one tree for the batch, even when a resume restores hundreds of rooms.
-        _applyingUpdates = true;
+        IsApplyingUpdates = true;
         try
         {
             if (rooms != null)
@@ -71,12 +71,9 @@ public sealed partial class ChatViewModel
         }
         finally
         {
-            _applyingUpdates = false;
-            if (_refreshMembers)
-                RefreshMemberList();
-            else if (_sortMembers)
-                SortMembers();
-            _refreshMembers = _sortMembers = false;
+            IsApplyingUpdates = false;
+            foreach (var pane in DisplayedPanes)
+                pane.FinishMemberUpdates();
             if (_sidebarChanged)
                 RefreshSidebar();
             else if (_unreadChanged)
@@ -182,7 +179,8 @@ public sealed partial class ChatViewModel
                     Presence.ApplyReported(presence);
                 else
                     RefreshDirectProfiles(user);
-                ApplyMemberPresence(user, presence);
+                foreach (var pane in DisplayedPanes)
+                    pane.ApplyMemberPresence(user, presence);
                 break;
             case ProfileChanged:
                 OnProfileSaved();

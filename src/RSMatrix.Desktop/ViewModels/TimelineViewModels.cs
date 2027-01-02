@@ -35,11 +35,12 @@ public sealed class UnreadLineViewModel : TimelineItemViewModel;
 
 /// <summary>Displayed content of a message, used to apply edits, deletions and rollbacks without a synthetic SDK message.</summary>
 internal sealed record DisplayedMessageContent(MessageKind Kind, string Body, MessageDocument Content,
-    MessageEncryptionSource EncryptionSource, bool IsEdited = false, bool IsDeleted = false)
+    MessageEncryptionSource EncryptionSource, bool IsEdited = false, bool IsDeleted = false, bool MentionsMe = false)
 {
-    public static DisplayedMessageContent From(Message message)
+    public static DisplayedMessageContent From(Message message, string currentUserId)
         => new(MessageDocument.DisplayKind(message), MessageDocument.DisplayBody(message), MessageDocument.From(message),
-            message.EncryptionSource, message.EditedAt != null, message.IsDeleted);
+            message.EncryptionSource, message.EditedAt != null, message.IsDeleted,
+            message.Mentions.Any(user => user.User.UserId.Full == currentUserId));
 }
 
 public sealed partial class MessageViewModel : TimelineItemViewModel
@@ -52,7 +53,7 @@ public sealed partial class MessageViewModel : TimelineItemViewModel
     /// <param name="toggleReaction">Adds or takes back the current user's reaction with the given key.</param>
     public MessageViewModel(Message message, string currentUserId, Func<MessageViewModel, string, Task>? toggleReaction = null,
         MessageFilterSettings? filters = null, ChatUserEncryption? senderEncryption = null)
-        : this(ChatUser.FromMember(message.Room, message.Sender), message.Timestamp, DisplayedMessageContent.From(message),
+        : this(ChatUser.FromMember(message.Room, message.Sender), message.Timestamp, DisplayedMessageContent.From(message, currentUserId),
             message.ThreadRoot?.Id, message.ReplyTo?.Id, message.TransactionId, toggleReaction, senderEncryption,
             message.Id, message.IsOwn, fromServer: true, filters)
     {
@@ -206,12 +207,14 @@ public sealed partial class MessageViewModel : TimelineItemViewModel
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsCollapsedByFilter), nameof(IsRevealedByFilter), nameof(ShowContent), nameof(PreviewText))]
     [NotifyCanExecuteChangedFor(nameof(ToggleReactionCommand))]
+    [NotifyPropertyChangedFor(nameof(IsDirectedAtMe))]
     public partial bool IsFiltered { get; private set; }
 
     /// <summary>True after the user clicked Show on a collapsed filtered message.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsCollapsedByFilter), nameof(IsRevealedByFilter), nameof(ShowContent), nameof(PreviewText))]
     [NotifyCanExecuteChangedFor(nameof(ToggleReactionCommand))]
+    [NotifyPropertyChangedFor(nameof(IsDirectedAtMe))]
     public partial bool IsRevealed { get; private set; }
 
     /// <summary>True when a filter hides this message completely from the timeline.</summary>
@@ -271,13 +274,15 @@ public sealed partial class MessageViewModel : TimelineItemViewModel
 
     public bool IsHighlighted => IsSelectedSearchResult || IsJumpHighlighted;
 
+    public bool IsDirectedAtMe => !IsOwn && !IsDeleted && ShowContent && (Displayed.MentionsMe || ReplyTo?.IsOwn == true);
+
     /// <summary>Why the server didn't take a message of this client. It stays in the timeline as "Not sent".</summary>
     [ObservableProperty]
     public partial string? SendError { get; set; }
 
     /// <summary>The message this one replies to, once it is loaded.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ReplyToName), nameof(ReplyToPreview), nameof(CanJumpToReply))]
+    [NotifyPropertyChangedFor(nameof(ReplyToName), nameof(ReplyToPreview), nameof(CanJumpToReply), nameof(IsDirectedAtMe))]
     public partial MessageViewModel? ReplyTo { get; internal set; }
 
     public string ReplyToName => ReplyTo?.Sender.DisplayName ?? "";
@@ -342,6 +347,7 @@ public sealed partial class MessageViewModel : TimelineItemViewModel
             : IsEmote ? EmoteContent()
             : content.Content;
         OnPropertyChanged(nameof(PreviewText));
+        OnPropertyChanged(nameof(IsDirectedAtMe));
     }
 
     private MessageDocument EmoteContent() => Displayed.Content.WithPrefix(new TextInline($"* {Sender.DisplayName} ", InlineStyle.Italic));
@@ -538,7 +544,7 @@ public sealed class RoomMessages(string currentUserId)
 
     /// <summary>Shows an edit or deletion on the message and on replies to it. Returns true if timeline visibility changed.</summary>
     public bool ApplyUpdate(Message message, MessageFilterSettings? filters = null)
-        => ApplyUpdate(message.Id, DisplayedMessageContent.From(message), filters, fromServer: true);
+        => ApplyUpdate(message.Id, DisplayedMessageContent.From(message, currentUserId), filters, fromServer: true);
 
     internal bool ApplyUpdate(string eventId, DisplayedMessageContent content, MessageFilterSettings? filters = null, bool fromServer = true)
     {

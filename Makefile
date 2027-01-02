@@ -71,9 +71,12 @@ matrix-logs:
 matrix-status:
 	bash $(HOMESERVER_DIR)/matrix-test-server.sh status
 
-# Interactive capture of the docs/images screenshots on KDE Wayland via Spectacle.
+# Render both Desktop screenshots with the local Synapse showcase, without a display server.
+SCREENSHOT_OUT_DIR ?= docs/images
 screenshots:
-	bash $(HOMESERVER_DIR)/take-screenshots.sh
+	@curl --noproxy '*' --fail --silent --max-time 2 http://127.0.0.1:$(MATRIX_PORT)/_matrix/client/versions >/dev/null || bash $(HOMESERVER_DIR)/matrix-test-server.sh up
+	SEED_SERVER=synapse SEED_SUFFIX=.demo python3 $(HOMESERVER_DIR)/seed-showcase.py
+	dotnet run --project src/RSMatrix.Screenshots -- "$(abspath $(SCREENSHOT_OUT_DIR))" "$(CURDIR)/temp/screenshots" $(MATRIX_PORT)
 
 # Signs in to the local server as DESKTOP_USER (make desktop DESKTOP_USER=bob).
 # Local data starts fresh, because a recreated server no longer knows the old device.

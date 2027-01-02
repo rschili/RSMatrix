@@ -6,7 +6,12 @@ namespace RSMatrix.Desktop.ViewModels;
 
 public sealed partial class ChatViewModel
 {
-    public WorkspaceDialogs Dialogs { get; init; } = new();
+    public WorkspaceDialogs Dialogs
+    {
+        get => MainPane.Dialogs;
+        init => MainPane.Dialogs = value;
+    }
+
     internal bool IsDisposed => _disposed;
 
     internal void OnDialogVisibilityChanged()
@@ -46,14 +51,6 @@ public sealed partial class ChatViewModel
             Withdraw(warning);
     }
 
-    public void OpenUploads(IReadOnlyList<UploadSource> sources)
-    {
-        if (SelectedConversation is not { } conversation || !conversation.Room.CanSendMessages)
-            return;
-        foreach (var source in sources)
-            Dialogs.Open(this, close => new UploadViewModel(source, Client.MaxUploadSize, conversation.SendFileAsync, close), whenFree: true);
-    }
-
     [RelayCommand]
     private void OpenAccountSettings() => OpenAccountSettings(AccountSettingsPage.Profile);
 
@@ -81,10 +78,10 @@ public sealed partial class ChatViewModel
         }
         catch (Exception ex)
         {
-            ReportIssue($"Couldn't load the message source: {ex.Message}");
+            ReportIssue($"Couldn't load the message source: {ex.Message}", room);
             return;
         }
-        Dialogs.Open(this, close => new MessageSourceViewModel(message.EventId, json, close), whenFree: true);
+        (room.Pane?.Dialogs ?? Dialogs).Open(this, close => new MessageSourceViewModel(message.EventId, json, close), whenFree: true);
     }
 
     internal void OpenRoomSettings(RoomViewModel room, RoomSettingsPage initialPage = RoomSettingsPage.General)

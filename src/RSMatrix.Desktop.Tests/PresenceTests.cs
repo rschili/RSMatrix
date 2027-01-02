@@ -48,7 +48,7 @@ public class PresenceTests
         chat.Presence.Start(new PresenceSettings { IdleMinutes = 1 });
         now = Noon.AddMinutes(2);
         chat.Presence.CheckIdle();
-        await Wait.UntilAsync(() => chat.Issue != null);
+        await Wait.UntilAsync(() => chat.MainPane.Issue != null);
         await Assert.That(chat.Question).IsNull();
 
         chat.Presence.IsInvisibleMode = true;
@@ -185,10 +185,10 @@ public class PresenceTests
         await using var chat = new ChatViewModel(session.Client, _ => { }, getNow: () => now);
         chat.Join(new TestRoom("!general:example.org", "General") { Members = [daveUser], InvitedMembers = [new("@frank:example.org", "Frank")] });
         chat.SelectedConversation = chat.Rooms.Single();
-        chat.ToggleMemberListCommand.Execute(null);
-        await Wait.UntilAsync(() => chat.Members.Count > 0);
+        chat.MainPane.ToggleMemberListCommand.Execute(null);
+        await Wait.UntilAsync(() => chat.MainPane.Members.Count > 0);
 
-        var dave = chat.Members.Single(m => m.User.DisplayName == "Dave");
+        var dave = chat.MainPane.Members.Single(m => m.User.DisplayName == "Dave");
         await Assert.That(dave.IsOffline).IsTrue();
         await Assert.That(dave.PresenceLine).IsEqualTo("Offline, last seen yesterday");
 
@@ -196,6 +196,6 @@ public class PresenceTests
         chat.Apply(new Models.PresenceChanged(user));
         await Assert.That(dave.IsOnline).IsTrue();
         await Assert.That(dave.StatusMessage).IsEqualTo("back");
-        await Assert.That(chat.Members.Single(m => m.User.DisplayName == "Frank").HasPresence).IsFalse();
+        await Assert.That(chat.MainPane.Members.Single(m => m.User.DisplayName == "Frank").HasPresence).IsFalse();
     }
 }

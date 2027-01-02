@@ -11,7 +11,7 @@ namespace RSMatrix.Desktop.ViewModels;
 /// The pinned messages popup anchored to the pin button in the room header. Loads the room's pinned events newest
 /// pinned first, skipping active server notices (shown in a banner instead).
 /// </summary>
-public sealed partial class PinnedMessagesViewModel(ChatViewModel chat) : ObservableObject
+public sealed partial class PinnedMessagesViewModel(ConversationPaneViewModel pane) : ObservableObject
 {
     private const int MaxConcurrentLoads = 4;
     private CancellationTokenSource? _load;
@@ -48,7 +48,7 @@ public sealed partial class PinnedMessagesViewModel(ChatViewModel chat) : Observ
             IsOpen = false;
             return;
         }
-        if (chat.SelectedConversation?.Room is not { } room)
+        if (pane.SelectedConversation?.Room is not { } room)
             return;
         IsOpen = true;
         _ = LoadAsync(room);
@@ -63,7 +63,7 @@ public sealed partial class PinnedMessagesViewModel(ChatViewModel chat) : Observ
         if (item == null || _room is not { } room)
             return;
         IsOpen = false;
-        chat.SelectedConversation = room;
+        pane.Chat.SelectedConversation = room;
         _ = room.JumpToMessageAsync(item.ThreadRootId ?? item.EventId);
     }
 
@@ -74,9 +74,9 @@ public sealed partial class PinnedMessagesViewModel(ChatViewModel chat) : Observ
             return;
         try
         {
-            await room.Model.UnpinMessageAsync(item.EventId, chat.Lifetime);
+            await room.Model.UnpinMessageAsync(item.EventId, pane.Chat.Lifetime);
         }
-        catch (OperationCanceledException) when (chat.Lifetime.IsCancellationRequested)
+        catch (OperationCanceledException) when (pane.Chat.Lifetime.IsCancellationRequested)
         {
         }
         catch (Exception ex)
@@ -118,7 +118,7 @@ public sealed partial class PinnedMessagesViewModel(ChatViewModel chat) : Observ
     {
         CancelLoad();
         _room = room;
-        var load = CancellationTokenSource.CreateLinkedTokenSource(chat.Lifetime);
+        var load = CancellationTokenSource.CreateLinkedTokenSource(pane.Chat.Lifetime);
         _load = load;
         ErrorText = null;
 
@@ -137,7 +137,7 @@ public sealed partial class PinnedMessagesViewModel(ChatViewModel chat) : Observ
             var canUnpin = room.Permissions.PinMessages;
             var model = room.Model;
             var isServerNoticeRoom = room.IsServerNoticeRoom;
-            var today = chat.GetToday();
+            var today = pane.Chat.GetToday();
             var options = new ParallelOptions { MaxDegreeOfParallelism = MaxConcurrentLoads, CancellationToken = load.Token };
             await Parallel.ForAsync(0, ids.Count, options, async (index, token) =>
             {

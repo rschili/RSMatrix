@@ -53,7 +53,24 @@ public sealed class WorkspaceDialogs
         return content;
     }
 
+    internal Task<bool> ConfirmQuitAsync()
+    {
+        var answer = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task Answer(bool quit)
+        {
+            answer.SetResult(quit);
+            return Task.CompletedTask;
+        }
+
+        ShowQuestion(null, new QuestionViewModel("Quit RSMatrix?", "This will close all chat windows.",
+            [new("Cancel", () => Answer(false)), new("Quit", () => Answer(true), IsAccent: true, RequiresClick: true)]), whenFree: false);
+        return answer.Task;
+    }
+
     internal void Ask(ChatViewModel? chat, QuestionViewModel question, bool incoming)
+        => ShowQuestion(chat, question, whenFree: incoming || Question != null);
+
+    private void ShowQuestion(ChatViewModel? chat, QuestionViewModel question, bool whenFree)
     {
         if (chat?.IsDisposed == true)
             return;
@@ -66,7 +83,7 @@ public sealed class WorkspaceDialogs
             Close(question);
             return choice.Pick();
         };
-        Add(new(chat, question), incoming || Question != null);
+        Add(new(chat, question), whenFree);
     }
 
     private void Add(WorkspaceDialog dialog, bool whenFree)

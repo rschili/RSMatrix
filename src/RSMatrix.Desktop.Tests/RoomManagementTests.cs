@@ -298,12 +298,12 @@ public class RoomManagementTests
 
         // Once encrypted, the option hides and active search on the selected room closes.
         chat.SelectedConversation = dm;
-        chat.Search.Query = "hello";
-        await chat.Search.SearchCommand.ExecuteAsync(null);
-        await Assert.That(chat.Search.IsOpen).IsTrue();
+        chat.MainPane.Search.Query = "hello";
+        await chat.MainPane.Search.SearchCommand.ExecuteAsync(null);
+        await Assert.That(chat.MainPane.Search.IsOpen).IsTrue();
         chat.UpdateRoom(dmInfo with { IsEncrypted = true });
         await Assert.That(dm.CanEnableEncryption).IsFalse();
-        await Assert.That(chat.Search.IsOpen).IsFalse();
+        await Assert.That(chat.MainPane.Search.IsOpen).IsFalse();
 
         // Public regular room via Room settings -> General: shows public warning.
         chat.OpenRoomSettings(publicRoom);

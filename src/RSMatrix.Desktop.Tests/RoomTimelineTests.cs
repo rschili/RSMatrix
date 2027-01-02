@@ -254,6 +254,25 @@ public sealed class RoomTimelineTests : IDisposable
     }
 
     [Test]
+    public async Task Personal_Cue_Follows_Edited_Mentions_And_Late_Reply_Targets()
+    {
+        var timeline = CreateTimeline();
+        var reply = Message("$2", Alice, Noon, replyTo: "$1");
+        timeline.Append(reply);
+        await Assert.That(reply.IsDirectedAtMe).IsFalse();
+
+        timeline.Messages.ApplyUpdate(_context.Client.BuildMessage(RoomId, "$2", Alice, "Hi", Noon, isEdited: true, mentions: [Me]));
+        await Assert.That(reply.IsDirectedAtMe).IsTrue();
+        timeline.Messages.ApplyUpdate(SdkMessage("$2", Alice, Noon, "Hi everyone", isEdited: true));
+        await Assert.That(reply.IsDirectedAtMe).IsFalse();
+
+        timeline.Prepend([Message("$1", Me, Noon.AddMinutes(-1))]);
+        await Assert.That(reply.IsDirectedAtMe).IsTrue();
+        timeline.Messages.ApplyUpdate(SdkMessage("$2", Alice, Noon, "", isDeleted: true));
+        await Assert.That(reply.IsDirectedAtMe).IsFalse();
+    }
+
+    [Test]
     public async Task A_Missing_Reply_Target_Is_Requested_Once_And_Replaced_By_The_Timeline_Copy()
     {
         var timeline = CreateTimeline();

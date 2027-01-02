@@ -6,6 +6,8 @@
   <StreamGeometry x:Key="ShieldWarningIcon">M12 3 L19 6 V11.5 C19 15.8 16.2 19.4 12 21 C7.8 19.4 5 15.8 5 11.5 V6 Z M12 8.5 V13 M12 15.8 V16</StreamGeometry>
   <StreamGeometry x:Key="SendIcon">M4 12 L20 4 L13 20 L11 13 Z M11 13 L20 4</StreamGeometry>
   <StreamGeometry x:Key="MembersIcon">M9 11 A3.5 3.5 0 1 0 9 4 A3.5 3.5 0 1 0 9 11 Z M3 20 V18.5 A4.5 4.5 0 0 1 7.5 14 H10.5 A4.5 4.5 0 0 1 15 18.5 V20 M15.5 4.3 A3.5 3.5 0 0 1 15.5 10.7 M17.5 14.2 A4.5 4.5 0 0 1 21 18.5 V20</StreamGeometry>
+  <StreamGeometry x:Key="DetachIcon">M11 5 H5 Q3 5 3 7 V19 Q3 21 5 21 H17 Q19 21 19 19 V13 M14 3 H21 V10 M21 3 L10 14</StreamGeometry>
+  <StreamGeometry x:Key="MoveBackIcon">M11 5 H5 Q3 5 3 7 V19 Q3 21 5 21 H17 Q19 21 19 19 V13 M10 7 V14 H17 M21 3 L10 14</StreamGeometry>
   <StreamGeometry x:Key="CloseIcon">M6 6 L18 18 M18 6 L6 18</StreamGeometry>
   <StreamGeometry x:Key="FolderIcon">M3 6 Q3 4 5 4 H10 L13 7 H19 Q21 7 21 9 V18 Q21 20 19 20 H5 Q3 20 3 18 Z</StreamGeometry>
   <StreamGeometry x:Key="AddIcon">M12 5 V19 M5 12 H19</StreamGeometry>

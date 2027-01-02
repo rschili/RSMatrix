@@ -192,6 +192,8 @@ public sealed class AppSettings
     /// <summary>Opens rooms at the "New" line instead of the newest message, when it's close enough.</summary>
     public bool OpenRoomsAtFirstUnread { get; set; }
 
+    public bool SeparateChatWindows { get; set; }
+
     public bool DebugLogging { get; set; }
 
     /// <summary>Zero keeps debug logging on for the rest of this run.</summary>

@@ -23,12 +23,12 @@ public class ModerationTests
         var chat = new ChatViewModel((session ?? new DesktopTestContext()).Client, _ => { });
         chat.Join(room);
         chat.SelectedConversation = chat.Rooms.Single();
-        chat.ToggleMemberListCommand.Execute(null);
-        await Wait.UntilAsync(() => chat.Members.Count > 0);
+        chat.MainPane.ToggleMemberListCommand.Execute(null);
+        await Wait.UntilAsync(() => chat.MainPane.Members.Count > 0);
         return chat;
     }
 
-    private static MemberViewModel Member(ChatViewModel chat, string name) => chat.Members.Single(m => m.User.DisplayName == name);
+    private static MemberViewModel Member(ChatViewModel chat, string name) => chat.MainPane.Members.Single(m => m.User.DisplayName == name);
 
     private static QuestionChoice Choice(ChatViewModel chat, string text) => chat.Question!.Choices.Single(c => c.Text == text);
 
@@ -119,14 +119,14 @@ public class ModerationTests
         chat.SelectedConversation = chat.Rooms.Single();
         var dave = new ChatUser("@dave:example.org", "Dave");
 
-        var card = chat.GetUserCard(dave)!;
-        var alice = chat.GetUserCard(new ChatUser("@alice:example.org", "Alice"))!;
+        var card = chat.MainPane.GetUserCard(dave)!;
+        var alice = chat.MainPane.GetUserCard(new ChatUser("@alice:example.org", "Alice"))!;
         await Assert.That(card.CanKick).IsTrue();
         await Assert.That(alice.CardDetailText).IsEqualTo("Admin");
 
-        chat.ToggleMemberListCommand.Execute(null);
-        await Wait.UntilAsync(() => chat.Members.Count > 0);
-        await Assert.That(chat.GetUserCard(dave)).IsSameReferenceAs(Member(chat, "Dave"));
+        chat.MainPane.ToggleMemberListCommand.Execute(null);
+        await Wait.UntilAsync(() => chat.MainPane.Members.Count > 0);
+        await Assert.That(chat.MainPane.GetUserCard(dave)).IsSameReferenceAs(Member(chat, "Dave"));
 
         var own = chat.GetOwnCard();
         await Assert.That(own.User).IsEqualTo(chat.CurrentUser);
@@ -146,15 +146,15 @@ public class ModerationTests
         users[dave.MatrixId].Membership = null;
         session.SetPushRules(new { sender = new[] { new { rule_id = dave.UserId, @default = false, enabled = true, actions = Array.Empty<object>() } } });
 
-        await Assert.That(chat.GetUserCard(Alice)!.RoleText).IsEqualTo("Admin");
-        var card = chat.GetUserCard(dave)!;
+        await Assert.That(chat.MainPane.GetUserCard(Alice)!.RoleText).IsEqualTo("Admin");
+        var card = chat.MainPane.GetUserCard(dave)!;
         await Assert.That((card.IsMuted, card.CanKick, card.CanBan)).IsEqualTo((true, true, true));
 
         users[dave.MatrixId].Membership = Models.Membership.Leave;
-        card = chat.GetUserCard(dave)!;
+        card = chat.MainPane.GetUserCard(dave)!;
         await Assert.That((card.CanKick, card.CanBan)).IsEqualTo((false, true));
         users[dave.MatrixId].Membership = Models.Membership.Ban;
-        await Assert.That(chat.GetUserCard(dave)!.CanBan).IsFalse();
+        await Assert.That(chat.MainPane.GetUserCard(dave)!.CanBan).IsFalse();
     }
 
     [Test]
@@ -230,7 +230,7 @@ public class ModerationTests
         settings.IgnoredUsers.Single().ActCommand.Execute(null);
         await Wait.UntilAsync(() => settings.IgnoredUsersError != null);
         await Assert.That(settings.IgnoredUsersError).Contains("Offline");
-        await Assert.That(chat.Issue).IsNull();
+        await Assert.That(chat.MainPane.Issue).IsNull();
 
         settings.IgnoredUsers.Single().ActCommand.Execute(null);
         await Wait.UntilAsync(() => settings.IgnoredUsers.Count == 0);
@@ -266,7 +266,7 @@ public class ModerationTests
         settings.MutedUsers.Single().ActCommand.Execute(null);
         await Wait.UntilAsync(() => settings.MutedUsersError != null);
         await Assert.That(settings.MutedUsersError).Contains("Offline");
-        await Assert.That(chat.Issue).IsNull();
+        await Assert.That(chat.MainPane.Issue).IsNull();
 
         var unmute = session.DelayResponse(Erin.UserId);
         settings.MutedUsers.Single().ActCommand.Execute(null);
@@ -292,6 +292,6 @@ public class ModerationTests
 
         await Assert.That(chat.Rooms).IsEmpty();
         await Assert.That(chat.RoomSettings).IsNull();
-        await Assert.That(chat.Issue).IsEqualTo("Alice banned you from General: Off topic");
+        await Assert.That(chat.MainPane.Issue).IsEqualTo("Alice banned you from General: Off topic");
     }
 }

@@ -27,6 +27,7 @@ public class SettingsTests
                 FontSize = 16,
                 SenderNameOffset = 1,
                 TimestampOffset = -3,
+                ShowTimestamps = false,
                 ShowRoomIcons = false,
             };
             localData.SaveSettings(settings);
@@ -203,6 +204,7 @@ public class SettingsTests
         settings.IsClassicLayout = true;
         settings.SenderNameOffset = 2;
         settings.TimestampOffset = -4;
+        settings.ShowTimestamps = false;
         settings.CheckForUpdates = false;
         settings.IdleTime = settings.IdleTimes.Single(t => t.Label == "Never");
         settings.PlaySound = false;
@@ -213,7 +215,11 @@ public class SettingsTests
         await Assert.That(results.Count).IsEqualTo(2);
         await Assert.That(results[0]).IsNull();
         await Assert.That(results[1]).IsEqualTo(new SettingsDialogResult(
-            new AppearanceSettings { FontFamily = "Hack", ShowRoomPreviews = false, MessageLayout = MessageLayout.Classic, SenderNameOffset = 2, TimestampOffset = -4 }, 0,
+            new AppearanceSettings
+            {
+                FontFamily = "Hack", ShowRoomPreviews = false, MessageLayout = MessageLayout.Classic,
+                SenderNameOffset = 2, TimestampOffset = -4, ShowTimestamps = false,
+            }, 0,
             PlaySound: false, OpenRoomsAtFirstUnread: true, Filters: new MessageFilterSettings(), DebugLogging: true, ShowIssueWarnings: true,
             CheckForUpdates: false));
         await Assert.That(settings.IsComfortableLayout).IsFalse();

@@ -1,5 +1,4 @@
 using System.Collections.Specialized;
-using System.Runtime.CompilerServices;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -44,11 +43,6 @@ public partial class TimelineView : UserControl
     private double? _wheelTarget;
     private double _wheelOffset;
     private TimeSpan? _lastWheelFrame;
-    // Where the reader left each conversation that wasn't at the newest message.
-    private readonly ConditionalWeakTable<ConversationViewModel, ScrollPosition> _leftPositions = [];
-
-    // A jump centers the message once its height is known. Otherwise keep its previous distance from the top.
-    private sealed record ScrollPosition(MessageViewModel Item, double? Top);
 
     public TimelineView()
     {
@@ -110,9 +104,7 @@ public partial class TimelineView : UserControl
         {
             _conversation.Timeline.Items.CollectionChanged -= OnItemsChanged;
             _conversation.PropertyChanged -= OnConversationPropertyChanged;
-            _leftPositions.Remove(_conversation);
-            if (!_isAtBottom && _anchor is { } left)
-                _leftPositions.Add(_conversation, left);
+            _conversation.LeftPosition = _isAtBottom ? null : _anchor;
         }
         _conversation = DataContext as ConversationViewModel;
         _wheelTarget = null;
@@ -126,7 +118,7 @@ public partial class TimelineView : UserControl
             OpenAtMessage(target, center: true);
             return;
         }
-        if (_leftPositions.TryGetValue(_conversation, out var position) && _conversation.Timeline.Items.Contains(position.Item))
+        if (_conversation.LeftPosition is { } position && _conversation.Timeline.Items.Contains(position.Item))
         {
             _conversation.OpenAt = null;
             _isAtBottom = false;
@@ -235,8 +227,8 @@ public partial class TimelineView : UserControl
         if (_isRestorePending)
             return;
         _isRestorePending = true;
-        // Lay out the new rows and restore the anchor before the first frame with those rows.
-        Dispatcher.UIThread.Post(BringAnchorIntoView, DispatcherPriority.Normal);
+        // A new view needs its first layout before ScrollIntoView can find the saved message.
+        Dispatcher.UIThread.Post(BringAnchorIntoView, IsLoaded ? DispatcherPriority.Normal : DispatcherPriority.Loaded);
     }
 
     private void BringAnchorIntoView()

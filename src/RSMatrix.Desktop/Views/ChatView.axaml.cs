@@ -25,7 +25,7 @@ public partial class ChatView : UserControl
         set => SetValue(ShowSenderProperty, value);
     }
 
-    private ChatViewModel? _viewModel;
+    private ConversationPaneViewModel? _viewModel;
 
     public ChatView()
     {
@@ -59,13 +59,21 @@ public partial class ChatView : UserControl
     /// <summary>Double-clicking a member or a sender's name or avatar opens the direct chat with them.</summary>
     private void OnUserDoubleTapped(object? sender, TappedEventArgs e)
     {
-        if (e.Source is not Visual source || _viewModel is not { } chat)
+        if (e.Source is not Visual source || _viewModel is not { } pane)
             return;
         var user = source.GetSelfAndVisualAncestors().OfType<Control>().Select(HoverCard.GetContent).OfType<ChatUser>().FirstOrDefault();
-        if (user == null || chat.GetUserCard(user) is not { CanMessage: true } card)
+        if (user == null || pane.GetUserCard(user) is not { CanMessage: true } card)
             return;
         card.MessageCommand.Execute(null);
         e.Handled = true;
+    }
+
+    private void OnMoveRoom(object? sender, RoutedEventArgs e)
+    {
+        if (TopLevel.GetTopLevel(this) is RoomWindow detached)
+            detached.MoveBack();
+        else if (TopLevel.GetTopLevel(this) is MainWindow main && _viewModel?.SelectedConversation is { } conversation)
+            main.OpenInNewWindow(conversation.Room);
     }
 
     private bool _isPastingText;
@@ -73,7 +81,7 @@ public partial class ChatView : UserControl
     /// <summary>Files and pictures on the clipboard open the upload dialog; text is pasted as usual.</summary>
     private async void OnComposerPasting(object? sender, RoutedEventArgs e)
     {
-        if (_isPastingText || _viewModel is not { SelectedConversation: { } conversation } chat || TopLevel.GetTopLevel(this)?.Clipboard is not { } clipboard)
+        if (_isPastingText || _viewModel is not { SelectedConversation: { } conversation } pane || TopLevel.GetTopLevel(this)?.Clipboard is not { } clipboard)
             return;
         // Reading the clipboard takes a moment; the text is pasted afterwards if there's no file.
         e.Handled = true;
@@ -84,14 +92,14 @@ public partial class ChatView : UserControl
         }
         catch (Exception ex)
         {
-            chat.ReportIssue($"Couldn't read the clipboard: {ex.Message}");
+            pane.Chat.ReportIssue($"Couldn't read the clipboard: {ex.Message}", conversation.Room);
             return;
         }
         if (_viewModel?.SelectedConversation != conversation)
             return;
         if (uploads != null)
         {
-            chat.OpenUploads(uploads);
+            pane.OpenUploads(uploads);
             return;
         }
         _isPastingText = true;
@@ -253,7 +261,7 @@ public partial class ChatView : UserControl
             }
             catch (Exception ex)
             {
-                conversation.Chat.ReportIssue($"Couldn't read {file.Name}: {ex.Message}");
+                conversation.Chat.ReportIssue($"Couldn't read {file.Name}: {ex.Message}", conversation.Room);
             }
         }
         if (_viewModel?.SelectedConversation == conversation)
@@ -262,13 +270,13 @@ public partial class ChatView : UserControl
 
     private void OnLinkClicked(object? sender, LinkClickedEventArgs e)
     {
-        if (_viewModel?.OpenRoomLink(e.Link) == true)
+        if (_viewModel?.Chat.OpenRoomLink(e.Link) == true)
             e.Handled = true;
     }
 
     private void OnPinnedLinkClicked(object? sender, LinkClickedEventArgs e)
     {
-        if (_viewModel?.OpenRoomLink(e.Link) == true)
+        if (_viewModel?.Chat.OpenRoomLink(e.Link) == true)
         {
             _viewModel.PinnedMessages.IsOpen = false;
             e.Handled = true;
@@ -290,7 +298,7 @@ public partial class ChatView : UserControl
 
     private void OnCardLinkClicked(object? sender, LinkClickedEventArgs e)
     {
-        if (_viewModel?.OpenRoomLink(e.Link) == true)
+        if (_viewModel?.Chat.OpenRoomLink(e.Link) == true)
         {
             Card.CloseCard();
             e.Handled = true;
@@ -305,16 +313,16 @@ public partial class ChatView : UserControl
 
     private void OnSearchBoxKeyDown(object? sender, KeyEventArgs e)
     {
-        if (e.Key != Key.Enter || _viewModel is not { } chat)
+        if (e.Key != Key.Enter || _viewModel is not { } pane)
             return;
         e.Handled = true;
-        chat.Search.SearchCommand.Execute(null);
+        pane.Search.SearchCommand.Execute(null);
     }
 
     /// <summary>Ctrl+F goes to the search box. Esc closes the search, unless something on the way handled it already.</summary>
     private void OnSearchKeyDown(object? sender, KeyEventArgs e)
     {
-        if (_viewModel is not { } chat || e.Handled)
+        if (_viewModel is not { } pane || e.Handled)
             return;
         if (e.Key == Key.F && e.KeyModifiers == KeyModifiers.Control && SearchBox.IsEffectivelyVisible)
         {
@@ -322,10 +330,10 @@ public partial class ChatView : UserControl
             SearchBox.Focus();
             SearchBox.SelectAll();
         }
-        else if (e.Key == Key.Escape && e.KeyModifiers == KeyModifiers.None && chat.Search.CanClose)
+        else if (e.Key == Key.Escape && e.KeyModifiers == KeyModifiers.None && pane.Search.CanClose)
         {
             e.Handled = true;
-            chat.Search.CloseCommand.Execute(null);
+            pane.Search.CloseCommand.Execute(null);
         }
     }
 
@@ -339,7 +347,7 @@ public partial class ChatView : UserControl
             Card.CloseCard();
             Viewer.Close();
         }
-        _viewModel = DataContext as ChatViewModel;
+        _viewModel = DataContext as ConversationPaneViewModel;
         if (_viewModel != null)
         {
             _viewModel.ComposerFocusRequested += OnComposerFocusRequested;
@@ -351,12 +359,12 @@ public partial class ChatView : UserControl
 
     private void OnMemberListChanging(object? sender, PropertyChangingEventArgs e)
     {
-        if (e.PropertyName is nameof(ChatViewModel.MemberFilter) or nameof(ChatViewModel.MemberSort))
+        if (e.PropertyName is nameof(ConversationPaneViewModel.MemberFilter) or nameof(ConversationPaneViewModel.MemberSort))
         {
             MemberScroller.Offset = default;
             return;
         }
-        if (e.PropertyName != nameof(ChatViewModel.Members) || MemberScroller.Offset.Y <= 0 ||
+        if (e.PropertyName != nameof(ConversationPaneViewModel.Members) || MemberScroller.Offset.Y <= 0 ||
             ScrollAnchor.FirstVisible<MemberViewModel>(MemberRows, MemberScroller) is not { } anchor)
             return;
 

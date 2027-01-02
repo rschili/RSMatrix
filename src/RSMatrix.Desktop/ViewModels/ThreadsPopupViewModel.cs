@@ -11,7 +11,7 @@ namespace RSMatrix.Desktop.ViewModels;
 /// The threads popup anchored to the threads button in the room header. Loads the room's threads from the server
 /// newest activity first, with an All / My threads filter and paging.
 /// </summary>
-public sealed partial class ThreadsPopupViewModel(ChatViewModel chat) : ObservableObject
+public sealed partial class ThreadsPopupViewModel(ConversationPaneViewModel pane) : ObservableObject
 {
     private const int PageSize = 20;
     private CancellationTokenSource? _load;
@@ -77,7 +77,7 @@ public sealed partial class ThreadsPopupViewModel(ChatViewModel chat) : Observab
             IsOpen = false;
             return;
         }
-        if (chat.SelectedConversation?.Room is not { } room)
+        if (pane.SelectedConversation?.Room is not { } room)
             return;
         IsOpen = true;
         _ = LoadAsync(room);
@@ -92,8 +92,8 @@ public sealed partial class ThreadsPopupViewModel(ChatViewModel chat) : Observab
         if (item == null || _room is not { } room)
             return;
         IsOpen = false;
-        chat.SelectedConversation = room.GetOrCreateThread(item.RootEventId, item.RootMessage);
-        chat.RefreshSidebar();
+        pane.Chat.SelectedConversation = room.GetOrCreateThread(item.RootEventId, item.RootMessage);
+        pane.Chat.RefreshSidebar();
     }
 
     [RelayCommand]
@@ -162,7 +162,7 @@ public sealed partial class ThreadsPopupViewModel(ChatViewModel chat) : Observab
     {
         CancelLoad();
         _room = room;
-        var load = CancellationTokenSource.CreateLinkedTokenSource(chat.Lifetime);
+        var load = CancellationTokenSource.CreateLinkedTokenSource(pane.Chat.Lifetime);
         _load = load;
         Items.Clear();
         OnPropertyChanged(nameof(IsEmpty));
@@ -194,7 +194,7 @@ public sealed partial class ThreadsPopupViewModel(ChatViewModel chat) : Observab
 
     private void AppendPage(RoomViewModel room, ThreadsPage page)
     {
-        var today = chat.GetToday();
+        var today = pane.Chat.GetToday();
         foreach (var root in page.Threads)
         {
             var unread = room.ThreadUnreadCounts.GetValueOrDefault(root.Id);

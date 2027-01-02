@@ -203,7 +203,7 @@ public class JumpToMessageTests
 
         var reply = room.Timeline.Messages.Find("$reply")!;
         await Assert.That(reply.CanJumpToReply).IsFalse();
-        await Assert.That(chat.GetReplyCard(reply.ReplyTo!)).IsNull();
+        await Assert.That(chat.MainPane.GetReplyCard(reply.ReplyTo!)).IsNull();
 
         room.JumpToReplyCommand.Execute(reply);
         await Assert.That(room.ScrollTarget).IsNull();
@@ -211,7 +211,7 @@ public class JumpToMessageTests
 
         chat.ApplyMessageFilters(new MessageFilterSettings { Mode = MessageFilterMode.Collapse, Rules = [new("Wordle")] });
         await Assert.That(reply.CanJumpToReply).IsTrue();
-        await Assert.That(chat.GetReplyCard(reply.ReplyTo!)).IsNull();
+        await Assert.That(chat.MainPane.GetReplyCard(reply.ReplyTo!)).IsNull();
 
         room.JumpToReplyCommand.Execute(reply);
         await Assert.That(room.ScrollTarget?.EventId).IsEqualTo("$hidden");
@@ -257,8 +257,8 @@ public class JumpToMessageTests
         chat.Receive(Room, Message(chat, "$yesterday", Alice, "From yesterday", timestamp: yesterday));
         chat.Receive(Room, Message(chat, "$today", Alice, "From today", timestamp: Noon));
 
-        var yesterdayCard = chat.GetReplyCard(room.Timeline.Messages.Find("$yesterday")!)!;
-        var todayCard = chat.GetReplyCard(room.Timeline.Messages.Find("$today")!)!;
+        var yesterdayCard = chat.MainPane.GetReplyCard(room.Timeline.Messages.Find("$yesterday")!)!;
+        var todayCard = chat.MainPane.GetReplyCard(room.Timeline.Messages.Find("$today")!)!;
         var expectedDate = DateOnly.FromDateTime(yesterday.ToLocalTime().DateTime).ToString("d", CultureInfo.CurrentCulture);
         var expectedTodayTime = Noon.ToLocalTime().ToString("t", CultureInfo.CurrentCulture);
 

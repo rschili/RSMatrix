@@ -11,7 +11,7 @@ namespace RSMatrix.Desktop.ViewModels;
 /// Searching the selected room's messages on the server. Results show in a panel on the right, in place of the member
 /// list, until the user closes the search.
 /// </summary>
-public sealed partial class SearchViewModel(ChatViewModel chat) : ObservableObject
+public sealed partial class SearchViewModel(ConversationPaneViewModel pane) : ObservableObject
 {
     private CancellationTokenSource? _search;
     private RoomViewModel? _room;
@@ -51,7 +51,7 @@ public sealed partial class SearchViewModel(ChatViewModel chat) : ObservableObje
     private async Task SearchAsync()
     {
         var query = Query.Trim();
-        if (query.Length == 0 || chat.SelectedConversation?.Room is not { } room)
+        if (query.Length == 0 || pane.SelectedConversation?.Room is not { } room)
             return;
         var search = StartSearch(room);
         var token = search.Token;
@@ -123,7 +123,7 @@ public sealed partial class SearchViewModel(ChatViewModel chat) : ObservableObje
     {
         if (result == null || _room == null || _search == null)
             return;
-        chat.SelectedConversation = _room;
+        pane.Chat.SelectedConversation = _room;
         SelectResult(result);
         await _room.JumpToMessageAsync(result.TargetEventId, _search.Token);
     }
@@ -186,7 +186,7 @@ public sealed partial class SearchViewModel(ChatViewModel chat) : ObservableObje
     private CancellationTokenSource StartSearch(RoomViewModel? room)
     {
         CancelSearch();
-        _search = CancellationTokenSource.CreateLinkedTokenSource(chat.Lifetime);
+        _search = CancellationTokenSource.CreateLinkedTokenSource(pane.Chat.Lifetime);
         _room = room;
         return _search;
     }
@@ -197,7 +197,7 @@ public sealed partial class SearchViewModel(ChatViewModel chat) : ObservableObje
             Results.Clear();
         _lastPage = page;
         var words = page.Highlights.Concat(_words).Distinct(StringComparer.CurrentCultureIgnoreCase).ToList();
-        var today = chat.GetToday();
+        var today = pane.Chat.GetToday();
         foreach (var message in page.Messages)
             Results.Add(new SearchResultViewModel(message, words, today));
         HasMore = page.HasMore;
